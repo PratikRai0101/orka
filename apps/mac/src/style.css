@@ -592,18 +592,18 @@
     width: 100%;
   }
   .session-launcher-handoff-pending {
-    @apply flex items-center justify-between gap-2 px-2.5 text-body-xs text-secondary;
-    min-height: var(--control-height-sm, 32px);
+    @apply flex flex-col items-start gap-1 px-2.5 py-2 text-body-xs text-secondary;
     width: 100%;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-control);
     background: var(--surface-subtle, transparent);
   }
   .session-launcher-handoff-label {
-    @apply inline-flex min-w-0 items-center gap-1.5 truncate;
+    @apply inline-flex items-center gap-1.5;
   }
   .session-launcher-handoff-route {
-    @apply shrink-0 whitespace-nowrap;
+    @apply whitespace-nowrap;
+    padding-left: 20px;
     color: var(--text-primary);
     font-weight: 500;
   }
