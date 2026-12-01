@@ -85,6 +85,11 @@ export function useResourceActions({
     key: string;
     message: string;
   } | null>(null);
+  const [pendingHandoffState, setPendingHandoff] = useState<{
+    key: string;
+    from: SessionTool;
+    to: SessionTool;
+  } | null>(null);
   const manualCommand =
     manualResume?.key === commandKey ? manualResume.command : null;
   const launchError =
@@ -95,6 +100,10 @@ export function useResourceActions({
       manualDestination:
         manualResume?.key === commandKey ? manualResume.label : null,
       launchError,
+      pendingHandoff:
+        pendingHandoffState?.key === commandKey
+          ? { from: pendingHandoffState.from, to: pendingHandoffState.to }
+          : null,
       dismissManualCommand: () => setManualCommand(null),
       openEditor: (file: string) =>
         act(() => invoke("open_editor", { id, file }), {
@@ -138,9 +147,20 @@ export function useResourceActions({
         const recordLaunch = startFeature(
           fork ? "feature:session_forked" : "feature:session_resumed",
         );
+        const sourceTool = sessionTool(source);
+        const isHandoff = Boolean(
+          !fork && target && sourceTool && target.tool !== sourceTool,
+        );
         return act(
           async () => {
             setLaunchFailure(null);
+            if (isHandoff && sourceTool && target) {
+              setPendingHandoff({
+                key: commandKey,
+                from: sourceTool,
+                to: target.tool,
+              });
+            }
             const r = await invoke<{
               instruction?: string;
               opened?: boolean;
@@ -188,6 +208,9 @@ export function useResourceActions({
           { errorTitle: "Couldn’t open session" },
         ).finally(() => {
           launching.current = false;
+          setPendingHandoff((current) =>
+            current?.key === commandKey ? null : current,
+          );
         });
       },
       exportZip: (
@@ -285,6 +308,7 @@ export function useResourceActions({
       commandKey,
       launchError,
       manualResume,
+      pendingHandoffState,
       resource.revision,
       resource.projectId,
       sessionSelection,

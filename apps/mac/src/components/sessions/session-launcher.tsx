@@ -7,6 +7,7 @@ import React, {
   type CSSProperties,
 } from "react";
 import {
+  ArrowRightLeftIcon,
   ChevronDownIcon,
   DownloadIcon,
   CopyIcon,
@@ -161,7 +162,7 @@ export function SessionLauncher({
     (option) => option.tool === tool && option.mode === "resume",
   );
   const actionLabel =
-    resource.source === "pi"
+    resource.source === "pi" && primary?.mode !== "handoff"
       ? "Open in Pi"
       : primary?.mode === "handoff"
         ? primary.destination === "desktop"
@@ -237,8 +238,24 @@ export function SessionLauncher({
       </React.Fragment>
     );
   };
+  const toolDisplayName = (value: SessionTool) =>
+    value === "claude" ? "Claude" : value === "codex" ? "Codex" : "Pi";
   return (
     <div className="session-launcher">
+      {actions.pendingHandoff && (
+        <span
+          className="session-launcher-handoff-pending"
+          role="status"
+          aria-live="polite"
+        >
+          <Icon icon={ArrowRightLeftIcon} />
+          <span>Context handoff pending</span>
+          <span className="session-launcher-handoff-route">
+            {toolDisplayName(actions.pendingHandoff.from)} →{" "}
+            {toolDisplayName(actions.pendingHandoff.to)}
+          </span>
+        </span>
+      )}
       <Button
         variant="primary"
         size="sm"

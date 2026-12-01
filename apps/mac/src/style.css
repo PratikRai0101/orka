@@ -586,6 +586,18 @@
     @apply inline-flex shrink-0 items-center;
     gap: 1px;
   }
+  .session-launcher-handoff-pending {
+    @apply inline-flex items-center gap-1.5 px-2.5 text-body-xs text-secondary whitespace-nowrap;
+    height: var(--control-height-sm, 32px);
+    margin-right: 6px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-control);
+    background: var(--surface-subtle, transparent);
+  }
+  .session-launcher-handoff-route {
+    color: var(--text-primary);
+    font-weight: 500;
+  }
   .session-launcher .session-launcher-open {
     border-top-right-radius: 0;
     border-bottom-right-radius: 0;

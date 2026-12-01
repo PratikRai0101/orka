@@ -222,7 +222,6 @@ fn open_in_pi_retains_a_private_copy_and_reuses_its_exact_path() {
     let original = crate::history::resource_records(&resource).unwrap();
     let host = FakeHost::default();
     assert!(session_launcher::resume_with(id, Tool::Pi, Destination::Desktop, &host).is_err());
-    assert!(session_launcher::resume_with(id, Tool::Claude, Destination::Terminal, &host).is_err());
     let options = json!(session_launcher::options_with(id, &host).unwrap());
     assert_eq!(options[0]["tool"], "pi");
     assert_eq!(options[0]["mode"], "fork");
@@ -230,7 +229,18 @@ fn open_in_pi_retains_a_private_copy_and_reuses_its_exact_path() {
         .as_array()
         .unwrap()
         .iter()
+        .filter(|option| option["tool"] == "pi")
         .all(|option| option["destination"] != "desktop"));
+    assert!(options
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|option| option["tool"] == "claude" && option["mode"] == "handoff"));
+    assert!(options
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|option| option["tool"] == "codex" && option["mode"] == "handoff"));
 
     let lock = crate::projects::lock().unwrap();
     let first = session_launcher::resume_with(id, Tool::Pi, Destination::Terminal, &host).unwrap();
@@ -1790,7 +1800,7 @@ fn capability_reads_do_not_write_or_queue_and_hide_absent_terminals() {
     };
     let binding = indexer::binding(&f.db, id).unwrap();
     let options = serde_json::to_value(session_launcher::options_with(id, &host).unwrap()).unwrap();
-    assert_eq!(options.as_array().unwrap().len(), 6);
+    assert_eq!(options.as_array().unwrap().len(), 8);
     assert_eq!(options[0]["tool"], "codex");
     assert_eq!(options[0]["destination"], "desktop");
     assert_eq!(options[0]["available"], true);
@@ -2490,7 +2500,10 @@ fn portable_context_is_complete_readable_and_handoffs_are_immutable() {
     replace_records(&f, &mut resource, &original_records);
     let prompt = session_launcher::handoff_prompt(&id).unwrap();
     let text = prompt["text"].as_str().unwrap();
-    assert!(text.contains(&long));
+    assert!(!text.contains(&long));
+    assert!(text.contains("First request"));
+    assert!(text.contains("omitted 1 item"));
+    assert!(text.contains(&format!("Orka session {id} using fetch_resource")));
     assert!(text.contains("Continue the latest task"));
     assert!(text.contains(HISTORICAL_CONTEXT_WARNING));
     assert_eq!(text.matches("Repeated request").count(), 2);
@@ -3179,4 +3192,61 @@ fn cli_homes_are_passed_only_when_configured_or_not_the_default() {
         String::from_utf8(result.stdout).unwrap(),
         format!("{}\nunset\n", temp.path().display())
     );
+}
+
+#[test]
+fn cross_tool_handoff_budgets_long_sessions_and_supports_pi_routes() {
+    let f = Fixture::new();
+    let project_id = f.project["id"].as_str().unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let native_id = uuid::Uuid::new_v4().to_string();
+    let mut records = vec![
+        json!({"type":"user","sessionId":native_id,"cwd":f.root,"message":{"role":"user","content":"Original goal: migrate handoffs"}}),
+        json!({"type":"assistant","sessionId":native_id,"cwd":f.root,"message":{"role":"assistant","content":[{"type":"text","text":"Starting migration."}]}}),
+    ];
+    for turn in 0..90 {
+        records.push(json!({"type":"user","sessionId":native_id,"cwd":f.root,"message":{"role":"user","content":format!("Turn {turn}: {}", "a".repeat(600))}}));
+        records.push(json!({"type":"assistant","sessionId":native_id,"cwd":f.root,"message":{"role":"assistant","content":[{"type":"text","text":format!("Reply {turn}: {}", "b".repeat(600))}]}}));
+    }
+    records.push(json!({"type":"user","sessionId":native_id,"cwd":f.root,"message":{"role":"user","content":"Latest user ask"}}));
+    records.push(json!({"type":"assistant","sessionId":native_id,"cwd":f.root,"message":{"role":"assistant","content":[{"type":"text","text":"Latest assistant answer"}]}}));
+    let content = native::encode(&records);
+    let resource = json!({
+        "resourceId": id,
+        "projectId": project_id,
+        "kind": "session",
+        "source": "claude",
+        "logicalPath": format!("claude/{id}"),
+        "title": "Long migration session",
+        "files": [{"path":"session.jsonl","hash":db::blob(&content).unwrap(),"size":content.len(),"executable":false}],
+        "deleted": false,
+        "revision": 1,
+        "updatedAt": db::now(),
+    });
+    db::upsert(&f.db, "resources", &id, project_id, &resource).unwrap();
+
+    let host = FakeHost::default();
+    let launched =
+        session_launcher::resume_with(&id, Tool::Codex, Destination::Terminal, &host).unwrap();
+    let handoff_path = PathBuf::from(launched["handoff"].as_str().unwrap());
+    let artifact = fs::read_to_string(&handoff_path).unwrap();
+    assert!(artifact.len() <= crate::session_presentation::HANDOFF_HISTORY_BYTE_CAP + 1_024);
+    assert!(artifact.contains("Original goal: migrate handoffs"));
+    assert!(artifact.contains("Latest user ask"));
+    assert!(artifact.contains("Latest assistant answer"));
+    assert!(artifact.contains("omitted "));
+    assert!(artifact.contains(&format!("Orka session {id} using fetch_resource")));
+
+    // Cross-tool handoff to Pi in a terminal succeeds, while Pi desktop stays rejected.
+    let to_pi =
+        session_launcher::resume_with(&id, Tool::Pi, Destination::Terminal, &host).unwrap();
+    assert!(to_pi["handoff"].is_string());
+    assert!(session_launcher::resume_with(&id, Tool::Pi, Destination::Desktop, &host).is_err());
+
+    // Pi session can hand off to Claude in a terminal.
+    let pi_resource = session(&f, "pi", true);
+    let pi_id = pi_resource["resourceId"].as_str().unwrap();
+    let from_pi =
+        session_launcher::resume_with(pi_id, Tool::Claude, Destination::Terminal, &host).unwrap();
+    assert!(from_pi["handoff"].is_string());
 }

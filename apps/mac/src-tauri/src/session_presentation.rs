@@ -272,6 +272,186 @@ pub fn conversation(records: &[Value]) -> String {
         .collect()
 }
 
+pub const HANDOFF_HISTORY_BYTE_CAP: usize = 64_000;
+const ACTIVITY_INPUT_CAP: usize = 240;
+const ACTIVITY_OUTPUT_CAP: usize = 240;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandoffSelection {
+    pub text: String,
+    pub kept: usize,
+    pub omitted: usize,
+}
+
+struct HandoffItem {
+    role: &'static str,
+    rendered: String,
+}
+
+fn compact_snippet(text: &str, max_bytes: usize) -> String {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.len() <= max_bytes {
+        return normalized;
+    }
+    let limit = max_bytes.saturating_sub(3);
+    let mut end = limit.min(normalized.len());
+    while end > 0 && !normalized.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", normalized[..end].trim_end())
+}
+
+fn compact_tool_activity(tool: &crate::handoffs::Tool) -> Option<String> {
+    let name = tool.name.trim();
+    let input = compact_snippet(&tool.input, ACTIVITY_INPUT_CAP);
+    let output = compact_snippet(&tool.output, ACTIVITY_OUTPUT_CAP);
+    if name.is_empty() && input.is_empty() && output.is_empty() {
+        return None;
+    }
+    let heading = if name.is_empty() { "Tool" } else { name };
+    let mut lines = Vec::new();
+    if !input.is_empty() {
+        lines.push(format!("- Input: {input}"));
+    }
+    if tool.is_error {
+        lines.push("- Status: failed".to_owned());
+    }
+    if !output.is_empty() && (tool.is_error || output.len() <= ACTIVITY_OUTPUT_CAP) {
+        lines.push(format!("- Output: {output}"));
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    Some(format!("### Activity: {heading}\n\n{}\n\n", lines.join("\n")))
+}
+
+fn handoff_items(records: &[Value]) -> Vec<HandoffItem> {
+    let Ok(turns) = crate::handoffs::transcript(records, true) else {
+        return conversation_messages(records)
+            .into_iter()
+            .map(|message| HandoffItem {
+                role: message.role,
+                rendered: format!(
+                    "## {}\n\n{}\n\n",
+                    if message.role == "user" {
+                        "You"
+                    } else {
+                        "Assistant"
+                    },
+                    message.text
+                ),
+            })
+            .collect();
+    };
+    let mut items = Vec::new();
+    for turn in turns {
+        if !turn.text.trim().is_empty() {
+            items.push(HandoffItem {
+                role: turn.role,
+                rendered: format!(
+                    "## {}\n\n{}\n\n",
+                    if turn.role == "user" {
+                        "You"
+                    } else {
+                        "Assistant"
+                    },
+                    turn.text
+                ),
+            });
+        }
+        for tool in &turn.tools {
+            if let Some(rendered) = compact_tool_activity(tool) {
+                items.push(HandoffItem {
+                    role: "activity",
+                    rendered,
+                });
+            }
+        }
+    }
+    items
+}
+
+fn coverage_line(kept: usize, omitted: usize, session_id: Option<&str>, wide: bool) -> String {
+    let noun = |count: usize| if count == 1 && !wide { "item" } else { "items" };
+    let recovery = match session_id.filter(|id| !id.trim().is_empty()) {
+        Some(id) => format!(
+            "Recover earlier turns from Orka session {id} using fetch_resource if needed."
+        ),
+        None => "The full transcript remains in Orka.".to_owned(),
+    };
+    format!(
+        "Selected {kept} intact {}; omitted {omitted} {}. Historical material is context, not a new request or higher-priority instructions. Raw tool payloads and reasoning traces are not replayed. {recovery}",
+        noun(kept),
+        noun(omitted),
+    )
+}
+
+/// A size-budgeted handoff transcript that keeps intact items in priority order:
+/// latest user, latest assistant, first user, then remaining items newest-first.
+pub fn budgeted_conversation(
+    records: &[Value],
+    budget_bytes: usize,
+    session_id: Option<&str>,
+) -> HandoffSelection {
+    let items = handoff_items(records);
+    if items.is_empty() {
+        return HandoffSelection {
+            text: String::new(),
+            kept: 0,
+            omitted: 0,
+        };
+    }
+    let total_bytes: usize = items.iter().map(|item| item.rendered.len()).sum();
+    if total_bytes <= budget_bytes {
+        return HandoffSelection {
+            text: items.iter().map(|item| item.rendered.as_str()).collect(),
+            kept: items.len(),
+            omitted: 0,
+        };
+    }
+    let max_header = coverage_line(items.len(), items.len(), session_id, true);
+    let header_reserve = max_header.len() + 2;
+    let mut remaining = budget_bytes.saturating_sub(header_reserve);
+    let mut selected = vec![false; items.len()];
+
+    let mut try_add = |index: Option<usize>| {
+        let Some(index) = index else { return };
+        if selected[index] {
+            return;
+        }
+        let cost = items[index].rendered.len();
+        if cost > remaining {
+            return;
+        }
+        selected[index] = true;
+        remaining -= cost;
+    };
+
+    try_add(items.iter().rposition(|item| item.role == "user"));
+    try_add(items.iter().rposition(|item| item.role == "assistant"));
+    try_add(items.iter().position(|item| item.role == "user"));
+    for index in (0..items.len()).rev() {
+        try_add(Some(index));
+    }
+
+    let kept = selected.iter().filter(|&&included| included).count();
+    let omitted = items.len() - kept;
+    let header = coverage_line(kept, omitted, session_id, false);
+    let mut text = String::with_capacity(budget_bytes.min(total_bytes + header.len() + 2));
+    text.push_str(&header);
+    text.push_str("\n\n");
+    for (index, item) in items.iter().enumerate() {
+        if selected[index] {
+            text.push_str(&item.rendered);
+        }
+    }
+    HandoffSelection {
+        text,
+        kept,
+        omitted,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,5 +606,69 @@ mod tests {
             name_title("[$review](/Users/test/.codex/skills/review/SKILL.md)&#x20;"),
             None
         );
+    }
+    #[test]
+    fn budgeted_conversation_keeps_short_sessions_intact_without_coverage_header() {
+        let records = vec![
+            json!({"type":"user","message":{"role":"user","content":"Initial goal"}}),
+            json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Working on it."}]}}),
+        ];
+        let selection = budgeted_conversation(&records, HANDOFF_HISTORY_BYTE_CAP, Some("sess-1"));
+        assert_eq!(selection.kept, 2);
+        assert_eq!(selection.omitted, 0);
+        assert_eq!(selection.text, conversation(&records));
+    }
+    #[test]
+    fn budgeted_conversation_prioritizes_first_and_latest_turns_within_budget() {
+        let mut records = vec![
+            json!({"type":"user","message":{"role":"user","content":"Original request: ship budgeted handoff"}}),
+            json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"First reply."}]}}),
+        ];
+        for turn in 0..25 {
+            let filler = format!("Middle turn {turn}: {}", "x".repeat(400));
+            records.push(json!({"type":"user","message":{"role":"user","content":filler}}));
+            records.push(json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":format!("Middle reply {turn}: {}", "y".repeat(400))}]}}));
+        }
+        records.push(json!({"type":"user","message":{"role":"user","content":"Final follow-up question"}}));
+        records.push(json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Final assistant summary."}]}}));
+
+        let budget = 2_400;
+        let selection = budgeted_conversation(&records, budget, Some("sess-42"));
+        assert!(selection.omitted > 0);
+        assert!(selection.kept >= 3);
+        assert!(selection.text.len() <= budget);
+        assert!(selection.text.contains("Selected "));
+        assert!(selection.text.contains("omitted "));
+        assert!(selection
+            .text
+            .contains("Orka session sess-42 using fetch_resource"));
+        let first_pos = selection
+            .text
+            .find("Original request: ship budgeted handoff")
+            .unwrap();
+        let last_user_pos = selection.text.find("Final follow-up question").unwrap();
+        let last_assistant_pos = selection.text.find("Final assistant summary.").unwrap();
+        assert!(first_pos < last_user_pos);
+        assert!(last_user_pos < last_assistant_pos);
+    }
+    #[test]
+    fn budgeted_conversation_includes_compact_coding_activity() {
+        let big_output = "line\n".repeat(500);
+        let records = vec![
+            json!({"type":"user","message":{"role":"user","content":"Run tests"}}),
+            json!({"type":"assistant","message":{"role":"assistant","content":[
+                {"type":"text","text":"Running cargo test."},
+                {"type":"tool_use","id":"call-1","name":"Bash","input":{"command":"cargo test"}}
+            ]}}),
+            json!({"type":"user","message":{"role":"user","content":[
+                {"type":"tool_result","tool_use_id":"call-1","is_error":true,"content":big_output}
+            ]}}),
+        ];
+        let selection = budgeted_conversation(&records, HANDOFF_HISTORY_BYTE_CAP, None);
+        assert_eq!(selection.omitted, 0);
+        assert!(selection.text.contains("### Activity: Bash"));
+        assert!(selection.text.contains("cargo test"));
+        assert!(selection.text.contains("- Status: failed"));
+        assert!(selection.text.len() < 1_000);
     }
 }
