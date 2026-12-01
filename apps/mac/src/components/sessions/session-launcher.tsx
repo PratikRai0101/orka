@@ -243,20 +243,23 @@ export function SessionLauncher({
   return (
     <div className="session-launcher">
       {actions.pendingHandoff && (
-        <span
+        <div
           className="session-launcher-handoff-pending"
           role="status"
           aria-live="polite"
         >
-          <Icon icon={ArrowRightLeftIcon} />
-          <span>Context handoff pending</span>
+          <span className="session-launcher-handoff-label">
+            <Icon icon={ArrowRightLeftIcon} />
+            <span>Context handoff pending</span>
+          </span>
           <span className="session-launcher-handoff-route">
             {toolDisplayName(actions.pendingHandoff.from)} →{" "}
             {toolDisplayName(actions.pendingHandoff.to)}
           </span>
-        </span>
+        </div>
       )}
-      <Button
+      <div className="session-launcher-controls">
+        <Button
         variant="primary"
         size="sm"
         className="session-launcher-open"
@@ -458,6 +461,7 @@ export function SessionLauncher({
           </div>
         )}
       </ActionPopover>
+      </div>
       {actions.manualCommand && (
         <Modal
           title={`Continue in ${actions.manualDestination}`}

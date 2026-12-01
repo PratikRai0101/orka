@@ -435,7 +435,7 @@
   flex: 1 1 0;
   min-width: 0;
 }
-.detail-actions > .session-launcher > .session-launcher-open {
+.detail-actions > .session-launcher .session-launcher-open {
   flex: 1 1 auto;
   min-width: 0;
 }
