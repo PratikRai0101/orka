@@ -301,13 +301,29 @@ fn compact_snippet(text: &str, max_bytes: usize) -> String {
     format!("{}...", normalized[..end].trim_end())
 }
 
+fn is_command_tool(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "bash" | "shell" | "exec_command" | "commandexecution" | "run_command"
+    )
+}
+
+fn is_file_edit_tool(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "edit" | "write" | "multiedit" | "notebookedit" | "apply_patch" | "str_replace_editor"
+    )
+}
+
 fn compact_tool_activity(tool: &crate::handoffs::Tool) -> Option<String> {
     let name = tool.name.trim();
-    let input = compact_snippet(&tool.input, ACTIVITY_INPUT_CAP);
-    let output = compact_snippet(&tool.output, ACTIVITY_OUTPUT_CAP);
-    if name.is_empty() && input.is_empty() && output.is_empty() {
+    let is_command = is_command_tool(name);
+    let is_edit = is_file_edit_tool(name);
+    if !is_command && !is_edit && !tool.is_error {
         return None;
     }
+    let input = compact_snippet(&tool.input, ACTIVITY_INPUT_CAP);
+    let output = compact_snippet(&tool.output, ACTIVITY_OUTPUT_CAP);
     let heading = if name.is_empty() { "Tool" } else { name };
     let mut lines = Vec::new();
     if !input.is_empty() {
@@ -315,9 +331,9 @@ fn compact_tool_activity(tool: &crate::handoffs::Tool) -> Option<String> {
     }
     if tool.is_error {
         lines.push("- Status: failed".to_owned());
-    }
-    if !output.is_empty() && (tool.is_error || output.len() <= ACTIVITY_OUTPUT_CAP) {
-        lines.push(format!("- Output: {output}"));
+        if !output.is_empty() {
+            lines.push(format!("- Output: {output}"));
+        }
     }
     if lines.is_empty() {
         return None;
@@ -443,9 +459,26 @@ pub fn budgeted_conversation(
     let mut text = String::with_capacity(budget_bytes.min(total_bytes + header.len() + 2));
     text.push_str(&header);
     text.push_str("\n\n");
-    for (index, item) in items.iter().enumerate() {
-        if selected[index] {
-            text.push_str(&item.rendered);
+    if kept == 0 && remaining > 16 {
+        // Every individual message exceeded the budget; keep a bounded head excerpt
+        // of the latest user turn (or first item) so the handoff is never empty.
+        let fallback_idx = items
+            .iter()
+            .rposition(|item| item.role == "user")
+            .unwrap_or(0);
+        let snippet = &items[fallback_idx].rendered;
+        let limit = remaining.saturating_sub(5);
+        let mut end = limit.min(snippet.len());
+        while end > 0 && !snippet.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.push_str(snippet[..end].trim_end());
+        text.push_str("...\n\n");
+    } else {
+        for (index, item) in items.iter().enumerate() {
+            if selected[index] {
+                text.push_str(&item.rendered);
+            }
         }
     }
     HandoffSelection {
