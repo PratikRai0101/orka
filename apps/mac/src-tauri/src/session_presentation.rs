@@ -322,7 +322,10 @@ fn compact_tool_activity(tool: &crate::handoffs::Tool) -> Option<String> {
     if lines.is_empty() {
         return None;
     }
-    Some(format!("### Activity: {heading}\n\n{}\n\n", lines.join("\n")))
+    Some(format!(
+        "### Activity: {heading}\n\n{}\n\n",
+        lines.join("\n")
+    ))
 }
 
 fn handoff_items(records: &[Value]) -> Vec<HandoffItem> {
@@ -374,9 +377,9 @@ fn handoff_items(records: &[Value]) -> Vec<HandoffItem> {
 fn coverage_line(kept: usize, omitted: usize, session_id: Option<&str>, wide: bool) -> String {
     let noun = |count: usize| if count == 1 && !wide { "item" } else { "items" };
     let recovery = match session_id.filter(|id| !id.trim().is_empty()) {
-        Some(id) => format!(
-            "Recover earlier turns from Orka session {id} using fetch_resource if needed."
-        ),
+        Some(id) => {
+            format!("Recover earlier turns from Orka session {id} using fetch_resource if needed.")
+        }
         None => "The full transcript remains in Orka.".to_owned(),
     };
     format!(
@@ -629,7 +632,9 @@ mod tests {
             records.push(json!({"type":"user","message":{"role":"user","content":filler}}));
             records.push(json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":format!("Middle reply {turn}: {}", "y".repeat(400))}]}}));
         }
-        records.push(json!({"type":"user","message":{"role":"user","content":"Final follow-up question"}}));
+        records.push(
+            json!({"type":"user","message":{"role":"user","content":"Final follow-up question"}}),
+        );
         records.push(json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Final assistant summary."}]}}));
 
         let budget = 2_400;

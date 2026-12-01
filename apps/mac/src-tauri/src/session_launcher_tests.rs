@@ -3238,8 +3238,7 @@ fn cross_tool_handoff_budgets_long_sessions_and_supports_pi_routes() {
     assert!(artifact.contains(&format!("Orka session {id} using fetch_resource")));
 
     // Cross-tool handoff to Pi in a terminal succeeds, while Pi desktop stays rejected.
-    let to_pi =
-        session_launcher::resume_with(&id, Tool::Pi, Destination::Terminal, &host).unwrap();
+    let to_pi = session_launcher::resume_with(&id, Tool::Pi, Destination::Terminal, &host).unwrap();
     assert!(to_pi["handoff"].is_string());
     assert!(session_launcher::resume_with(&id, Tool::Pi, Destination::Desktop, &host).is_err());
 
