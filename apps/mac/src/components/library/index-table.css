@@ -170,8 +170,8 @@
 
 .index-table-open {
   min-width: 0;
-  margin: 0;
-  padding: 0;
+  margin: -2px 0;
+  padding: 2px 0;
   overflow: hidden;
   border: 0;
   background: transparent;

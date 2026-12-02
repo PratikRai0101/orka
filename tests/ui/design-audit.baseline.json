@@ -1,0 +1,260 @@
+{
+  "home@regular": {
+    "color": [],
+    "background": [],
+    "border": [],
+    "fontSize": [],
+    "fontFamily": [],
+    "radius": [
+      "6px",
+      "8px"
+    ],
+    "gradient": [],
+    "glass": [],
+    "shadow": [],
+    "smallTargets": [],
+    "overflow": []
+  },
+  "home@compact": {
+    "color": [],
+    "background": [],
+    "border": [],
+    "fontSize": [],
+    "fontFamily": [],
+    "radius": [
+      "6px",
+      "8px"
+    ],
+    "gradient": [],
+    "glass": [],
+    "shadow": [],
+    "smallTargets": [],
+    "overflow": []
+  },
+  "memories@regular": {
+    "color": [],
+    "background": [],
+    "border": [],
+    "fontSize": [],
+    "fontFamily": [],
+    "radius": [
+      "11px",
+      "8px"
+    ],
+    "gradient": [],
+    "glass": [],
+    "shadow": [],
+    "smallTargets": [
+      "button.index-table-open \"AGENTS.md\"",
+      "button.index-table-open \"Agent prompt and Figma references\"",
+      "button.index-table-open \"CLAUDE.md\"",
+      "button.index-table-open \"Core flow end-to-end smoke test\"",
+      "button.index-table-open \"Design review checklist\"",
+      "button.index-table-open \"Figma UI kit token sync and light theme\"",
+      "button.index-table-open \"Figma workspace layout audit\"",
+      "button.index-table-open \"MEMORY.md\"",
+      "button.index-table-open \"Notes load more, PR 2809\"",
+      "button.index-table-open \"Release notes voice\"",
+      "button.index-table-open \"Resize divider feedback, PR 2931\"",
+      "button.index-table-open \"Searchable notes folder overflow\"",
+      "button.index-table-open \"Sharded pull request checks\"",
+      "button.index-table-open \"Team glossary\"",
+      "button.index-table-open \"Voice agent interaction model notes\""
+    ],
+    "overflow": []
+  },
+  "memories@compact": {
+    "color": [],
+    "background": [],
+    "border": [],
+    "fontSize": [],
+    "fontFamily": [],
+    "radius": [
+      "11px",
+      "8px"
+    ],
+    "gradient": [],
+    "glass": [],
+    "shadow": [],
+    "smallTargets": [
+      "button.index-table-open \"AGENTS.md\"",
+      "button.index-table-open \"Agent prompt and Figma references\"",
+      "button.index-table-open \"CLAUDE.md\"",
+      "button.index-table-open \"Core flow end-to-end smoke test\"",
+      "button.index-table-open \"Design review checklist\"",
+      "button.index-table-open \"Figma UI kit token sync and light theme\"",
+      "button.index-table-open \"Figma workspace layout audit\"",
+      "button.index-table-open \"MEMORY.md\"",
+      "button.index-table-open \"Notes load more, PR 2809\"",
+      "button.index-table-open \"Release notes voice\"",
+      "button.index-table-open \"Resize divider feedback, PR 2931\"",
+      "button.index-table-open \"Searchable notes folder overflow\"",
+      "button.index-table-open \"Sharded pull request checks\"",
+      "button.index-table-open \"Team glossary\"",
+      "button.index-table-open \"Voice agent interaction model notes\""
+    ],
+    "overflow": []
+  },
+  "skills@regular": {
+    "color": [],
+    "background": [],
+    "border": [],
+    "fontSize": [],
+    "fontFamily": [],
+    "radius": [
+      "11px",
+      "8px"
+    ],
+    "gradient": [],
+    "glass": [],
+    "shadow": [],
+    "smallTargets": [
+      "button.index-table-open \"accessibility-audit\"",
+      "button.index-table-open \"api-contract-check\"",
+      "button.index-table-open \"changelog\"",
+      "button.index-table-open \"code-review\"",
+      "button.index-table-open \"commit-message\"",
+      "button.index-table-open \"data-backfill\"",
+      "button.index-table-open \"dependency-upgrade\"",
+      "button.index-table-open \"design-review\"",
+      "button.index-table-open \"docs-page\"",
+      "button.index-table-open \"env-setup\"",
+      "button.index-table-open \"figma-handoff\"",
+      "button.index-table-open \"flaky-test-triage\"",
+      "button.index-table-open \"i18n-check\"",
+      "button.index-table-open \"incident-summary\"",
+      "button.index-table-open \"issue-investigate\"",
+      "button.index-table-open \"log-reader\"",
+      "button.index-table-open \"migration-writer\"",
+      "button.index-table-open \"onboarding-check\"",
+      "button.index-table-open \"perf-profile\"",
+      "button.index-table-open \"pr-polish\"",
+      "button.index-table-open \"refactor-plan\"",
+      "button.index-table-open \"release-notes\"",
+      "button.index-table-open \"screenshot-evidence\"",
+      "button.index-table-open \"security-review\"",
+      "button.index-table-open \"spec-writer\"",
+      "button.index-table-open \"sql-explain\"",
+      "button.index-table-open \"support-reply\"",
+      "button.index-table-open \"team-update\"",
+      "button.index-table-open \"test-writer\"",
+      "button.index-table-open \"ux-copy\""
+    ],
+    "overflow": []
+  },
+  "skills@compact": {
+    "color": [],
+    "background": [],
+    "border": [],
+    "fontSize": [],
+    "fontFamily": [],
+    "radius": [
+      "11px",
+      "8px"
+    ],
+    "gradient": [],
+    "glass": [],
+    "shadow": [],
+    "smallTargets": [
+      "button.index-table-open \"accessibility-audit\"",
+      "button.index-table-open \"api-contract-check\"",
+      "button.index-table-open \"changelog\"",
+      "button.index-table-open \"code-review\"",
+      "button.index-table-open \"commit-message\"",
+      "button.index-table-open \"data-backfill\"",
+      "button.index-table-open \"dependency-upgrade\"",
+      "button.index-table-open \"design-review\"",
+      "button.index-table-open \"docs-page\"",
+      "button.index-table-open \"env-setup\"",
+      "button.index-table-open \"figma-handoff\"",
+      "button.index-table-open \"flaky-test-triage\"",
+      "button.index-table-open \"i18n-check\"",
+      "button.index-table-open \"incident-summary\"",
+      "button.index-table-open \"issue-investigate\"",
+      "button.index-table-open \"log-reader\"",
+      "button.index-table-open \"migration-writer\"",
+      "button.index-table-open \"onboarding-check\"",
+      "button.index-table-open \"perf-profile\"",
+      "button.index-table-open \"pr-polish\"",
+      "button.index-table-open \"refactor-plan\"",
+      "button.index-table-open \"release-notes\"",
+      "button.index-table-open \"screenshot-evidence\"",
+      "button.index-table-open \"security-review\"",
+      "button.index-table-open \"spec-writer\"",
+      "button.index-table-open \"sql-explain\"",
+      "button.index-table-open \"support-reply\"",
+      "button.index-table-open \"team-update\"",
+      "button.index-table-open \"test-writer\"",
+      "button.index-table-open \"ux-copy\""
+    ],
+    "overflow": []
+  },
+  "settings@regular": {
+    "color": [],
+    "background": [],
+    "border": [],
+    "fontSize": [],
+    "fontFamily": [],
+    "radius": [
+      "10px",
+      "8px"
+    ],
+    "gradient": [],
+    "glass": [],
+    "shadow": [],
+    "smallTargets": [],
+    "overflow": []
+  },
+  "settings@compact": {
+    "color": [],
+    "background": [],
+    "border": [],
+    "fontSize": [],
+    "fontFamily": [],
+    "radius": [
+      "10px",
+      "8px"
+    ],
+    "gradient": [],
+    "glass": [],
+    "shadow": [],
+    "smallTargets": [],
+    "overflow": []
+  },
+  "sync-menu@regular": {
+    "color": [],
+    "background": [
+      "color(srgb 1 1 1 / 0.08)"
+    ],
+    "border": [],
+    "fontSize": [],
+    "fontFamily": [],
+    "radius": [
+      "6px",
+      "8px"
+    ],
+    "gradient": [],
+    "glass": [],
+    "shadow": [],
+    "smallTargets": [],
+    "overflow": []
+  },
+  "sync-menu@compact": {
+    "color": [],
+    "background": [
+      "color(srgb 1 1 1 / 0.08)"
+    ],
+    "border": [],
+    "fontSize": [],
+    "fontFamily": [],
+    "radius": [
+      "6px",
+      "8px"
+    ],
+    "gradient": [],
+    "glass": [],
+    "shadow": [],
+    "smallTargets": [],
+    "overflow": []
+  }
+}

@@ -40,7 +40,7 @@ Browser tests use Google Chrome on macOS and Playwright Chromium on Linux. Nativ
 - Renderer components live in feature folders under `apps/mac/src/components`. App entry points compose features. Shared controls in `ui` and the native bridge in `platform` stay below feature code. `featureDependencies` in `eslint.config.js` lists allowed folder dependencies. The file-level exceptions preserve the loading region's dependency on the Settings permission draft helper and the snapshot's type-only dependency on the onboarding model. Put new components in a configured feature folder and explain any new dependency.
 - `scripts/lint-rules.js` holds renderer rules that each encode a recurring review finding. When a rule reports, use the component or classifier it names. Add a file to an allowlist in `eslint.config.js` only with a stated reason.
 - Keep changes focused and reuse existing protocol schemas, native contracts, and UI components.
-- Read the [design system](docs/design-system/components.md) before changing the interface.
+- Read the [style guide](docs/design-system/style-guide.md) and the [design gate](docs/design-system/design-gate.md) before changing the interface, then the [components](docs/design-system/components.md). State the design tier in the pull request.
 - Preserve app identifiers, Keychain services, account storage, and sync contracts unless an explicit migration accompanies the change.
 - Cover behavior changes at the relevant boundary using synthetic fixtures and isolated native homes.
 - Keep lockfiles committed. Never commit credentials, database copies, logs, build outputs, or native session history.

@@ -460,7 +460,8 @@ test("at 900 × 640 a long title truncates in its row and a long path's peek sta
     const box = (element: Element) => element.getBoundingClientRect();
     const row = name.closest("tr")!;
     return {
-      height: box(row).height,
+      rowHeight: box(row).height,
+      titleHeight: box(name).height,
       truncated: name.scrollWidth > name.clientWidth,
       contained: box(name).right <= box(name.closest("th")!).right,
       pageOverflow:
@@ -470,7 +471,8 @@ test("at 900 × 640 a long title truncates in its row and a long path's peek sta
     };
   });
   expect(layout).toEqual({
-    height: 44,
+    rowHeight: 44,
+    titleHeight: 24,
     truncated: true,
     contained: true,
     pageOverflow: false,
