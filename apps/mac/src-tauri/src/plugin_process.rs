@@ -96,6 +96,9 @@ pub(crate) enum AssistantApp {
     Codex,
     ClaudeCode,
     ClaudeDesktop,
+    #[serde(rename = "opencode")]
+    OpenCode,
+    Antigravity,
 }
 
 impl AssistantApp {
@@ -104,6 +107,8 @@ impl AssistantApp {
             Self::Codex => "Codex",
             Self::ClaudeCode => "Claude Code",
             Self::ClaudeDesktop => "Claude",
+            Self::OpenCode => "OpenCode",
+            Self::Antigravity => "Antigravity",
         }
     }
 
@@ -115,6 +120,15 @@ impl AssistantApp {
             (Self::Codex, r#"(identifier "codex" or identifier "com.openai.codex")"#, "2DC432GLL2"),
             (Self::ClaudeCode, r#"identifier "com.anthropic.claude-code""#, "Q6L2SF6YDW"),
             (Self::ClaudeDesktop, r#"identifier "com.anthropic.claudefordesktop""#, "Q6L2SF6YDW"),
+            // OpenCode's CLI and its background service are the same signed binary.
+            (Self::OpenCode, r#"identifier "opencode""#, "5NZ4Q7NXJ4"),
+            // `agy` is signed as "cli". The app starts MCP servers from its bundled
+            // language server. Both identifiers are anchored to Google's team.
+            (
+                Self::Antigravity,
+                r#"(identifier "cli" or identifier "language_server" or identifier "com.google.antigravity")"#,
+                "EQHXZ8M8AV",
+            ),
         ]
         .into_iter()
         .find_map(|(app, identifier, team)| {
@@ -273,5 +287,58 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(!identity.alive());
+    }
+
+    #[test]
+    fn saved_assistant_names_stay_stable() {
+        // Grants are stored by these names; renaming one forgets saved access.
+        assert_eq!(
+            serde_json::to_value([
+                AssistantApp::Codex,
+                AssistantApp::ClaudeCode,
+                AssistantApp::ClaudeDesktop,
+                AssistantApp::OpenCode,
+                AssistantApp::Antigravity,
+            ])
+            .unwrap(),
+            serde_json::json!([
+                "codex",
+                "claude_code",
+                "claude_desktop",
+                "opencode",
+                "antigravity"
+            ])
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn unsigned_processes_are_not_verified_assistants() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let (identity, _) = ProcessIdentity::read(child.id()).unwrap();
+        assert_eq!(AssistantApp::verify(&identity), None);
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    /// Set ORKA_ASSISTANT_PID and ORKA_ASSISTANT_APP (for example `opencode`)
+    /// to check a running assistant on this Mac.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn running_assistant_verifies() {
+        let pid = std::env::var("ORKA_ASSISTANT_PID")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let (identity, _) = ProcessIdentity::read(pid).unwrap();
+        let app = AssistantApp::verify(&identity).expect("assistant signature");
+        assert_eq!(
+            serde_json::to_value(app).unwrap(),
+            std::env::var("ORKA_ASSISTANT_APP").unwrap()
+        );
     }
 }
