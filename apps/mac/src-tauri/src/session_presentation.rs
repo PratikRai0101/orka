@@ -20,6 +20,11 @@ static INLINE: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 
 fn clean_request(text: &str) -> Option<String> {
+    // Codex inserts a mentioned skill's SKILL.md as a message of its own.
+    let whole = text.trim();
+    if whole.starts_with("<skill>\n<name>") && whole.ends_with("</skill>") {
+        return None;
+    }
     let text = text
         .split_once("## My request:")
         .map_or(text, |(_, request)| request);
@@ -525,6 +530,24 @@ mod tests {
             json!({"type":"response_item","payload":{"role":"user","content":[{"type":"input_text","text":"<in-app-browser-context>local page</in-app-browser-context>\n## My request:\nFix the session list"}]}}),
         ];
         assert_eq!(title(&records).as_deref(), Some("Fix the session list"));
+    }
+    #[test]
+    fn codex_skill_bodies_are_setup_not_requests() {
+        let records = vec![
+            json!({"type":"response_item","payload":{"role":"user","content":[{"type":"input_text","text":"<skill>\n<name>superorka</name>\n<path>/skills/superorka/SKILL.md</path>\n# Superorka\nCoordinate the work.\n</skill>"}]}}),
+            json!({"type":"response_item","payload":{"role":"user","content":[{"type":"input_text","text":"Ship the handoff fix"}]}}),
+            // A request that mentions the tag is kept as written.
+            json!({"type":"user","message":{"role":"user","content":"Strip <skill>bodies</skill> from handoffs"}}),
+        ];
+        assert_eq!(title(&records).as_deref(), Some("Ship the handoff fix"));
+        let turns = conversation_messages(&records);
+        assert_eq!(
+            turns.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+            [
+                "Ship the handoff fix",
+                "Strip <skill>bodies</skill> from handoffs"
+            ]
+        );
     }
     #[test]
     fn ignores_tool_results_and_claude_commands() {

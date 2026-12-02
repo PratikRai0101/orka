@@ -4,7 +4,7 @@
 use crate::{
     commands::{self, SessionSnapshotSelection},
     db::{self, Result},
-    governance, indexer, local_resources, native, projects, session_presentation,
+    governance, indexer, local_resources, memory_context, native, projects, session_presentation,
     session_redaction::SessionRedactor,
     session_translation, sync,
 };
@@ -785,6 +785,8 @@ pub(crate) struct Memory {
     pub(crate) scope: &'static str,
     pub(crate) content: String,
     pub(crate) size: usize,
+    /// Content hash of the file read into `content`.
+    hash: String,
 }
 
 impl Memory {
@@ -887,7 +889,8 @@ fn memory(resource: Value) -> Option<Memory> {
         .iter()
         .find(|file| file["path"].as_str().is_some_and(|p| p.ends_with(".md")))
         .or(files.first())?;
-    let bytes = db::blob_read(file["hash"].as_str()?).ok()?;
+    let hash = file["hash"].as_str()?.to_owned();
+    let bytes = db::blob_read(&hash).ok()?;
     let size = bytes.len();
     // Keep the whole memory: redaction must see a secret before any cut, and
     // `prepare` truncates only the redacted text.
@@ -905,6 +908,7 @@ fn memory(resource: Value) -> Option<Memory> {
         scope,
         content,
         size,
+        hash,
     })
 }
 
@@ -980,18 +984,40 @@ pub(crate) fn candidates_with(
         None => Vec::new(),
     };
     let turns = transcript(&session.records, true)?;
-    let mut memories = project_memories(db, &session.project)?
+    // Preselect what the session demonstrably relies on: root instructions and
+    // the memories its answers cite. Memories delivered by Orka's prompt hook
+    // were matched against each whole prompt, so they follow unselected.
+    let cited = session_translation::memory_citations(&session.records);
+    let rank = |memory: &Memory| {
+        if memory.root_instruction()
+            || cited.summaries.contains(&memory.title())
+            || memory_context::summary_thread(&memory.content)
+                .is_some_and(|thread| cited.threads.contains(&thread))
+        {
+            0
+        } else if delivered.iter().any(|id| id == memory.id()) {
+            1
+        } else {
+            2
+        }
+    };
+    let mut ranked: Vec<_> = project_memories(db, &session.project)?
         .into_iter()
-        .map(|memory| {
+        .map(|memory| (rank(&memory), memory))
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    // The same file can be indexed from several folders; offer it once.
+    let mut contents = HashSet::new();
+    ranked.retain(|(_, memory)| contents.insert(memory.hash.clone()));
+    let memories = ranked
+        .into_iter()
+        .map(|(rank, memory)| {
             let mut redactor = Redactor::default();
             let title = redactor.text(&memory.title());
             redactor.text(&memory.content);
-            let preselected =
-                memory.root_instruction() || delivered.iter().any(|id| id == memory.id());
-            json!({"id":memory.id(),"version":memory.version(),"slug":memory.slug(),"title":title,"scope":memory.scope,"preselected":preselected,"byteSize":memory.size,"redactionCount":redactor.count})
+            json!({"id":memory.id(),"version":memory.version(),"slug":memory.slug(),"title":title,"scope":memory.scope,"preselected":rank == 0,"byteSize":memory.size,"redactionCount":redactor.count})
         })
         .collect::<Vec<_>>();
-    memories.sort_by_key(|memory| memory["preselected"] != true);
     Ok(json!({
         "sessionSnapshot":snapshot,
         "session":{

@@ -1,7 +1,21 @@
 use crate::db::Result;
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::Path,
+};
 use uuid::Uuid;
+
+/// Codex ends an answer that used its memories with a citation block, and
+/// records the same answer for display without it. Returns the answer and block.
+fn split_memory_citation(text: &str) -> Option<(&str, &str)> {
+    let start = text.rfind("<oai-mem-citation>")?;
+    let block = &text[start..];
+    block
+        .trim_end()
+        .ends_with("</oai-mem-citation>")
+        .then(|| (&text[..start], block))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -213,7 +227,14 @@ pub(crate) fn message(record: &Value) -> Option<(Message, usize)> {
     } else {
         &value["content"]
     };
-    let text = text_content(content);
+    let mut text = text_content(content);
+    // Readable text matches the display copy, so the two are deduplicated.
+    // The full text keeps the citation.
+    if role == "assistant" {
+        if let Some((answer, _)) = split_memory_citation(&text) {
+            text = answer.to_owned();
+        }
+    }
     let full_text = if role == "Tool record" {
         format!("```json\n{value}\n```")
     } else {
@@ -236,6 +257,52 @@ pub(crate) fn message(record: &Value) -> Option<(Message, usize)> {
 pub fn user_text(record: &Value) -> Option<String> {
     let (message, _) = message(record)?;
     (message.role == "user" && !message.hidden).then_some(message.text)
+}
+
+/// Codex memory summaries that the session's answers cite.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct MemoryCitations {
+    /// File names under `rollout_summaries/`.
+    pub summaries: BTreeSet<String>,
+    /// Threads the cited summaries describe.
+    pub threads: BTreeSet<String>,
+}
+
+pub(crate) fn memory_citations(records: &[Value]) -> MemoryCitations {
+    let section = |body: &str, tag: &str| -> Vec<String> {
+        body.split_once(&format!("<{tag}>"))
+            .and_then(|(_, rest)| rest.split_once(&format!("</{tag}>")))
+            .map(|(lines, _)| lines.lines().map(str::trim).map(str::to_owned).collect())
+            .unwrap_or_default()
+    };
+    let mut cited = MemoryCitations::default();
+    // Only Codex responses carry citations.
+    let answers = records.iter().filter(|record| {
+        record["type"] == "response_item" && record["payload"]["role"] == "assistant"
+    });
+    for answer in answers {
+        let text = text_content(&answer["payload"]["content"]);
+        if let Some((_, block)) = split_memory_citation(&text) {
+            // An entry is `path:lines|note=[...]`.
+            for entry in section(block, "citation_entries") {
+                let path = entry
+                    .split_once('|')
+                    .map_or(entry.as_str(), |(path, _)| path);
+                let path = path.rsplit_once(':').map_or(path, |(path, _)| path);
+                if let Some(name) = path.strip_prefix("rollout_summaries/") {
+                    if !name.is_empty() && !name.contains(['/', '\\']) {
+                        cited.summaries.insert(name.to_owned());
+                    }
+                }
+            }
+            for id in section(block, "rollout_ids") {
+                if let Ok(id) = Uuid::parse_str(&id) {
+                    cited.threads.insert(id.to_string());
+                }
+            }
+        }
+    }
+    cited
 }
 
 pub(crate) fn starts_turn(record: &Value) -> bool {
@@ -382,6 +449,36 @@ pub fn relocate_claude(records: &[Value], id: &str, root: &Path) -> Result<Vec<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_memory_citations_are_read_and_kept_out_of_readable_text() {
+        let quoted = "Codex writes <oai-mem-citation>\n<rollout_ids>\n01a1f989-ba5c-77a2-b92f-eaa5f45df922\n</rollout_ids>\n</oai-mem-citation> after an answer.";
+        let cited = "Done.\n\n<oai-mem-citation>\n<citation_entries>\nrollout_summaries/2026-12-01-a.md:1-4|note=[context]\nrollout_summaries/nested/b.md:2-3|note=[nested]\nMEMORY.md:1-2|note=[index]\n</citation_entries>\n<rollout_ids>\n01A22F5D-B7DA-75A2-8C56-121C6829CCD7\nnot-a-thread\n</rollout_ids>\n</oai-mem-citation>";
+        let records = vec![
+            json!({"type":"session_meta","payload":{"id":"a"}}),
+            // Quoting a citation in a request does not cite a memory.
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<oai-mem-citation>\n<citation_entries>\nrollout_summaries/quoted.md:1-2|note=[x]\n</citation_entries>\n</oai-mem-citation>"}]}}),
+            json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"Text","text":"Done.\n\n"}]}}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":cited}]}}),
+            // Only a trailing block is a citation; a quoted one stays in the answer.
+            json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":quoted}]}}),
+        ];
+        let assistant: Vec<_> = messages(&records)
+            .into_iter()
+            .filter(|message| message.role == "assistant")
+            .collect();
+        assert_eq!(assistant.len(), 2, "the display copy is a duplicate");
+        assert_eq!(assistant[0].text, "Done.\n\n");
+        assert_eq!(assistant[0].full_text, cited);
+        assert_eq!(assistant[1].text, quoted);
+        assert_eq!(
+            memory_citations(&records),
+            MemoryCitations {
+                summaries: BTreeSet::from(["2026-12-01-a.md".to_owned()]),
+                threads: BTreeSet::from(["01a22f5d-b7da-75a2-8c56-121c6829ccd7".to_owned()]),
+            }
+        );
+    }
 
     #[test]
     fn resume_cwd_matches_each_cli_resume_folder() {

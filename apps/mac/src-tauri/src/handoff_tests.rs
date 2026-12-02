@@ -1,7 +1,7 @@
 use super::*;
 use crate::governance;
 use crate::handoffs::{self, OUTPUT_OMITTED, PAYLOAD_LIMIT, TOOL_INPUT_LIMIT, TOOL_OUTPUT_LIMIT};
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 type Requests = Arc<Mutex<Vec<(String, Value, Vec<u8>)>>>;
@@ -360,7 +360,7 @@ fn hook_memories_are_local_capped_and_never_feed_sync_or_exports() {
 }
 
 #[test]
-fn candidates_preselect_delivered_and_root_instruction_memories() {
+fn candidates_preselect_root_instructions_and_list_delivered_memories_next() {
     for governed in [false, true] {
         let mut f = Fixture::new();
         signed_in(&mut f, "https://handoffs.example");
@@ -406,7 +406,8 @@ fn candidates_preselect_delivered_and_root_instruction_memories() {
         assert_eq!(instructions["preselected"], true, "governed={governed}");
         assert_eq!(instructions["slug"], "agents");
         let delivered = find(&|m| m["id"] == delivered).unwrap();
-        assert_eq!(delivered["preselected"], true);
+        // Hook deliveries matched whole prompts; they follow, unselected.
+        assert_eq!(delivered["preselected"], false);
         assert_eq!(delivered["scope"], "shared");
         assert_eq!(delivered["slug"], "orka-pr-workflow");
         assert_eq!(find(&|m| m["id"] == other).unwrap()["preselected"], false);
@@ -416,9 +417,102 @@ fn candidates_preselect_delivered_and_root_instruction_memories() {
         assert_eq!(secret["byteSize"], 20);
         assert!(find(&|m| m["id"] == empty).is_none());
         assert!(find(&|m| m["id"] == hidden).is_none());
-        // Preselected memories come first.
-        assert!(memories[..2].iter().all(|m| m["preselected"] == true));
+        // Preselected memories come first, then this session's deliveries.
+        assert_eq!(memories[0]["title"], "AGENTS.md");
+        assert_eq!(memories[1]["id"], delivered["id"]);
+        assert_eq!(
+            memories.iter().filter(|m| m["preselected"] == true).count(),
+            1
+        );
         assert!(!result.to_string().contains("abc123"));
+    }
+}
+
+#[test]
+fn codex_handoffs_preselect_cited_memories_without_codex_envelopes() {
+    let mut f = Fixture::new();
+    signed_in(&mut f, "https://handoffs.example");
+    save_project(&mut f, false);
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let by_name = shared_memory(
+        &f,
+        "2026-12-01T02-10-00-gCKX-browser_handoff.md",
+        "Handoff summary\n",
+    );
+    let by_thread = shared_memory(
+        &f,
+        "thread-summary.md",
+        "thread_id: 01a22f5d-b7da-75a2-8c56-121c6829ccd7\nupdated_at: 2026-12-01T00:00:00+00:00\n\nThread summary\n",
+    );
+    let delivered = shared_memory(&f, "alpha-testers.md", "Tester outreach\n");
+    let copies = [
+        shared_memory(&f, "guide-a.md", "Same guide\n"),
+        shared_memory(&f, "guide-b.md", "Same guide\n"),
+    ];
+    let citation = "\n\n<oai-mem-citation>\n<citation_entries>\nrollout_summaries/2026-12-01T02-10-00-gCKX-browser_handoff.md:19-26|note=[used prior handoff context]\n</citation_entries>\n<rollout_ids>\n01A22F5D-B7DA-75A2-8C56-121C6829CCD7\n</rollout_ids>\n</oai-mem-citation>";
+    let codex_id = uuid::Uuid::new_v4().to_string();
+    let records = vec![
+        json!({"type":"session_meta","payload":{"id":codex_id,"cwd":"/tmp/handoff-project"}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Improve the handoff"}]}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<skill>\n<name>superorka</name>\n<path>/skills/superorka/SKILL.md</path>\nSkill body\n</skill>"}]}}),
+        // Codex records the answer for display without its citation block, then as the response.
+        json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","phase":"final_answer","content":[{"type":"Text","text":"Implemented it.\n\n"}]}}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":format!("Implemented it.{citation}")}]}}),
+        json!({"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Implemented it."}}),
+    ];
+    let (session, native_id) = stored_session(&f, "codex", &records);
+    db::set(
+        &f.db,
+        &format!("handoffSessionMemories:{project}:{native_id}"),
+        &json!([delivered]),
+    )
+    .unwrap();
+    let candidates = handoffs::candidates_with(&f.db, &session, None).unwrap();
+    let memories = candidates["memories"].as_array().unwrap();
+    let ids: Vec<_> = memories.iter().map(|m| m["id"].as_str().unwrap()).collect();
+    let preselected: HashSet<_> = memories
+        .iter()
+        .filter(|m| m["preselected"] == true)
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        preselected,
+        HashSet::from([by_name.as_str(), by_thread.as_str()])
+    );
+    assert!(preselected.contains(ids[0]) && preselected.contains(ids[1]));
+    assert_eq!(ids[2], delivered);
+    // Identical content is offered once.
+    assert_eq!(
+        copies
+            .iter()
+            .filter(|id| ids.contains(&id.as_str()))
+            .count(),
+        1
+    );
+    assert_eq!(memories.len(), 4);
+    for include_tools in [false, true] {
+        let prepared = prepare(
+            &session,
+            json!({"memoryIds":[by_name, by_thread],"includeToolCalls":include_tools}),
+        );
+        let turns: Vec<_> = turns_of(&prepared)
+            .into_iter()
+            .filter(|t| t["text"] != "")
+            .map(|t| (t["role"].clone(), t["text"].clone()))
+            .collect();
+        assert_eq!(
+            turns,
+            [
+                (json!("user"), json!("Improve the handoff")),
+                (json!("assistant"), json!("Implemented it.")),
+            ],
+            "includeToolCalls={include_tools}"
+        );
+        let text = prepared.body["turns"].to_string();
+        for hidden in ["oai-mem-citation", "rollout_ids", "<skill>", "Skill body"] {
+            assert!(!text.contains(hidden), "{hidden}");
+        }
+        assert_eq!(prepared.memories, 2);
     }
 }
 
@@ -2364,9 +2458,11 @@ fn create_requires_review_of_selected_memory_versions_and_public_title() {
         handoffs::REVIEW_CHANGED
     );
     review(&f.db, &mut input);
+    // Distinct edits: identical contents are offered once.
     let update_memory = |id: &str| {
         let mut resource = governance::resource(&f.db, id).unwrap();
-        resource["files"][0]["hash"] = json!(db::blob(b"Edited memory").unwrap());
+        let edit = format!("Edited memory {}", resource["title"]);
+        resource["files"][0]["hash"] = json!(db::blob(edit.as_bytes()).unwrap());
         db::upsert(
             &f.db,
             "resources",
@@ -2389,7 +2485,7 @@ fn create_requires_review_of_selected_memory_versions_and_public_title() {
     review(&f.db, &mut input);
     assert_eq!(
         handoffs::prepare_with(&f.db, &input).unwrap().body["memories"][0]["content"],
-        "Edited memory"
+        "Edited memory \"first.md\""
     );
     let mut renamed = governance::resource(&f.db, &session).unwrap();
     renamed["title"] = json!("A different public title");
@@ -2414,7 +2510,7 @@ fn native_create_enforces_the_services_fifty_memory_limit() {
     let (_, records) = claude_records(&[user(json!("Continue the release"))]);
     let (session, _) = stored_session(&f, "claude", &records);
     let memories = (0..51)
-        .map(|i| shared_memory(&f, &format!("note-{i}.md"), "Note"))
+        .map(|i| shared_memory(&f, &format!("note-{i}.md"), &format!("Note {i}")))
         .collect::<Vec<_>>();
     let mut input = json!({"sessionId":session,"memoryIds":memories[..50]});
     review(&f.db, &mut input);
