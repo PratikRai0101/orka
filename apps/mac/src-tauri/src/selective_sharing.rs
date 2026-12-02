@@ -133,6 +133,7 @@ pub(crate) fn preview_from_local_with_progress(
         .ok_or("Connect this resource's repository on this Mac")?;
     sources::validate(&scoped)?;
     let is_pi = resource["source"] == "pi";
+    let governed_session = scoped["governed"] == true && resource["kind"] == "session";
     let pi_scope = if resource["nativeSession"] == true {
         let snapshot = crate::local_resources::live_session(db, project, local)?;
         if resource["files"] != json!(snapshot.content.manifest()) {
@@ -145,13 +146,23 @@ pub(crate) fn preview_from_local_with_progress(
             .as_object_mut()
             .ok_or("Invalid resource")?
             .remove("nativeSession");
+        if governed_session {
+            crate::session_forks::inherit_handoff_sources(
+                db,
+                &scoped,
+                &mut resource,
+                &snapshot.redacted_records,
+            )?;
+        }
         is_pi
             .then(|| pi_preview_scope(&snapshot.redacted_records))
             .transpose()?
-    } else if is_pi {
-        Some(pi_preview_scope(&crate::history::resource_records(
-            &resource,
-        )?)?)
+    } else if is_pi || governed_session {
+        let records = crate::history::resource_records(&resource)?;
+        if governed_session {
+            crate::session_forks::inherit_handoff_sources(db, &scoped, &mut resource, &records)?;
+        }
+        is_pi.then(|| pi_preview_scope(&records)).transpose()?
     } else {
         None
     };

@@ -398,6 +398,17 @@ fn id(value: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Codex rollout-only shell results include an exit code in the envelope
+/// before stdout. Inspect that envelope without treating stdout as status.
+fn codex_rollout_failed(output: &str) -> bool {
+    output
+        .lines()
+        .find(|line| !line.starts_with("Chunk ID: ") && !line.starts_with("Wall time: "))
+        .and_then(|line| line.strip_prefix("Process exited with code "))
+        .and_then(|code| code.trim().parse::<i32>().ok())
+        .is_some_and(|code| code != 0)
+}
+
 fn tool_events(record: &Value) -> Vec<ToolEvent> {
     let mut events = Vec::new();
     match record["type"].as_str() {
@@ -599,10 +610,16 @@ pub(crate) fn transcript(records: &[Value], include_tools: bool) -> Result<Vec<T
                     if let Some(&(turn, tool)) = id.as_ref().and_then(|id| calls.get(id)) {
                         // Keep the fuller output; any failed mirror marks the call failed.
                         let tool = &mut turns[turn].tools[tool];
+                        tool.is_error |= is_error
+                            || (record["type"] == "response_item"
+                                && matches!(
+                                    tool.name.as_str(),
+                                    "exec_command" | "shell" | "run_command"
+                                )
+                                && codex_rollout_failed(&output));
                         if output.len() > tool.output.len() {
                             tool.output = output;
                         }
-                        tool.is_error |= is_error;
                         continue;
                     }
                     let turn = assistant_turn(&mut turns);

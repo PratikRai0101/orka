@@ -208,9 +208,9 @@ pub fn record_handoff(
     resource: &Value,
     path: &Path,
     decision_sources: &[Value],
-) -> Result<()> {
+) -> Result<Vec<Value>> {
     if project["governed"] != true {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let id = resource["resourceId"].as_str().ok_or("Missing source")?;
@@ -235,16 +235,17 @@ pub fn record_handoff(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    for id in sources {
-        if !pending.contains(&id) {
-            pending.push(id);
+    for id in &sources {
+        if !pending.contains(id) {
+            pending.push(id.clone());
         }
     }
     db::set(
         db,
         &format!("pendingHandoffSources:{project_id}"),
         &json!(pending),
-    )
+    )?;
+    Ok(sources)
 }
 pub fn bind_handoff(
     db: &rusqlite::Connection,

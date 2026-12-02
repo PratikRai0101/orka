@@ -57,12 +57,14 @@ missing or unreadable, the fork uses the stored, redacted snapshot instead.
 If the shared session is deleted or becomes inaccessible in an active project,
 your copies stay available as local-only sessions. If you lose project membership,
 you can recover your copies through project export. Disconnecting the folder
-keeps copies so they reappear when you reconnect it. Orka does not launch a model turn
-or change a teammate's session. Orka blocks a second Orka launch of the same
+keeps copies so they reappear when you reconnect it. Resuming or forking in Pi
+opens the session without sending a prompt or changing a teammate's session. Orka blocks a second Orka launch of the same
 file. It cannot reliably detect Pi processes started outside Orka. If Pi uses
 Node.js, make sure `node` is on the PATH available to Orka; shell-only version
 manager setup may not be available to a Mac app launched from Finder.
-Automatic Pi sharing and cross-provider launch to or from Pi are not included.
+Pi sessions support explicit sharing. In the desktop launcher, Continue in Pi
+starts a fresh terminal session from Claude or Codex context. A Pi session can
+also continue in a new Claude or Codex session. Pi has no desktop destination.
 
 ## Codex multi-agent rollout replacements
 
@@ -178,7 +180,7 @@ Claude Desktop additionally requires supported CLI flags, a Claude subscription 
 
 Terminal runs a private generated command file. Warp uses its supported launch-configuration format; when startup is unconfirmed, Orka offers a manual command without claiming the session opened. iTerm2 opens its documented command-review URL and asks the user to run the command in a tab/window. Launchers preserve literal arguments, the resolved executable, working directory, and PATH. Your own session starts in the folder its CLI resumes from: Codex's latest turn folder, or the folder Claude Code started in or recorded as a relocation. That folder must still belong to the session's repository, as the connected folder, a folder inside it, or a registered Git worktree; otherwise the session starts in its own checkout, then the connected folder. Copies and teammate sessions start in the connected folder. A cross-provider continuation starts in the connected folder, where Orka writes its context file. The launcher exports a native home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`) only when it is configured or not the tool's default, and otherwise clears it: Claude Code moves its global settings, MCP servers, and sign-in whenever `CLAUDE_CONFIG_DIR` is set, even to `~/.claude`. Consumed startup files remove themselves; failures clean up this attempt's files. An unconsumed iTerm2 review can retain its private launcher. There is no automatic retry or destination switch after a launch request.
 
-Cross-provider launches create a new conversation using an immutable, private context file per source revision. Desktop opens a prefilled composer without sending. CLI starts a fresh interactive process with the continuation instruction as its initial prompt, immediately beginning model work once the destination's own sign-in/trust requirements allow it. Cross-provider commands never receive the source native ID or a resume flag. Existing handoff attribution remains attached to every retained context file.
+Cross-provider launches create a new conversation using an immutable, private context file per source revision. Its history is capped at 64,000 bytes. When the history exceeds that budget, Orka prioritizes the latest request and reply, then the original request and recent turns. If the latest request alone is too large, Orka includes an excerpt from both ends. The file identifies the source session for reading the full conversation in Orka. Brief command, edit, and failure summaries are redacted before transfer. In a governed project, explicitly sharing a continuation that references the handoff file carries the original source access restrictions. Desktop opens a prefilled composer without sending. CLI starts a fresh interactive process with the continuation instruction as its initial prompt, immediately beginning model work once the destination's own sign-in/trust requirements allow it. Cross-provider commands never receive the source native ID or a resume flag. Existing handoff attribution remains attached to every retained context file.
 
 `session_handoff_prompt` returns a self-contained continuation instruction plus the complete readable conversation and its revision. Copy session prompt works from cached snapshots without an app or repository connection, confirms clipboard success inline, and reports errors inside the menu. It includes inherited Codex history and meaningful repeated turns while omitting injected setup, analysis, and raw tool records. Empty/corrupt history fails visibly; there is no model summary or silent truncation. Async copy/launch responses are discarded when the selection or account/service scope changes.
 

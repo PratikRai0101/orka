@@ -450,6 +450,7 @@ pub fn handoff(
     tool: &str,
     destination: &str,
     path: &std::path::Path,
+    context_sources: &[Value],
 ) -> Result<()> {
     db::set(
         db,
@@ -457,7 +458,24 @@ pub fn handoff(
             "sessionForkHandoff:{}",
             db::digest(path.to_string_lossy().as_bytes())
         ),
-        &json!({"projectId":resource["projectId"],"sourceId":resource["sourceId"],"parentId":resource["resourceId"],"tool":tool,"destination":destination,"path":path}),
+        &json!({"projectId":resource["projectId"],"sourceId":resource["sourceId"],"parentId":resource["resourceId"],"tool":tool,"destination":destination,"path":path,"contextSources":context_sources}),
+    )
+}
+
+fn mentions(value: &Value, path: &str) -> bool {
+    match value {
+        Value::String(text) => text.contains(path),
+        Value::Array(values) => values.iter().any(|v| mentions(v, path)),
+        Value::Object(values) => values.values().any(|v| mentions(v, path)),
+        _ => false,
+    }
+}
+
+fn scoped_handoffs(db: &Connection, project: &Value) -> Result<Vec<Value>> {
+    db::rows(
+        db,
+        "SELECT value FROM meta WHERE key LIKE 'sessionForkHandoff:%' AND json_extract(value,'$.projectId')=? AND json_extract(value,'$.sourceId') IS ?",
+        &[&project["id"].as_str(), &project["sourceId"].as_str()],
     )
 }
 
@@ -467,28 +485,62 @@ pub fn handoff_origin(
     tool: &str,
     records: &[Value],
 ) -> Result<Option<Value>> {
-    fn mentions(value: &Value, path: &str) -> bool {
-        match value {
-            Value::String(text) => text.contains(path),
-            Value::Array(values) => values.iter().any(|v| mentions(v, path)),
-            Value::Object(values) => values.values().any(|v| mentions(v, path)),
-            _ => false,
-        }
-    }
-    for handoff in db::rows(
-        db,
-        "SELECT value FROM meta WHERE key LIKE 'sessionForkHandoff:%'",
-        &[],
-    )? {
-        if handoff["projectId"] == project["id"]
-            && handoff["sourceId"].as_str() == project["sourceId"].as_str()
-            && handoff["tool"] == tool
+    Ok(scoped_handoffs(db, project)?.into_iter().find(|handoff| {
+        handoff["tool"] == tool
             && handoff["path"]
                 .as_str()
                 .is_some_and(|path| records.iter().any(|record| mentions(record, path)))
-        {
-            return Ok(Some(handoff));
+    }))
+}
+
+/// Recover the original access references from the exact records being
+/// shared. This also covers native tools that Orka only scans for its local
+/// catalog, without relying on a provider's native ID or an automatic sync.
+pub(crate) fn inherit_handoff_sources(
+    db: &Connection,
+    project: &Value,
+    resource: &mut Value,
+    records: &[Value],
+) -> Result<()> {
+    let mut sources = resource["contextSources"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    for handoff in scoped_handoffs(db, project)? {
+        let path = handoff["path"].as_str().ok_or("Invalid handoff path")?;
+        let redacted = crate::session_redaction::SessionRedactor::text(path);
+        if !records.iter().any(|record| {
+            mentions(record, path) || (redacted != path && mentions(record, &redacted))
+        }) {
+            continue;
+        }
+        let inherited = match handoff["contextSources"].as_array() {
+            Some(sources) => sources.clone(),
+            _ => {
+                // Older receipts kept the references in the revocation record.
+                let parent = handoff["parentId"]
+                    .as_str()
+                    .ok_or("Missing handoff source")?;
+                let tracked = db::get(
+                    db,
+                    &format!(
+                        "handoff:{project_id}:{parent}:{}",
+                        db::digest(path.as_bytes())
+                    ),
+                )?;
+                tracked["sources"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_else(|| vec![json!(parent)])
+            }
+        };
+        for source in inherited {
+            if source != resource["resourceId"] && !sources.contains(&source) {
+                sources.push(source);
+            }
         }
     }
-    Ok(None)
+    resource["contextSources"] = json!(sources);
+    Ok(())
 }
