@@ -35,16 +35,28 @@ import {
   RepositoryPicker,
   type RepositorySource,
 } from "./repository-picker.js";
+import {
+  RepositoryRecovery,
+  type RecoverySelection,
+} from "./repository-recovery.js";
+import { RepositoryFolders } from "./repository-folders.js";
 import { useRepositories, useRepositoryCommand } from "./use-repositories.js";
 import { LoadingRegion } from "../ui/loading-region.js";
 import { activeSources } from "./project-sources.js";
 import { useToastNotice } from "../ui/toasts.js";
 export { useRepositoryCommand } from "./use-repositories.js";
 
-type ConnectionDialog = {
-  kind: "connect" | "request";
-  source?: RepositorySource;
-} | null;
+type RecoveryDialog = {
+  kind: "recover";
+  source: RepositorySource;
+  selection?: RecoverySelection;
+};
+type ConnectionDialog =
+  | { kind: "connect"; source?: RepositorySource; resume?: RecoveryDialog }
+  | { kind: "request"; source: RepositorySource }
+  | RecoveryDialog
+  | { kind: "folders" }
+  | null;
 export function RepositoryConnections({
   project,
   state,
@@ -68,6 +80,7 @@ export function RepositoryConnections({
   renderLocalFolders?: (
     enabled: boolean,
     onLink: (source: RepositorySource) => void,
+    onRecover?: (source: RepositorySource) => void,
   ) => ReactNode;
   onLocalFolder?: () => Promise<unknown>;
   onDisconnectSource?: (sourceId: string) => void;
@@ -86,6 +99,7 @@ export function RepositoryConnections({
   const {
     call,
     enabled,
+    recovery,
     status,
     statusPending,
     busy,
@@ -108,6 +122,11 @@ export function RepositoryConnections({
   const [reason, setReason] = useState("");
   const [requested, setRequested] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
+  const [pendingRecovery, setPendingRecovery] = useState<
+    Record<string, RecoverySelection>
+  >({});
+  const recoveryKey = (sourceId: string) =>
+    JSON.stringify([state.user, state.config?.apiUrl, project.id, sourceId]);
   const notify = useToastNotice();
   const denied = Object.values(access).some(
     (value) => value.state === "access_unavailable",
@@ -147,6 +166,14 @@ export function RepositoryConnections({
     setNotice("");
     setDialog({ kind: "connect", source });
   };
+  const recover = (source: RepositorySource) => {
+    setNotice("");
+    setDialog({
+      kind: "recover",
+      source,
+      selection: pendingRecovery[recoveryKey(source.id)],
+    });
+  };
   if (!enabled) return <>{renderLocalFolders?.(false, openPicker)}</>;
   const disabled = busy || folderBusy;
   const sources = activeSources(project.sources).filter(
@@ -164,7 +191,50 @@ export function RepositoryConnections({
       !reconnectSource &&
       sources.some((source) => !access[source.id]));
   const dialogUi =
-    dialog?.kind === "connect" ? (
+    dialog?.kind === "recover" ? (
+      <RepositoryRecovery
+        key={recoveryKey(dialog.source.id)}
+        source={
+          project.sources?.find((source) => source.id === dialog.source.id) ??
+          dialog.source
+        }
+        projectId={project.id}
+        owner={project.role === "owner"}
+        call={call}
+        selection={dialog.selection}
+        onClose={(selection) => {
+          setPendingRecovery({
+            ...pendingRecovery,
+            [recoveryKey(dialog.source.id)]: selection,
+          });
+          close();
+        }}
+        onConnected={() => {
+          const nextPending = { ...pendingRecovery };
+          delete nextPending[recoveryKey(dialog.source.id)];
+          setPendingRecovery(nextPending);
+          close();
+          void run(refresh);
+          onConnecting?.();
+        }}
+        onGitHub={(selection) =>
+          setDialog({
+            kind: "connect",
+            source: dialog.source.repository ? dialog.source : undefined,
+            resume: { ...dialog, selection },
+          })
+        }
+        onAddRepository={() => openPicker()}
+      />
+    ) : dialog?.kind === "folders" ? (
+      <RepositoryFolders
+        key={recoveryKey("local-folders")}
+        projectId={project.id}
+        onClose={close}
+        refresh={refresh}
+        call={call}
+      />
+    ) : dialog?.kind === "connect" ? (
       <RepositoryPicker
         project={project}
         source={
@@ -175,18 +245,24 @@ export function RepositoryConnections({
             : undefined
         }
         controller={controller}
-        onClose={close}
+        onClose={dialog.resume ? () => setDialog(dialog.resume!) : close}
+        onUseExistingFolder={recovery && !dialog.resume ? recover : undefined}
         onRequestAccess={(source) => {
           setReason("");
           setDialog({ kind: "request", source });
         }}
         onLocalFolder={
-          onLocalFolder ??
-          (async () => {
-            const connected = await connectProject(project.id);
-            if (connected) await refresh();
-            return connected;
-          })
+          recovery && project.role === "owner"
+            ? async () => {
+                setDialog({ kind: "folders" });
+                return false;
+              }
+            : (onLocalFolder ??
+              (async () => {
+                const connected = await connectProject(project.id);
+                if (connected) await refresh();
+                return connected;
+              }))
         }
         onConnected={() => {
           close();
@@ -264,7 +340,7 @@ export function RepositoryConnections({
       className="repository-connections"
     >
       <div className="settings-group settings-source-list">
-        {renderLocalFolders?.(true, openPicker)}
+        {renderLocalFolders?.(true, openPicker, recovery ? recover : undefined)}
         {sources.map((source) => {
           const value = access[source.id];
           const job = jobs.find(
@@ -281,6 +357,18 @@ export function RepositoryConnections({
           const connected = Boolean(
             source.path && source.folderState !== "reconnect" && !conflict,
           );
+          const locate = () => {
+            if (recovery) recover(source);
+            else
+              void run(async () => {
+                await connectProject(
+                  project.id,
+                  source.id,
+                  source.path ?? undefined,
+                );
+                await refresh();
+              });
+          };
           const label = !value
             ? "Checking GitHub access"
             : ready
@@ -346,21 +434,13 @@ export function RepositoryConnections({
                     }),
                 },
               );
-            } else if (!conflict)
+            } else
               actions.push({
                 id: "locate",
                 label: "Use existing folder",
                 icon: FolderSearchIcon,
                 disabled,
-                onSelect: () =>
-                  void run(async () => {
-                    await connectProject(
-                      project.id,
-                      source.id,
-                      source.path ?? undefined,
-                    );
-                    await refresh();
-                  }),
+                onSelect: locate,
               });
             actions.push({
               id: "github",
@@ -418,7 +498,8 @@ export function RepositoryConnections({
             if (
               project.role === "owner" &&
               source.remoteKey &&
-              onResetSourceRemote
+              onResetSourceRemote &&
+              !recovery
             )
               actions.push({
                 id: "reset-repository",
@@ -507,6 +588,10 @@ export function RepositoryConnections({
                           }
                         />
                       )
+                    ) : conflict ? (
+                      <Button size="sm" disabled={disabled} onClick={locate}>
+                        {recovery ? "Repair connection" : "Use existing folder"}
+                      </Button>
                     ) : job?.folderIdentity && ready ? (
                       <Button
                         size="sm"
@@ -519,6 +604,10 @@ export function RepositoryConnections({
                         }
                       >
                         Finish connecting
+                      </Button>
+                    ) : needsGithub && !connected ? (
+                      <Button size="sm" disabled={disabled} onClick={locate}>
+                        Use existing folder
                       </Button>
                     ) : needsGithub ? null : denied ? (
                       <Button
@@ -553,16 +642,7 @@ export function RepositoryConnections({
                           variant="primary"
                           disabled={disabled || !ready}
                           onClick={() =>
-                            source.path
-                              ? void run(async () => {
-                                  await connectProject(
-                                    project.id,
-                                    source.id,
-                                    source.path!,
-                                  );
-                                  await refresh();
-                                })
-                              : openPicker(source)
+                            source.path ? locate() : openPicker(source)
                           }
                         >
                           {source.path ? "Reconnect" : "Connect"}
@@ -590,6 +670,17 @@ export function RepositoryConnections({
           needsAccountConnection ||
           project.role === "owner") && (
           <div className="settings-add-folder-row">
+            {recovery && project.role === "owner" && (
+              <Button
+                variant="tertiary"
+                className="settings-add-folder"
+                disabled={disabled}
+                onClick={() => setDialog({ kind: "folders" })}
+              >
+                <FolderIcon size={16} aria-hidden="true" />
+                Add local folders
+              </Button>
+            )}
             {checkingConnection ? (
               <LoadingRegion
                 id="repository-connection-action"

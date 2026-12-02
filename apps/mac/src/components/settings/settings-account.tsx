@@ -5,6 +5,7 @@ import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
 import { ServiceConnection } from "../account/service-connection.js";
 import { useAccount } from "../account/use-account.js";
+import { SettingsCloudSessions } from "./settings-cloud-sessions.js";
 
 export function SettingsAccount({
   state,
@@ -138,6 +139,11 @@ export function SettingsAccount({
           </div>
         )}
       </div>
+      <SettingsCloudSessions
+        key={JSON.stringify([state.user, state.config?.apiUrl])}
+        state={state}
+        busy={busy}
+      />
     </>
   );
 }

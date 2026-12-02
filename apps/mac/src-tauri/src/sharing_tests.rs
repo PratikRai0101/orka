@@ -109,7 +109,7 @@ fn sharing_catalog_preserves_local_consent_and_defaults_new_macs_to_private() {
 }
 
 #[test]
-fn sharing_off_preserves_files_and_bindings_without_uploads_or_tombstones() {
+fn sharing_off_keeps_memory_readable_and_protects_private_edits_without_uploads() {
     let mut f = Fixture::new();
     set_sharing(&mut f, &["memory"]);
     fs::write(f.root.join("AGENTS.md"), "# Original").unwrap();
@@ -123,13 +123,18 @@ fn sharing_off_preserves_files_and_bindings_without_uploads_or_tombstones() {
     incoming["revision"] = json!(2);
     incoming["deleted"] = json!(true);
     incoming["files"] = json!([]);
-    sync::materialize(&f.db, &f.project, &incoming).unwrap();
+    assert!(sync::materialize(&f.db, &f.project, &incoming)
+        .unwrap_err()
+        .contains("Files changed during sync"));
     indexer::memory_index(&f.db, &f.project).unwrap();
     assert_eq!(
         fs::read_to_string(f.root.join("AGENTS.md")).unwrap(),
         "# Private local edit"
     );
-    assert!(!f.root.join(".orka/memory/index.md").exists());
+    let index = fs::read_to_string(f.root.join(".orka/memory/index.md")).unwrap();
+    assert!(index.contains("AGENTS.md"));
+    let shared = crate::memory_context::catalog(&f.db, &f.project).unwrap();
+    assert_eq!(shared[0].text, "# Original");
     fs::remove_file(f.root.join("AGENTS.md")).unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     assert!(f.outbox().is_empty());
@@ -217,6 +222,72 @@ async fn sharing_settings_persist_and_native_queue_rejects_unselected_kinds() {
     )
     .await
     .is_err());
+}
+
+#[test]
+fn new_projects_only_share_memories_and_skills_automatically() {
+    assert_eq!(
+        json!(Sharing::new_project()),
+        json!({"memory":true,"skill":true,"session":false,"plan":false,"env":false})
+    );
+}
+
+#[tokio::test]
+async fn sharing_kind_waits_for_sync_and_preserves_other_categories() {
+    let mut f = Fixture::new();
+    set_sharing(&mut f, &["memory", "plan"]);
+    let id = f.project["id"].as_str().unwrap();
+    let sync_lock = projects::lock().unwrap();
+    let release_sync = async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !projects::foreground_waiting().unwrap() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        drop(sync_lock);
+    };
+    let (saved, _) = tokio::join!(
+        projects::project_command(
+            "sharing-kind".into(),
+            json!({"projectId":id,"kind":"skill","enabled":true}),
+        ),
+        release_sync
+    );
+    let saved = saved.unwrap();
+    let project = crate::governance::project(&f.db, id).unwrap();
+    assert_eq!(
+        saved["sharing"],
+        json!({"memory":true,"skill":true,"session":false,"plan":true,"env":false})
+    );
+    assert_eq!(saved["sharing"], project["sharing"]);
+    let queued: bool =
+        f.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_queue WHERE project=?)",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(queued);
+}
+
+#[tokio::test]
+async fn sharing_kind_preserves_legacy_behavior_for_unspecified_categories() {
+    let f = Fixture::new();
+    let id = f.project["id"].as_str().unwrap();
+    assert!(f.project["sharing"].is_null());
+    projects::project_command(
+        "sharing-kind".into(),
+        json!({"projectId":id,"kind":"skill","enabled":false}),
+    )
+    .await
+    .unwrap();
+    let project = crate::governance::project(&f.db, id).unwrap();
+    assert_eq!(
+        project["sharing"],
+        json!({"memory":true,"skill":false,"session":true,"plan":true,"env":true})
+    );
 }
 
 #[test]

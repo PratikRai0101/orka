@@ -127,6 +127,8 @@ export type ManagementLog = {
     | "project.remote_set"
     | "project.created"
     | "project.source_removed"
+    | "project.source_remote_set"
+    | "project.source_remote_reset"
     | "invite.created"
     | "invite.revoked"
     | "member.joined"

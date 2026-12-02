@@ -156,6 +156,15 @@ async fn pi_session_discovery_reads_the_saved_branch_and_queues_only_an_explicit
     assert_eq!(queued[0]["resource"]["files"], resource["files"]);
     assert_eq!(queued[0]["resource"]["source"], "pi");
 
+    request["compactSession"] = json!(true);
+    request["acknowledgedPiPreviewToken"] = Value::Null;
+    let compact = selective_sharing::preview(&f.db, &f.project, &request).unwrap();
+    assert_eq!(compact["compactSession"], true);
+    assert!(compact["piScope"].is_null());
+    request["previewToken"] = compact["previewToken"].clone();
+    let compact_receipt = selective_sharing::queue(&f.db, &f.project, &request).unwrap();
+    assert_eq!(compact_receipt["status"], "queued");
+
     let mut incoming = queued[0]["resource"].clone();
     incoming["resourceId"] = json!(uuid::Uuid::new_v4());
     incoming["revision"] = json!(1);

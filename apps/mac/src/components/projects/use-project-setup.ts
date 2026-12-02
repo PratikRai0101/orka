@@ -1,3 +1,4 @@
+import { createRequestId } from "../../lib/request-id.js";
 import { productAction } from "../platform/desktop-usage.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
@@ -176,7 +177,7 @@ export function useProjectSetup(
     let result: { id: string; repositorySetup?: boolean };
     const name = input.trim();
     if (creating && createRequest.current?.name !== name) {
-      createRequest.current = { name, id: crypto.randomUUID() };
+      createRequest.current = { name, id: createRequestId() };
     }
     const onProgress = new Channel<{ waiting: boolean }>((value) =>
       setPending(value.waiting ? "waiting" : null),

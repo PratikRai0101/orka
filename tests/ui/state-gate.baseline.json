@@ -1,4 +1,32 @@
 {
+  "connect repository: GitHub authorization @ regular": [
+    "Tab leaves the modal dialog",
+    "radius: 10px",
+    "radius: 8px"
+  ],
+  "connect repository: GitHub authorization @ compact": [
+    "Tab leaves the modal dialog",
+    "radius: 10px",
+    "radius: 8px"
+  ],
+  "connect repository: workspace location @ regular": [
+    "Tab leaves the modal dialog",
+    "radius: 10px",
+    "radius: 8px"
+  ],
+  "connect repository: workspace location @ compact": [
+    "Tab leaves the modal dialog",
+    "radius: 10px",
+    "radius: 8px"
+  ],
+  "settings: plugin install failed @ regular": [
+    "radius: 8px",
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: plugin install failed @ compact": [
+    "radius: 8px",
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
   "memories: empty @ regular": [
     "radius: 8px"
   ],

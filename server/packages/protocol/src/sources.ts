@@ -5,6 +5,12 @@ export const projectSource = z
     id: z.uuid(),
     name: z.string().trim().min(1).max(128),
     removedAt: z.iso.datetime({ offset: true }).optional(),
+    // Hashed Git remote the source is pinned to; absent until a member
+    // connects a Git checkout with a supporting desktop.
+    remoteKey: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
   })
   .strict();
 
@@ -12,7 +18,7 @@ export const addProjectSources = z
   .object({
     projectId: z.uuid(),
     sources: z
-      .array(projectSource.omit({ removedAt: true }))
+      .array(projectSource.omit({ removedAt: true, remoteKey: true }))
       .min(1)
       .max(100),
   })

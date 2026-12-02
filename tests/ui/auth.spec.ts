@@ -518,13 +518,14 @@ for (const width of [1160, 900]) {
     await expect(
       dialog.getByRole("combobox", { name: /sharing$/ }),
     ).toHaveCount(4);
-    for (const category of ["Memories", "Plans", "Skills"])
+    for (const category of ["Memories", "Skills"])
       await expect(
         dialog.getByRole("combobox", { name: `${category} sharing` }),
       ).toContainText("Share automatically");
-    await expect(
-      dialog.getByRole("combobox", { name: "Sessions sharing" }),
-    ).toContainText("Only when asked");
+    for (const category of ["Plans", "Sessions"])
+      await expect(
+        dialog.getByRole("combobox", { name: `${category} sharing` }),
+      ).toContainText("Only when asked");
     expect(
       (await calls(page)).some((call) => call.command === "cloud_action"),
     ).toBe(false);

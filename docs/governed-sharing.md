@@ -97,11 +97,11 @@ proposer or policy changes can make requests stale.
 
 ## Local installation and revocation
 
-On updated clients, authorized shared skills install into both project skill
-folders automatically when Skills sharing is enabled and a folder is connected.
-Clean updates and shared removals apply during sync. Sharing off pauses these
-writes. Local edits, conflicting copies, unsafe destinations, and interrupted
-installations stay protected and appear as sync issues for resolution.
+Authorized shared skills install automatically into both project skill folders
+in a connected repository under either sharing choice. Clean updates and
+shared removals apply during sync. Local edits, conflicting copies, unsafe
+destinations, and interrupted installations stay protected and appear as sync
+issues for resolution.
 Shared instructions still need explicit local installation review.
 **Requests → Updates on this Mac** and file-specific reviews show Current,
 Update available, Locally modified or Review pending. Conflict and instruction

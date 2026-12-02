@@ -73,6 +73,31 @@ pub fn catalog(db: &Connection, project: &Value, input: &Value) -> Result<Value>
     )
 }
 
+pub(crate) async fn configure_team_preview(input: &mut Value) {
+    if input["kind"] != "session" || input["compactSession"] == true {
+        return;
+    }
+    let (Some(owner), Some(origin)) =
+        (input["accountId"].as_str(), input["serviceOrigin"].as_str())
+    else {
+        return;
+    };
+    let Ok(caps) = sync::api_at(owner, origin, "GET", "/v2/projects/capabilities", None).await
+    else {
+        return; // An offline preview cannot bypass the later capability check.
+    };
+    if caps["teamCompactSessions"] != 1 {
+        return;
+    }
+    let preferences =
+        super::private_cloud::preferences("cloud-session-preferences", owner, origin, None).await;
+    if !input["includeToolCalls"].is_boolean() {
+        input["includeToolCalls"] =
+            json!(preferences.is_ok_and(|prefs| prefs["includeToolCalls"] == true));
+    }
+    input["compactSession"] = json!(true);
+}
+
 pub fn preview(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
     let kind = input["kind"].as_str().ok_or("Choose a resource category")?;
     let local = indexer::discover(db, project, kind)?
@@ -134,6 +159,8 @@ pub(crate) fn preview_from_local_with_progress(
     sources::validate(&scoped)?;
     let is_pi = resource["source"] == "pi";
     let governed_session = scoped["governed"] == true && resource["kind"] == "session";
+    let compact = resource["kind"] == "session" && input["compactSession"] == true;
+    let include_tools = compact && input["includeToolCalls"] == true;
     let pi_scope = if resource["nativeSession"] == true {
         let snapshot = crate::local_resources::live_session(db, project, local)?;
         if resource["files"] != json!(snapshot.content.manifest()) {
@@ -141,7 +168,15 @@ pub(crate) fn preview_from_local_with_progress(
                 "This session changed while preparing the preview. Open the preview again.".into(),
             );
         }
-        resource["files"] = json!(snapshot.content.persist()?);
+        if compact {
+            crate::team_compact_session::prepare(
+                &mut resource,
+                &snapshot.redacted_records,
+                include_tools,
+            )?;
+        } else {
+            resource["files"] = json!(snapshot.content.persist()?);
+        }
         resource
             .as_object_mut()
             .ok_or("Invalid resource")?
@@ -154,15 +189,20 @@ pub(crate) fn preview_from_local_with_progress(
                 &snapshot.redacted_records,
             )?;
         }
-        is_pi
+        (is_pi && !compact)
             .then(|| pi_preview_scope(&snapshot.redacted_records))
             .transpose()?
-    } else if is_pi || governed_session {
+    } else if compact || is_pi || governed_session {
         let records = crate::history::resource_records(&resource)?;
         if governed_session {
             crate::session_forks::inherit_handoff_sources(db, &scoped, &mut resource, &records)?;
         }
-        is_pi.then(|| pi_preview_scope(&records)).transpose()?
+        if compact {
+            crate::team_compact_session::prepare(&mut resource, &records, include_tools)?;
+            None
+        } else {
+            is_pi.then(|| pi_preview_scope(&records)).transpose()?
+        }
     } else {
         None
     };
@@ -211,12 +251,17 @@ pub(crate) fn preview_from_local_with_progress(
         .iter()
         .filter_map(|file| file["size"].as_u64())
         .sum();
-    let note = if is_pi {
+    let note = if compact {
+        "Team members can read this compressed conversation and use it to start a continuation."
+    } else if is_pi {
         "This snapshot includes all saved branches, including abandoned branches, tool records and reasoning omitted from the reader. Later edits and future turns stay private unless you share again."
     } else {
         "This exact snapshot will be shared. Later edits and future turns remain private unless automatic sharing is enabled or you explicitly share again."
     };
     let mut preview = json!({"previewToken":token,"expiresAt":expires,"baseRevision":base,"publicationMode":publication_mode,"title":resource["title"],"kind":resource["kind"],"sourceId":resource["sourceId"],"files":resource["files"],"totalBytes":bytes,"snapshotHash":indexer::manifest_hash(&resource["files"]),"automaticSharingChanged":false,"note":note});
+    if compact {
+        preview["compactSession"] = json!(true);
+    }
     if let Some(scope) = pi_scope {
         preview["piScope"] = scope;
     }
@@ -326,6 +371,7 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
         return Err("Share preview expired; preview this item again".into());
     }
     if preview["change"]["resource"]["source"] == "pi"
+        && !crate::team_compact_session::compact(&preview["change"]["resource"])
         && input["acknowledgedPiPreviewToken"].as_str() != Some(token)
     {
         return Err("Confirm sharing the complete Pi session in this preview.".into());
@@ -699,12 +745,24 @@ pub async fn send(db: &Connection, owner: &str, queued: &Value) -> Result<Value>
             return Ok(recovered);
         }
     }
-    crate::repair::upload(
-        owner,
-        queued["project"].as_str().ok_or("Missing project")?,
-        &queued["value"]["resource"],
-    )
-    .await?;
+    if crate::team_compact_session::compact(&queued["value"]["resource"]) {
+        if capabilities["teamCompactSessions"] != 1 {
+            return Err("409: The service does not accept compact team sessions.".into());
+        }
+        crate::team_compact_session::stage(owner, &origin, &queued["value"], true).await?;
+    } else {
+        if queued["value"]["resource"]["kind"] == "session"
+            && capabilities["teamCompactSessions"] == 1
+        {
+            return Err("409: Review the session again to share a compact snapshot.".into());
+        }
+        crate::repair::upload(
+            owner,
+            queued["project"].as_str().ok_or("Missing project")?,
+            &queued["value"]["resource"],
+        )
+        .await?;
+    }
     let mut result = if receipt["requireApproval"] == true {
         let request = sync::api_at(
             owner, &origin, "POST", "/v2/governance/action",
@@ -918,7 +976,15 @@ async fn command_bound(
     let project = context(&db, input)?;
     match action {
         "list_local_resources" => catalog(&db, &project, input),
-        "preview_share" => preview(&db, &project, input),
+        "preview_share" => {
+            let mut prepared = input.clone();
+            configure_team_preview(&mut prepared).await;
+            context(&db::open()?, input)?;
+            if let Some(binding) = binding {
+                binding.check_current()?;
+            }
+            preview(&db, &project, &prepared)
+        }
         "share_selected" => {
             let receipt = queue(&db, &project, input)?;
             if (receipt["status"] == "approval_required" && !awaiting_owner(&receipt))

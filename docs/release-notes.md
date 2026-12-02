@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Project sharing
+
+Memories and Skills default to automatic sharing when you create or join a
+project. Plans and Sessions default to **Only when asked**. Changes in
+**Settings → General → Sharing** save on selection. Local browsing and
+authorized incoming sync, including skill installation, continue with
+**Only when asked**.
+
 ### Local session storage
 
 Browsing native sessions keeps a local index and reads the original transcript on demand. Orka saves a transcript snapshot when it needs exact bytes for sharing, an upload, or offline work. The desktop includes an [offline cleanup command](desktop-updates.md#reclaiming-old-session-snapshots) that reports reclaimable disk space before applying any changes.

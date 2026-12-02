@@ -38,7 +38,7 @@ fn command(f: &Fixture, action: &str, input: Value) -> Result<Value, String> {
 
 #[test]
 fn governed_personal_memory_stays_private_and_shared_memory_never_writes_native_store() {
-    let f = governed_fixture();
+    let mut f = governed_fixture();
     let personal = indexer::claude_memory(&f.root).unwrap();
     fs::create_dir_all(&personal).unwrap();
     fs::write(personal.join("MEMORY.md"), "My personal learning\n").unwrap();
@@ -55,9 +55,20 @@ fn governed_personal_memory_stays_private_and_shared_memory_never_writes_native_
             .len(),
         2
     );
+    f.project["sharing"] = json!({"memory":false});
     let r = shared(&f, "memory", "claude/MEMORY.md", "Team learning\n");
     persist(&f, &r);
     sync::materialize(&f.db, &f.project, &r).unwrap();
+    assert_eq!(
+        fs::read_to_string(
+            f.root
+                .join(".orka/memory/resources")
+                .join(r["resourceId"].as_str().unwrap())
+                .join("content.md")
+        )
+        .unwrap(),
+        "Team learning\n"
+    );
     indexer::memory_index(&f.db, &f.project).unwrap();
     assert_eq!(
         fs::read_to_string(personal.join("MEMORY.md")).unwrap(),
@@ -359,15 +370,12 @@ fn submit_draft_rejects_a_cached_submission_that_differs_from_the_review() {
 }
 
 #[test]
-fn governed_skill_auto_install_respects_sharing_access_and_folder_identity() {
+fn governed_skill_auto_install_respects_access_and_folder_identity_when_sharing_is_off() {
     let mut f = governed_fixture();
     let mut r = shared(&f, "skill", "automatic", "Shared skill\n");
     persist(&f, &r);
     let path = f.root.join(".agents/skills/automatic/SKILL.md");
     f.project["sharing"] = json!({"skill":false});
-    sync::materialize(&f.db, &f.project, &r).unwrap();
-    assert!(!path.exists());
-    f.project["sharing"] = json!({"skill":true});
     r["access"]["mode"] = json!("hidden");
     assert!(sync::materialize(&f.db, &f.project, &r)
         .unwrap_err()

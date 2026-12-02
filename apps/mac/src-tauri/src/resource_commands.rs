@@ -510,6 +510,9 @@ async fn artifact_link(action: &str, input: &Value) -> Result<Value> {
 }
 
 async fn run(action: &str, input: &Value, progress: Option<&Channel<Value>>) -> Result<Value> {
+    if matches!(action, "preview-private-cloud" | "save-private-cloud") {
+        return crate::private_cloud::run(action, input).await;
+    }
     if matches!(
         action,
         "public-link-status" | "create-public-link" | "revoke-public-link"
@@ -603,6 +606,8 @@ async fn run(action: &str, input: &Value, progress: Option<&Channel<Value>>) -> 
             let mut selected = input.clone();
             selected["kind"] = json!(kind);
             selected["resourceId"] = local["resource"]["resourceId"].clone();
+            crate::selective_sharing::configure_team_preview(&mut selected).await;
+            context(&db::open()?, input)?;
             let preview = crate::selective_sharing::preview_from_local_with_progress(
                 &db,
                 &project,

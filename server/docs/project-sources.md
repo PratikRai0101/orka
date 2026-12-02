@@ -28,6 +28,43 @@ Existing upload receipts and read access to previously shared history remain
 valid. Deploy the additive backend migration before exposing removal in a client;
 older services retain local disconnect only.
 
+When `/v2/projects/capabilities` advertises `sourceRemoteKey: 1`, a source can be
+pinned to one Git repository. Any member may call
+`POST /v2/projects/action {action:"set-source-remote",projectId,sourceId,remoteKey}`
+with the same hashed remote used for the project-level hint
+(`sha256("orka-remote-v1:" + normalized remote)`). The first value wins. The
+response `{sourceId,remoteKey}` always contains the stored pin, even if another
+Mac set a different value. A pin and GitHub link can coexist when the pin
+matches the current clone URL or a known previous clone URL of the same
+GitHub repository. Linking a different repository requires clearing the pin
+first. Owners can
+clear a pin from **Settings → Source folders → Reset Git repository**, which calls
+`{action:"reset-source-remote",projectId,sourceId}`. A validated connected folder
+can set the pin again on its next sync. Removed sources and inactive projects
+refuse both actions.
+The catalog includes `remoteKey` on a pinned source and omits it otherwise.
+Migration `015_source_remote_key.sql` adds the nullable column. Older desktops
+never set it and keep connecting folders as before; desktops check the pin only
+when the capability is advertised.
+
+When GitHub repositories are enabled, `sourceRepositoryRecovery: 1` advertises
+verification and in-place repair through `POST /v2/github/action`. A client sends
+`verify-source` with `projectId`, `sourceId` and the checkout's `remote` name
+(`owner/repository`). An existing GitHub link is verified against its repository
+ID. A match refreshes its URL without changing the binding revision. If GitHub
+reports a different ID, the selected checkout cannot be used for that source.
+
+For a source with only a fingerprint, owners can also send `previousRemote`
+when the old address is different. The old address must match the saved
+fingerprint and GitHub must resolve both names to the same ID. The confirmation
+sends `repair-source` with both names and the preview's `expectedRepositoryId`,
+`expectedRemoteKey` and `expectedRevision`. The service rechecks the evidence and
+updates the binding atomically. Concurrent retries for the same change return
+the saved binding. The source ID, original fingerprint and its data remain in
+place. A temporary lookup failure, missing permission or lost redirect leaves
+the binding in place for another attempt. This repair neither grants GitHub
+access nor combines two different repositories or sources.
+
 Resources include optional `sourceId`. The source must belong to the resource's
 project, cannot change after creation, and participates in logical-path
 uniqueness. An omitted source denotes a project-level resource; desktop

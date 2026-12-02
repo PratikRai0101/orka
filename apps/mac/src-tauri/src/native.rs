@@ -1240,9 +1240,7 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
             }
         }
     }
-    if capture_only
-        || (project["governed"] != true && !crate::projects::sharing_allowed(project, "memory"))
-    {
+    if capture_only {
         transaction.commit().map_err(|e| e.to_string())?;
         return Ok(json!({}));
     }

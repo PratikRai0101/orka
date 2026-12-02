@@ -496,6 +496,9 @@ fn bare_worktree_is_not_inherited_and_submodule_is_its_own_repository() {
 fn delivery_preserves_user_files_and_only_removes_owned_artifacts() {
     let f = Fixture::new();
     init(&f.root);
+    let mut project = f.project.clone();
+    project["sharing"] = json!({"skill":false});
+    set_project(&f, &project);
     let home = crate::worktrees::home().unwrap();
     let first = f.root.join(".claude/worktrees/first");
     let second = home.join(".t3/worktrees/second");
@@ -607,6 +610,25 @@ fn worktree_skill_copies_update_source_modes_and_preserve_local_mode_edits() {
     set_mode(&source, 0o610);
     reconcile().unwrap();
     assert_eq!(executable_mode(&copy), 0o100);
+
+    let mut project = f.project.clone();
+    project["sharing"] = json!({"skill":false});
+    set_project(&f, &project);
+    let invalid = f.root.join(".claude/skills/invalid");
+    write(&invalid.join("SKILL.md"), "# Invalid fixture");
+    fs::File::create(invalid.join("large.txt"))
+        .unwrap()
+        .set_len(1_000_001)
+        .unwrap();
+    let new_tree = crate::worktrees::home().unwrap().join("skill-recovery");
+    worktree(&f.root, &new_tree);
+    assert!(reconcile().unwrap_err().contains("too large"));
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "#!/bin/sh\n");
+    assert!(new_tree.join(".codex/hooks.json").is_file());
+    assert!(!new_tree.join(relative).exists());
+    fs::remove_dir_all(invalid).unwrap();
+    reconcile().unwrap();
+    assert!(new_tree.join(relative).is_file());
 
     set_mode(&copy, 0o710);
     fs::write(&source, "#!/bin/sh\necho updated\n").unwrap();

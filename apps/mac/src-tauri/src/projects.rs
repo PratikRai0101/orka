@@ -6,7 +6,7 @@ use crate::{
     sync_queue::{Priority, SyncQueue},
 };
 use fs2::FileExt;
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -69,7 +69,7 @@ impl Sharing {
         Self {
             memory: true,
             skill: true,
-            plan: true,
+            plan: false,
             session: false,
             env: false,
         }
@@ -493,6 +493,14 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
                 {
                     source["path"] = local["path"].clone();
                     source["folderIdentity"] = local["folderIdentity"].clone();
+                    if source["repository"]["id"] == local["repository"]["id"]
+                        && source["repositoryRevision"] == local["repositoryRevision"]
+                        && source["remoteKey"] == local["remoteKey"]
+                    {
+                        if let Some(verified) = local.get("verifiedRepositoryCheckout") {
+                            source["verifiedRepositoryCheckout"] = verified.clone();
+                        }
+                    }
                     crate::sources::upgrade_identity(source);
                     crate::sources::refresh_pin_verification(source, &local["verifiedRemoteKey"]);
                 }
@@ -584,6 +592,46 @@ pub fn remove_local(db: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
+async fn set_sharing_kind(id: &str, input: &Value) -> Result<Value> {
+    let kind = input["kind"]
+        .as_str()
+        .filter(|kind| matches!(*kind, "memory" | "skill" | "session" | "plan" | "env"))
+        .ok_or("Choose a sharing category")?;
+    let enabled = input["enabled"].as_bool().ok_or("Choose a sharing mode")?;
+    let scope = db::CacheScope::current()?;
+    let _lock = wait_for_lock_async(FOREGROUND_LOCK_WAIT).await?;
+    if db::CacheScope::current()? != scope {
+        return Err("Your account or service changed. Reopen Settings and try again.".into());
+    }
+    let db = scope.open()?;
+    db::get(&db, "user")?.as_str().ok_or("Sign in first")?;
+    let tx = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    active(&tx, id)?;
+    let legacy = json!({"memory":true,"skill":true,"session":true,"plan":true,"env":true});
+    let sharing: String = tx
+        .query_row(
+            "UPDATE projects SET value=json_set(value,'$.sharing',
+               json_set(coalesce(json_extract(value,'$.sharing'),json(?1)),?2,json(?3)))
+             WHERE id=?4 RETURNING json_extract(value,'$.sharing')",
+            rusqlite::params![
+                legacy.to_string(),
+                format!("$.{kind}"),
+                enabled.to_string(),
+                id
+            ],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let sharing: Value = serde_json::from_str(&sharing).map_err(|e| e.to_string())?;
+    SyncQueue::request(&tx, id, Priority::User, "project")?;
+    tx.commit().map_err(|e| e.to_string())?;
+    if kind == "env" {
+        env::clear();
+    }
+    Ok(sharing)
+}
+
 #[tauri::command]
 pub async fn project_command(action: String, input: Value) -> Result<Value> {
     if matches!(action.as_str(), "capabilities" | "list") {
@@ -611,6 +659,10 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
         db::get(&db, "user")?.as_str().ok_or("Sign in first")?;
         set_local_name(&db, id, input.get("name").ok_or("Enter a project name")?)?;
         return Ok(json!({"ok":true}));
+    }
+    if action == "sharing-kind" {
+        let sharing = set_sharing_kind(id, &input).await?;
+        return Ok(json!({"sharing":sharing}));
     }
     let _lock = try_lock_scope((action == "delete").then_some(id))?.ok_or(LOCK_BUSY)?;
     let db = db::open()?;
@@ -652,6 +704,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             .await?;
             source["remoteKey"] = Value::Null;
             source["verifiedRemoteKey"] = Value::Null;
+            source["verifiedRepositoryCheckout"] = Value::Null;
             db::upsert(&db, "projects", id, id, &project)?;
             SyncQueue::request(
                 &db,

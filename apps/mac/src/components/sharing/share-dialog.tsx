@@ -30,6 +30,7 @@ import { productAction, useDesktopFeature } from "../platform/desktop-usage.js";
 import { Icon } from "../ui/icon.js";
 import type { IconGlyph } from "../ui/icons.js";
 import { Modal } from "../ui/modal.js";
+import { Switch } from "../ui/switch.js";
 import { invoke } from "../platform/product-command.js";
 import { useToasts, type ToastInput } from "../ui/toasts.js";
 import {
@@ -84,12 +85,14 @@ interface SharePreview {
   baseRevision?: number;
   publicationMode?: AccessMode | null;
   note?: string;
+  compactSession?: boolean;
   piScope?: { entries: number; offBranchEntries: number };
 }
 
 export interface ShareDialogContext {
   state: Snapshot;
   busy: boolean;
+  teamCompactSessions?: boolean;
   isCurrent: (resource: ProjectResource) => boolean;
   onRefresh: () => Promise<Snapshot | undefined>;
   onOpen: (resource: ProjectResource, target: { conflictId: string }) => void;
@@ -160,7 +163,29 @@ export function ShareDialog({
   const accountId = state.user;
   const serviceOrigin = state.config?.apiUrl;
   const { projectId, resourceId } = resource;
+  const compactSession =
+    context.teamCompactSessions === true && resource.kind === "session";
+  const [toolChoice, setToolChoice] = useState<boolean | null>(null);
   const policyRevision = project?.policyRevision;
+  useEffect(() => {
+    if (!compactSession) return;
+    let current = true;
+    void invoke<{ includeToolCalls: boolean }>("settings_command", {
+      action: "cloud-session-preferences",
+      context: { user: accountId, service: serviceOrigin },
+    }).then(
+      (value) => {
+        if (current) setToolChoice(value.includeToolCalls === true);
+      },
+      () => {
+        if (current) setToolChoice(false);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [accountId, compactSession, serviceOrigin]);
+
   const previousPolicyRevision = useRef(policyRevision);
   useEffect(() => {
     if (previousPolicyRevision.current === policyRevision) return;
@@ -170,13 +195,23 @@ export function ShareDialog({
   }, [policyRevision, phase.step]);
 
   useEffect(() => {
+    if (compactSession && toolChoice === null) return;
     let canceled = false;
     setPhase({ step: "preparing" });
     setPreview(null);
     setAcknowledgedPiToken(null);
     void invoke<SharePreview>("resource_command", {
       action: "preview-share",
-      input: { accountId, serviceOrigin, projectId, resourceId },
+      input: {
+        accountId,
+        serviceOrigin,
+        projectId,
+        resourceId,
+        ...(compactSession && {
+          compactSession: true,
+          includeToolCalls: toolChoice,
+        }),
+      },
       onProgress: new Channel<SyncProgress>(),
     })
       .then((result) => {
@@ -192,7 +227,15 @@ export function ShareDialog({
     return () => {
       canceled = true;
     };
-  }, [attempt, accountId, serviceOrigin, projectId, resourceId]);
+  }, [
+    attempt,
+    accountId,
+    serviceOrigin,
+    projectId,
+    resourceId,
+    compactSession,
+    toolChoice,
+  ]);
 
   useEffect(() => {
     if (phase.step !== "ready" || !preview?.expiresAt) return;
@@ -231,7 +274,10 @@ export function ShareDialog({
     online: state.sync?.online !== false,
   });
 
-  const piSession = resource.source === "pi" || Boolean(preview?.piScope);
+  const piSession =
+    !compactSession &&
+    !preview?.compactSession &&
+    (resource.source === "pi" || Boolean(preview?.piScope));
   const piConfirmed =
     preview !== null && acknowledgedPiToken === preview.previewToken;
 
@@ -462,6 +508,22 @@ export function ShareDialog({
             {detail}
           </p>
         </div>
+        {compactSession && toolChoice !== null && status.action === "share" && (
+          <label className="share-dialog-pi-consent">
+            <Switch
+              checked={toolChoice}
+              disabled={context.busy}
+              onChange={(event) => {
+                setPreview(null);
+                setToolChoice(event.currentTarget.checked);
+              }}
+            />
+            Include tool calls and results
+          </label>
+        )}
+        {preview?.compactSession && (
+          <p className="share-dialog-scope-note">{preview.note}</p>
+        )}
         {piSession && (
           <p
             className="share-dialog-scope-note"

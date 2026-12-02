@@ -152,6 +152,9 @@ fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<V
         resource
     };
     resource["files"] = input["files"].clone();
+    if let Some(fields) = resource.as_object_mut() {
+        fields.remove("sessionFormat");
+    }
     if input["nativeSession"] == true {
         resource["nativeSession"] = json!(true);
     }

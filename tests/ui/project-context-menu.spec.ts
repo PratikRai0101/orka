@@ -235,16 +235,28 @@ test("project context navigation preserves a settings draft until explicitly dis
   ).toBe(false);
 });
 
-test("saving before project context navigation writes the original project and opens the requested section", async ({
+test("sharing autosave and a guarded rename both target the original project", async ({
   page,
 }) => {
   const settings = await settingsFixture(page);
-  await settings
-    .getByRole("combobox", { name: "Sessions sharing", exact: true })
-    .click();
+  const sessions = settings.getByRole("combobox", {
+    name: "Sessions sharing",
+    exact: true,
+  });
+  const name = settings.getByRole("textbox", {
+    name: "Project name",
+    exact: true,
+  });
+  await sessions.click();
   await page
     .getByRole("option", { name: "Share automatically", exact: true })
     .click();
+  await expect(settings.getByText("Sharing choice saved.")).toBeVisible();
+  await expect(
+    settings.getByRole("button", { name: "Save changes", exact: true }),
+  ).toBeDisabled();
+  await name.fill("Renamed workspace");
+
   const menu = await projectMenu(page, "Website");
   await menu.getByRole("menuitem", { name: "Members…", exact: true }).click();
   const guard = page.getByRole("dialog", {
@@ -255,17 +267,30 @@ test("saving before project context navigation writes the original project and o
   await expect(
     settings.getByRole("heading", { name: "Members", exact: true }),
   ).toBeVisible();
-  expect(
-    (await settingsCalls(page)).find((call) => call.args.action === "sharing")
-      ?.args.input,
-  ).toMatchObject({ projectId: "one", sharing: { session: true } });
+  const writes = (await settingsCalls(page))
+    .map((call) => call.args)
+    .filter((args) => ["sharing-kind", "rename"].includes(args.action));
+  expect(writes).toEqual([
+    {
+      action: "sharing-kind",
+      input: { projectId: "one", kind: "session", enabled: true },
+    },
+    {
+      action: "rename",
+      input: {
+        projectId: "one",
+        name: "Renamed workspace",
+        requestId: expect.any(String),
+        expectedRevision: 1,
+      },
+    },
+  ]);
   await settings.getByRole("button", { name: "General", exact: true }).click();
-  await expect(
-    settings.getByRole("textbox", { name: "Project name", exact: true }),
-  ).toHaveValue("Website");
+  await expect(name).toHaveValue("Website");
+  await expect(sessions).toContainText("Only when asked");
   await expect(
     page.getByRole("combobox", { name: "Select project", exact: true }),
-  ).toContainText("Orka");
+  ).toContainText("Renamed workspace");
 });
 
 test("queued source changes disable disconnect through both menu entry points", async ({

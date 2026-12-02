@@ -62,11 +62,11 @@ async fn private_session_refresh_read_and_export_leave_transcripts_in_the_native
     assert_ne!(live["sessionSnapshot"], *first_snapshot);
     let previous = serde_json::from_value(first_snapshot.clone()).unwrap();
     assert_eq!(
-        crate::handoffs::candidates_with(&f.db, id, Some(&previous)).unwrap_err(),
+        crate::handoffs::candidates_with(&f.db, id, Some(&previous), false).unwrap_err(),
         crate::handoffs::REVIEW_CHANGED
     );
     let shown = serde_json::from_value(live["sessionSnapshot"].clone()).unwrap();
-    let candidate = crate::handoffs::candidates_with(&f.db, id, Some(&shown)).unwrap();
+    let candidate = crate::handoffs::candidates_with(&f.db, id, Some(&shown), false).unwrap();
     assert_eq!(
         candidate["sessionSnapshot"]["snapshotHash"],
         live["sessionSnapshot"]["snapshotHash"]

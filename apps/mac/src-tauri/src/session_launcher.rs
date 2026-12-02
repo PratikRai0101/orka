@@ -655,6 +655,7 @@ pub fn options(id: &str) -> Result<Vec<LaunchOption>> {
 pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOption>> {
     let db = db::open()?;
     let session = session(&db, id)?;
+    let compact = crate::team_compact_session::compact(&session.resource);
     let existing = session_forks::resumable(&db, &session.resource)?;
     let folder = root(&session);
     let records = session_forks::reading_resource(&db, &session.resource)
@@ -699,8 +700,19 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
     } else {
         [false, true]
     };
-    for (tool, is_desktop) in std::iter::once(session.tool)
-        .chain(session.tool.others().iter().copied())
+    let providers = if compact && session.tool == Tool::Pi {
+        let mut providers = vec![Tool::Codex, Tool::Claude];
+        if existing.is_some() {
+            providers.insert(0, Tool::Pi);
+        }
+        providers
+    } else {
+        std::iter::once(session.tool)
+            .chain(session.tool.others().iter().copied())
+            .collect()
+    };
+    for (tool, is_desktop) in providers
+        .into_iter()
         .flat_map(|tool| surfaces.map(|is_desktop| (tool, is_desktop)))
     {
         if tool == Tool::Pi && is_desktop {
@@ -755,7 +767,7 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
                 is_default: false,
                 fork_available: fork_reason.is_none(),
                 fork_reason,
-                mode: if tool == session.tool {
+                mode: if tool == session.tool && (!compact || existing.is_some()) {
                     if existing.is_some() {
                         "resume"
                     } else {
@@ -1331,6 +1343,7 @@ fn launch_checked(
         revalidate(&db, &scope, &session)?;
         authorize(&session.resource)
     };
+    let compact = crate::team_compact_session::compact(&session.resource);
     if tool == Tool::Pi && destination == Destination::Desktop {
         return Err("Pi can only be opened in a terminal.".into());
     }
@@ -1350,7 +1363,12 @@ fn launch_checked(
     let root = root(&session)?;
     let source_project = crate::sources::for_resource(&session.project, &session.resource)
         .ok_or("Connect this session's repository on this Mac")?;
-    if tool != session.tool {
+    let continue_from_context =
+        compact && (force_fork || session_forks::resumable(&db, &session.resource)?.is_none());
+    if tool == Tool::Pi && continue_from_context {
+        return Err("Copy the conversation to start a new Pi session with this context.".into());
+    }
+    if tool != session.tool || continue_from_context {
         let directory = root.join(".orka/handoffs");
         let snapshot = session_forks::reading_resource(&db, &session.resource)?;
         let records = snapshot.records()?;

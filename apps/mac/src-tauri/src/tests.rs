@@ -383,6 +383,8 @@ mod menu_bar_tests;
 mod plan_tests;
 #[path = "plugin_connection_tests.rs"]
 mod plugin_connection_tests;
+#[path = "plugin_mcp_tests.rs"]
+mod plugin_mcp_tests;
 #[path = "plugin_operations_tests.rs"]
 mod plugin_operations_tests;
 #[path = "project_conflict_tests.rs"]

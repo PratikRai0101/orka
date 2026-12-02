@@ -188,9 +188,15 @@
   .connector-plugin-update-status > div {
     display: grid;
     grid-template-columns: 96px minmax(0, 1fr);
+    align-items: center;
     gap: 12px;
   }
   .connector-plugin-update-status dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
     margin: 0;
     color: var(--text-secondary);
     overflow-wrap: anywhere;

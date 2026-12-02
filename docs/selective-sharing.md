@@ -1,6 +1,16 @@
 # Automatic and selected sharing
 
-Project category settings control automatic synchronization on each Mac. `true` means Share automatically; `false` means Only when asked. Existing boolean values remain valid. New create/join flows default to automatic memories, skills, and plans, with sessions and ENVs off. Existing project settings, legacy projects without saved settings, and disconnected project catalogs preserve their previous behavior.
+Sharing choices control automatic publication from this Mac. When you create or
+join a project, Memories and Skills default to **Share automatically**. Plans
+and Sessions default to **Only when asked**. Existing choices are kept. Each
+selection in **Settings → General → Sharing** saves automatically for this
+project and account on this Mac.
+
+**Only when asked** pauses automatic uploads and keeps eligible items available
+for one-off sharing. Local browsing and incoming sync continue under either
+choice. Authorized shared content can download and apply to a connected
+folder subject to the usual access, review, and conflict checks. ENVs follow a
+separate manual workflow.
 
 Share an eligible local item once from its menu in Orka: choose **Share with team…**, review the frozen snapshot, then confirm sharing. The installed plugin also provides an explicit one-off workflow for local memories and instruction files, full skills, native sessions, and plans, including embedded plans. Both routes preserve the automatic sharing settings and require the connected folder, access, and service capabilities for that item. The private discovery catalog is separate from shared resources and review drafts. Discovery uses the existing source scoping, filesystem guards, complete session/lineage reader, and secret-file exclusions; it does not queue uploads or enable a category.
 

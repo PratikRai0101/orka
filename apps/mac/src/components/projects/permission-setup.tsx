@@ -36,9 +36,9 @@ export function PermissionSetup({
           writable. Existing Macs need an updated app.
         </p>
         <p>
-          Authorized skills install automatically when Skills sharing is enabled
-          on this Mac. Local edits are preserved. Project instructions need
-          local review before installation.
+          Authorized skills install automatically into connected folders. Local
+          edits are preserved. Project instructions need local review before
+          installation.
           {ENV_ENABLED &&
             " ENV sets keep their encrypted recipient and trusted device requirements."}
         </p>

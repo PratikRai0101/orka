@@ -1,5 +1,6 @@
 import {
   ChevronDownIcon,
+  CopyIcon,
   ShieldUserIcon,
   UnplugIcon,
   UserPlusIcon,
@@ -12,6 +13,7 @@ import type { Project } from "../../types.js";
 import type { RepositoryController } from "./use-repositories.js";
 import { Modal } from "../ui/modal.js";
 import { Button } from "../ui/button.js";
+import { CopyLinkButton } from "../ui/copy-link-button.js";
 import { Icon } from "../ui/icon.js";
 import { TextField } from "../ui/text-field.js";
 import { useConnectProject } from "./use-project-setup.js";
@@ -26,6 +28,7 @@ export function RepositoryPicker({
   onClose,
   onConnected,
   onLocalFolder,
+  onUseExistingFolder,
   onRequestAccess,
 }: {
   project: Project;
@@ -34,6 +37,7 @@ export function RepositoryPicker({
   onClose: () => void;
   onConnected: () => void;
   onLocalFolder?: () => Promise<unknown>;
+  onUseExistingFolder?: (source: RepositorySource) => void;
   onRequestAccess: (source: RepositorySource) => void;
 }) {
   const connectProject = useConnectProject();
@@ -48,6 +52,10 @@ export function RepositoryPicker({
     authorizationConnectedVersion,
     authorizationError,
   } = controller;
+  const [copyError, setCopyError] = useState<{
+    authorizationId: string;
+    message: string;
+  }>();
   const [accounts, setAccounts] = useState<{ id: string; name: string }[]>([]);
   const [account, setAccount] = useState("");
   const [accountPage, setAccountPage] = useState<number | null>(null);
@@ -105,8 +113,10 @@ export function RepositoryPicker({
   const connected = Boolean(
     existing?.path &&
     existing.repository?.id === selected?.id &&
-    existing.folderState !== "reconnect",
+    existing.folderState !== "reconnect" &&
+    existing.folderState !== "repository-conflict",
   );
+  const checkoutConflict = existing?.folderState === "repository-conflict";
   useEffect(() => {
     if (needsAuth) return;
     let canceled = false;
@@ -173,13 +183,13 @@ export function RepositoryPicker({
   }, [call, account, needsAuth, linked, refreshVersion]);
   useEffect(() => {
     let canceled = false;
-    void call<string>("default-directory")
-      .then((value) => {
-        if (!canceled) setDirectory(value);
-      })
-      .catch((e) => {
-        if (!canceled) setLoadError(String(e));
-      });
+    void call<string>("default-directory").then(
+      (value) => {
+        if (!canceled) setDirectory((previous) => previous || value);
+      },
+      // The folder picker is still available when there is no default.
+      () => undefined,
+    );
     return () => {
       canceled = true;
     };
@@ -258,6 +268,10 @@ export function RepositoryPicker({
   const connect = () =>
     run(async () => {
       if (!selected) return;
+      if (checkoutConflict && existing && onUseExistingFolder) {
+        onUseExistingFolder(existing);
+        return;
+      }
       let sourceId = existing?.id;
       if (existing && !existing.repository) {
         await call("bind", {
@@ -277,7 +291,10 @@ export function RepositoryPicker({
       await controller.refresh();
       if (!sourceId)
         throw new Error("Could not connect this repository. Try again.");
-      if (existing?.path && existing.folderState === "reconnect") {
+      if (
+        existing?.path &&
+        (existing.folderState === "reconnect" || checkoutConflict)
+      ) {
         if (!(await connectProject(project.id, sourceId, existing.path)))
           return;
         await controller.refresh();
@@ -305,8 +322,23 @@ export function RepositoryPicker({
       onClose={close}
       footer={
         ((onLocalFolder && !source && !authorization) ||
+          (onUseExistingFolder && existing && !connected && !authorization) ||
           (status && !needsAuth && !connected)) && (
           <>
+            {onUseExistingFolder &&
+              existing &&
+              !connected &&
+              !(checkoutConflict && status && !needsAuth && canConnectSource) &&
+              !authorization && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => onUseExistingFolder(existing)}
+                >
+                  Use existing folder
+                </Button>
+              )}
             {onLocalFolder && !source && !authorization && (
               <Button
                 size="sm"
@@ -362,7 +394,9 @@ export function RepositoryPicker({
                     ? "Connecting…"
                     : !canConnectSource
                       ? "Checking access…"
-                      : "Connect repository"}
+                      : checkoutConflict
+                        ? "Repair connection"
+                        : "Connect repository"}
                 </Button>
               ))}
           </>
@@ -392,10 +426,25 @@ export function RepositoryPicker({
             can access.
           </p>
           {authorization ? (
-            <div className="repository-authorization" role="status">
+            <div className="repository-authorization">
               <p>Enter this code on GitHub:</p>
-              <strong>{authorization.userCode}</strong>
-              <p>Waiting for authorization…</p>
+              <div className="repository-authorization-code">
+                <strong>{authorization.userCode}</strong>
+                <CopyLinkButton
+                  key={authorization.id}
+                  value={authorization.userCode}
+                  label="Copy code"
+                  copiedMessage="Code copied"
+                  errorTitle="Couldn’t copy code"
+                  icon={CopyIcon}
+                  onError={(message) =>
+                    setCopyError({ authorizationId: authorization.id, message })
+                  }
+                />
+              </div>
+              {copyError?.authorizationId === authorization.id &&
+                copyError.message && <p role="alert">{copyError.message}</p>}
+              <p role="status">Waiting for authorization…</p>
               {authorizationError && <p role="alert">{authorizationError}</p>}
               <div className="actions">
                 <Button
@@ -612,41 +661,49 @@ export function RepositoryPicker({
           {selected && !existing?.path && canConnectSource && (
             <div className="repository-location">
               <p>
-                Clone to{" "}
-                <span>
-                  {directory}/{name}
-                </span>
+                {directory ? (
+                  <>
+                    Clone to{" "}
+                    <span>
+                      {directory.replace(/\/+$/, "")}/{name}
+                    </span>
+                  </>
+                ) : (
+                  "Choose a workspace location to clone this repository."
+                )}
               </p>
               <details>
                 <summary>Change location</summary>
-                <TextField
-                  label="Workspace location"
-                  value={directory}
-                  disabled={busy}
-                  onChange={(event) => setDirectory(event.target.value)}
-                />
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      const value = await open({
-                        directory: true,
-                        multiple: false,
-                        title: "Choose workspace location",
-                      });
-                      if (typeof value === "string") setDirectory(value);
-                    })
-                  }
-                >
-                  Choose folder
-                </Button>
-                <TextField
-                  label="Checkout folder name"
-                  value={name}
-                  disabled={busy}
-                  onChange={(event) => setFolderName(event.target.value)}
-                />
+                <div className="repository-location-fields">
+                  <div className="repository-workspace-row">
+                    <p className="repository-workspace-path">
+                      Workspace location
+                      <span>{directory || "No folder selected"}</span>
+                    </p>
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(async () => {
+                          const value = await open({
+                            directory: true,
+                            multiple: false,
+                            title: "Choose workspace location",
+                          });
+                          if (typeof value === "string") setDirectory(value);
+                        })
+                      }
+                    >
+                      Choose folder
+                    </Button>
+                  </div>
+                  <TextField
+                    label="Checkout folder name"
+                    value={name}
+                    disabled={busy}
+                    onChange={(event) => setFolderName(event.target.value)}
+                  />
+                </div>
               </details>
             </div>
           )}

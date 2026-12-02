@@ -1268,6 +1268,23 @@ pub(crate) fn discover_with_progress(
     kind: &str,
     progress: DiscoveryProgress<'_>,
 ) -> Result<Vec<Value>> {
+    discover_current(db, project, kind, !project["sources"].is_array(), progress)
+}
+
+pub(crate) fn discover_handoff_skills(
+    db: &rusqlite::Connection,
+    project: &Value,
+) -> Result<Vec<Value>> {
+    discover_current(db, project, "skill", false, None)
+}
+
+fn discover_current(
+    db: &rusqlite::Connection,
+    project: &Value,
+    kind: &str,
+    propagate_source_error: bool,
+    progress: DiscoveryProgress<'_>,
+) -> Result<Vec<Value>> {
     let id = project["id"].as_str().ok_or("Missing project")?;
     let generation = Uuid::new_v4().to_string();
     refresh_catalog(
@@ -1275,7 +1292,7 @@ pub(crate) fn discover_with_progress(
         project,
         kind,
         &generation,
-        !project["sources"].is_array(),
+        propagate_source_error,
         progress,
     )?;
     // Sharing may use only fresh, publishable discoveries. Oversized rows and
@@ -2175,7 +2192,10 @@ fn scan_source(
         let mut skills: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
         for folder in [".agents/skills", ".claude/skills"] {
             let directory = root.join(folder);
-            if !directory.exists() {
+            if !directory.exists()
+                || (project["catalogOnly"] == true
+                    && packages::check_existing_directory(&root, &directory).is_err())
+            {
                 continue;
             }
             for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
@@ -3229,7 +3249,6 @@ fn memory_index_fingerprint(
             project["governed"],
             project["sourceId"],
             project["path"],
-            project["sharing"],
             entries
         ])
         .to_string()
@@ -3270,9 +3289,6 @@ fn memory_index_cache_valid(
 }
 
 fn source_memory_index(db: &rusqlite::Connection, project: &Value) -> Result<()> {
-    if !crate::projects::sharing_allowed(project, "memory") {
-        return Ok(());
-    }
     let Some(raw) = project["path"].as_str() else {
         return Ok(());
     };
@@ -3341,7 +3357,7 @@ fn source_memory_index(db: &rusqlite::Connection, project: &Value) -> Result<()>
     let mut cacheable = true;
     let mut checked_parents = HashSet::new();
     for r in resources {
-        if !crate::sources::matches(project, &r) {
+        if !crate::sources::matches(project, &r) || r["access"]["mode"] == "hidden" {
             continue;
         }
         if project["governed"] == true

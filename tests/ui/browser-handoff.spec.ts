@@ -28,6 +28,12 @@ interface HandoffControls {
     byteSize: number;
     redactionCount: number;
   }[];
+  skills: {
+    id: string;
+    version: string;
+    title: string;
+    scope: "local" | "shared";
+  }[];
 }
 
 type HandoffWindow = LibraryWindow & {
@@ -47,15 +53,18 @@ async function handoffFixture(
   page: Page,
   options: {
     browserHandoffs?: boolean;
+    browserHandoffSkills?: boolean;
     extraMemories?: number;
+    skillCount?: number;
   } = {},
 ) {
   await resourceLibraryFixture(page, {
     browserHandoffs: options.browserHandoffs ?? true,
+    browserHandoffSkills: options.browserHandoffSkills,
     piSession: true,
   });
   await page.evaluate(
-    ({ extraMemories, validUrl }) => {
+    ({ extraMemories, skillCount, validUrl }) => {
       const host = window as unknown as HandoffWindow;
       const memories = [
         {
@@ -95,6 +104,15 @@ async function handoffFixture(
         createAttempts: 0,
         createdInputs: [],
         memories,
+        skills: Array.from({ length: skillCount }, (_, index) => ({
+          id: `skill-${index}`,
+          version: `skill-version-${index}`,
+          title:
+            index === 0
+              ? "Webhook delivery debugging and troubleshooting across rollout environments"
+              : `Release checklist ${index}`,
+          scope: index % 2 === 0 ? "local" : "shared",
+        })),
       };
       host.handoffControls = controls;
 
@@ -134,6 +152,7 @@ async function handoffFixture(
               title: "Reviewed session",
             },
             memories: controls.memories,
+            ...(args.includeSkills === true && { skills: controls.skills }),
           };
         }
         if (command === "open_web_link") {
@@ -184,12 +203,17 @@ async function handoffFixture(
             messageCount: 12,
             toolCallCount: input.includeToolCalls ? 4 : 0,
             memoryCount: memoryIds.length,
+            skillCount: Object.keys(input.skillVersions ?? {}).length,
           };
         }
         return original(command, args);
       };
     },
-    { extraMemories: options.extraMemories ?? 0, validUrl: VALID_URL },
+    {
+      extraMemories: options.extraMemories ?? 0,
+      skillCount: options.skillCount ?? 2,
+      validUrl: VALID_URL,
+    },
   );
 }
 
@@ -254,7 +278,7 @@ test("hides Share handoff link when capability is absent and for non-session res
 test("creates and copies a handoff link from Sessions menu and SessionDetail launcher", async ({
   page,
 }) => {
-  await handoffFixture(page, { browserHandoffs: true });
+  await handoffFixture(page, { browserHandoffSkills: true });
   await openSessions(page);
 
   // 1. Open from local session row menu -> More actions -> Share handoff link…
@@ -271,6 +295,31 @@ test("creates and copies a handoff link from Sessions menu and SessionDetail lau
     dialog.getByRole("switch", { name: "Include tool calls" }),
   ).not.toBeChecked();
 
+  const projectSkills = dialog.getByRole("region", {
+    name: "Project skills",
+    exact: true,
+  });
+  const debuggingSkill = projectSkills.getByRole("checkbox", {
+    name: /Webhook delivery debugging/,
+  });
+  const releaseSkill = projectSkills.getByRole("checkbox", {
+    name: /Release checklist/,
+  });
+  const selectAllSkills = projectSkills.getByRole("button", {
+    name: "Select all",
+  });
+  const clearSkills = projectSkills.getByRole("button", { name: "Clear" });
+  await expect(selectAllSkills).toBeDisabled();
+  await expect(debuggingSkill).toBeChecked();
+  await expect(releaseSkill).toBeChecked();
+  await clearSkills.press("Space");
+  await expect(clearSkills).toBeDisabled();
+  await expect(projectSkills.getByText("0 of 2 selected")).toBeVisible();
+  await expect(debuggingSkill).not.toBeChecked();
+  await selectAllSkills.press("Space");
+  await expect(releaseSkill).toBeChecked();
+  await expect(dialog.getByLabel(/CLAUDE\.md/)).toBeChecked();
+  await releaseSkill.uncheck();
   await dialog.getByLabel(/Long project memory title/).check();
   await dialog
     .getByLabel("Handoff note (optional)")
@@ -282,6 +331,11 @@ test("creates and copies a handoff link from Sessions menu and SessionDetail lau
   const copyButton = readyDialog.getByRole("button", { name: "Copy link" });
   await expect(linkInput).toHaveValue(VALID_URL);
   await expect(copyButton).toBeFocused();
+  await expect(readyDialog.getByText("1 skill", { exact: true })).toBeVisible();
+  const [created] = await page.evaluate(
+    () => (window as unknown as HandoffWindow).handoffControls.createdInputs,
+  );
+  expect(created.skillVersions).toEqual({ "skill-0": "skill-version-0" });
   await expect(readyDialog.getByRole("status")).toHaveText(
     "Copy this link before closing. Orka cannot show it again.",
   );
@@ -482,40 +536,57 @@ for (const viewport of [
   { width: 1160, height: 800 },
   { width: 900, height: 640 },
 ]) {
-  test(`handoff modal fits cleanly with single-line memory rows, stable geometry, visible alerts, and zero axe violations at ${viewport.width}x${viewport.height}`, async ({
+  test(`handoff modal fits cleanly with single-line attachment rows, stable geometry, visible alerts, and zero axe violations at ${viewport.width}x${viewport.height}`, async ({
     page,
   }) => {
     await page.setViewportSize(viewport);
-    await handoffFixture(page, { browserHandoffs: true, extraMemories: 8 });
+    await handoffFixture(page, {
+      browserHandoffSkills: true,
+      extraMemories: 8,
+      skillCount: 8,
+    });
     await openSessions(page);
     await openHandoffFromRow(page, "Private session notes");
 
     const dialog = page.getByRole("dialog", { name: "Share handoff link" });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText("1 of 10 selected")).toBeVisible();
+    await expect(dialog.getByText(/8 of 8 selected/)).toBeVisible();
 
     const box = (await dialog.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
     expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+    expect(box.width).toBe(640);
     expect(
       await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
     ).toBe(true);
 
-    // Every memory row stays single-line (<= 40px) and memory list has no horizontal overflow
-    const memoryRows = dialog.locator(".browser-handoff-memory-row");
-    const rowCount = await memoryRows.count();
-    expect(rowCount).toBe(10);
-    for (let i = 0; i < Math.min(rowCount, 4); i += 1) {
-      const rowBox = (await memoryRows.nth(i).boundingBox())!;
-      expect(rowBox.height).toBeLessThanOrEqual(40);
-    }
+    const [memories, skills] = await Promise.all(
+      ["memory", "skill"].map((kind) =>
+        dialog.locator(`.browser-handoff-${kind}-list`).evaluate((list) => ({
+          left: list.getBoundingClientRect().left,
+          top: list.getBoundingClientRect().top,
+          overflowsX: list.scrollWidth > list.clientWidth + 1,
+          heights: Array.from(
+            list.children,
+            (row) => row.getBoundingClientRect().height,
+          ),
+        })),
+      ),
+    );
+    expect(memories.left).toBeLessThan(skills.left);
+    expect(Math.abs(memories.top - skills.top)).toBeLessThanOrEqual(1);
+    expect(memories.heights).toHaveLength(10);
+    expect(skills.heights).toHaveLength(8);
     expect(
-      await dialog
-        .locator(".browser-handoff-memory-list")
-        .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
-    ).toBe(true);
+      Math.max(...memories.heights, ...skills.heights),
+    ).toBeLessThanOrEqual(40);
+    expect(memories.overflowsX || skills.overflowsX).toBe(false);
+    await expect(
+      dialog.getByRole("switch", { name: "Include tool calls" }),
+    ).toBeInViewport({ ratio: 1 });
 
     const configureHeadingY = (await dialog
       .locator(".ui-modal-header h2")
@@ -632,6 +703,14 @@ test("selects at most 50 memories and sends the reviewed versions", async ({
   await openSessions(page);
   await openHandoffFromRow(page, "Private session notes");
   const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  await expect(
+    dialog
+      .getByRole("region", { name: "Project skills", exact: true })
+      .getByRole("button"),
+  ).toHaveCount(0);
+  await expect(
+    dialog.getByText("Skill attachments are unavailable on this service."),
+  ).toBeVisible();
   await dialog.getByRole("button", { name: "Select up to 50" }).click();
   await expect(dialog.getByText("50 of 51 selected")).toBeVisible();
   await expect(dialog.getByRole("checkbox").last()).toBeDisabled();
@@ -643,6 +722,7 @@ test("selects at most 50 memories and sends the reviewed versions", async ({
     () => (window as unknown as HandoffWindow).handoffControls.createdInputs,
   );
   expect(input.memoryIds).toHaveLength(50);
+  expect(input).not.toHaveProperty("skillVersions");
   expect(
     Object.keys(input.memoryVersions as Record<string, string>),
   ).toHaveLength(50);

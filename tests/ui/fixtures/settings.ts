@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import type { PluginUpdateStatus } from "../../../apps/mac/src/components/settings/settings-plugin-updates.js";
-import type { Project } from "../../../apps/mac/src/types.js";
+import type { Project, ProjectSharing } from "../../../apps/mac/src/types.js";
 
 interface UpdateStatus {
   installedVersion: string;
@@ -41,6 +41,9 @@ export async function settingsFixture(
       results?: PluginUpdateStatus[];
       updateDelay?: number;
       checkError?: boolean;
+      installDelay?: number;
+      installError?: boolean | "unavailable";
+      deferInstall?: boolean;
     };
     role?: "owner" | "admin" | "member";
     queued?: boolean;
@@ -85,10 +88,14 @@ export async function settingsFixture(
     delay?: number;
     saveDelay?: number;
     failSharing?: boolean;
+    sharingDelay?: number;
     failBackground?: boolean;
     failSnapshotAfterConfigure?: boolean;
+    failSnapshotAfterSharing?: boolean;
     failRename?: boolean;
     failSourceRemoval?: boolean;
+    repositoryRecovery?:
+      "repair" | "retry" | "matching-source" | "folder-selection";
     cancelPicker?: boolean;
     folderState?: "connected" | "reconnect" | "locate";
     sourceRows?: {
@@ -121,6 +128,7 @@ export async function settingsFixture(
     restoreError?: string;
     failDeletionCapabilities?: boolean;
     policyFailure?: "drop" | "offline" | "conflict";
+    withoutStructuredClone?: boolean;
     legacy?: boolean;
     long?: boolean;
     codexTrust?: {
@@ -132,6 +140,13 @@ export async function settingsFixture(
   } = {},
 ) {
   await page.addInitScript((options) => {
+    // Keep the simulated bridge's copy operation available on older renderers.
+    const clone = globalThis.structuredClone;
+    let recoveryChecks = 0;
+    if (options.withoutStructuredClone) {
+      Reflect.deleteProperty(globalThis, "structuredClone");
+    }
+
     const policies = {
       admin: {
         memory: "write",
@@ -299,10 +314,10 @@ export async function settingsFixture(
       role: user,
       governed: true,
       policyRevision: 1,
-      rolePolicies: options.legacy ? null : structuredClone(policies),
+      rolePolicies: options.legacy ? null : clone(policies),
       members,
       ...(options.pendingInvites
-        ? { pendingInvites: structuredClone(options.pendingInvites) }
+        ? { pendingInvites: clone(options.pendingInvites) }
         : {}),
       policy: {
         instructions: { mode: "suggest", create: "suggest", canShare: false },
@@ -324,6 +339,12 @@ export async function settingsFixture(
       failedSnapshot = false,
       failedRename = false,
       policyFailed = false;
+    let finishPluginInstall = () => {};
+    const pendingPluginInstall = options.pluginUpdates?.deferInstall
+      ? new Promise<void>((resolve) => {
+          finishPluginInstall = resolve;
+        })
+      : undefined;
     const controls = {
       codexTrust: options.codexTrust,
       restoreError: options.restoreError ?? "",
@@ -354,8 +375,10 @@ export async function settingsFixture(
       },
       pluginUpdateCheckError: options.pluginUpdates?.checkError ?? false,
       pluginUpdateResults: options.pluginUpdates?.results ?? [],
+      pluginInstallError: options.pluginUpdates?.installError ?? false,
+      finishPluginInstall,
       handoffs: Array.isArray(options.handoffs)
-        ? structuredClone(options.handoffs)
+        ? clone(options.handoffs)
         : options.handoffs === "empty"
           ? []
           : [
@@ -422,7 +445,12 @@ export async function settingsFixture(
               failedSnapshot = true;
               throw new Error("Workspace refresh unavailable");
             }
-            return structuredClone({
+            if (
+              options.failSnapshotAfterSharing &&
+              calls.some((call) => call.args.action === "sharing-kind")
+            )
+              throw new Error("Workspace refresh unavailable");
+            return clone({
               ...state,
               inactive: [...archivedProjects, ...deletedProjects],
               managedProjects: [
@@ -435,7 +463,7 @@ export async function settingsFixture(
           }
           if (command === "sync_progress")
             return { user: state.user, progress: null };
-          calls.push({ command, args: structuredClone(args) });
+          calls.push({ command, args: clone(args) });
           if (command === "profile_events") {
             const callback = controls.pluginCallback;
             controls.pluginCallback = "";
@@ -586,17 +614,45 @@ export async function settingsFixture(
               controls.pluginUpdateCheckError = false;
               throw "Plugin status unavailable";
             }
-            return structuredClone(controls.pluginUpdateStatus);
+            return clone(controls.pluginUpdateStatus);
           }
           if (command === "update_orka_plugins") {
             await wait(options.pluginUpdates?.updateDelay ?? 0);
             controls.pluginUpdateStatus =
               controls.pluginUpdateResults.shift() ??
               controls.pluginUpdateStatus;
-            return structuredClone(controls.pluginUpdateStatus);
+            return clone(controls.pluginUpdateStatus);
+          }
+          if (command === "install_orka_plugin") {
+            await wait(options.pluginUpdates?.installDelay ?? 0);
+            await pendingPluginInstall;
+            if (controls.pluginInstallError) {
+              const failure = controls.pluginInstallError;
+              controls.pluginInstallError = false;
+              if (failure === "unavailable") {
+                return {
+                  host: args.host,
+                  status: "unavailable",
+                  installedVersion: null,
+                };
+              }
+              throw "Plugin installation failed";
+            }
+            const report = controls.pluginUpdateStatus;
+            const installed = {
+              host: args.host,
+              status: "installed" as const,
+              installedVersion: report.bundledVersion,
+            };
+            report.hosts = report.hosts.map((entry) =>
+              entry.host === args.host
+                ? { ...installed, status: "up_to_date" }
+                : entry,
+            );
+            return clone(installed);
           }
           if (command === "update_status") {
-            const update = structuredClone(controls.update);
+            const update = clone(controls.update);
             const error = controls.updateError;
             await wait(controls.updateDelay);
             if (error) throw error;
@@ -613,6 +669,76 @@ export async function settingsFixture(
           if (command === "plugin:dialog|open")
             return options.cancelPicker ? null : "/Projects/website";
           if (command.startsWith("plugin:")) return null;
+          if (
+            command === "scan_project_folders" &&
+            options.repositoryRecovery === "folder-selection"
+          )
+            return [
+              { name: "desktop", path: "/Projects/desktop" },
+              { name: "docs", path: "/Projects/docs" },
+            ];
+          if (command === "repository_command" && options.repositoryRecovery) {
+            const { action, input } = args;
+            if (action === "capabilities")
+              return { enabled: true, recovery: true };
+            if (action === "jobs") return [];
+            if (action === "status") return { connected: true };
+            if (action === "review-source-folders")
+              return input.paths.map((path: string) => ({
+                path,
+                state: path === "/Projects/desktop" ? "verify" : "new",
+              }));
+            if (action === "connect-source-folder") {
+              if (
+                options.repositoryRecovery === "folder-selection" &&
+                input.path === "/Projects/desktop" &&
+                !input.separateOnUnavailable
+              )
+                throw new Error(
+                  "Choose the checkout that matches the saved repository.",
+                );
+              const project = projects.find((p) => p.id === input.projectId)!;
+              const source = project.sources.find(
+                (s) => s.id === input.sourceId,
+              );
+              if (source)
+                Object.assign(source, {
+                  path: input.path,
+                  folderState: "connected",
+                });
+              return true;
+            }
+            if (action === "verify-source-folder") {
+              if (
+                options.repositoryRecovery === "retry" &&
+                recoveryChecks++ === 0
+              )
+                return { state: "unavailable", reason: "retry" };
+              if (options.repositoryRecovery === "matching-source")
+                return {
+                  state: "different",
+                  matchingSource: { id: "public", name: "public desktop" },
+                };
+              if (!input.previousRemote) return { state: "needs-owner" };
+              return {
+                state: "repairable",
+                repository: { id: "1234", fullName: "example/desktop" },
+                expectedRemoteKey: "a".repeat(64),
+                expectedRevision: 0,
+              };
+            }
+            if (action === "repair-source-folder") {
+              const source = projects
+                .find((p) => p.id === input.projectId)
+                ?.sources.find((s) => s.id === input.sourceId);
+              if (!source) throw new Error("Source not found");
+              Object.assign(source, {
+                path: input.path,
+                folderState: "connected",
+              });
+              return { state: "connected" };
+            }
+          }
           if (command === "list_handoffs") {
             await wait(controls.handoffsDelay);
             if (controls.handoffsError) {
@@ -623,7 +749,7 @@ export async function settingsFixture(
               return { supported: false, handoffs: [] };
             return {
               supported: true,
-              handoffs: structuredClone(controls.handoffs),
+              handoffs: clone(controls.handoffs),
             };
           }
           if (command === "revoke_handoff") {
@@ -682,7 +808,7 @@ export async function settingsFixture(
             await wait(controls.delay);
             if (options.devices === "unavailable" || controls.failRefresh)
               throw new Error("Service unavailable");
-            return structuredClone(
+            return clone(
               options.noCachedDevices
                 ? (options.deviceRows ?? [])
                 : state.devices,
@@ -711,11 +837,11 @@ export async function settingsFixture(
           }
           if (command === "governance_command") {
             if (args.action === "catalog") {
-              const result = structuredClone(catalog);
+              const result = clone(catalog);
               if (args.input.projectId === "two") {
                 result.owner = false;
                 result.role = "member";
-                result.rolePolicies = structuredClone(policies);
+                result.rolePolicies = clone(policies);
                 result.rolePolicies.member.memory = "none";
               }
               await wait(controls.delay);
@@ -724,7 +850,7 @@ export async function settingsFixture(
             }
             if (args.action === "role-policy")
               return {
-                policies: structuredClone(catalog.rolePolicies),
+                policies: clone(catalog.rolePolicies),
                 policyRevision: catalog.policyRevision,
               };
             if (args.action === "policy-operation")
@@ -752,7 +878,7 @@ export async function settingsFixture(
                 throw new Error("403: Only the Owner can change role policies");
               const result = {
                 operationId: args.input.operationId,
-                policies: structuredClone(args.input.policies),
+                policies: clone(args.input.policies),
                 policyRevision: catalog.policyRevision + 1,
               };
               if (!operations.has(args.input.operationId)) {
@@ -842,7 +968,7 @@ export async function settingsFixture(
               };
             }
             if (args.action === "list")
-              return { supported: true, projects: structuredClone(projects) };
+              return { supported: true, projects: clone(projects) };
             if (args.action === "show") {
               const index = disabledProjects.findIndex(
                 (item) => item.id === args.input.projectId,
@@ -973,10 +1099,19 @@ export async function settingsFixture(
             }
             if (args.action === "local_name")
               Object.assign(project, { localName: args.input.name });
-            if (args.action === "sharing") {
+            if (args.action === "sharing" || args.action === "sharing-kind") {
+              if (options.sharingDelay)
+                await new Promise((resolve) =>
+                  setTimeout(resolve, options.sharingDelay),
+                );
               if (options.failSharing && !failedSharing) {
                 failedSharing = true;
-                throw new Error("Service unavailable. Try again.");
+                throw new Error("Sync is busy. Try again.");
+              }
+              if (args.action === "sharing-kind") {
+                project.sharing[args.input.kind as keyof ProjectSharing] =
+                  args.input.enabled;
+                return clone({ sharing: project.sharing });
               }
               project.sharing = args.input.sharing;
             }

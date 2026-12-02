@@ -118,10 +118,11 @@ export function useRepositories(
   const scope = useWorkspaceScope();
   const capabilities = useQuery({
     queryKey: ["repository-capabilities", scope],
-    queryFn: async () =>
-      (await call<{ enabled: boolean }>("capabilities")).enabled === true,
+    queryFn: () =>
+      call<{ enabled: boolean; recovery?: boolean }>("capabilities"),
   });
-  const enabled = capabilities.data === true;
+  const enabled = capabilities.data?.enabled === true;
+  const recovery = capabilities.data?.recovery === true;
   const {
     data,
     isPending: statusPending,
@@ -419,6 +420,7 @@ export function useRepositories(
   return {
     call,
     enabled,
+    recovery,
     status,
     statusPending,
     authorization,

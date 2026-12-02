@@ -1,3 +1,4 @@
+import { createRequestId } from "../../lib/request-id.js";
 import {
   forwardRef,
   useEffect,
@@ -10,7 +11,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { invoke } from "../platform/product-command.js";
 import { listen } from "@tauri-apps/api/event";
 import { forgetShapes } from "skullet";
-import type { Snapshot } from "../../types.js";
+import type { ProjectSharing, Snapshot } from "../../types.js";
 import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
 import { Switch } from "../ui/switch.js";
@@ -57,6 +58,11 @@ export interface SettingsNavigationHandle {
     onGuardCloseAutoFocus: (accepted: boolean) => void,
   ) => void;
 }
+type SharingEdit = {
+  kind: keyof ProjectSharing;
+  enabled: boolean;
+  status: "saving" | "failed" | "saved";
+};
 type Destination =
   { section: SettingsSection; projectId: string } | (() => void) | "close";
 const normalized = (section: SettingsSection) =>
@@ -87,6 +93,7 @@ export const SettingsModal = forwardRef<
     busy: boolean;
     run: (action: () => Promise<unknown>) => Promise<void>;
     onSignedOut: () => void;
+    onSharingSaved: (projectId: string, sharing: ProjectSharing) => void;
     onSyncActivity: (projectId: string) => void;
     onManage: (projectId: string, section: "requests" | "logs") => void;
     onViewInactiveProject: (projectId: string) => void;
@@ -102,6 +109,7 @@ export const SettingsModal = forwardRef<
     busy: workspaceBusy,
     run: workspaceRun,
     onSignedOut,
+    onSharingSaved,
     onSyncActivity,
     onManage,
     onViewInactiveProject,
@@ -132,8 +140,13 @@ export const SettingsModal = forwardRef<
     project?.role === "owner" ? project.name : (project?.localName ?? null);
   const name = nameDraft ? nameDraft.value : savedName;
   const nameDirty = nameDraft !== null && (name?.trim() ?? null) !== savedName;
-  const [sharing, setSharing] = useState(project?.sharing ?? legacySharing),
-    [savedSharing, setSavedSharing] = useState(sharing);
+  const [sharingEdit, setSharingEdit] = useState<SharingEdit | null>(null);
+  const [sharingError, setSharingError] = useState("");
+  const savedSharing = project?.sharing ?? legacySharing;
+  const sharing =
+    sharingEdit?.status === "saving"
+      ? { ...savedSharing, [sharingEdit.kind]: sharingEdit.enabled }
+      : savedSharing;
   const [sync, setSync] = useState(() => syncDraft(state)),
     [savedSync, setSavedSync] = useState(sync);
   const [serviceDirty, setServiceDirty] = useState(false),
@@ -163,6 +176,7 @@ export const SettingsModal = forwardRef<
     locked = useRef(false),
     active = useRef(true),
     heading = useRef<HTMLDivElement>(null);
+  const sharingFocus = useRef<HTMLElement | null>(null);
   const connectProject = useConnectProject();
   useEffect(() => {
     active.current = true;
@@ -176,11 +190,6 @@ export const SettingsModal = forwardRef<
   useLayoutEffect(() => {
     if (focusTarget) focusSection(heading.current, focusTarget.section);
   }, [focusTarget]);
-  const sharingDirty = Object.keys(sharing).some(
-    (key) =>
-      sharing[key as keyof typeof sharing] !==
-      savedSharing[key as keyof typeof sharing],
-  );
   const scheduleDirty =
     sync.minutes !== savedSync.minutes ||
     sync.background !== savedSync.background;
@@ -189,7 +198,7 @@ export const SettingsModal = forwardRef<
     sync.memoryNewestEditWins !== savedSync.memoryNewestEditWins;
   const dirty = () =>
     section === "general"
-      ? nameDirty || sharingDirty
+      ? nameDirty
       : section === "sync"
         ? syncDirty
         : serviceDirty || Boolean(editor.current?.dirty);
@@ -210,6 +219,17 @@ export const SettingsModal = forwardRef<
         ?.catalog.members?.length ?? null)
     : null;
   const busy = workspaceBusy || saving;
+  useEffect(() => {
+    if (busy || sharingEdit?.status === "saving" || !sharingFocus.current)
+      return;
+    const frame = window.requestAnimationFrame(() => {
+      const control = sharingFocus.current;
+      sharingFocus.current = null;
+      if (document.activeElement === document.body)
+        control?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [busy, sharingEdit]);
   const syncMinutes = state.config?.syncMinutes;
   const background = state.background;
   const memoryNewestEditWins = state.memoryNewestEditWins ?? true;
@@ -224,12 +244,6 @@ export const SettingsModal = forwardRef<
     return () => window.clearTimeout(timer);
   }, [section, hasConfig, background]);
   useEffect(() => {
-    if (!sharingDirty && project?.sharing) {
-      setSharing(project.sharing);
-      setSavedSharing(project.sharing);
-    }
-  }, [project?.sharing, sharingDirty]);
-  useEffect(() => {
     if (!syncDirty) {
       const next = {
         minutes: hasConfig ? String(syncMinutes ?? 15) : "",
@@ -240,7 +254,11 @@ export const SettingsModal = forwardRef<
       setSavedSync(next);
     }
   }, [syncMinutes, background, memoryNewestEditWins, syncDirty, hasConfig]);
-  const run = async (action: () => Promise<unknown>, message = "") => {
+  const run = async (
+    action: () => Promise<unknown>,
+    message = "",
+    reportError = setError,
+  ) => {
     if (locked.current || workspaceBusy) return false;
     locked.current = true;
     setSaving(true);
@@ -251,7 +269,7 @@ export const SettingsModal = forwardRef<
       if (active.current) setNotice(message);
       return true;
     } catch (error) {
-      if (active.current) setError(String(error));
+      if (active.current) reportError(String(error));
       return false;
     } finally {
       locked.current = false;
@@ -272,11 +290,9 @@ export const SettingsModal = forwardRef<
       if (active.current) setFolderBusy(false);
     }
   };
-  const reset = (id = projectId) => {
-    const target = state.projects.find((item) => item.id === id);
-    const choices = target?.sharing ?? legacySharing;
-    setSharing(choices);
-    setSavedSharing(choices);
+  const reset = () => {
+    setSharingEdit(null);
+    setSharingError("");
     setNameDraft(null);
     const preferences = syncDraft(state);
     setSync(preferences);
@@ -288,7 +304,7 @@ export const SettingsModal = forwardRef<
     setNotice("");
   };
   const selectSection = (id: string, next: SettingsSection) => {
-    reset(id);
+    reset();
     setProjectId(id);
     setSection(normalized(next));
     onSectionChange?.(normalized(next));
@@ -334,7 +350,7 @@ export const SettingsModal = forwardRef<
     requestExit: requestNavigation,
     requestProject: (id, action) =>
       request(() => {
-        reset(id);
+        reset();
         setProjectId(id);
         action();
       }),
@@ -417,6 +433,42 @@ export const SettingsModal = forwardRef<
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
   });
+  async function saveSharing(kind: keyof ProjectSharing, enabled: boolean) {
+    if (!availableProject || locked.current || workspaceBusy) return;
+    sharingFocus.current =
+      heading.current?.querySelector<HTMLElement>(
+        `[data-sharing-kind="${kind}"] :is([role="combobox"], [role="switch"])`,
+      ) ?? null;
+    setSharingError("");
+    setSharingEdit({ kind, enabled, status: "saving" });
+    const record = productAction();
+    let acknowledged = false;
+    await run(
+      async () => {
+        const { sharing } = await invoke<{ sharing: ProjectSharing }>(
+          "project_command",
+          {
+            action: "sharing-kind",
+            input: { projectId, kind, enabled },
+          },
+        );
+        acknowledged = true;
+        onSharingSaved(projectId, sharing);
+        record("settings_sharing_changed", kind, enabled);
+      },
+      "",
+      (error) => {
+        if (!acknowledged) setSharingError(error);
+      },
+    );
+    if (active.current)
+      setSharingEdit({
+        kind,
+        enabled,
+        status: acknowledged ? "saved" : "failed",
+      });
+  }
+
   async function save() {
     if (
       projectUnavailable &&
@@ -474,59 +526,34 @@ export const SettingsModal = forwardRef<
         );
         return false;
       }
-      const completed: string[] = [];
       return run(async () => {
         try {
-          if (nameDirty) {
-            await invoke("project_command", {
-              action: project.role === "owner" ? "rename" : "local_name",
-              input: {
-                projectId,
-                name: name?.trim() ?? null,
-                ...(project.role === "owner" && nameDraft
-                  ? {
-                      requestId: nameDraft.requestId,
-                      expectedRevision: nameDraft.revision,
-                    }
-                  : {}),
-              },
-            });
-            record(
-              project.role === "owner"
-                ? "project_renamed"
-                : "project_alias_changed",
-            );
-            if (active.current) setNameDraft(null);
-            completed.push("Project name saved.");
-          }
-          if (sharingDirty) {
-            await invoke("project_command", {
-              action: "sharing",
-              input: { projectId, sharing },
-            });
-            for (const kind of Object.keys(
-              sharing,
-            ) as (keyof typeof sharing)[]) {
-              if (sharing[kind] !== savedSharing[kind])
-                record("settings_sharing_changed", kind, sharing[kind]);
-            }
-            if (active.current) setSavedSharing(sharing);
-            completed.push("Sharing choices saved.");
-          }
+          await invoke("project_command", {
+            action: project.role === "owner" ? "rename" : "local_name",
+            input: {
+              projectId,
+              name: name?.trim() ?? null,
+              ...(project.role === "owner" && nameDraft
+                ? {
+                    requestId: nameDraft.requestId,
+                    expectedRevision: nameDraft.revision,
+                  }
+                : {}),
+            },
+          });
+          record(
+            project.role === "owner"
+              ? "project_renamed"
+              : "project_alias_changed",
+          );
+          if (active.current) setNameDraft(null);
         } catch (error) {
-          if (
-            active.current &&
-            nameDirty &&
-            !completed.length &&
-            String(error).includes("409:")
-          )
+          if (active.current && String(error).includes("409:"))
             setNameDraft((draft) =>
               draft ? { ...draft, review: null } : draft,
             );
           record("settings_save_failed", "general");
-          throw new Error(`${completed.join(" ")} ${String(error)}`.trim(), {
-            cause: error,
-          });
+          throw error;
         }
       }, "Changes saved.");
     }
@@ -681,7 +708,7 @@ export const SettingsModal = forwardRef<
                   readOnly
                   value={
                     section === "general"
-                      ? `Project name: ${name ?? project!.name}\nSharing: ${JSON.stringify(sharing)}`
+                      ? (name ?? project!.name)
                       : (editor.current?.draftText?.() ?? "No unsaved text.")
                   }
                 />
@@ -716,11 +743,16 @@ export const SettingsModal = forwardRef<
                       action={
                         <Button
                           variant="primary"
-                          disabled={busy || (!nameDirty && !sharingDirty)}
+                          disabled={busy || !nameDirty}
                           onClick={() => void save()}
                         >
-                          {saving && <ActivityIndicator />}
-                          {saving ? "Saving…" : "Save changes"}
+                          {saving && sharingEdit?.status !== "saving" ? (
+                            <>
+                              <ActivityIndicator /> Saving…
+                            </>
+                          ) : (
+                            "Save changes"
+                          )}
                         </Button>
                       }
                     />
@@ -732,7 +764,7 @@ export const SettingsModal = forwardRef<
                         setNameDraft({
                           ...nameDraft,
                           value,
-                          requestId: crypto.randomUUID(),
+                          requestId: createRequestId(),
                           revision:
                             nameDraft?.revision ??
                             project.lifecycleRevision ??
@@ -770,7 +802,7 @@ export const SettingsModal = forwardRef<
                                   setNameDraft({
                                     value: nameDraft.value,
                                     revision: nameDraft.review!.revision,
-                                    requestId: crypto.randomUUID(),
+                                    requestId: createRequestId(),
                                   });
                                   setError("");
                                 }}
@@ -866,12 +898,36 @@ export const SettingsModal = forwardRef<
                         context="settings"
                         value={sharing}
                         disabled={busy}
-                        onChange={(value) => {
-                          setSharing(value);
-                          setError("");
-                          setNotice("");
-                        }}
+                        onChange={(value, kind) =>
+                          void saveSharing(kind, value[kind])
+                        }
                       />
+                      {sharingEdit?.status === "saving" && (
+                        <p role="status">
+                          <ActivityIndicator /> Saving sharing choice…
+                        </p>
+                      )}
+                      {sharingEdit?.status === "saved" && (
+                        <p role="status">Sharing choice saved.</p>
+                      )}
+                      {sharingEdit?.status === "failed" && (
+                        <div className="settings-notice">
+                          <p role="alert">
+                            Couldn’t save the sharing choice. {sharingError}
+                          </p>
+                          <Button
+                            disabled={busy}
+                            onClick={() =>
+                              void saveSharing(
+                                sharingEdit.kind,
+                                sharingEdit.enabled,
+                              )
+                            }
+                          >
+                            Retry sharing change
+                          </Button>
+                        </div>
+                      )}
                     </section>
                   </>
                 )}

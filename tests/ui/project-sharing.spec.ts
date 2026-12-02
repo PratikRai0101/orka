@@ -11,7 +11,7 @@ const off: ProjectSharing = {
   skill: false,
   env: false,
 };
-const automaticDefault = { ...off, memory: true, plan: true, skill: true };
+const automaticDefault = { ...off, memory: true, skill: true };
 const inviteToken = "ab".repeat(24);
 
 async function fixture(
@@ -40,7 +40,13 @@ async function fixture(
       ];
       type Args = {
         action?: string;
-        input?: { name?: string; sharing: ProjectSharing; projectId: string };
+        input?: {
+          name?: string;
+          sharing: ProjectSharing;
+          projectId: string;
+          kind: keyof ProjectSharing;
+          enabled: boolean;
+        };
         id?: string;
         path?: string;
         paths?: string[];
@@ -123,10 +129,17 @@ async function fixture(
                   path,
                 }),
               );
-            if (command === "project_command")
-              projects.find((p) => p.id === args.input!.projectId)!.sharing = {
-                ...args.input!.sharing,
-              };
+            if (
+              command === "project_command" &&
+              args.action === "sharing-kind"
+            ) {
+              const { projectId, kind, enabled } = args.input!;
+              const sharing = projects.find(
+                (p) => p.id === projectId,
+              )!.sharing!;
+              sharing[kind] = enabled;
+              return { sharing };
+            }
             if (command === "env_command") {
               if (args.action === "capabilities")
                 return { enabled: false, supported: true };
@@ -159,7 +172,7 @@ for (const size of [
   { width: 1160, height: 800 },
   { width: 900, height: 640 },
 ]) {
-  test(`add project defaults to automatic context and selective sessions with keyboard selection at ${size.width}`, async ({
+  test(`add project defaults to automatic memories and skills with keyboard selection at ${size.width}`, async ({
     page,
   }, testInfo) => {
     await page.setViewportSize(size);
@@ -181,7 +194,9 @@ for (const size of [
       await expect(
         dialog.getByRole("combobox", { name: label + " sharing", exact: true }),
       ).toContainText(
-        label === "Sessions" ? "Only when asked" : "Share automatically",
+        label === "Memories" || label === "Skills"
+          ? "Share automatically"
+          : "Only when asked",
       );
     }
     await dialog
@@ -225,7 +240,7 @@ for (const size of [
       input: {
         name: "My workspace",
         requestId: expect.any(String),
-        sharing: automaticDefault,
+        sharing: { ...automaticDefault, plan: true },
       },
       onProgress: expect.anything(),
     });
@@ -279,7 +294,9 @@ for (const size of [
           exact: true,
         });
         await expect(choice).toContainText(
-          label === "Sessions" ? "Only when asked" : "Share automatically",
+          label === "Memories" || label === "Skills"
+            ? "Share automatically"
+            : "Only when asked",
         );
         await expect(choice).toBeInViewport({ ratio: 1 });
       }
@@ -326,7 +343,7 @@ test("cancel creates nothing and reopening resets choices", async ({
   ).toContainText("Share automatically");
 });
 
-test("saving no categories and connecting a folder carries private defaults", async ({
+test("connecting a folder keeps the default sharing choices", async ({
   page,
 }) => {
   await fixture(page);
@@ -577,17 +594,17 @@ test("ENVs require project opt-in even when global setup is available", async ({
   await page.getByRole("button", { name: "Open sharing settings" }).click();
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await settings.getByRole("switch", { name: "ENVs", exact: true }).check();
-  await settings.getByRole("button", { name: "Save changes" }).click();
   await expect(
-    settings.getByText("Changes saved.", { exact: true }),
+    settings.getByText("Sharing choice saved.", { exact: true }),
   ).toBeVisible();
   expect(
     (await calls(page)).find(
-      (c) => c.command === "project_command" && c.args.action === "sharing",
+      (c) =>
+        c.command === "project_command" && c.args.action === "sharing-kind",
     )?.args,
   ).toEqual({
-    action: "sharing",
-    input: { projectId: "project", sharing: { ...off, env: true } },
+    action: "sharing-kind",
+    input: { projectId: "project", kind: "env", enabled: true },
   });
   await page.keyboard.press("Escape");
   await expect(

@@ -1,4 +1,4 @@
-use crate::{db, governance, packages, projects};
+use crate::{db, governance, packages};
 use rusqlite::Connection;
 use serde_json::Value;
 use std::{collections::BTreeSet, path::Path};
@@ -253,9 +253,6 @@ pub fn preview(text: &str) -> String {
 }
 
 pub fn catalog(db: &Connection, project: &Value) -> db::Result<Vec<Entry>> {
-    if !projects::sharing_allowed(project, "memory") {
-        return Ok(vec![]);
-    }
     let id = project["id"].as_str().ok_or("Missing project")?;
     let resources = db::rows(db,"SELECT value FROM resources WHERE project=? AND json_extract(value,'$.kind')='memory' AND json_extract(value,'$.deleted')=0 ORDER BY json_extract(value,'$.updatedAt') DESC, id",&[&id])?;
     let superseded: BTreeSet<_> = resources

@@ -3,7 +3,11 @@ import base from "./playwright.config.js";
 
 export default defineConfig({
   ...base,
-  testMatch: ["settings.spec.ts", "command-palette.spec.ts"],
+  testMatch: [
+    "settings.spec.ts",
+    "command-palette.spec.ts",
+    "webkit-baseline.spec.ts",
+  ],
   workers: 2,
   outputDir: "artifacts/production-ui-results",
   use: {

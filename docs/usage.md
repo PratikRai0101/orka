@@ -1,6 +1,6 @@
 # Orka v1
 
-Add or join a project, choose what to share from this Mac, map it to a local folder, and inspect **Memories, Skills, Sessions, Plans**. Sharing choices control automatic synchronization independently of local visibility. Editing opens your existing editor. Settings contain project sharing, the sync interval, background service, and connected devices.
+Add or join a project, choose what to share from this Mac, map it to a local folder, and inspect **Memories, Skills, Sessions, Plans**. Sharing choices control automatic uploads from this Mac. Local browsing and authorized incoming sync continue under either choice. Editing opens your existing editor. Settings contain project sharing, the sync interval, background service, and connected devices.
 
 Governed projects add resource permissions, private memory candidates and reviewed
 publication. See [sharing and private memory](governed-sharing.md) for setup,
@@ -104,7 +104,7 @@ ignore rules. Local instruction candidates from excluded sources are dismissed
 with their contents retained; submitted requests are not changed.
 
 - Skills include `SKILL.md`, scripts, references, binary assets, and executable flags. Orka materializes both `.agents/skills/<name>` and `.claude/skills/<name>`, tracks both copies, and merges changes from either. Package limits are 200 files, 1 MB per file, and 4 MB total. Symlinks and unsafe paths are rejected.
-- In Skills, **Add skills** in the toolbar opens a popover under the button. It scans Codex's configured home (`CODEX_HOME`, otherwise `~/.codex`) under `skills`, `~/.agents/skills`, and Claude's configured home (`CLAUDE_CONFIG_DIR`, otherwise `~/.claude`) under `skills`, including nested skill folders. Search by name, tick one or more skills, and choose **Add N skills**. **Select all** applies to the current search; selections survive filtering. Pointing at or focusing a skill shows its description, file count, and path beside the popover. Skills already in the project, or that cannot be read safely, are hidden until a search matches them; they then appear dimmed with the reason and cannot be selected. Every open reads the folders again. A batch scans once, waits for one workspace lock, and reports each result independently. Successful skills are installed and leave the list. A skill whose folder changed since the list was read stays selected with **Try again**; a failure that a retry cannot fix, such as a name already in the project, clears that selection and is explained in a toast. The popover cannot be closed while skills are being added. With more than one connected repository, **Add to repository** chooses the destination; changing it clears the selection and reads the folders again. Complete packages are copied into both project skill folders; global originals and existing project skills are preserved. If sync or another project operation is active, adding requests priority and waits up to five minutes instead of immediately failing. Sync yields between completed project scans, uploads, and resource updates, so the import can proceed without interrupting a write. A yielded sync resumes later and keeps its previous completed-sync status. Account, folder, and sharing settings are rechecked before copying; a wait timeout leaves files unchanged and can be retried. A connected project folder is required. With Skills sharing enabled, imports queue automatically for project sync, including projects with resource permissions. The server publishes directly when the user has permission; otherwise it creates an approval request only when suggestion permission allows it. The current server permissions are checked on upload, so cached publishing rights cannot bypass a later permission change. Offline work retries with the same saved request after restart. Disabling Skills sharing pauses queued imports. A confirmed upload marks the exact unchanged package as installed on its author’s Mac in the selected repository, including projects containing multiple repositories. After imports and incoming skill changes, Orka refreshes Codex’s skill catalogue using its app-server with `forceReload`. Refresh requests persist across restarts and failures appear in the project’s sync issues until a later retry succeeds; a refresh failure does not undo installation or repeat the cloud upload. Older Codex versions without this method retain filesystem discovery. Existing installed skills receive a one-time catalogue refresh after upgrading Orka. On updated teammates’ Macs, enabling Skills sharing automatically installs authorized shared skills and clean updates into both project skill folders during sync. A connected folder is required. Existing local edits, conflicting copies, unsafe paths, and incomplete installations remain protected and appear as sync issues for resolution. Queued sharing does not appear as a manual candidate review. Permission and conflict failures stay visible in sync issues. Legacy projects continue to queue normal sync. With sharing off, additions stay on this Mac. Local additions appear immediately in the main Skills tab, marked with a laptop icon for **On this Mac**, with readable package files. For imported global skills, the row description says **From your global skills** when pointed at or focused. The reader shows a **Global** badge. This local origin marker remains after sharing; earlier imports are recognized once by matching their package contents against a global skill, then cached without reading chat history. A fresh import of a previously deleted shared skill appears locally while the old shared deletion stays unchanged. They contribute to the sidebar count and are replaced by one shared row after publication. Rows and reader details distinguish **Sharing queued**, **Awaiting approval**, **Sharing paused**, and **Sharing blocked** from **On this Mac**. Sharing review remains separate from browsing.
+- In Skills, **Add skills** in the toolbar opens a popover under the button. It scans Codex's configured home (`CODEX_HOME`, otherwise `~/.codex`) under `skills`, `~/.agents/skills`, and Claude's configured home (`CLAUDE_CONFIG_DIR`, otherwise `~/.claude`) under `skills`, including nested skill folders. Search by name, tick one or more skills, and choose **Add N skills**. **Select all** applies to the current search; selections survive filtering. Pointing at or focusing a skill shows its description, file count, and path beside the popover. Skills already in the project, or that cannot be read safely, are hidden until a search matches them; they then appear dimmed with the reason and cannot be selected. Every open reads the folders again. A batch scans once, waits for one workspace lock, and reports each result independently. Successful skills are installed and leave the list. A skill whose folder changed since the list was read stays selected with **Try again**; a failure that a retry cannot fix, such as a name already in the project, clears that selection and is explained in a toast. The popover cannot be closed while skills are being added. With more than one connected repository, **Add to repository** chooses the destination; changing it clears the selection and reads the folders again. Complete packages are copied into both project skill folders; global originals and existing project skills are preserved. If sync or another project operation is active, adding requests priority and waits up to five minutes instead of immediately failing. Sync yields between completed project scans, uploads, and resource updates, so the import can proceed without interrupting a write. A yielded sync resumes later and keeps its previous completed-sync status. Account, folder, and sharing settings are rechecked before copying; a wait timeout leaves files unchanged and can be retried. A connected project folder is required. With automatic Skills sharing enabled, imports queue automatically for publication, including projects with resource permissions. The server publishes directly when the user has permission; otherwise it creates an approval request only when suggestion permission allows it. The current server permissions are checked on upload, so cached publishing rights cannot bypass a later permission change. Offline work retries with the same saved request after restart. Choosing **Only when asked** pauses automatic uploads of queued imports. A confirmed upload marks the exact unchanged package as installed on its author’s Mac in the selected repository, including projects containing multiple repositories. After imports and incoming skill changes, Orka refreshes Codex’s skill catalogue using its app-server with `forceReload`. Refresh requests persist across restarts and failures appear in the project’s sync issues until a later retry succeeds; a refresh failure does not undo installation or repeat the cloud upload. Older Codex versions without this method retain filesystem discovery. Existing installed skills receive a one-time catalogue refresh after upgrading Orka. On teammates’ Macs, sync installs authorized shared skills and clean updates into both skill folders in the connected repository under either sharing choice. Existing local edits, conflicting copies, unsafe paths, and incomplete installations remain protected and appear as sync issues for resolution. Queued sharing does not appear as a manual candidate review. Permission and conflict failures stay visible in sync issues. Legacy projects continue to queue normal sync. Under **Only when asked**, additions stay on this Mac until explicitly shared. Local additions appear immediately in the main Skills tab, marked with a laptop icon for **On this Mac**, with readable package files. For imported global skills, the row description says **From your global skills** when pointed at or focused. The reader shows a **Global** badge. This local origin marker remains after sharing; earlier imports are recognized once by matching their package contents against a global skill, then cached without reading chat history. A fresh import of a previously deleted shared skill appears locally while the old shared deletion stays unchanged. They contribute to the sidebar count and are replaced by one shared row after publication. Rows and reader details distinguish **Sharing queued**, **Awaiting approval**, **Sharing paused**, and **Sharing blocked** from **On this Mac**. Sharing review remains separate from browsing.
 - The main Skills tab lists skills in a table: name, repository, who shared it, and one status. A people icon marks a skill **Shared with team** and a laptop icon one **On this Mac**. When a skill is in several states the most urgent status shows. **Search** matches skill names. **Filter** narrows by status, the person who shared a skill, repository, and location; several options can be ticked in one category, each active category shows as a chip, and **Clear all** removes them. **Sort** orders by name (the default), status, repository, shared by, or last updated, in either direction. Search, filters, and sort last while the app is open. Every row has a more button with the same actions as a right-click.
 - Plans include project Markdown files under `.codex/plans/` and `.claude/plans/`, plus Claude's project-relative `plansDirectory` from user, project, and local settings. Global native plan files are included only when a project session references them through provider metadata or tool inputs. Unreferenced global plans remain private. Codex proposals (`<proposed_plan>` and completed `Plan` events) and `update_plan` progress lists are extracted from complete session history, including paginated history. Claude `ExitPlanMode` inline plans are used when no referenced plan file is available. Each session keeps its latest proposal and progress list; prior revisions remain in shared snapshots.
 - The Plans tab supports search, filters, formatted Markdown, revision diffs, editor access, links, and ZIP import/export. Plans are bounded to one non-executable UTF-8 Markdown file of at most 1 MB. Project plan files sync into the receiving Mac's project plan directory. Referenced global plans and session-derived plans sync into `.orka/plans/`, without changing native session history. Existing native plan files remain bound to their original paths on the source Mac. Edits to cached plans sync as ordinary text changes; unchanged session history does not revert those edits. A new native proposal or progress update produces a new revision. Rebuild the native app and deploy the updated API before using plans across Macs; older API versions reject the new resource kind visibly.
@@ -130,6 +130,8 @@ To open a session from a shell, copy its session link in Orka. Set `SESSION_ID` 
 Choose `codex` or `claude` and optionally `desktop`, `terminal`, `warp`, or `iterm2`. The default is `desktop`. A terminal handoff to a different provider can send the initial prompt immediately. The [Orka plugin](../plugins/orka/README.md#selected-sharing-and-handoffs) also exposes `open_session` for explicit requests.
 
 Same-tool resume uses native history. A cross-tool handoff exports a Markdown transcript and opens the target app's new-session composer with the prompt and project folder: `codex://threads/new` for Codex and the documented `claude://code/new` link for Claude. Confirm the folder and send the prefilled prompt to start the new conversation. Orka does not create or name an empty Codex rollout before the first message, or convert internal conversation state. A teammate's continuation is promoted durably to a new Orka identity with an owner activity notice. On latest-only services, promotion uses the exact cached source snapshot even if the teammate has since published an update. Hooks detect continuation immediately; scans also catch modified teammate snapshots.
+
+Use **Share handoff link** from a session’s menu to give someone a browser link. On services that support attachments, Orka selects up to 50 eligible project skills by default. Use **Select all** or **Clear** in **Project skills**, or change individual selections before creating the link. The handoff prompt lists the selected skills, and **Download ZIP** includes their redacted `SKILL.md` and supporting text files under `skills/`. The archive is reference material. Anyone with the link can view the handoff and download its contents until it expires or you revoke it.
 
 Project/resource links require project membership after sign-in. Invites are owner-issued, single-use, and expire after 24 hours. ZIP bundles contain a manifest, hashed file blobs, and an exported transcript for sessions. Import verifies paths, hashes, sizes, and modes before queuing changes.
 
@@ -172,11 +174,10 @@ Older services may show the edit in **Reviews** or keep an oversized upload on t
 ### Opt-in project sharing
 
 Create and Join offer independent **Share automatically** and **Only when asked**
-choices for Memories, Sessions, Plans, and Skills. New projects default to automatic
-Memories, Plans, and Skills, with Sessions shared only when asked. Choices are saved
-per project, per account, on this Mac. Existing choices are preserved and can be
-changed in **Settings → Sharing**. Local Sessions, Memories, and Plans remain visible
-under either choice.
+choices for Memories, Sessions, Plans, and Skills. Memories and Skills default to
+**Share automatically**. Plans and Sessions default to **Only when asked**.
+Existing choices are kept. In **Settings → General → Sharing**, each selection
+saves as you make it for that project and account on this Mac.
 
 Automatic publication indexes only selected ordinary categories. Browsing Sessions,
 Memories, and Plans also discovers local content in a separate private catalog,
@@ -188,16 +189,15 @@ remains immediate. Existing items and counts stay visible while updates load.
 In governed projects, automatic
 memory and skill sharing publishes discovered changes for owners and publishers,
 or submits them for approval for suggesters. Read-only content remains local.
-Shared skills install automatically into
-both project skill folders when Skills sharing is enabled and the member has
-access. Clean skill updates apply automatically; conflicting local edits are
-preserved for resolution. Shared instructions still require explicit local
-installation review. Other authorized ordinary resources sync.
-Disabling a category pauses its queued uploads, automatic local writes and
-deletions, preserving files and previously published content. Re-enabling resumes
-authorized work. Plans can be shared without full sessions: the scanner reads
-relevant history locally, without queuing those transcripts. Selecting Sessions
-shares complete conversations, including any plans or context in the transcript.
+**Only when asked** pauses automatic uploads for the category. Local items stay
+readable, and authorized incoming content continues to sync. Shared skills and
+clean updates install automatically into both skill folders in the connected
+repository. Conflicting edits stay available for resolution, and shared
+instructions still require local installation review.
+
+Plans can be shared without full sessions. The scanner reads relevant history
+locally to find plans. Selecting **Share automatically** for Sessions shares
+complete conversations, including any plans or context in the transcript.
 
 In Orka Cloud, open **Library** in the web Dashboard to browse the skills, plans,
 and sessions shared with your active projects. Search by title and filter by
@@ -220,9 +220,9 @@ Memory uses three-way line diffs: additions and uncontested deletions apply dire
 
 Legacy projects retain three-way line merging for plans and skill files. Governed
 instructions, skills and plans reject stale publication bases. Authorized shared
-skills install and update automatically when Skills sharing is enabled;
-changed instructions require explicit local installation review. Snapshots and tombstones
-remain available for history and retries; no Git commits are created.
+skills install and update automatically. Changed instructions require explicit
+local installation review. Snapshots and tombstones remain available for history
+and retries. Orka leaves Git commits to you.
 
 File errors are isolated to the affected item. Unreadable or unsafe skills, stale bindings, missing or corrupt cached uploads, failed downloads, and invalid memory entries remain visible for retry while independent work continues. An unavailable or replaced project folder pauses that project's filesystem work without stopping other projects. Download metadata is saved before blobs are fetched, so missing blobs retry after a restart even when the feed cursor has advanced. Verified source or downloaded bytes repair corrupt cache entries. Queued edits, local files, installation recovery records, and existing path and permission checks are preserved.
 
@@ -258,6 +258,25 @@ Choose **Link** in the invitation method control to create a joining link. Serve
 delivery open directly on **Copy joining link**. Delivery errors preserve the
 entered email and allow switching to a link. Invites retain your service's signup
 policy; an instance with signup disabled still needs operator-provisioned accounts.
+
+## Private Cloud
+
+On a service that offers Private Cloud, right-click one of your items and choose
+**Save to Private Cloud**. Review the snapshot and confirm the save. In the
+signed-in Dashboard, open **Account → Private Cloud** to find and remove your
+copies. A private save does not publish to any team project. You can still
+choose **Share with team** and follow the project's sharing policy separately.
+
+A new private session copy stores the readable conversation in a compressed
+format. To include tool calls and results for a specific session, turn on the
+option in its preview. Under **Settings → Profile**, change the default for
+future cloud copies on your account. This preference also applies to team shares
+on services that offer compact team sessions. Existing copies keep their saved
+contents until you explicitly update or remove them.
+
+Cloud connections need separate authorization to read Private Cloud. A saved
+transcript can give a cloud agent context in a new session. Original native
+sessions remain available through the existing desktop open and resume flows.
 
 ## Right-click item actions
 

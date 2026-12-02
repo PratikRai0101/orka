@@ -79,6 +79,7 @@ try {
             "tests/project-purge.integration.ts",
             "tests/sources.integration.ts",
             "tests/source-removal.integration.ts",
+            "tests/source-remote-key.integration.ts",
             "tests/project-invite.integration.ts",
             "tests/github.integration.ts",
             "tests/env.integration.ts",

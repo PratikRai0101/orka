@@ -49,15 +49,177 @@ const addedRepository = {
   fullName: "fixtures/new-repo",
   cloneUrl: "https://github.com/fixtures/new-repo.git",
 };
+const formerRepository = "fixtures/former-repo";
+const formerUrl = `https://github.com/${formerRepository}.git`;
+const formerPin = createHash("sha256")
+  .update(`orka-remote-v1:github.com/${formerRepository}`)
+  .digest("hex");
+const movedRepository = { ...repository, previousCloneUrls: [formerUrl] };
+const movedAgain = {
+  ...repository,
+  fullName: "fixtures/moved-again",
+  cloneUrl: "https://github.com/fixtures/moved-again.git",
+  previousCloneUrls: [formerUrl, repository.cloneUrl],
+};
+const inaccessibleRemote = "fixtures/inaccessible";
+const matchRequests: string[] = [];
+let unavailableRemoteReason = "github-access";
+let recovery:
+  | {
+      linked: boolean;
+      unavailable: boolean;
+      capabilitiesUnavailable?: boolean;
+      unavailableSource?: string;
+      role?: "owner" | "member";
+      registered?: { id: string; name: string; remoteKey?: string }[];
+    }
+  | undefined;
 const server = createServer((req, res) => {
   void (async () => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
     const input = JSON.parse(Buffer.concat(chunks).toString() || "{}") as {
       action: string;
-      input?: { sourceId?: string };
+      input?: {
+        sourceId?: string;
+        remote?: string;
+        previousRemote?: string;
+        expectedRemoteKey?: string;
+        expectedRevision?: number;
+        expectedRepositoryId?: string;
+      };
+      sourceId?: string;
+      remoteKey?: string;
+      sources?: { id: string; name: string; remoteKey?: string }[];
     };
     res.setHeader("Content-Type", "application/json");
+    if (recovery) {
+      if (req.url === "/v2/projects/capabilities") {
+        if (recovery.capabilitiesUnavailable) {
+          res.statusCode = 503;
+          res.end(
+            JSON.stringify({ error: "Capabilities temporarily unavailable" }),
+          );
+          return;
+        }
+        res.end(
+          JSON.stringify({ sourceRemoteKey: 1, sourceRepositoryRecovery: 1 }),
+        );
+        return;
+      }
+      if (req.url?.startsWith("/v2/projects?")) {
+        res.end(
+          JSON.stringify([
+            {
+              id: projectId,
+              name: "Repository test",
+              role: recovery.role ?? "owner",
+              sources: [
+                {
+                  id: sourceId,
+                  name: "private-repo",
+                  remoteKey: formerPin,
+                  ...(recovery.linked
+                    ? {
+                        repository: { ...movedRepository, revision: 1 },
+                        repositoryRevision: 1,
+                      }
+                    : {}),
+                },
+                ...(recovery.registered ?? []),
+              ],
+            },
+          ]),
+        );
+        return;
+      }
+      if (input.action === "verify-source") {
+        const reply =
+          recovery.unavailable ||
+          (recovery.unavailableSource &&
+            input.input?.sourceId === recovery.unavailableSource)
+            ? { state: "unavailable", reason: "github-access" }
+            : input.input?.remote === inaccessibleRemote
+              ? { state: "unavailable", reason: "github-access" }
+              : recovery.linked && input.input?.remote === movedAgain.fullName
+                ? {
+                    state: "verified",
+                    repository: movedAgain,
+                    remoteKey: formerPin,
+                    bindingRevision: 1,
+                  }
+                : input.input?.remote !== repository.fullName
+                  ? { state: "different" }
+                  : recovery.linked
+                    ? {
+                        state: "verified",
+                        repository: movedRepository,
+                        remoteKey: formerPin,
+                        bindingRevision: 1,
+                      }
+                    : input.input?.previousRemote === formerRepository
+                      ? {
+                          state: "repairable",
+                          repository,
+                          remoteKey: formerPin,
+                          bindingRevision: 0,
+                        }
+                      : { state: "needs-owner" };
+        res.end(JSON.stringify(reply));
+        return;
+      }
+      if (input.action === "match-source") {
+        matchRequests.push(input.input?.remote ?? "");
+        res.end(
+          JSON.stringify(
+            recovery.unavailable
+              ? { state: "unavailable", reason: "retry" }
+              : input.input?.remote === inaccessibleRemote
+                ? { state: "unavailable", reason: unavailableRemoteReason }
+                : recovery.linked && input.input?.remote === movedAgain.fullName
+                  ? { state: "matched", sourceId }
+                  : { state: "no-match" },
+          ),
+        );
+        return;
+      }
+      if (req.url === "/v2/projects/sources" && req.method === "POST") {
+        (recovery.registered ??= []).push(...(input.sources ?? []));
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (input.action === "set-source-remote") {
+        const source = recovery.registered?.find(
+          (source) => source.id === input.sourceId,
+        );
+        if (source && input.remoteKey) {
+          source.remoteKey ??= input.remoteKey;
+          res.end(
+            JSON.stringify({
+              sourceId: source.id,
+              remoteKey: source.remoteKey,
+            }),
+          );
+          return;
+        }
+      }
+      if (input.action === "repair-source") {
+        assert.equal(input.input?.previousRemote, formerRepository);
+        assert.equal(input.input?.expectedRemoteKey, formerPin);
+        assert.equal(input.input?.expectedRevision, 0);
+        assert.equal(input.input?.expectedRepositoryId, repository.id);
+        recovery.linked = true;
+        res.end(
+          JSON.stringify({
+            state: "verified",
+            repository: movedRepository,
+            remoteKey: formerPin,
+            bindingRevision: 1,
+          }),
+        );
+        return;
+      }
+    }
     if (catalogFailure && req.url?.startsWith("/v2/projects?")) {
       res.statusCode = catalogFailure;
       res.end(JSON.stringify({ error: "Project catalog is unavailable" }));
@@ -446,6 +608,269 @@ try {
   }
   catalogFailure = 0;
 
+  recovery = { linked: false, unavailable: false };
+  await mac.request({
+    action: "setup",
+    user,
+    url: service,
+    projectId,
+    path: home,
+    sources: [{ id: sourceId, name: "private-repo", remoteKey: formerPin }],
+  });
+  const addRemote = (path: string, remote: string, url: string) => {
+    execFileSync("/usr/bin/git", ["-C", path, "remote", "add", remote, url]);
+  };
+  const createCheckout = (name: string, url: string) => {
+    const path = join(home, "checkouts", name);
+    execFileSync("/usr/bin/git", ["init", "--quiet", path]);
+    addRemote(path, "origin", url);
+    return path;
+  };
+  const moved = {
+    ...input,
+    path: createCheckout("moved", repository.cloneUrl),
+  };
+  const verify = (previousRemote?: string) =>
+    command<{
+      state: string;
+      expectedRemoteKey: string;
+      expectedRevision: number;
+    }>("verify-source-folder", { ...moved, previousRemote });
+  assert.equal((await verify()).state, "needs-owner");
+  const preview = await verify(formerUrl);
+  assert.equal(preview.state, "repairable");
+  assert.equal(preview.expectedRemoteKey, formerPin);
+  assert.equal(preview.expectedRevision, 0);
+  assert.deepEqual(
+    await command("repair-source-folder", {
+      ...moved,
+      previousRemote: formerUrl,
+      expectedRemoteKey: preview.expectedRemoteKey,
+      expectedRevision: preview.expectedRevision,
+      expectedRepositoryId: repository.id,
+    }),
+    { state: "connected" },
+  );
+  assert.equal(recovery.linked, true);
+  const vanishedAlias = {
+    ...input,
+    path: createCheckout("reused-alias", formerUrl),
+  };
+  await assert.rejects(
+    command("connect-source-folder", vanishedAlias),
+    /saved Git repository/,
+  );
+  recovery.unavailable = true;
+  const pending = {
+    ...input,
+    path: createCheckout("verification-pending", repository.cloneUrl),
+  };
+  await assert.rejects(
+    command("connect-source-folder", pending),
+    /verify this checkout yet/,
+  );
+  assert.equal(
+    await command("connect-source-folder", moved),
+    false,
+    "GitHub access failure must not detach an unchanged verified checkout",
+  );
+  const inaccessibleUrl = `https://github.com/${inaccessibleRemote}.git`;
+  const discovered = createCheckout("renamed-again", inaccessibleUrl);
+  addRemote(discovered, "upstream", movedAgain.cloneUrl);
+  recovery.capabilitiesUnavailable = true;
+  await assert.rejects(
+    command("connect-source-folder", { projectId, path: discovered }),
+    /already in this project/,
+  );
+  recovery.unavailable = false;
+  unavailableRemoteReason = "retry";
+  const beforeMatch = matchRequests.length;
+  assert.equal(
+    await command("connect-source-folder", { projectId, path: discovered }),
+    false,
+  );
+  assert.deepEqual(matchRequests.slice(beforeMatch), [
+    inaccessibleRemote,
+    movedAgain.fullName,
+  ]);
+  unavailableRemoteReason = "github-access";
+  const inaccessible = createCheckout("inaccessible", inaccessibleUrl);
+  addRemote(inaccessible, "upstream", addedRepository.cloneUrl);
+  const beforeInconclusive = matchRequests.length;
+  await assert.rejects(
+    command("connect-source-folder", { projectId, path: inaccessible }),
+    /already in this project.*Check your GitHub repository access/,
+  );
+  assert.deepEqual(matchRequests.slice(beforeInconclusive), [
+    inaccessibleRemote,
+    addedRepository.fullName,
+  ]);
+  const matchedDb = database();
+  try {
+    const value = matchedDb
+      .prepare("SELECT value FROM projects WHERE id=?")
+      .get(projectId)?.value;
+    const saved = JSON.parse(String(value)) as {
+      sources: { id: string; path: string }[];
+    };
+    assert.deepEqual(
+      saved.sources.map(({ id, path }) => ({ id, path })),
+      [{ id: sourceId, path: await realpath(discovered) }],
+      "A moved repository must match the existing source despite a stale catalog and folder name",
+    );
+  } finally {
+    matchedDb.close();
+  }
+  recovery.unavailable = true;
+  const plain = join(home, "checkouts", "offline-plain-folder");
+  await mkdir(plain);
+  assert.equal(
+    await command("connect-source-folder", { projectId, path: plain }),
+    true,
+    "A plain folder can still connect during an identity and capability outage",
+  );
+  recovery.capabilitiesUnavailable = false;
+  const separate = createCheckout("another", addedRepository.cloneUrl);
+  assert.equal(
+    await command("connect-source-folder", {
+      projectId,
+      path: separate,
+      separateOnUnavailable: true,
+    }),
+    true,
+    "The project owner can explicitly add a separate local folder while GitHub is unavailable",
+  );
+  recovery.unavailable = false;
+  recovery.registered = [];
+  const staleSourceId = randomUUID();
+  recovery.unavailableSource = staleSourceId;
+  const originalSource = {
+    id: sourceId,
+    name: "private-repo",
+    path: null,
+    remoteKey: formerPin,
+    repository: { ...movedRepository, revision: 1 },
+    repositoryRevision: 1,
+  };
+  const staleSource = {
+    id: staleSourceId,
+    name: "linked-stale-alias",
+    path: null,
+    repository: {
+      ...addedRepository,
+      revision: 1,
+      previousCloneUrls: [movedAgain.cloneUrl],
+    },
+    repositoryRevision: 1,
+  };
+  await mac.request({
+    action: "setup",
+    user,
+    url: service,
+    projectId,
+    path: home,
+    sources: [originalSource, staleSource],
+  });
+  const withStaleAlias = createCheckout("stale-alias", inaccessibleUrl);
+  addRemote(withStaleAlias, "upstream", movedAgain.cloneUrl);
+  assert.equal(
+    (
+      await command<{ state: string }>("verify-source-folder", {
+        ...input,
+        path: withStaleAlias,
+      })
+    ).state,
+    "verified",
+    "A cached alternate alias cannot hide a verified match for the selected source",
+  );
+  const verifyAlternate = (path: string) =>
+    command<{
+      state: string;
+      matchingSource?: { id: string; name: string };
+      message?: string;
+    }>("verify-source-folder", { projectId, sourceId: staleSourceId, path });
+  const expectedAlternate = {
+    state: "different",
+    matchingSource: { id: sourceId, name: originalSource.name },
+  };
+  assert.deepEqual(
+    await verifyAlternate(withStaleAlias),
+    expectedAlternate,
+    "Even when verification of the selected source is unavailable, check other linked repositories",
+  );
+  const setAlternateFolder = (path: string | null) =>
+    mac.request({
+      action: "setup",
+      user,
+      url: service,
+      projectId,
+      path: home,
+      sources: [{ ...originalSource, path }, staleSource],
+    });
+  await setAlternateFolder(withStaleAlias);
+  assert.deepEqual(
+    await verifyAlternate(withStaleAlias),
+    expectedAlternate,
+    "An already connected folder can be identified as belonging to another linked source",
+  );
+  const overlap = join(withStaleAlias, "nested");
+  await mkdir(overlap);
+  const blocked = await verifyAlternate(overlap);
+  assert.equal(blocked.state, "different");
+  assert.match(blocked.message ?? "", /already covers this location/);
+  assert.equal(blocked.matchingSource, undefined);
+  await setAlternateFolder(null);
+
+  const sameName = createCheckout(
+    "different/private-repo",
+    addedRepository.cloneUrl,
+  );
+  const connectSameName = (separateOnUnavailable = false) =>
+    command("connect-source-folder", {
+      projectId,
+      path: sameName,
+      separateOnUnavailable,
+    });
+  await assert.rejects(
+    connectSameName(),
+    /points to a different Git repository/,
+  );
+  recovery.unavailable = true;
+  await assert.rejects(connectSameName(), /already in this project/);
+  recovery.role = "member";
+  await assert.rejects(connectSameName(true), /already in this project/);
+  recovery.role = "owner";
+  assert.equal(await connectSameName(true), true);
+  recovery.unavailable = false;
+  const replacement = createCheckout(
+    "replacement/private-repo",
+    addedRepository.cloneUrl,
+  );
+  assert.equal(
+    await command("connect-source-folder", { projectId, path: replacement }),
+    false,
+    "Reconnecting a separate repository must prefer its saved remote over the shared folder name",
+  );
+  const separateDb = database();
+  try {
+    const value = separateDb
+      .prepare("SELECT value FROM projects WHERE id=?")
+      .get(projectId)?.value;
+    const saved = JSON.parse(String(value)) as {
+      sources: { id: string; name: string; path?: string | null }[];
+    };
+    assert.equal(saved.sources.length, 2);
+    assert.ok(saved.sources.every(({ name }) => name === originalSource.name));
+    assert.ok(!saved.sources.find(({ id }) => id === sourceId)?.path);
+    assert.equal(
+      saved.sources.find(({ id }) => id !== sourceId)?.path,
+      await realpath(replacement),
+    );
+  } finally {
+    separateDb.close();
+  }
+  recovery = undefined;
+
   await setup();
   const archivedId = randomUUID(),
     archivedSourceId = randomUUID(),
@@ -550,7 +975,7 @@ try {
   );
   connection.close();
   console.log(
-    "Passed native repository access: daily cache, launch refresh, authorization/binding invalidation, account/service isolation, live clone authorization, new-source clone and checkout attachment during a catalog outage, and archived project preservation during source removal.",
+    "Passed native repository access: daily cache, authorization and scope isolation, clone and attachment retry, transfer repair, reused alias rejection, verification outage and archived project preservation.",
   );
 } finally {
   await mac.close();

@@ -20,6 +20,19 @@ import { legacyMigrationNames } from "../bridge/migrations.js";
 
 const source = resolve(process.argv[2] ?? ".");
 const temporary = await mkdtemp(join(tmpdir(), "orka-readme-e2e-"));
+const expectedMigrations = [
+  "001_initial.sql",
+  "002_github_repositories.sql",
+  "003_email_invitations.sql",
+  "004_mcp_operations.sql",
+  "005_source_removal.sql",
+  "006_github_authorization_completion.sql",
+  "007_session_retention.sql",
+  "008_project_soft_delete.sql",
+  "009_project_tombstones.sql",
+  "010_unscored_memory_holds.sql",
+  "015_source_remote_key.sql",
+].join("\n");
 const installation = join(temporary, "server");
 const recovery = join(temporary, "recovery");
 const operatorImage = process.env.ORKA_TEST_OPERATOR_IMAGE;
@@ -240,10 +253,7 @@ try {
     );
   helper(installation, "status");
   helper(installation, "doctor");
-  assert.equal(
-    migrationLedger(installation),
-    "001_initial.sql\n002_github_repositories.sql\n003_email_invitations.sql\n004_mcp_operations.sql\n005_source_removal.sql\n006_github_authorization_completion.sql\n007_session_retention.sql\n008_project_soft_delete.sql\n009_project_tombstones.sql\n010_unscored_memory_holds.sql",
-  );
+  assert.equal(migrationLedger(installation), expectedMigrations);
   console.log(
     "Fresh setup, repeated setup, port changes and diagnostics passed.",
   );
@@ -279,12 +289,31 @@ try {
   ).json()) as { id: string };
   const pullPath = `/v2/sync/pull?projectId=${project.id}&cursor=0&governance=1`;
   await api(origin, pullPath, undefined, member.access_token, 403);
+  const capabilities = await (
+    await api(
+      origin,
+      "/v2/projects/capabilities",
+      undefined,
+      session.access_token,
+    )
+  ).json();
+  assert.equal(capabilities.sourceRemoteKey, 1);
+  assert.equal(capabilities.sourceRepositoryRecovery, undefined);
   const sourceId = randomUUID(),
     deviceId = randomUUID();
+  const remoteKey = createHash("sha256")
+    .update("orka-remote-v1:github.com/example/desktop")
+    .digest("hex");
   await api(
     origin,
     "/v2/projects/sources",
     { projectId: project.id, sources: [{ id: sourceId, name: "example" }] },
+    session.access_token,
+  );
+  await api(
+    origin,
+    "/v2/projects/action",
+    { action: "set-source-remote", projectId: project.id, sourceId, remoteKey },
     session.access_token,
   );
   await api(
@@ -350,6 +379,18 @@ try {
   ).json()) as { token: string };
   await api(origin, "/v2/join", { token: invite.token }, member.access_token);
   const verifyContent = async (base: string, token: string) => {
+    const catalog = (await (
+      await api(base, "/v2/projects", undefined, token)
+    ).json()) as {
+      id: string;
+      sources: { id: string; remoteKey?: string }[];
+    }[];
+    assert.equal(
+      catalog
+        .find((row) => row.id === project.id)
+        ?.sources.find((source) => source.id === sourceId)?.remoteKey,
+      remoteKey,
+    );
     const pulled = (await (
       await api(base, pullPath, undefined, token)
     ).json()) as { events: { resource: { resourceId: string } }[] };
@@ -402,10 +443,7 @@ try {
       legacyMigrationNames.map((name) => `('${name}')`).join(","),
   ]);
   helper(installation, "upgrade", "--reset-ledger");
-  assert.equal(
-    migrationLedger(installation),
-    "001_initial.sql\n002_github_repositories.sql\n003_email_invitations.sql\n004_mcp_operations.sql\n005_source_removal.sql\n006_github_authorization_completion.sql\n007_session_retention.sql\n008_project_soft_delete.sql\n009_project_tombstones.sql\n010_unscored_memory_holds.sql",
-  );
+  assert.equal(migrationLedger(installation), expectedMigrations);
   await verifyContent(origin, (await login(origin, owner)).access_token);
   console.log(
     "README setup, repeated setup, credentials, teammate join, real sync, cold restart, verified backup and upgrade passed.",
@@ -433,10 +471,7 @@ try {
     "--port",
     String(recoveryPort),
   );
-  assert.equal(
-    migrationLedger(recovery),
-    "001_initial.sql\n002_github_repositories.sql\n003_email_invitations.sql\n004_mcp_operations.sql\n005_source_removal.sql\n006_github_authorization_completion.sql\n007_session_retention.sql\n008_project_soft_delete.sql\n009_project_tombstones.sql\n010_unscored_memory_holds.sql",
-  );
+  assert.equal(migrationLedger(recovery), expectedMigrations);
   const recoveredOrigin = `http://127.0.0.1:${recoveryPort}`;
   await verifyContent(
     recoveredOrigin,

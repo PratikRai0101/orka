@@ -105,7 +105,7 @@ pub fn matching_instruction(
         || resource["deleted"] == true
         || resource["revision"].as_u64().unwrap_or(0) == 0
         || binding["reviewedRevision"] == resource["revision"]
-        || !crate::projects::sharing_allowed(project, "memory")
+        || resource["access"]["mode"] == "hidden"
     {
         return Ok(None);
     }

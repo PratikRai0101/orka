@@ -886,7 +886,7 @@ pub(crate) fn replace_unavailable_session_copy(
 const OUTBOX_REDACTION_KEY: &str = "sessionOutboxRedactionPrepared";
 
 fn redact_session_snapshot(snapshot: &mut Value) -> Result<()> {
-    if snapshot["kind"] != "session" {
+    if snapshot["kind"] != "session" || crate::team_compact_session::compact(snapshot) {
         return Ok(());
     }
     if let Some(title) = snapshot["title"].as_str() {
@@ -1054,6 +1054,65 @@ pub(crate) fn replace_redacted_outbox(
     Ok(true)
 }
 
+fn automatic_team_session(queued: &Value) -> bool {
+    queued["path"] == "/v2/sync/push"
+        && queued["value"]["resource"]["kind"] == "session"
+        && queued["value"]["resource"]["deleted"] != true
+}
+
+async fn prepare_automatic_team_session(
+    db: &rusqlite::Connection,
+    owner: &str,
+    origin: &str,
+    queued: &mut Value,
+    caps: &Value,
+) -> Result<Option<Value>> {
+    if caps["teamCompactSessions"] != 1 {
+        if crate::team_compact_session::compact(&queued["value"]["resource"]) {
+            return Err("409: The service does not accept compact team sessions.".into());
+        }
+        return Ok(None);
+    }
+    let preference =
+        crate::private_cloud::preferences("cloud-session-preferences", owner, origin, None).await?;
+    let include_tools = preference["includeToolCalls"] == true;
+    if !crate::team_compact_session::needs_replacement(&queued["value"]["resource"], include_tools)?
+    {
+        return Ok(None);
+    }
+    if caps["sessionUploadReconcile"] != 1 {
+        return Err("409: The service cannot reconcile queued team sessions.".into());
+    }
+    let value = &queued["value"];
+    let id = value["id"].as_str().ok_or("Missing request ID")?;
+    let mut replacement = value.clone();
+    let records = crate::history::resource_records(&replacement["resource"])?;
+    crate::team_compact_session::prepare(&mut replacement["resource"], &records, include_tools)?;
+
+    // Reconcile the old bytes before replacing their immutable request ID.
+    // A lost response to the reconcile call can be retried with the same ID.
+    let outcome = api_at(
+        owner,
+        origin,
+        "POST",
+        "/v2/sessions/reconcile",
+        Some(&json!({"projectId":value["projectId"],"deviceId":value["deviceId"],"id":id})),
+    )
+    .await?;
+    match outcome["status"].as_str() {
+        Some("accepted") => Ok(Some(outcome["receipt"].clone())),
+        Some("cancelled") => {
+            db::set(db, &outbox_redaction_key(id), &json!({"value":replacement}))?;
+            if replace_redacted_outbox(db, queued)? {
+                Ok(None)
+            } else {
+                Err("The queued team session changed; retry was preserved.".into())
+            }
+        }
+        _ => Err("The service returned an invalid session reconciliation".into()),
+    }
+}
+
 pub(crate) fn acknowledge_session(
     db: &rusqlite::Connection,
     project: &str,
@@ -1200,9 +1259,6 @@ fn automatic_skill_binding(
     resource: &Value,
     mut binding: Value,
 ) -> Result<Option<Value>> {
-    if resource["access"]["mode"] == "hidden" {
-        return Err("Skill access denied; local files preserved".into());
-    }
     let root = Path::new(project["path"].as_str().ok_or("Connect a folder")?);
     if !root.is_dir()
         || project["folderIdentity"].as_str().is_some_and(|identity| {
@@ -1344,6 +1400,10 @@ fn check_claude_memory_claim(
     Ok(())
 }
 
+pub(crate) fn local_sync_kind(kind: &str) -> bool {
+    matches!(kind, "memory" | "skill" | "session" | "plan")
+}
+
 pub fn materialize(db: &rusqlite::Connection, project: &Value, resource: &Value) -> Result<()> {
     materialize_install(db, project, resource, false)
 }
@@ -1376,8 +1436,12 @@ fn materialize_install(
         return Err("Resource belongs to another repository".into());
     }
     crate::sources::validate(project)?;
-    if !crate::projects::sharing_allowed(project, resource["kind"].as_str().unwrap_or("")) {
+    let kind = resource["kind"].as_str().unwrap_or("");
+    if !local_sync_kind(kind) {
         return Ok(());
+    }
+    if resource["access"]["mode"] == "hidden" {
+        return Err("Resource access denied; local files preserved".into());
     }
     let id = resource["resourceId"].as_str().ok_or("Missing resource")?;
     let project_id = project["id"].as_str().ok_or("Missing project")?;
@@ -1386,6 +1450,14 @@ fn materialize_install(
     }
     let mut b = crate::repair::binding(db, resource, indexer::binding(db, id)?)?;
     let original_binding = b.clone();
+    if kind == "skill" && resource["deleted"] == true && b["base"]["deleted"] == true {
+        // A later deletion notice cannot claim a new private import of the same name.
+        b["paths"] = json!([]);
+        b["reviewedRevision"] = resource["revision"].clone();
+        b["installationState"] = json!("current");
+        crate::codex_skills::queue(db, project, false)?;
+        return crate::repair::settle_deletion(db, project, resource, b);
+    }
     if resource["kind"] == "skill" && b["mirrorReview"] == true {
         return Err(indexer::SKILL_MIRROR_REVIEW.into());
     }
@@ -1439,7 +1511,6 @@ fn materialize_install(
         }
     }
 
-    let kind = resource["kind"].as_str().ok_or("Missing kind")?;
     if kind == "plan" {
         crate::plans::validate(resource)?;
     }
@@ -2310,7 +2381,7 @@ impl PullApplyState {
         {
             return false;
         }
-        if !crate::projects::sharing_allowed(&source, kind) {
+        if !local_sync_kind(kind) {
             return true;
         }
         let Some(b) = self.bindings.get(id) else {
@@ -2559,13 +2630,19 @@ impl<'a> SyncPass<'a> {
     fn prepare_copies(&mut self, project_filter: Option<&str>) -> Result<()> {
         let device = self.device()?;
         let db = &mut *self.db;
-        for binding in db::rows(
+        for candidate in db::rows(
             db,
-            &format!("SELECT value FROM bindings WHERE json_extract(value,'$.needsCopy')=1 AND (?1 IS NULL OR project=?1) AND project IN (SELECT id FROM projects WHERE {})",crate::projects::ACTIVE),
+            &format!(
+                "SELECT json_object('binding',json(b.value),'project',json(p.value))
+                 FROM bindings b JOIN (SELECT id,value FROM projects WHERE {}) p ON p.id=b.project
+                 WHERE json_extract(b.value,'$.needsCopy')=1
+                 AND json_extract(b.value,'$.copyRequest') IS NULL AND (?1 IS NULL OR b.project=?1)",
+                crate::projects::ACTIVE
+            ),
             &[&project_filter],
         )? {
-            if binding["copyRequest"].is_null() {
-                queue_session_copy(db, &binding, &device)?;
+            if crate::projects::sharing_allowed(&candidate["project"], "session") {
+                queue_session_copy(db, &candidate["binding"], &device)?;
             }
         }
         Ok(())
@@ -2744,6 +2821,7 @@ impl<'a> SyncPass<'a> {
                 .map(|q| q["id"].clone()),
         );
         let uploads = outbox.batch(&queued);
+        let mut team_session_capabilities = None;
         if !uploads.is_empty() {
             self.preflight_at.remove(project);
         }
@@ -2813,6 +2891,32 @@ impl<'a> SyncPass<'a> {
                         }
                     }
                 }
+                if automatic_team_session(&q) {
+                    if team_session_capabilities.is_none() {
+                        team_session_capabilities = Some(
+                            api_at(owner, &origin, "GET", "/v2/projects/capabilities", None)
+                                .await?,
+                        );
+                    }
+                    let old_id = q["id"].clone();
+                    if let Some(receipt) = prepare_automatic_team_session(
+                        db,
+                        owner,
+                        &origin,
+                        &mut q,
+                        team_session_capabilities
+                            .as_ref()
+                            .expect("loaded capabilities"),
+                    )
+                    .await?
+                    {
+                        return Ok(Some(receipt));
+                    }
+                    if q["id"] != old_id {
+                        deferred.remove(&old_id);
+                        input = q["value"].clone();
+                    }
+                }
                 if q["path"] == "/v2/sessions/copy" {
                     let id = input["id"].as_str().ok_or("Missing request ID")?;
                     if db::get(db, &copy_state_key(id))?["negotiate"] == true {
@@ -2860,6 +2964,10 @@ impl<'a> SyncPass<'a> {
                         return Ok(Some(receipt));
                     }
                     crate::context_sharing::upload(db, owner, &q).await?;
+                } else if automatic_team_session(&q)
+                    && crate::team_compact_session::compact(&input["resource"])
+                {
+                    crate::team_compact_session::stage(owner, &origin, &input, false).await?;
                 } else if input["resource"]["files"].is_array() {
                     crate::repair::upload(
                         owner,
@@ -3789,6 +3897,10 @@ impl<'a> SyncError<'a> {
 
     fn message(status: u16, body: &Value, fallback: &str) -> String {
         let message = body["error"].as_str().unwrap_or(fallback);
+        if status == 409 && body["code"] == "session_tools_disabled" {
+            return "503: The session tool preference changed. Sync will rebuild the upload."
+                .into();
+        }
         if status == 503
             && body["code"] == "owner_decision_pending"
             && message == "Memory consolidation pending: jev_uncertain"
@@ -4805,6 +4917,77 @@ mod queue_tests {
             .unwrap();
         }
         (root, db)
+    }
+
+    #[test]
+    fn cached_incoming_skill_is_applied_while_automatic_uploads_are_paused() {
+        let (home, db) = outbox_db(&["a"]);
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        let root = home.path().canonicalize().unwrap();
+        let project =
+            json!({"id":"a","governed":true,"sharing":{"memory":false,"skill":false},"path":root});
+        db::upsert(&db, "projects", "a", "", &project).unwrap();
+        enqueue(&db, "a", "local-memory");
+        let bytes = b"# Shared skill\n";
+        let resource = json!({
+            "resourceId":"shared-skill","projectId":"a","kind":"skill","source":"shared",
+            "logicalPath":"example","revision":1,"deleted":false,"access":{"mode":"read"},
+            "files":[{"path":"SKILL.md","hash":db::blob(bytes).unwrap(),"size":bytes.len(),"executable":false}]
+        });
+        db::upsert(&db, "resources", "shared-skill", "a", &resource).unwrap();
+
+        let outbox = ProjectOutbox::open(&db, "a").unwrap();
+        assert!(outbox.eligible(&db, &project).unwrap().is_empty());
+        assert_eq!(outbox.queued(&db).unwrap().len(), 1);
+        assert!(!PullApplyState::load(&db, &project)
+            .unwrap()
+            .is_current(&project, &resource));
+
+        materialize(&db, &project, &resource).unwrap();
+        for folder in [".agents", ".claude"] {
+            assert_eq!(
+                fs::read(root.join(folder).join("skills/example/SKILL.md")).unwrap(),
+                bytes
+            );
+        }
+        assert_eq!(
+            indexer::binding(&db, "shared-skill").unwrap()["base"],
+            resource
+        );
+        assert_eq!(outbox.queued(&db).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn preparing_session_copies_preserves_the_marker_while_automatic_sharing_is_paused() {
+        let (home, mut db) = outbox_db(&["a"]);
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        let mut project = json!({"id":"a","sharing":{"session":false}});
+        db::upsert(&db, "projects", "a", "", &project).unwrap();
+        let binding = json!({"needsCopy":true,"base":{
+            "resourceId":"session","projectId":"a","kind":"session","source":"claude",
+            "revision":1,"deleted":false,"files":[{"path":"session.jsonl"}]
+        }});
+        db::upsert(&db, "bindings", "session", "a", &binding).unwrap();
+
+        for scope in [None, Some("a")] {
+            let mut pass = SyncPass::new(&mut db, "owner", scope);
+            pass.prepare_copies(scope).unwrap();
+            assert_eq!(indexer::binding(pass.db, "session").unwrap(), binding);
+            assert!(db::rows(pass.db, "SELECT value FROM outbox", &[])
+                .unwrap()
+                .is_empty());
+        }
+        project["sharing"]["session"] = json!(true);
+        db::upsert(&db, "projects", "a", "", &project).unwrap();
+        let mut pass = SyncPass::new(&mut db, "owner", Some("a"));
+        pass.prepare_copies(Some("a")).unwrap();
+        assert!(indexer::binding(pass.db, "session").unwrap()["copyRequest"].is_string());
+        assert_eq!(
+            db::rows(pass.db, "SELECT value FROM outbox", &[])
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]

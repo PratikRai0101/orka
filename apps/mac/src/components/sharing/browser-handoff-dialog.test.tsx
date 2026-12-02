@@ -100,6 +100,21 @@ const defaultReceipt = (
   ...overrides,
 });
 
+const projectSkills = [
+  {
+    id: "skill-a",
+    version: "webhooks-version",
+    title: "Webhook debugging",
+    scope: "local",
+  },
+  {
+    id: "skill-b",
+    version: "delivery-version",
+    title: "Delivery checks",
+    scope: "shared",
+  },
+] satisfies NonNullable<HandoffCandidates["skills"]>;
+
 beforeEach(() => {
   vi.mocked(invoke).mockReset();
   vi.stubGlobal(
@@ -279,6 +294,121 @@ test("reuses exact requestId on UNCONFIRMED retry and mints a fresh requestId af
   expect(seenRequestIds[2]).not.toBe(seenRequestIds[0]);
 });
 
+test("shares current skill versions by default and creates a new request after clearing skills", async () => {
+  const createInputs: Record<string, unknown>[] = [];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "handoff_candidates")
+      return { ...defaultCandidates, skills: projectSkills };
+    if (command === "create_handoff") {
+      const input = (args as { input: Record<string, unknown> }).input;
+      createInputs.push(input);
+      if (createInputs.length === 1)
+        throw {
+          message: "Your Orka service didn’t confirm this handoff.",
+          preserveRequestId: true,
+        };
+      return defaultReceipt(String(input.requestId), { skillCount: 0 });
+    }
+    return {};
+  });
+  render(
+    <BrowserHandoffDialog
+      resource={sessionResource}
+      accountId="alice"
+      serviceOrigin="https://api.example"
+      linkOrigin="https://dashboard.example"
+      supportsSkills
+      stale={false}
+      onClose={vi.fn()}
+    />,
+  );
+
+  const skills = within(
+    await screen.findByRole("region", { name: "Project skills" }),
+  );
+  const choices = skills.getAllByRole<HTMLInputElement>("checkbox");
+  expect(choices.every((choice) => choice.checked)).toBe(true);
+  expect(invoke).toHaveBeenCalledWith(
+    "handoff_candidates",
+    expect.objectContaining({ includeSkills: true }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  await screen.findByText("Your Orka service didn’t confirm this handoff.");
+  expect(createInputs[0].skillVersions).toEqual({
+    "skill-a": "webhooks-version",
+    "skill-b": "delivery-version",
+  });
+
+  fireEvent.click(skills.getByRole("button", { name: "Clear" }));
+  expect(choices.every((choice) => !choice.checked)).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  await screen.findByRole("dialog", { name: "Handoff link ready" });
+  expect(screen.getByText("0 skills")).toBeTruthy();
+  expect(createInputs[1]).not.toHaveProperty("skillVersions");
+  expect(createInputs[1].requestId).not.toBe(createInputs[0].requestId);
+});
+
+test("lets the sender distinguish same-named skills by source", async () => {
+  vi.mocked(invoke).mockResolvedValue({
+    ...defaultCandidates,
+    skills: projectSkills.map((skill, index) => ({
+      ...skill,
+      title: "Release guide",
+      scope: "shared",
+      sourceLabel: index === 0 ? "Desktop" : "example/api",
+    })),
+  });
+  render(
+    <BrowserHandoffDialog
+      resource={sessionResource}
+      accountId="alice"
+      serviceOrigin="https://api.example"
+      linkOrigin="https://dashboard.example"
+      supportsSkills
+      stale={false}
+      onClose={vi.fn()}
+    />,
+  );
+  const source = await screen.findByRole<HTMLInputElement>("checkbox", {
+    name: /Release guide, Desktop/,
+  });
+  fireEvent.click(source);
+  expect(source.checked).toBe(false);
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", {
+      name: /Release guide, example\/api/,
+    }).checked,
+  ).toBe(true);
+});
+
+test("asks for a new review when a selected skill changes", async () => {
+  const changed =
+    "The session or a selected memory or skill changed. Reopen the handoff to review it again.";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "handoff_candidates")
+      return { ...defaultCandidates, skills: projectSkills };
+    if (command === "create_handoff") throw new Error(changed);
+    return {};
+  });
+  render(
+    <BrowserHandoffDialog
+      resource={sessionResource}
+      accountId="alice"
+      serviceOrigin="https://api.example"
+      linkOrigin="https://dashboard.example"
+      supportsSkills
+      stale={false}
+      onClose={vi.fn()}
+    />,
+  );
+  await screen.findByRole("group", { name: "Project skills to attach" });
+  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  await screen.findByText(changed);
+  expect(
+    screen.queryByRole("button", { name: /Try again|Create handoff link/ }),
+  ).toBeNull();
+});
+
 test("renders distinct secret-blocked alert for HANDOFF_SECRET errors", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "handoff_candidates") return defaultCandidates;
@@ -311,7 +441,7 @@ test("renders distinct secret-blocked alert for HANDOFF_SECRET errors", async ()
   expect(alert.textContent).not.toContain("HANDOFF_SECRET:");
 });
 
-test("handles zero messages, zero tool calls, empty memories, and load retry", async () => {
+test("handles an empty handoff after retrying the load", async () => {
   let loadAttempts = 0;
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "handoff_candidates") {
@@ -327,6 +457,7 @@ test("handles zero messages, zero tool calls, empty memories, and load retry", a
         },
         sessionSnapshot: defaultCandidates.sessionSnapshot,
         memories: [],
+        skills: [],
       } satisfies HandoffCandidates;
     }
     return {};
@@ -338,6 +469,7 @@ test("handles zero messages, zero tool calls, empty memories, and load retry", a
       accountId="alice"
       serviceOrigin="https://api.example"
       linkOrigin="https://dashboard.example"
+      supportsSkills
       stale={false}
       onClose={vi.fn()}
     />,
@@ -351,6 +483,14 @@ test("handles zero messages, zero tool calls, empty memories, and load retry", a
   expect(
     await screen.findByText("No project memories available to attach."),
   ).toBeTruthy();
+  expect(
+    screen.getByText("No project skills available to attach."),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole("region", { name: "Project skills" })).queryByRole(
+      "button",
+    ),
+  ).toBeNull();
   expect(screen.getByText("This session has no tool calls.")).toBeTruthy();
   expect(
     (
@@ -1069,35 +1209,51 @@ test("keeps the incoming reviewed snapshot through creation and blocks another s
   ).toBeNull();
 });
 
-test("preselection, individual choices and bulk selection respect the 50-memory limit", async () => {
-  const memories = Array.from({ length: 52 }, (_, index) => ({
-    ...defaultCandidates.memories[0],
-    id: String(index),
-    title: "Memory " + index,
-    preselected: index < 51,
-  }));
-  vi.mocked(invoke).mockResolvedValue({ ...defaultCandidates, memories });
-  render(
-    <BrowserHandoffDialog
-      resource={sessionResource}
-      accountId="alice"
-      serviceOrigin="https://api.example"
-      linkOrigin="https://dashboard.example"
-      stale={false}
-      onClose={vi.fn()}
-    />,
-  );
-  await screen.findByText("50 of 52 selected");
-  const boxes = screen.getAllByRole<HTMLInputElement>("checkbox");
-  expect(boxes[50].disabled).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-  fireEvent.click(boxes[51]);
-  fireEvent.click(screen.getByRole("button", { name: "Select up to 50" }));
-  expect(boxes.filter((box) => box.checked)).toHaveLength(50);
-  expect(boxes[51].checked).toBe(true);
-  expect(boxes[50].disabled).toBe(true);
-  fireEvent.click(boxes[0]);
-  fireEvent.click(boxes[50]);
-  expect(boxes[50].checked).toBe(true);
-  expect(screen.getByText("50 of 52 selected")).toBeTruthy();
-});
+test.each([
+  { kind: "memory", region: "Project memories", field: "memories" },
+  { kind: "skill", region: "Project skills", field: "skills" },
+])(
+  "preselection, individual choices and bulk selection respect the 50-$kind limit",
+  async ({ kind, region, field }) => {
+    const candidates = Array.from({ length: 52 }, (_, index) => ({
+      ...defaultCandidates.memories[0],
+      id: String(index),
+      title: kind + " " + index,
+      preselected: index < 51,
+    }));
+    vi.mocked(invoke).mockResolvedValue({
+      ...defaultCandidates,
+      [field]: candidates,
+    });
+    render(
+      <BrowserHandoffDialog
+        resource={sessionResource}
+        accountId="alice"
+        serviceOrigin="https://api.example"
+        linkOrigin="https://dashboard.example"
+        supportsSkills={kind === "skill"}
+        stale={false}
+        onClose={vi.fn()}
+      />,
+    );
+    const attachments = within(
+      await screen.findByRole("region", { name: region }),
+    );
+    const boxes = attachments.getAllByRole<HTMLInputElement>("checkbox");
+    expect(boxes.filter((box) => box.checked)).toHaveLength(50);
+    expect(boxes[50].disabled).toBe(true);
+    fireEvent.click(attachments.getByRole("button", { name: "Clear" }));
+    expect(boxes.every((box) => !box.checked)).toBe(true);
+    fireEvent.click(boxes[51]);
+    fireEvent.click(
+      attachments.getByRole("button", { name: "Select up to 50" }),
+    );
+    expect(boxes.filter((box) => box.checked)).toHaveLength(50);
+    expect(boxes[51].checked).toBe(true);
+    expect(boxes[50].disabled).toBe(true);
+    fireEvent.click(boxes[0]);
+    fireEvent.click(boxes[50]);
+    expect(boxes[50].checked).toBe(true);
+    expect(attachments.getByText(/^50 of 52 selected/)).toBeTruthy();
+  },
+);

@@ -217,7 +217,7 @@ fn assistant(content: Value) -> Value {
 
 fn review(db: &rusqlite::Connection, input: &mut Value) {
     let candidates =
-        handoffs::candidates_with(db, input["sessionId"].as_str().unwrap(), None).unwrap();
+        handoffs::candidates_with(db, input["sessionId"].as_str().unwrap(), None, false).unwrap();
     select_preview(input, &candidates);
 }
 
@@ -394,7 +394,7 @@ fn candidates_preselect_root_instructions_and_list_delivered_memories_next() {
             format!("handoffSessionMemories:{project}:{native_id}")
         };
         db::set(&f.db, &key, &json!([delivered])).unwrap();
-        let result = handoffs::candidates_with(&f.db, &session, None).unwrap();
+        let result = handoffs::candidates_with(&f.db, &session, None, false).unwrap();
         assert_eq!(result["session"]["id"], session);
         assert_eq!(result["session"]["source"], "claude");
         assert_eq!(result["session"]["title"], "claude handoff session");
@@ -467,7 +467,7 @@ fn codex_handoffs_preselect_cited_memories_without_codex_envelopes() {
         &json!([delivered]),
     )
     .unwrap();
-    let candidates = handoffs::candidates_with(&f.db, &session, None).unwrap();
+    let candidates = handoffs::candidates_with(&f.db, &session, None, false).unwrap();
     let memories = candidates["memories"].as_array().unwrap();
     let ids: Vec<_> = memories.iter().map(|m| m["id"].as_str().unwrap()).collect();
     let preselected: HashSet<_> = memories
@@ -839,6 +839,286 @@ fn handoffs_redact_session_tool_and_memory_secrets() {
     assert_eq!(error, handoffs::REVIEW_CHANGED);
 }
 
+#[test]
+fn handoff_skill_selection_exports_redacted_project_text_and_rechecks_local_versions() {
+    let f = Fixture::new();
+    let (_, records) = claude_records(&[user(json!("Continue the fixture task"))]);
+    let (session, _) = stored_session(&f, "claude", &records);
+    let skill = f.root.join(".agents/skills/release-guide");
+    fs::create_dir_all(skill.join("references")).unwrap();
+    fs::write(skill.join("SKILL.md"), "See references/checklist.md.\n").unwrap();
+    fs::write(
+        skill.join("references/checklist.md"),
+        "API_KEY=example-secret-value\nRun the checks.\n",
+    )
+    .unwrap();
+    fs::write(skill.join("image.png"), [0, 255, 0]).unwrap();
+    let other = f.root.join(".agents/skills/unselected");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("SKILL.md"), "Not part of this handoff.").unwrap();
+    let unsafe_skill = f.root.join(".agents/skills/private-config");
+    fs::create_dir_all(&unsafe_skill).unwrap();
+    fs::write(unsafe_skill.join("SKILL.md"), "Private config guide.").unwrap();
+    fs::write(unsafe_skill.join(".env.local"), "PRIVATE=1").unwrap();
+
+    let nonportable = f.root.join(".agents/skills/nonportable");
+    fs::create_dir_all(&nonportable).unwrap();
+    fs::write(nonportable.join("SKILL.md"), "Examples.").unwrap();
+    fs::write(nonportable.join("AUX.md"), "An incompatible archive path.").unwrap();
+
+    let external = f._home.path().join("outside-project/skills/private-copy");
+    fs::create_dir_all(&external).unwrap();
+    fs::write(external.join("SKILL.md"), "Personal instructions.").unwrap();
+    std::os::unix::fs::symlink(
+        f._home.path().join("outside-project"),
+        f.root.join(".claude"),
+    )
+    .unwrap();
+
+    let candidates = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    let skills = candidates["skills"].as_array().unwrap();
+    assert_eq!(skills.len(), 2);
+    let selected = &skills[0];
+    assert_eq!(selected["title"], "release-guide");
+    assert_eq!(selected["scope"], "local");
+    assert!(selected.get("files").is_none());
+    let mut input = json!({"sessionId": session});
+    select_preview(&mut input, &candidates);
+    assert!(handoffs::prepare_with(&f.db, &input)
+        .unwrap()
+        .body
+        .get("skills")
+        .is_none());
+    input["skillVersions"][selected["id"].as_str().unwrap()] = selected["version"].clone();
+    let prepared = handoffs::prepare_with(&f.db, &input).unwrap();
+    assert_eq!(prepared.skills, 1);
+    assert_eq!(prepared.redactions, 1);
+    assert_eq!(
+        prepared.body["skills"],
+        json!([{
+            "slug": "release-guide", "title": "release-guide", "files": [
+                {"path": "SKILL.md", "content": "See references/checklist.md.\n"},
+                {"path": "references/checklist.md", "content": "API_KEY=[REDACTED]\nRun the checks.\n"},
+            ],
+        }])
+    );
+    fs::write(
+        skill.join("references/checklist.md"),
+        "Changed after review.\n",
+    )
+    .unwrap();
+    let stale = handoffs::prepare_with(&f.db, &input).err().unwrap();
+    assert!(
+        stale.contains("selected memory or skill changed"),
+        "{stale}"
+    );
+    fs::write(skill.join(".env.local"), "PRIVATE=1").unwrap();
+    let refreshed = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    assert_eq!(refreshed["skills"].as_array().unwrap().len(), 1);
+    assert_eq!(refreshed["skills"][0]["title"], "unselected");
+    let shared_content = b"# Shared release guide";
+    let project_id = f.project["id"].as_str().unwrap();
+    let skill_id = selected["id"].as_str().unwrap();
+    db::upsert(
+        &f.db, "resources", skill_id, project_id,
+        &json!({
+            "resourceId": skill_id, "projectId": project_id, "kind": "skill",
+            "source": "shared", "title": "Shared release guide", "logicalPath": "release-guide",
+            "files": [{"path": "SKILL.md", "hash": db::blob(shared_content).unwrap(), "size": shared_content.len()}],
+        }),
+    ).unwrap();
+    let refreshed = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    let shared = &refreshed["skills"][0];
+    assert_eq!(shared["title"], "Shared release guide");
+    assert_eq!(shared["scope"], "shared");
+    input["skillVersions"][skill_id] = shared["version"].clone();
+    let prepared = handoffs::prepare_with(&f.db, &input).unwrap();
+    assert_eq!(
+        prepared.body["skills"][0]["files"][0]["content"],
+        "# Shared release guide"
+    );
+    let outbox: u32 =
+        f.db.query_row("SELECT count(*) FROM outbox", [], |row| row.get(0))
+            .unwrap();
+    assert_eq!(outbox, 0);
+}
+
+#[test]
+fn handoff_skill_review_identifies_sources_and_omits_ineligible_packages() {
+    let mut f = Fixture::new();
+    let first_source = uuid::Uuid::new_v4().to_string();
+    let second_source = uuid::Uuid::new_v4().to_string();
+    f.project["sources"] = json!([
+        {"id": first_source, "name": "Desktop"},
+        {"id": second_source, "name": "API", "repository": {"fullName": "example/api"}},
+    ]);
+    let project = f.project["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", project, "", &f.project).unwrap();
+    let (_, records) = claude_records(&[user(json!("Continue the fixture task"))]);
+    let (session, _) = stored_session(&f, "claude", &records);
+    let support = b"Review these checks.";
+    let support_hash = db::digest(support);
+    let guide = b"# Release guide";
+    let guide_hash = db::blob(guide).unwrap();
+    let add_skill = |source: &str, name: &str, support_files: Vec<Value>| {
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut files = vec![json!({"path": "SKILL.md", "hash": guide_hash, "size": guide.len()})];
+        files.extend(support_files);
+        db::upsert(
+            &f.db,
+            "resources",
+            &id,
+            project,
+            &json!({
+                "resourceId": id, "projectId": project, "sourceId": source,
+                "kind": "skill", "source": "shared", "title": name, "logicalPath": name,
+                "revision": 1, "files": files,
+            }),
+        )
+        .unwrap();
+    };
+    add_skill(&first_source, "Release guide", vec![]);
+    add_skill(&second_source, "Release guide", vec![]);
+    add_skill(
+        &second_source,
+        "Downloading guide",
+        vec![json!({
+            "path": "references/notes.md", "hash": support_hash, "size": support.len(),
+        })],
+    );
+    #[cfg(target_os = "macos")]
+    add_skill(
+        &first_source,
+        "Conflicting paths",
+        ["refs/straße.md", "refs/strasse.md"]
+            .into_iter()
+            .map(|path| json!({"path": path, "hash": guide_hash, "size": guide.len()}))
+            .collect(),
+    );
+    let candidates = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    let matches = candidates["skills"].as_array().unwrap();
+    assert_eq!(matches.len(), 2);
+    let labels: HashSet<_> = matches
+        .iter()
+        .filter_map(|skill| skill["sourceLabel"].as_str())
+        .collect();
+    assert_eq!(labels, HashSet::from(["Desktop", "example/api"]));
+    db::blob(support).unwrap();
+    let updated = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    let mut input = json!({"sessionId": session});
+    select_preview(&mut input, &updated);
+    let downloaded = &updated["skills"][0];
+    assert_eq!(downloaded["title"], "Downloading guide");
+    assert!(downloaded.get("sourceLabel").is_none());
+    input["skillVersions"][downloaded["id"].as_str().unwrap()] = downloaded["version"].clone();
+    let labeled = updated["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|skill| skill["sourceLabel"] == "Desktop")
+        .unwrap();
+    input["skillVersions"][labeled["id"].as_str().unwrap()] = labeled["version"].clone();
+    let handoff = handoffs::prepare_with(&f.db, &input).unwrap();
+    assert_eq!(handoff.skills, 2);
+    assert_eq!(
+        handoff.body["skills"][0]["files"][1]["content"],
+        "Review these checks."
+    );
+    assert_eq!(handoff.body["skills"][1]["title"], "Release guide");
+    assert!(handoff.body["skills"][1].get("sourceLabel").is_none());
+
+    let checkouts = [f.root.join("acme/web"), f.root.join("beta/web")];
+    for checkout in &checkouts {
+        fs::create_dir_all(checkout).unwrap();
+    }
+    let mut renamed_project = f.project.clone();
+    renamed_project["sources"] = json!([
+        {"id": first_source, "name": "web", "path": checkouts[0]},
+        {"id": second_source, "name": "web", "path": checkouts[1]},
+    ]);
+    db::upsert(&f.db, "projects", project, "", &renamed_project).unwrap();
+    let updated = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    let labels: HashSet<_> = updated["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|skill| skill["sourceLabel"].as_str())
+        .collect();
+    assert_eq!(
+        labels,
+        checkouts
+            .iter()
+            .map(|checkout| checkout.to_str().unwrap())
+            .collect()
+    );
+}
+
+#[tokio::test]
+async fn handoff_skill_upload_checks_capability_and_reports_the_attachment_count() {
+    let mut f = Fixture::new();
+    let browser = "http://localhost:3000";
+    let id = uuid::Uuid::new_v4();
+    let mut supported = instance(browser);
+    supported.2["browserHandoffSkills"] = json!(1);
+    let service = Service::start(
+        vec![
+            instance(browser),
+            supported,
+            (
+                "POST /v2/handoffs".into(),
+                201,
+                json!({
+                    "id": id, "url": format!("{browser}/handoff/{}", "a".repeat(64)),
+                }),
+            ),
+        ],
+        None,
+    )
+    .await;
+    let mut input = signed_in(&mut f, &service.url);
+    let (_, records) = claude_records(&[user(json!("Continue the fixture task"))]);
+    let (session, _) = stored_session(&f, "claude", &records);
+    let project = f.project["id"].as_str().unwrap();
+    let skill = uuid::Uuid::new_v4().to_string();
+    let content = b"# Shared project skill";
+    let hash = db::blob(content).unwrap();
+    let mut resource = json!({
+        "resourceId": skill, "projectId": project, "kind": "skill", "source": "shared",
+        "title": "Shared project skill", "logicalPath": "shared-guide", "revision": 3,
+        "files": [{"path": "SKILL.md", "hash": hash, "size": content.len()}],
+    });
+    db::upsert(&f.db, "resources", &skill, project, &resource).unwrap();
+    resource["access"]["mode"] = json!("hidden");
+    let hidden = uuid::Uuid::new_v4().to_string();
+    resource["resourceId"] = json!(hidden);
+    db::upsert(&f.db, "resources", &hidden, project, &resource).unwrap();
+    let lock = crate::projects::lock().unwrap();
+    let candidates = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    drop(lock);
+    assert_eq!(candidates["skills"].as_array().unwrap().len(), 1);
+    fs::rename(&f.root, f.root.with_extension("disconnected")).unwrap();
+    let disconnected = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    assert_eq!(disconnected["skills"], candidates["skills"]);
+    let selected = &candidates["skills"][0];
+    assert_eq!(selected["id"], skill);
+    assert_eq!(selected["scope"], "shared");
+    input["sessionId"] = json!(session);
+    select_preview(&mut input, &candidates);
+    input["skillVersions"][&skill] = selected["version"].clone();
+    assert!(handoffs::create(input.clone())
+        .await
+        .unwrap_err()
+        .contains("does not support skills"));
+    assert_eq!(service.routes(), ["GET /v2/instance"]);
+    let receipt = handoffs::create(input).await.unwrap();
+    assert_eq!(receipt["skillCount"], 1);
+    let upload = service.body("POST /v2/handoffs").unwrap();
+    assert_eq!(
+        upload["skills"][0]["files"][0]["content"],
+        "# Shared project skill"
+    );
+}
+
 fn instance(browser: &str) -> (String, u16, Value) {
     (
         "GET /v2/instance".into(),
@@ -907,7 +1187,7 @@ async fn oversized_native_session_cannot_update_or_create_a_handoff() {
     assert_eq!(local["oversizedLocalSession"]["sizeBytes"], oversized_len);
     assert_eq!(local["files"], json!([]));
     assert_eq!(
-        handoffs::candidates_with(&f.db, id, None).unwrap_err(),
+        handoffs::candidates_with(&f.db, id, None, false).unwrap_err(),
         size_error
     );
     assert_eq!(
@@ -933,7 +1213,7 @@ async fn oversized_native_session_cannot_update_or_create_a_handoff() {
     file.set_len(original_len).unwrap();
     let recovered = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
     assert!(recovered["resources"][0]["oversizedLocalSession"].is_null());
-    assert!(handoffs::candidates_with(&f.db, id, None).is_ok());
+    assert!(handoffs::candidates_with(&f.db, id, None, false).is_ok());
 }
 
 #[tokio::test]
@@ -1447,7 +1727,7 @@ fn memory_file_names_never_carry_credentials_into_slugs() {
     assert!(!text
         .to_ascii_lowercase()
         .contains(&marker.to_ascii_lowercase()));
-    let candidates = handoffs::candidates_with(&f.db, &session, None).unwrap();
+    let candidates = handoffs::candidates_with(&f.db, &session, None, false).unwrap();
     let listed = candidates["memories"]
         .as_array()
         .unwrap()
@@ -1757,7 +2037,7 @@ fn long_titles_and_post_redaction_notes_stay_within_api_char_limits() {
     resource["title"] = json!("é".repeat(300));
     db::upsert(&f.db, "resources", &session, project, &resource).unwrap();
 
-    let candidates = handoffs::candidates_with(&f.db, &session, None).unwrap();
+    let candidates = handoffs::candidates_with(&f.db, &session, None, false).unwrap();
     let listed_title = candidates["session"]["title"].as_str().unwrap();
     assert_eq!(listed_title.chars().count(), handoffs::TITLE_LIMIT);
 
@@ -1820,7 +2100,7 @@ fn oversized_memories_are_redacted_before_truncation() {
             );
         }
     }
-    let candidates = handoffs::candidates_with(&f.db, &session, None).unwrap();
+    let candidates = handoffs::candidates_with(&f.db, &session, None, false).unwrap();
     for id in [&token_memory, &key_memory] {
         let listed = candidates["memories"]
             .as_array()
@@ -2389,10 +2669,11 @@ fn create_uses_the_reviewed_conflict_side_and_refuses_changed_snapshots() {
     )
     .unwrap();
 
-    let shared_preview = handoffs::candidates_with(&f.db, &session, None).unwrap();
+    let shared_preview = handoffs::candidates_with(&f.db, &session, None, false).unwrap();
     let selection =
         serde_json::from_value(json!({"conflictId":conflict, "reviewed":candidate})).unwrap();
-    let incoming_preview = handoffs::candidates_with(&f.db, &session, Some(&selection)).unwrap();
+    let incoming_preview =
+        handoffs::candidates_with(&f.db, &session, Some(&selection), false).unwrap();
     for (conflict_id, preview) in [
         (None, &shared_preview),
         (Some(conflict.clone()), &incoming_preview),

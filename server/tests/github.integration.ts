@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,6 +31,12 @@ for (const mode of ["cloud", "self-hosted"] as const)
       default_branch: "main",
       private: true,
     };
+    const moved = { ...repo, id: 5151, full_name: "transferred/local-repo" };
+    const oldRemote = "fixtures/local-repo";
+    let oldRemoteReused = false;
+    let movedStatus = 200;
+    let movedTokenStatus = 200;
+    let refreshStatus = 200;
     const json = (value: unknown, status = 200) =>
       new Response(JSON.stringify(value), {
         status,
@@ -51,6 +57,8 @@ for (const mode of ["cloud", "self-hosted"] as const)
           interval: 5,
         });
       if (url.pathname === "/login/oauth/access_token") {
+        if (data.grant_type === "refresh_token" && refreshStatus !== 200)
+          return json({}, refreshStatus);
         if (data.grant_type !== "refresh_token") deviceExchanges++;
         const identity =
           data.grant_type === "refresh_token"
@@ -79,6 +87,12 @@ for (const mode of ["cloud", "self-hosted"] as const)
       )
         return new Response(null, { status: 204 });
       const identity = auth ? tokens.get(auth) : undefined;
+      if (
+        !identity &&
+        !moved.private &&
+        url.pathname === `/repos/${moved.full_name}`
+      )
+        return json(moved);
       if (!identity) return json({}, 401);
       if (url.pathname === "/user")
         return json({
@@ -99,6 +113,22 @@ for (const mode of ["cloud", "self-hosted"] as const)
         await beforeRepository?.();
         return allowed.has(identity) ? json(repo) : json({}, 404);
       }
+      if (url.pathname === `/repos/${oldRemote}`) {
+        if (oldRemoteReused)
+          return json({ ...moved, id: 9191, full_name: oldRemote });
+        return new Response(null, {
+          status: 301,
+          headers: { Location: "https://api.github.com/repositories/5151" },
+        });
+      }
+      if (
+        url.pathname === `/repos/${moved.full_name}` ||
+        url.pathname === "/repositories/5151"
+      )
+        return movedTokenStatus === 200
+          ? json(moved, movedStatus)
+          : json({}, movedTokenStatus);
+      if (url.pathname === "/repos/fixtures/private-repo") return json(repo);
       return json({}, 404);
     };
     const settings = {
@@ -281,6 +311,12 @@ for (const mode of ["cloud", "self-hosted"] as const)
         "the same repository cannot be bound to another source in the project",
       );
       const source = { projectId, sourceId };
+      const unpinned = await api("verify-source", {
+        ...source,
+        remote: "fixtures/private-repo",
+      });
+      assert.equal(unpinned.value.state, "verified");
+      assert.equal(unpinned.value.remoteKey, null);
       assert.equal(
         (await api("access", source, member)).value.state,
         "access_unavailable",
@@ -426,25 +462,318 @@ for (const mode of ["cloud", "self-hosted"] as const)
         api("repositories", { installationId: "17" }),
       ]);
       assert.equal(refreshes, 1, "refresh rotation is serialized per account");
+      const sourcePin = async (remoteKey?: string, target = source) => {
+        const response = await fetch(`${base}/v2/projects/action`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${owner}`,
+            "Content-Type": "application/json",
+            "X-Orka-Governance": "1",
+          },
+          body: JSON.stringify({
+            action: remoteKey ? "set-source-remote" : "reset-source-remote",
+            ...target,
+            ...(remoteKey ? { remoteKey } : {}),
+          }),
+        });
+        assert.equal(response.status, 200);
+        assert.equal((await response.json()).remoteKey, remoteKey ?? null);
+      };
+      const remoteKey = (name: string) =>
+        createHash("sha256")
+          .update(`orka-remote-v1:github.com/${name}`)
+          .digest("hex");
+      const capabilities = await fetch(`${base}/v2/projects/capabilities`, {
+        headers: { Authorization: `Bearer ${owner}` },
+      }).then((r) => r.json());
+      assert.equal(capabilities.sourceRepositoryRecovery, 1);
+
+      const legacySource = { projectId, sourceId: localSourceId };
+      const legacyPin = remoteKey(oldRemote);
+      await sourcePin(legacyPin, legacySource);
+      const previewInput = {
+        ...legacySource,
+        remote: moved.full_name,
+        previousRemote: oldRemote,
+      };
+      const repairInput = {
+        ...previewInput,
+        expectedRemoteKey: legacyPin,
+        expectedRevision: 0,
+        expectedRepositoryId: String(moved.id),
+      };
+      assert.equal(
+        (
+          await api("verify-source", {
+            ...previewInput,
+            remote: "https://github.com/fixtures/local-repo",
+          })
+        ).status,
+        400,
+      );
+      assert.equal(
+        (
+          await api("verify-source", {
+            ...legacySource,
+            remote: moved.full_name,
+          })
+        ).value.state,
+        "needs-owner",
+      );
+      assert.equal(
+        (await api("verify-source", previewInput, member)).value.state,
+        "needs-owner",
+      );
+      assert.equal(
+        (await api("repair-source", repairInput, member)).status,
+        403,
+      );
+      assert.equal(
+        (await api("verify-source", previewInput, outsider)).status,
+        403,
+      );
+      movedStatus = 503;
+      assert.deepEqual((await api("verify-source", previewInput)).value, {
+        state: "unavailable",
+        reason: "retry",
+      });
+      movedStatus = 404;
+      assert.deepEqual((await api("repair-source", repairInput)).value, {
+        state: "unavailable",
+        reason: "github-access",
+      });
+      movedStatus = 200;
+      assert.equal(
+        (
+          await api("verify-source", {
+            ...previewInput,
+            remote: "fixtures/private-repo",
+          })
+        ).value.state,
+        "different",
+      );
+      const preview = await api("verify-source", previewInput);
+      assert.equal(preview.value.state, "repairable");
+      assert.equal(preview.value.repository.id, "5151");
+      assert.equal(preview.value.bindingRevision, 0);
+      assert.equal(
+        (
+          await api("repair-source", {
+            ...repairInput,
+            expectedRepositoryId: "9191",
+          })
+        ).status,
+        409,
+      );
+      assert.equal(
+        (await api("repair-source", { ...repairInput, expectedRevision: 1 }))
+          .status,
+        409,
+      );
+      assert.equal(
+        (
+          await api("repair-source", {
+            ...repairInput,
+            expectedRemoteKey: remoteKey("fixtures/different"),
+          })
+        ).status,
+        409,
+      );
+      const [repair, retry] = await Promise.all([
+        api("repair-source", repairInput),
+        api("repair-source", repairInput),
+      ]);
+      assert.equal(repair.status, 200);
+      assert.deepEqual(repair, retry);
+      assert.equal(repair.value.state, "verified");
+      assert.equal(repair.value.bindingRevision, 1);
+      assert.equal(repair.value.remoteKey, legacyPin);
+      assert.deepEqual(repair.value.repository.previousCloneUrls, [
+        `https://github.com/${oldRemote}.git`,
+      ]);
+      assert.equal(
+        (
+          await api(
+            "verify-source",
+            { ...legacySource, remote: moved.full_name },
+            member,
+          )
+        ).value.state,
+        "verified",
+      );
+      oldRemoteReused = true;
+      assert.equal(
+        (await api("verify-source", { ...legacySource, remote: oldRemote }))
+          .value.state,
+        "different",
+      );
+      const duplicateSource = { projectId, sourceId: randomUUID() };
+      const registered = await fetch(`${base}/v2/projects/sources`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${owner}`,
+          "Content-Type": "application/json",
+          "X-Orka-Governance": "1",
+        },
+        body: JSON.stringify({
+          projectId,
+          sources: [
+            { id: duplicateSource.sourceId, name: "Duplicate local source" },
+          ],
+        }),
+      });
+      assert.equal(registered.status, 200);
+      await sourcePin(remoteKey(moved.full_name), duplicateSource);
+      assert.equal(
+        (
+          await api("verify-source", {
+            ...duplicateSource,
+            remote: moved.full_name,
+          })
+        ).status,
+        409,
+      );
+      moved.full_name = "transferred/renamed-again";
+      const matchMoved = await api(
+        "match-source",
+        { projectId, remote: moved.full_name },
+        member,
+      );
+      assert.deepEqual(matchMoved.value, {
+        state: "matched",
+        sourceId: legacySource.sourceId,
+      });
+      assert.deepEqual(
+        (
+          await api(
+            "match-source",
+            { projectId, remote: "fixtures/absent" },
+            member,
+          )
+        ).value,
+        { state: "unavailable", reason: "github-access" },
+      );
+      assert.ok(
+        (
+          await api(
+            "match-source",
+            { projectId, remote: moved.full_name },
+            outsider,
+          )
+        ).status >= 400,
+      );
+      const refreshed = await api(
+        "verify-source",
+        { ...legacySource, remote: moved.full_name },
+        member,
+      );
+      assert.equal(refreshed.value.repository.fullName, moved.full_name);
+      assert.equal(refreshed.value.bindingRevision, 1);
+      assert.ok(
+        refreshed.value.repository.previousCloneUrls.includes(
+          `https://github.com/${oldRemote}.git`,
+        ),
+      );
+      const movedCheckout = { ...legacySource, remote: moved.full_name };
+      moved.private = false;
+      for (const status of [404, 429]) {
+        movedTokenStatus = status;
+        const publicLookup = await api("verify-source", movedCheckout, member);
+        assert.equal(
+          publicLookup.value.state,
+          "verified",
+          `token status ${status}`,
+        );
+        assert.equal(publicLookup.value.repository.id, String(moved.id));
+      }
+      moved.private = true;
+      for (const [status, reason] of [
+        [404, "github-access"],
+        [429, "retry"],
+      ] as const) {
+        movedTokenStatus = status;
+        const privateLookup = await api("verify-source", movedCheckout, member);
+        assert.deepEqual(privateLookup.value, { state: "unavailable", reason });
+      }
+      movedTokenStatus = 200;
+
+      await pool.query(
+        "update orka.github_connections set expires_at=now()-interval '1 second' where user_id=$1",
+        [member],
+      );
+      refreshStatus = 503;
+      moved.private = false;
+      assert.equal(
+        (await api("verify-source", movedCheckout, member)).value.state,
+        "verified",
+        "a failed refresh can still verify a public repository anonymously",
+      );
+      moved.private = true;
+      assert.deepEqual(
+        (await api("verify-source", movedCheckout, member)).value,
+        {
+          state: "unavailable",
+          reason: "retry",
+        },
+      );
+      refreshStatus = 200;
+
+      const originalPin = remoteKey("fixtures/private-repo");
+      await sourcePin(originalPin);
       repo.full_name = "fixtures/renamed-private-repo";
       assert.equal((await api("access", source)).value.state, "ready");
-      const catalog = await fetch(`${base}/v2/projects`, {
-        headers: { Authorization: `Bearer ${owner}`, "X-Orka-Governance": "1" },
-      }).then((r) => r.json());
-      const renamed = catalog
-        .find((p: { id: string }) => p.id === projectId)
-        .sources.find(
-          (item: { id: string }) => item.id === sourceId,
-        ).repository;
+      const catalogSource = async () => {
+        const catalog = await fetch(`${base}/v2/projects`, {
+          headers: {
+            Authorization: `Bearer ${owner}`,
+            "X-Orka-Governance": "1",
+          },
+        }).then((r) => r.json());
+        return catalog
+          .find((p: { id: string }) => p.id === projectId)
+          .sources.find((item: { id: string }) => item.id === sourceId);
+      };
+      const renamed = (await catalogSource()).repository;
       assert.equal(renamed.id, "4242");
       assert.equal(renamed.fullName, "fixtures/renamed-private-repo");
       assert.deepEqual(renamed.previousCloneUrls, [
         "https://github.com/fixtures/private-repo.git",
       ]);
+      for (let rename = 0; rename < 10; rename++) {
+        repo.full_name = `fixtures/renamed-private-repo-${rename}`;
+        assert.equal((await api("access", source)).value.state, "ready");
+      }
+      repo.full_name = "Fixtures/Rebound-Private-Repo";
+      const rebound = await api("bind", {
+        ...source,
+        expectedRevision: 1,
+        repositoryId: "4242",
+      });
       assert.equal(
-        (await api("unlink", { ...source, expectedRevision: 1 })).status,
+        rebound.status,
         200,
+        "a same-repository rebind honors the historical pin",
       );
+      const reboundSource = await catalogSource();
+      assert.equal(reboundSource.remoteKey, originalPin);
+      assert.equal(reboundSource.repository.previousCloneUrls.length, 10);
+      assert.deepEqual(
+        rebound.value.repository.previousCloneUrls,
+        reboundSource.repository.previousCloneUrls,
+        "the bind receipt carries the aliases needed for immediate desktop validation",
+      );
+      assert.ok(
+        reboundSource.repository.previousCloneUrls.includes(
+          "https://github.com/fixtures/private-repo.git",
+        ),
+        "the pinned clone URL survives the bounded rename history",
+      );
+      const unlink = await api("unlink", { ...source, expectedRevision: 2 });
+      assert.equal(unlink.status, 200);
+      assert.deepEqual(unlink.value, { repository: null, revision: 3 });
+      await sourcePin();
+      const wrongPin = remoteKey("fixtures/other-repository");
+      await sourcePin(wrongPin);
       assert.equal(
         (
           await api("bind", {
@@ -455,19 +784,21 @@ for (const mode of ["cloud", "self-hosted"] as const)
         ).status,
         409,
       );
-      assert.equal(
-        (
-          await api("bind", {
-            ...source,
-            expectedRevision: 2,
-            repositoryId: "4242",
-          })
-        ).status,
-        200,
-      );
+      const bind = { ...source, expectedRevision: 3, repositoryId: "4242" };
+      const conflicting = await api("bind", bind);
+      assert.equal(conflicting.status, 409);
+      assert.match(conflicting.value.error, /saved Git repository/);
+      const unlinked = await catalogSource();
+      assert.equal(unlinked.remoteKey, wrongPin);
+      assert.equal(unlinked.repository, null);
+      assert.equal(unlinked.repositoryRevision, 3);
+
+      await sourcePin();
+      await sourcePin(remoteKey("fixtures/rebound-private-repo"));
+      assert.equal((await api("bind", bind)).status, 200);
       assert.equal(
         (await api("clone-credentials", source, member)).value.bindingRevision,
-        3,
+        4,
       );
       const payload = Buffer.from(
         JSON.stringify({ action: "revoked", sender: { id: 102 } }),
@@ -489,6 +820,18 @@ for (const mode of ["cloud", "self-hosted"] as const)
       assert.equal((await webhook(signature)).status, 200);
       assert.equal((await webhook(signature)).status, 200);
       assert.equal((await api("status", {}, member)).value.connected, false);
+      assert.deepEqual(
+        (await api("verify-source", movedCheckout, member)).value,
+        {
+          state: "unavailable",
+          reason: "github-sign-in",
+        },
+      );
+      moved.private = false;
+      assert.equal(
+        (await api("verify-source", movedCheckout, member)).value.state,
+        "verified",
+      );
       assert.equal(
         (await api("access", source, member)).value.state,
         "not_connected",
@@ -512,7 +855,7 @@ for (const mode of ["cloud", "self-hosted"] as const)
         (
           await api("bind", {
             ...source,
-            expectedRevision: 4,
+            expectedRevision: 5,
             repositoryId: "4242",
           })
         ).status,

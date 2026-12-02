@@ -1,0 +1,169 @@
+import { expect, test } from "@playwright/test";
+import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
+
+const desktop = {
+  id: "desktop",
+  name: "desktop",
+  path: "/Projects/desktop",
+  folderState: "repository-conflict",
+  remoteKey: "a".repeat(64),
+} as const;
+
+test("adding local folders keeps the folders that connect when one needs attention", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  const settings = await settingsFixture(page, {
+    sourceRows: [desktop],
+    repositoryRecovery: "folder-selection",
+  });
+  await settings.getByRole("button", { name: "Add local folders" }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect local folders" });
+  await dialog.getByRole("button", { name: "Scan parent folder" }).click();
+  await expect(dialog.getByText("2 repositories found.")).toHaveAttribute(
+    "role",
+    "status",
+  );
+  await dialog.getByRole("checkbox", { name: /^desktop/ }).check();
+  await dialog.getByRole("checkbox", { name: /^docs/ }).check();
+  await expect(
+    dialog.getByText("Needs checking", { exact: true }),
+  ).toBeVisible();
+  await expect(dialog.getByText("New source", { exact: true })).toBeVisible();
+  const link = dialog.getByRole("switch", {
+    name: "Link GitHub repositories",
+  });
+  await expect(link).not.toBeChecked();
+  const connect = dialog.getByRole("button", {
+    name: "Connect folders",
+  });
+  await connect.click();
+  const folders = dialog.getByRole("group", { name: "Folders" });
+  await expect(folders.getByRole("status").nth(0)).toHaveText(
+    "Choose the checkout that matches the saved repository.",
+  );
+  await expect(folders.getByRole("status").nth(1)).toHaveText("Connected");
+  await link.check();
+  const separate = dialog.getByRole("switch", {
+    name: "Allow separate sources",
+  });
+  await expect(separate).not.toBeChecked();
+  await separate.check();
+  await connect.click();
+  await expect(folders.getByRole("status").nth(0)).toHaveText("Connected");
+  await expect(connect).toBeDisabled();
+  const attempts = (await settingsCalls(page))
+    .filter(({ args }) => args.action === "connect-source-folder")
+    .map(({ args }) => [
+      args.input.path,
+      args.input.rememberGitHub,
+      args.input.separateOnUnavailable,
+    ]);
+  expect(attempts).toEqual([
+    ["/Projects/desktop", undefined, undefined],
+    ["/Projects/docs", undefined, undefined],
+    ["/Projects/desktop", true, true],
+  ]);
+});
+
+test("an owner can retry verification and repair the existing source with queued work", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  const settings = await settingsFixture(page, {
+    sourceRows: [desktop],
+    queued: true,
+    repositoryRecovery: "retry",
+  });
+  await settings
+    .getByRole("button", { name: "Repair connection for desktop" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Connect repository folder",
+  });
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Couldn’t verify");
+  await expect(
+    dialog.getByText("/Projects/website", { exact: true }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Retry", exact: true }).click();
+  const original = dialog.getByRole("textbox", {
+    name: "Original GitHub repository",
+  });
+  await expect(original).toBeVisible();
+  await original.fill("previous/desktop");
+  await dialog.getByRole("button", { name: "Check folder" }).click();
+  await expect(
+    dialog.getByText(/previous\/desktop.*example\/desktop/),
+  ).toBeVisible();
+  await expect(dialog.getByRole("status")).toContainText(
+    "keeps shared history",
+  );
+  const frame = await dialog.boundingBox();
+  const later = await dialog
+    .getByRole("button", { name: "Later", exact: true })
+    .boundingBox();
+  expect(later!.x).toBeGreaterThan(frame!.x);
+  expect(later!.x + later!.width).toBeLessThan(frame!.x + frame!.width);
+  expect(
+    (await settingsCalls(page)).filter(
+      ({ args }) => args.action === "repair-source-folder",
+    ),
+  ).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Repair and connect" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(
+    (await settingsCalls(page))
+      .filter(({ args }) => args.action === "repair-source-folder")
+      .map(({ args }) => args.input),
+  ).toEqual([
+    {
+      projectId: "one",
+      sourceId: "desktop",
+      path: "/Projects/website",
+      previousRemote: "previous/desktop",
+      expectedRemoteKey: "a".repeat(64),
+      expectedRevision: 0,
+      expectedRepositoryId: "1234",
+    },
+  ]);
+});
+
+test("a member can attach a folder to the source it matches", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    sourceRows: [
+      desktop,
+      {
+        id: "public",
+        name: "public desktop",
+        path: null,
+        folderState: "locate",
+      },
+    ],
+    role: "member",
+    repositoryRecovery: "matching-source",
+  });
+  await settings
+    .getByRole("button", { name: "Repair connection for desktop" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Connect repository folder",
+  });
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+  await expect(dialog.getByRole("status")).toContainText(
+    "Matches public desktop",
+  );
+  await dialog.getByRole("button", { name: "Connect matching source" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(
+    (await settingsCalls(page)).find(
+      ({ args }) => args.action === "connect-source-folder",
+    )?.args.input,
+  ).toEqual({
+    projectId: "one",
+    sourceId: "public",
+    path: "/Projects/website",
+  });
+});

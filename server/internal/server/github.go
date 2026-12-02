@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -224,13 +225,52 @@ func (g *GitHub) repository(q *Queries, user, id string) (Object, Object) {
 	q.Require(text(repo["id"]) == id, 409, "Repository identity changed; refresh and try again")
 	return repo, auth
 }
+
+func githubCloneRemoteKey(url string) string {
+	// GitHub links are stored as canonical HTTPS clone URLs.
+	remote := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(url), "https://"), ".git")
+	return bytesHash([]byte("orka-remote-v1:" + remote))
+}
+
+func githubRepositoryMatchesRemoteKey(repo Object, key string) bool {
+	return githubCloneRemoteKey(text(repo["cloneUrl"])) == key ||
+		slices.ContainsFunc(stringsOf(repo["previousCloneUrls"]), func(url string) bool {
+			return githubCloneRemoteKey(url) == key
+		})
+}
+
+func githubRepositoryWithAliases(repo, binding Object, remoteKey string) Object {
+	if text(binding["id"]) != text(repo["id"]) {
+		return repo
+	}
+	cloneURL := text(repo["cloneUrl"])
+	aliases := unique(append([]string{text(binding["cloneUrl"])}, stringsOf(binding["previousCloneUrls"])...))
+	aliases = slices.DeleteFunc(aliases, func(url string) bool { return url == "" || strings.EqualFold(url, cloneURL) })
+	const limit = 10
+	if len(aliases) > limit {
+		// Keep the pinned URL when subsequent renames fill the alias history.
+		if i := slices.IndexFunc(aliases, func(url string) bool { return githubCloneRemoteKey(url) == remoteKey }); i >= limit {
+			aliases[limit-1] = aliases[i]
+		}
+		aliases = aliases[:limit]
+	}
+	if len(aliases) == 0 {
+		return repo
+	}
+	urls := make([]any, len(aliases))
+	for i, alias := range aliases {
+		urls[i] = alias
+	}
+	return merge(repo, Object{"previousCloneUrls": urls})
+}
+
 func (g *GitHub) source(q *Queries, user string, input Object, owner bool) Object {
 	project, source := text(input["projectId"]), text(input["sourceId"])
 	if !q.Require(validUUID(project) && validUUID(source), 400, "Invalid request") {
 		return nil
 	}
 	g.Store.member(q, user, project)
-	row := q.One("select s.id,s.removed_at,r.repository,r.revision,m.role from orka.project_sources s join orka.members m on m.project_id=s.project_id and m.user_id=$3 left join orka.source_repositories r on r.project_id=s.project_id and r.source_id=s.id where s.project_id=$1 and s.id=$2", project, source, user)
+	row := q.One("select s.id,s.removed_at,s.remote_key,r.repository,r.revision,m.role from orka.project_sources s join orka.members m on m.project_id=s.project_id and m.user_id=$3 left join orka.source_repositories r on r.project_id=s.project_id and r.source_id=s.id where s.project_id=$1 and s.id=$2", project, source, user)
 	q.Require(row != nil, 404, "Source no longer belongs to this project")
 	q.Require(row["removed_at"] == nil, 409, "Source folder was removed from this project")
 	q.Require(!owner || text(row["role"]) == "owner", 403, "Only project owners can link repositories")
@@ -415,6 +455,10 @@ func githubSourceShape(extra map[string]Field) map[string]Field {
 }
 func (g *GitHub) projectAction(q *Queries, user, action string, raw any) any {
 	switch action {
+	case "match-source":
+		return g.matchSource(q, user, raw)
+	case "verify-source", "repair-source":
+		return g.recoverSource(q, user, action == "repair-source", raw)
 	case "add-source":
 		v := q.Parse(raw, scopeShape(map[string]Field{"repositoryId": contractField("githubRepositoryId")}))
 		project := text(v["projectId"])
@@ -456,7 +500,7 @@ func (g *GitHub) projectAction(q *Queries, user, action string, raw any) any {
 			if action == "bind" && !db.Require(db.One("select 1 from orka.source_repositories where project_id=$1 and source_id<>$2 and repository->>'id'=$3", project, source, repo["id"]) == nil, 409, "This repository is already linked to a source in this project") {
 				return nil
 			}
-			current := db.One("select revision from orka.source_repositories where project_id=$1 and source_id=$2 for update", project, source)
+			current := db.One("select revision,repository from orka.source_repositories where project_id=$1 and source_id=$2 for update", project, source)
 			if !db.Require(number(current["revision"]) == number(v["expectedRevision"]), 409, "Repository link changed; refresh before trying again") {
 				return nil
 			}
@@ -464,13 +508,20 @@ func (g *GitHub) projectAction(q *Queries, user, action string, raw any) any {
 			payload := repo
 			if payload == nil {
 				payload = Object{}
+			} else {
+				pin := db.One("select remote_key from orka.project_sources where project_id=$1 and id=$2", project, source)
+				remoteKey := text(pin["remote_key"])
+				payload = githubRepositoryWithAliases(repo, object(current["repository"]), remoteKey)
+				if remoteKey != "" && !db.Require(githubRepositoryMatchesRemoteKey(payload, remoteKey), 409, "This GitHub repository does not match the source's saved Git repository. Reset the saved repository before linking a different checkout.") {
+					return nil
+				}
 			}
 			db.Exec("insert into orka.source_repositories values($1,$2,$3,$4) on conflict(project_id,source_id) do update set repository=excluded.repository,revision=excluded.revision", project, source, payload, revision)
 			db.Exec("update orka.repository_access_requests set status='canceled',revision=revision+1,updated_at=now(),note='Repository link changed' where project_id=$1 and source_id=$2 and status=any($3::text[])", project, source, githubActive)
 			g.event(db, project, source, user, action, Object{"repositoryId": repo["id"], "revision": revision})
 			var result any
 			if repo != nil {
-				result = repo
+				result = payload
 			}
 			return Object{"repository": result, "revision": revision}
 		})
@@ -490,15 +541,20 @@ func (g *GitHub) projectAction(q *Queries, user, action string, raw any) any {
 			if !q.Require(number(latest["revision"]) == number(row["revision"]) && field(latest["repository"], "id") == binding["id"], 412, "Repository link changed; refresh before continuing") {
 				return nil
 			}
-			if repo["cloneUrl"] != binding["cloneUrl"] {
-				previous := unique(append([]string{text(binding["cloneUrl"])}, stringsOf(binding["previousCloneUrls"])...))
-				urls := []string{}
-				for _, url := range previous {
-					if url != text(repo["cloneUrl"]) && len(urls) < 10 {
-						urls = append(urls, url)
+			if repo["cloneUrl"] != field(latest["repository"], "cloneUrl") {
+				g.tx(q, func(db *Queries) any {
+					db.One("select id from orka.projects where id=$1 for update", v["projectId"])
+					current := g.source(db, user, v, false)
+					if !db.Require(number(current["revision"]) == number(row["revision"]) && field(current["repository"], "id") == binding["id"], 412, "Repository link changed; refresh before continuing") {
+						return nil
 					}
+					payload := githubRepositoryWithAliases(repo, object(current["repository"]), text(current["remote_key"]))
+					db.Exec("update orka.source_repositories set repository=$3 where project_id=$1 and source_id=$2", v["projectId"], v["sourceId"], payload)
+					return nil
+				})
+				if q.err != nil {
+					return nil
 				}
-				q.Exec("update orka.source_repositories set repository=$4 where project_id=$1 and source_id=$2 and revision=$3 and repository->>'id'=$5", v["projectId"], v["sourceId"], row["revision"], merge(repo, Object{"previousCloneUrls": urls}), repo["id"])
 			}
 			if action == "clone-credentials" {
 				return Object{"token": auth["accessToken"], "repository": repo, "bindingRevision": number(row["revision"])}

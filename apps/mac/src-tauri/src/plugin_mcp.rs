@@ -10,25 +10,27 @@ static CAPABILITIES: LazyLock<Mutex<std::collections::HashSet<String>>> =
     LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
 
 pub fn tools() -> Value {
+    let status = tool_annotations("get_connection_status");
     let mut result = vec![
-        json!({"name":"get_connection_status","description":"Check the nonsecret local Orka account and plugin link state, with reconnect instructions. This reads no project content and requires no approval.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}),
+        json!({"name":"get_connection_status","title":status["title"],"annotations":status,"description":"Check the nonsecret local Orka account and plugin link state, with reconnect instructions. This reads no project content and requires no approval.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
     ];
     for (name, description, extra, required) in [
         ("list_local_resources", "Find local memories, skills, plans, or sessions, including categories with automatic sharing off. Returns metadata only; do not infer the current session from recency.", json!({"kind":{"type":"string","enum":["memory","skill","plan","session"]},"sourceId":{"type":"string","format":"uuid"},"nativeId":{"type":"string"},"query":{"type":"string","maxLength":200},"offset":{"type":"integer","minimum":0}}), vec!["kind"]),
-        ("preview_share", "Freeze one selected local snapshot and inspect its title, files, size, and token before an explicitly requested team share. For Pi, piScope counts saved entries and entries outside the current branch. The complete snapshot includes any hidden tool records and reasoning. Future turns are excluded.", json!({"kind":{"type":"string","enum":["memory","skill","plan","session"]},"resourceId":{"type":"string","format":"uuid"}}), vec!["kind","resourceId"]),
-        ("share_selected", "Publish the exact previewed snapshot only when the user explicitly asks to share or update it. For Pi, tell the user that project members with access will receive the complete tree and ask for consent unless the user explicitly authorized that scope. Automatic-sharing settings remain unchanged. Report the receipt status: published, queued, conflict, approval_required, or review_closed. For review_closed, report result.request.status (approved, rejected or stale).", json!({"previewToken":{"type":"string","format":"uuid"},"acknowledgedPiPreviewToken":{"type":"string","format":"uuid","description":"For a Pi session only, repeat this exact previewToken after the user authorizes sharing the complete frozen tree."}}), vec!["previewToken"]),
+        ("preview_share", "Freeze one selected local snapshot and inspect its title, files, size, and token before an explicitly requested team share. Check the preview format before sharing. Compact snapshots contain the readable conversation and any opted-in tool details. A Pi preview with piScope includes the complete saved tree, including hidden tool records and reasoning. Future turns are excluded.", json!({"kind":{"type":"string","enum":["memory","skill","plan","session"]},"resourceId":{"type":"string","format":"uuid"}}), vec!["kind","resourceId"]),
+        ("share_selected", "Publish the exact previewed snapshot only when the user explicitly asks to share or update it. If the Pi preview includes piScope, tell the user that team members with access will receive the complete tree and ask for consent unless the user explicitly authorized that scope. Automatic-sharing settings remain unchanged. Report the receipt status: published, queued, conflict, approval_required, or review_closed. For review_closed, report result.request.status (approved, rejected or stale).", json!({"previewToken":{"type":"string","format":"uuid"},"acknowledgedPiPreviewToken":{"type":"string","format":"uuid","description":"For a Pi session only, repeat this exact previewToken after the user authorizes sharing the complete frozen tree."}}), vec!["previewToken"]),
         ("list_local_skills", "Discover complete local, global agent, and cached shared skill packages on this machine. Shared cache may be stale; list_skills checks current shared access. Returns metadata and hashes, never publishes content.", json!({"sourceId":{"type":"string","format":"uuid"},"query":{"type":"string","maxLength":200},"offset":{"type":"integer","minimum":0,"maximum":2147483647}}), vec![]),
-        ("install_skill", "Install a complete selected skill package into the selected project (Codex and Claude mirrors) or this machine's Codex or Claude skill home. Requires an explicit user installation request and the reviewed snapshotHash. Shared skills also require expectedRevision and fresh server authorization. Differing existing skill directories are preserved.", json!({"skillId":{"type":"string","maxLength":128},"origin":{"type":"string","enum":["local","global","shared"]},"sourceId":{"type":"string","format":"uuid"},"target":{"type":"string","enum":["project","codex","claude"]},"snapshotHash":{"type":"string","maxLength":64},"expectedRevision":{"type":"integer","minimum":1}}), vec!["skillId","origin","target","snapshotHash"]),
+        ("install_skill", "Install a complete selected skill package into the selected project (Codex and Claude mirrors) or this machine's Codex or Claude skill home. Requires an explicit user installation request and the reviewed snapshotHash. Shared skills also require expectedRevision and fresh server authorization. Reinstalling matching content replaces the package directory. Differing existing skill directories are preserved.", json!({"skillId":{"type":"string","maxLength":128},"origin":{"type":"string","enum":["local","global","shared"]},"sourceId":{"type":"string","format":"uuid"},"target":{"type":"string","enum":["project","codex","claude"]},"snapshotHash":{"type":"string","maxLength":64},"expectedRevision":{"type":"integer","minimum":1}}), vec!["skillId","origin","target","snapshotHash"]),
         ("open_session", "Open one exact Orka session in Codex or Claude only when the current user explicitly asks to open it in the named tool. Pass its project and resource IDs from list_sessions or list_local_resources and the listed revision for a shared session. Uses this Mac's Orka session library and connected repository. Defaults to desktop. A different provider opens a new handoff composer on desktop. A terminal handoff can immediately send the initial prompt, so choose a terminal only when specifically requested. Do not retry an unconfirmed launch automatically.", json!({"resourceId":{"type":"string","format":"uuid"},"tool":{"type":"string","enum":["codex","claude"]},"destination":{"type":"string","enum":["desktop","terminal","warp","iterm2"]},"expectedRevision":{"type":"integer","minimum":0}}), vec!["resourceId","tool"]),
         ("get_sync_status", "View this project's local sync health, queued operation identities, conflicts, errors, and repository folder state. Account-wide connectivity and progress are labeled separately. Returns at most 50 entries per section; follow nextOffset.", json!({"offset":{"type":"integer","minimum":0,"maximum":2147483647}}), vec![]),
-        ("retry_sync", "Retry this project's eligible pending and failed sync operations with their original request IDs and bytes, then run a project sync cycle. Stale conflicts and permission failures remain blocked for review. Reports pending if the service or worker is unavailable.", json!({}), vec![]),
-        ("repair_sync", "Recover this project's guarded local sync bindings and interrupted skill installations, then retry eligible synchronization. Pending changes, conflict candidates and queued request identities are preserved. Does not reset caches, discard changes, or resolve conflicts automatically.", json!({}), vec![]),
+        ("retry_sync", "Retry this project's eligible pending and failed sync operations with their original request IDs and bytes, then run a project sync cycle. Incoming deletions can remove synced files on this Mac. Stale conflicts and permission failures remain blocked for review. Reports pending if the service or worker is unavailable.", json!({}), vec![]),
+        ("repair_sync", "Recover this project's guarded local sync bindings and interrupted skill installations, then retry eligible synchronization. Incoming deletions can remove synced files on this Mac. Pending changes, conflict candidates and queued request identities are preserved. Does not reset caches, discard changes, or resolve conflicts automatically.", json!({}), vec![]),
     ] {
         let mut properties = json!({"projectId":{"type":"string","format":"uuid"}});
         properties.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         let mut required_fields = vec!["projectId"];
         required_fields.extend(required);
-        result.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required_fields,"additionalProperties":false},"annotations":{"readOnlyHint":matches!(name,"list_local_resources"|"preview_share"|"list_local_skills"|"get_sync_status"),"destructiveHint":false,"idempotentHint":name!="open_session","openWorldHint":matches!(name,"share_selected"|"install_skill"|"open_session"|"retry_sync"|"repair_sync")}}));
+        let annotations = tool_annotations(name);
+        result.push(json!({"name":name,"title":annotations["title"],"annotations":annotations,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required_fields,"additionalProperties":false}}));
     }
     let shared: Vec<Value> = serde_json::from_str(include_str!("connector-tools.json"))
         .expect("Bundled connector catalog");
@@ -44,12 +46,50 @@ pub fn tools() -> Value {
         if tool["name"] == "prepare_claude_handoff" {
             decision_context::describe(&mut tool);
         }
-        let read = tool["scope"] == "orka.read";
-        tool["annotations"] = json!({"readOnlyHint":read,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true});
+        let annotations = tool_annotations(tool["name"].as_str().expect("Bundled tool name"));
+        tool["title"] = annotations["title"].clone();
+        tool["annotations"] = annotations;
         tool.as_object_mut().unwrap().remove("scope");
         result.push(tool);
     }
     json!(result)
+}
+
+pub(crate) fn tool_annotations(name: &str) -> Value {
+    let (title, read_only, destructive, idempotent, open_world) = match name {
+        "get_connection_status" => ("Check connection status", true, false, true, false),
+        "list_local_resources" => ("List local resources", true, false, true, false),
+        // Each preview stores a fresh token for its frozen snapshot.
+        "preview_share" => ("Preview a share", false, false, false, false),
+        "share_selected" => ("Share selected snapshot", false, true, true, false),
+        "list_local_skills" => ("List local skills", true, false, true, false),
+        "install_skill" => ("Install skill", false, true, false, true),
+        "open_session" => ("Open session", false, false, false, true),
+        "get_sync_status" => ("Get sync status", true, false, true, false),
+        // A repeat can process another batch, and sync can also call Codex.
+        "retry_sync" => ("Retry sync", false, true, false, true),
+        "repair_sync" => ("Repair sync", false, true, false, true),
+        "get_profile" => ("Get profile", true, false, true, false),
+        "list_projects" => ("List projects", true, false, true, false),
+        "get_project_context" => ("Get project context", true, false, true, false),
+        "list_team_members" => ("List team members", true, false, true, false),
+        "list_sessions" => ("List sessions", true, false, true, false),
+        "fetch_resource" => ("Fetch resource", true, false, true, false),
+        "prepare_claude_handoff" => ("Prepare Claude handoff", true, false, true, false),
+        "search_resources" => ("Search resources", true, false, true, false),
+        "get_resource_history" => ("Get resource history", true, false, true, false),
+        "compare_revisions" => ("Compare revisions", true, false, true, false),
+        "list_skills" => ("List shared skills", true, false, true, false),
+        "create_memory" => ("Create memory", false, false, true, false),
+        "update_plan" => ("Update plan", false, true, true, false),
+        "get_permissions" => ("Get permissions", true, false, true, false),
+        "update_permissions" => ("Update permissions", false, true, true, false),
+        "list_requests" => ("List requests", true, false, true, false),
+        "review_request" => ("Review request", false, true, true, false),
+        "resolve_conflict" => ("Resolve conflict", false, true, true, false),
+        _ => panic!("missing MCP annotations for {name}"),
+    };
+    json!({"title":title,"readOnlyHint":read_only,"destructiveHint":destructive,"idempotentHint":idempotent,"openWorldHint":open_world})
 }
 
 fn validate(schema: &Value, input: &Value) -> Result<()> {

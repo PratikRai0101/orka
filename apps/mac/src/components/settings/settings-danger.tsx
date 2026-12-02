@@ -1,3 +1,4 @@
+import { createRequestId } from "../../lib/request-id.js";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "../platform/product-command.js";
 import {
@@ -88,7 +89,7 @@ export function changeProjectArchive(
     action,
     input: {
       projectId: target.id,
-      requestId: crypto.randomUUID(),
+      requestId: createRequestId(),
       expectedRevision: target.lifecycleRevision ?? 0,
     },
   });
@@ -295,7 +296,7 @@ export function SettingsDanger({
               }
             : {
                 projectId: target.project.id,
-                requestId: crypto.randomUUID(),
+                requestId: createRequestId(),
                 expectedRevision: target.project.lifecycleRevision ?? 0,
                 confirmation: typed.trim(),
               },

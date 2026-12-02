@@ -25,7 +25,7 @@ export const defaultSharing: ProjectSharing = {
   memory: true,
   skill: true,
   session: false,
-  plan: true,
+  plan: false,
   env: false,
 };
 
@@ -92,7 +92,7 @@ export function ProjectSharingChoices({
 }: {
   value: ProjectSharing;
   disabled: boolean;
-  onChange: (value: ProjectSharing) => void;
+  onChange: (value: ProjectSharing, kind: keyof ProjectSharing) => void;
   context?: "setup" | "settings";
 }) {
   const id = useId();
@@ -116,11 +116,10 @@ export function ProjectSharingChoices({
             const description =
               context === "settings" ? settingsDescription : undefined;
             const change = (enabled: boolean) =>
-              onChange({
-                ...value,
-                env: ENV_ENABLED && value.env,
-                [key]: enabled,
-              });
+              onChange(
+                { ...value, env: ENV_ENABLED && value.env, [key]: enabled },
+                key,
+              );
             return (
               <div
                 className={`project-sharing-choice${context === "settings" ? " project-sharing-choice--switch" : ""}`}

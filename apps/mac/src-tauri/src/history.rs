@@ -1425,6 +1425,9 @@ impl SessionRead {
 
     pub(crate) fn live(mut resource: Value, content: SessionContent) -> Self {
         resource["files"] = json!(content.manifest());
+        if let Some(value) = resource.as_object_mut() {
+            value.remove("sessionFormat");
+        }
         resource["hash"] = json!(crate::indexer::manifest_hash(&resource["files"]));
         Self {
             resource,
@@ -1663,6 +1666,9 @@ pub(crate) fn resource_records_with(
     resource: &Value,
     read_blob: &impl Fn(&str) -> Result<Vec<u8>>,
 ) -> Result<Vec<Value>> {
+    if crate::team_compact_session::compact(resource) {
+        return crate::team_compact_session::records(resource, read_blob);
+    }
     if resource["source"] == "codex" {
         return Ok(History::resource_with(resource, read_blob)?.records());
     }

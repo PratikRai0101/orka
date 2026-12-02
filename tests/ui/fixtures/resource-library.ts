@@ -42,6 +42,9 @@ export async function resourceLibraryFixture(
     deferredTitleId?: string;
     publicLinks?: boolean;
     browserHandoffs?: boolean;
+    privateCloud?: boolean;
+    teamCompactSessions?: boolean;
+    browserHandoffSkills?: boolean;
     piSession?: boolean;
     localSkill?: boolean;
   } = {},
@@ -292,13 +295,67 @@ export async function resourceLibraryFixture(
             };
           if (
             command === "auth_capabilities" &&
-            (options.publicLinks || options.browserHandoffs)
+            (options.publicLinks ||
+              options.browserHandoffs ||
+              options.privateCloud ||
+              options.teamCompactSessions)
           )
             return {
               ...(options.publicLinks && { artifactLibrary: 1 }),
               ...(options.browserHandoffs && { browserHandoffs: 1 }),
+              ...(options.privateCloud && {
+                privateCloud: 1,
+                cloudSessionPreferences: 1,
+              }),
+              ...(options.teamCompactSessions && { teamCompactSessions: 1 }),
+              ...(options.browserHandoffSkills && { browserHandoffSkills: 1 }),
               auth: { browserOrigin: "https://dashboard.example" },
             };
+          if (
+            command === "settings_command" &&
+            args.action === "cloud-session-preferences"
+          )
+            return { includeToolCalls: false };
+          if (
+            command === "resource_command" &&
+            args.action === "preview-private-cloud"
+          ) {
+            const input = args.input as Record<string, unknown>;
+            return {
+              title: "Private session notes",
+              snapshotHash: input.includeToolCalls ? "with-tools" : "no-tools",
+              expectedRevision: 0,
+              saved: false,
+              bytes: input.includeToolCalls ? 2400 : 800,
+              files: [],
+            };
+          }
+          if (
+            command === "resource_command" &&
+            args.action === "save-private-cloud"
+          )
+            return { id: "session-local", revision: 1 };
+          if (
+            options.teamCompactSessions &&
+            command === "resource_command" &&
+            args.action === "preview-share"
+          ) {
+            const input = args.input as Record<string, unknown>;
+            return {
+              title: "Private session notes",
+              previewToken: input.includeToolCalls
+                ? "team-with-tools"
+                : "team-no-tools",
+              compactSession: true,
+              files: [
+                {
+                  path: "transcript.json.gz",
+                  size: input.includeToolCalls ? 900 : 300,
+                },
+              ],
+              note: "Team members can read this compressed conversation and use it to start a continuation.",
+            };
+          }
           if (command === "sync_progress")
             return { user: library.user, progress: null };
           if (command === "local_resource_catalog") {

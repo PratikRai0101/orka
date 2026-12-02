@@ -23,6 +23,7 @@ use zeroize::Zeroizing;
 static JOBS: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 mod access;
+pub(crate) mod recovery;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -68,15 +69,21 @@ pub(crate) fn verify_remote(root: &Path, expected: &str) -> Result<()> {
         Err("This folder's Git remote does not match the linked repository. Choose the correct checkout in Source folders.".into())
     }
 }
-fn matching_source(project: &Value, clone_url: &str) -> Result<Value> {
+fn matching_source(project: &Value, selected: &Value) -> Result<Value> {
+    use crate::onboarding::discovery::key_for_remote;
+    let clone_url = selected["cloneUrl"].as_str().ok_or("Invalid repository")?;
+    let key = key_for_remote(clone_url).ok_or("Invalid repository")?;
     let matches: Vec<_> = sources::views(project)
         .into_iter()
-        .filter(|source| !source["repository"].is_object())
         .filter(|source| {
-            source["path"].as_str().is_some_and(|path| {
-                sources::validate(source).is_ok()
-                    && verify_remote(Path::new(path), clone_url).is_ok()
-            })
+            if source["repository"].is_object() {
+                return selected["id"].is_string() && source["repository"]["id"] == selected["id"];
+            }
+            source["sourceRemoteKey"] == key
+                || source["path"].as_str().is_some_and(|path| {
+                    sources::validate(source).is_ok()
+                        && verify_remote(Path::new(path), clone_url).is_ok()
+                })
         })
         .collect();
     match matches.as_slice() {
@@ -369,14 +376,27 @@ async fn attach(context: &Context, job: &Value) -> Result<bool> {
     )? {
         return Err("Cloned folder was replaced; locate and verify it again".into());
     }
+    let current_key = current["repository"]["cloneUrl"]
+        .as_str()
+        .and_then(crate::onboarding::discovery::key_for_remote);
+    let clone_proof = job["checkoutRemoteKey"]
+        .as_str()
+        .filter(|key| Some(*key) == current_key.as_deref())
+        .zip(job["checkoutGitIdentity"].as_str());
     sources::connect_sources_locked(
         project.into(),
         vec![path.into()],
         Some(source_id.into()),
         Some((&context.user, &context.service)),
         None,
-        Some((repository_id, revision)),
+        Some(sources::CloneBinding {
+            repository_id,
+            revision,
+            checkout: clone_proof,
+        }),
+        sources::FirstSync::AfterDelay,
         lock,
+        sources::FolderOptions::default(),
     )
     .await
 }
@@ -415,6 +435,8 @@ async fn clone_job(
         context.check()?;
         if canceled.load(Ordering::Relaxed) { return Err("Clone canceled".into()); }
         verify_remote(&checkout, url)?;
+        job["checkoutRemoteKey"] = json!(crate::onboarding::discovery::key_for_remote(url));
+        job["checkoutGitIdentity"] = json!(crate::onboarding::discovery::github_checkout_identity(&checkout)?);
         let incomplete = checkout_needs_setup(&checkout);
         move_checkout(&checkout, &destination)?;
         cloned = true;
@@ -490,15 +512,54 @@ async fn run_repository_command(
 ) -> Result<Value> {
     context.check()?;
     if action == "capabilities" {
-        return sync::api_at(&context.user, &context.service, "GET", "/v2/instance", None)
-            .await
-            .map(|value| json!({"enabled":value["repositories"]["github"]==1}));
+        let (instance, projects) = tokio::join!(
+            sync::api_at(&context.user, &context.service, "GET", "/v2/instance", None),
+            sync::api_at(
+                &context.user,
+                &context.service,
+                "GET",
+                "/v2/projects/capabilities",
+                None
+            )
+        );
+        context.check()?;
+        return instance.map(|value| {
+            let enabled = value["repositories"]["github"] == 1;
+            json!({"enabled":enabled,"recovery":enabled && projects.is_ok_and(|value| value["sourceRepositoryRecovery"] == 1)})
+        });
     }
     if action == "jobs" {
         return list(&context);
     }
     if action == "access-status" {
         return access::status(&context, input).await;
+    }
+    if matches!(
+        action.as_str(),
+        "verify-source-folder" | "repair-source-folder"
+    ) {
+        return recovery::folder_command(&context, &action, input).await;
+    }
+    if action == "review-source-folders" {
+        return recovery::review_folders(&context, input);
+    }
+    if action == "connect-source-folder" {
+        let project = input["projectId"].as_str().ok_or("Missing project")?;
+        let path = input["path"].as_str().ok_or("Choose a folder")?;
+        return sources::connect_sources_with_options(
+            project.into(),
+            vec![path.into()],
+            input["sourceId"].as_str().map(str::to_owned),
+            Some((&context.user, &context.service)),
+            None,
+            sources::FirstSync::AfterDelay,
+            sources::FolderOptions {
+                remember_github: input["rememberGitHub"] == true,
+                separate_on_unavailable: input["separateOnUnavailable"] == true,
+            },
+        )
+        .await
+        .map(Value::Bool);
     }
     if action == "default-directory" {
         return Ok(json!(dirs::home_dir()
@@ -513,12 +574,7 @@ async fn run_repository_command(
         let _lock = projects::wait_for_lock_async(projects::FOREGROUND_LOCK_WAIT).await?;
         context.check()?;
         let project = crate::governance::project(&context.database()?, project_id)?;
-        return matching_source(
-            &project,
-            repository["cloneUrl"]
-                .as_str()
-                .ok_or("Invalid repository")?,
-        );
+        return matching_source(&project, &repository);
     }
     if action == "open-github" {
         let raw = input["url"].as_str().ok_or("Missing GitHub URL")?;
@@ -822,29 +878,36 @@ mod tests {
         }
         let source = json!({"id":"local-source","name":"renamed-checkout","path":root,"folderIdentity":crate::indexer::folder_identity(&root).unwrap()});
         let mut project = json!({"id":"project","sources":[source.clone()]});
-        let url = "https://github.com/team/repo.git";
+        let repo = json!({"id":"123","cloneUrl":"https://github.com/team/repo.git"});
         assert_eq!(
-            matching_source(&project, url).unwrap(),
+            matching_source(&project, &repo).unwrap(),
             json!({"sourceId":"local-source"})
         );
-        assert!(
-            matching_source(&project, "https://github.com/team/other.git")
-                .unwrap()
-                .is_null()
-        );
+        assert!(matching_source(
+            &project,
+            &json!({"id":"456","cloneUrl":"https://github.com/team/other.git"})
+        )
+        .unwrap()
+        .is_null());
         project["sources"][0]["removedAt"] = json!("2026-11-13T00:00:00Z");
-        assert!(matching_source(&project, url).unwrap().is_null());
+        assert!(matching_source(&project, &repo).unwrap().is_null());
         project["sources"] = json!([source.clone(), source]);
-        assert!(matching_source(&project, url)
+        assert!(matching_source(&project, &repo)
             .unwrap_err()
             .contains("Several connected folders"));
-        project["sources"][0]["repository"] = json!({"id":"123"});
+        project["sources"][0]["repository"] = json!({"id":"456"});
         assert_eq!(
-            matching_source(&project, url).unwrap()["sourceId"],
+            matching_source(&project, &repo).unwrap()["sourceId"],
             "local-source"
         );
         project["sources"][1]["folderIdentity"] = json!("replaced");
-        assert!(matching_source(&project, url).unwrap().is_null());
+        assert!(matching_source(&project, &repo).unwrap().is_null());
+        project["sources"][0]["repository"]["id"] = json!("123");
+        project["sources"][0]["path"] = Value::Null;
+        assert_eq!(
+            matching_source(&project, &repo).unwrap()["sourceId"],
+            "local-source"
+        );
     }
     #[tokio::test]
     async fn cancellation_works_during_continuous_progress_and_after_stderr_closes() {

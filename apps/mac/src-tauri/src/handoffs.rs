@@ -1,5 +1,5 @@
 //! Browser Handoffs: a redacted, size-capped copy of one session and selected
-//! project memories that the Orka service serves at a private browser link.
+//! project memories and skills served by Orka at an unlisted browser link.
 //! Nothing here changes sharing, sync or governance state.
 use crate::{
     commands::{self, SessionSnapshotSelection},
@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
+
+mod skills;
 
 pub(crate) const TOOL_INPUT_LIMIT: usize = 4 * 1024;
 pub(crate) const TOOL_OUTPUT_LIMIT: usize = 8 * 1024;
@@ -42,7 +44,7 @@ pub(crate) const NOT_SENT: &str =
 pub(crate) const UNCONFIRMED: &str =
     "Your Orka service didn’t confirm this handoff. Try again to get its link.";
 pub(crate) const TOO_LARGE: &str =
-    "This handoff is too large for your Orka service. Turn off tool calls or attach fewer memories. Nothing was shared.";
+    "This handoff is too large for your Orka service. Turn off tool calls or attach fewer memories or skills. Nothing was shared.";
 /// The leading code of every error for a secret that blocked a handoff,
 /// whether this Mac or the service found it.
 pub(crate) const SECRET_CODE: &str = "HANDOFF_SECRET";
@@ -54,6 +56,11 @@ pub(crate) const REVIEW_CHANGED: &str =
 
 /// The account and service a request started with. Every service call is bound
 /// to it, and the local database is rechecked around each call.
+struct HandoffService {
+    origin: reqwest::Url,
+    supports_skills: bool,
+}
+
 struct Scope {
     account: String,
     origin: String,
@@ -136,8 +143,8 @@ impl Scope {
         )
     }
 
-    /// The validated browser origin, or an error when handoffs are unavailable.
-    async fn browser_origin(&self) -> Result<Option<reqwest::Url>> {
+    /// The service capabilities and validated browser origin for handoffs.
+    async fn handoff_service(&self) -> Result<Option<HandoffService>> {
         let instance = match self.api("GET", "/v2/instance", None).await {
             Err(error) if error.starts_with("404:") => return Ok(None),
             other => other?,
@@ -145,7 +152,10 @@ impl Scope {
         if instance["browserHandoffs"] != 1 {
             return Ok(None);
         }
-        browser_origin(&instance).map(Some)
+        Ok(Some(HandoffService {
+            origin: browser_origin(&instance)?,
+            supports_skills: instance["browserHandoffSkills"] == 1,
+        }))
     }
 }
 
@@ -188,7 +198,7 @@ struct Sending {
     key: SentKey,
     selection: Value,
     body: Vec<u8>,
-    summary: [usize; 4],
+    summary: [usize; 5],
 }
 
 /// Recent unconfirmed handoffs. A retry after a timeout or lost acknowledgement
@@ -240,7 +250,7 @@ fn remember(sending: Sending) {
 }
 
 /// The bytes already sent for this request ID with the same selection.
-fn resend(key: &SentKey, selection: &Value) -> Result<Option<(Vec<u8>, [usize; 4])>> {
+fn resend(key: &SentKey, selection: &Value) -> Result<Option<(Vec<u8>, [usize; 5])>> {
     let cache = sent();
     let Some(sending) = cache.iter().find(|sending| sending.key == *key) else {
         return Ok(None);
@@ -266,6 +276,8 @@ fn create_error(status: u16, body: &Value) -> String {
         429 => message
             .unwrap_or("You reached the limit for new handoffs. Try again later.")
             .to_owned(),
+        400 if message == Some("Invalid handoff skill file") =>
+            "A selected skill has a file that can’t go in the ZIP. Uncheck the skill or clear the selected skills and try again.".to_owned(),
         400..=499 => message
             .unwrap_or("The Orka service rejected this handoff.")
             .to_owned(),
@@ -646,7 +658,7 @@ fn json_len(text: &str) -> usize {
 }
 
 /// Shorten the oldest tool outputs first until the payload fits. User and
-/// assistant text and selected memories are never removed.
+/// assistant text and selected attachments are never removed.
 pub(crate) fn fit(body: &mut Value, turns: &mut [Turn]) -> Result<usize> {
     body["turns"] = json!(turns);
     let mut size = serde_json::to_vec(body).map_err(|e| e.to_string())?.len();
@@ -677,7 +689,7 @@ pub(crate) fn fit(body: &mut Value, turns: &mut [Turn]) -> Result<usize> {
     }
     if size > PAYLOAD_LIMIT {
         return Err(format!(
-            "This handoff is too large to send ({:.1} MB of {:.1} MB). Turn off tool calls or attach fewer memories.",
+            "This handoff is too large to send ({:.1} MB of {:.1} MB). Turn off tool calls or attach fewer memories or skills.",
             size as f64 / 1_000_000.0,
             PAYLOAD_LIMIT as f64 / 1_000_000.0
         ));
@@ -814,13 +826,13 @@ impl Memory {
     /// file name never leaves this Mac in lowercase form.
     pub(crate) fn slug(&self) -> String {
         let name = SessionRedactor::text(self.name());
-        let slug = slugify(name.strip_suffix(".md").unwrap_or(&name));
+        let slug = slugify(name.strip_suffix(".md").unwrap_or(&name), "memory");
         // Lowercasing can itself form a recognized token; scrub it once more.
         let scrubbed = SessionRedactor::text(&slug);
         if scrubbed == slug {
             slug
         } else {
-            slugify(&scrubbed)
+            slugify(&scrubbed, "memory")
         }
     }
 
@@ -844,7 +856,7 @@ impl Memory {
     }
 }
 
-fn slugify(name: &str) -> String {
+fn slugify(name: &str, fallback: &str) -> String {
     let mut slug = String::new();
     for c in name.chars().flat_map(char::to_lowercase) {
         if c.is_ascii_alphanumeric() || c == '_' || c == '.' {
@@ -855,7 +867,7 @@ fn slugify(name: &str) -> String {
     }
     let slug: String = slug.trim_matches(['-', '.']).chars().take(80).collect();
     if slug.is_empty() {
-        "memory".into()
+        fallback.into()
     } else {
         slug
     }
@@ -968,6 +980,7 @@ pub(crate) fn candidates_with(
     db: &Connection,
     session_id: &str,
     selection: Option<&SessionSnapshotSelection>,
+    include_skills: bool,
 ) -> Result<Value> {
     let session = session(db, session_id, selection)?;
     let title = clamp_title(&SessionRedactor::text(&session_title(&session)));
@@ -1018,7 +1031,7 @@ pub(crate) fn candidates_with(
             json!({"id":memory.id(),"version":memory.version(),"slug":memory.slug(),"title":title,"scope":memory.scope,"preselected":rank == 0,"byteSize":memory.size,"redactionCount":redactor.count})
         })
         .collect::<Vec<_>>();
-    Ok(json!({
+    let mut result = json!({
         "sessionSnapshot":snapshot,
         "session":{
             "id":session.resource["resourceId"],
@@ -1028,7 +1041,11 @@ pub(crate) fn candidates_with(
             "toolCallCount":tool_count(&turns),
         },
         "memories":memories,
-    }))
+    });
+    if include_skills {
+        result["skills"] = json!(skills::candidates(db, &session.project)?);
+    }
+    Ok(result)
 }
 
 fn clean_strings(value: &Value) -> bool {
@@ -1049,6 +1066,7 @@ pub(crate) struct Prepared {
     pub(crate) messages: usize,
     pub(crate) tools: usize,
     pub(crate) memories: usize,
+    pub(crate) skills: usize,
 }
 
 struct Request {
@@ -1058,6 +1076,7 @@ struct Request {
     memories: Vec<String>,
     note: Option<String>,
     include_tools: bool,
+    skills: skills::Selection,
     id: String,
 }
 
@@ -1120,6 +1139,7 @@ fn request(input: &Value) -> Result<Request> {
         memories,
         note,
         include_tools,
+        skills: skills::selection(&input["skillVersions"])?,
         id,
     })
 }
@@ -1186,6 +1206,10 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
         "includeToolCalls":request.include_tools,
         "memories":memories,
     });
+    let skills = skills::prepare(db, &session.project, &request.skills, &mut redactor)?;
+    if !skills.is_empty() {
+        body["skills"] = json!(skills);
+    }
     if let Some(note) = &request.note {
         let clamped = clamp_chars(&redactor.text(note), NOTE_LIMIT);
         if !clamped.is_empty() {
@@ -1208,6 +1232,7 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
         messages: message_count(&turns),
         tools: tool_count(&turns),
         memories: request.memories.len(),
+        skills: request.skills.len(),
     })
 }
 
@@ -1291,22 +1316,31 @@ async fn create_in(
         request.memories,
         request.memory_versions,
         request.note,
-        request.include_tools
+        request.include_tools,
+        request.skills,
     ]);
     // An earlier attempt's bytes may already be on the service, so a later
     // failure to reach it cannot say that nothing was shared.
     let cached = resend(key, &selection).map_err(|error| (error, false))?;
     let earlier = cached.is_some();
     let unsent = if earlier { UNCONFIRMED } else { NOT_SENT };
-    let browser = match scope.browser_origin().await {
+    let service = match scope.handoff_service().await {
         Err(error) if error == UNREACHABLE => return Err((unsent.into(), earlier)),
         Err(error) => {
             let preserve = earlier && error != SCOPE_CHANGED;
             return Err((error, preserve));
         }
         Ok(None) => return Err((UNSUPPORTED.into(), earlier)),
-        Ok(Some(origin)) => origin,
+        Ok(Some(service)) => service,
     };
+    if !request.skills.is_empty() && !service.supports_skills {
+        let message = if earlier {
+            UNCONFIRMED
+        } else {
+            "This service does not support skills in handoffs. Clear the selected skills to continue."
+        };
+        return Err((message.into(), earlier));
+    }
     let (body, summary) = match cached {
         Some(sent) => sent,
         None => {
@@ -1320,6 +1354,7 @@ async fn create_in(
                 prepared.messages,
                 prepared.tools,
                 prepared.memories,
+                prepared.skills,
             ];
             remember(Sending {
                 key: key.clone(),
@@ -1388,7 +1423,7 @@ async fn create_in(
             return Err((create_error(status, &body), !is_terminal));
         }
     };
-    let [redactions, messages, tools, memories] = summary;
+    let [redactions, messages, tools, memories, skills] = summary;
     let id = receipt["id"]
         .as_str()
         .and_then(|id| Uuid::parse_str(id).ok())
@@ -1404,7 +1439,7 @@ async fn create_in(
             true,
         )
     })?;
-    let url = checked_link(raw_url, &browser).map_err(|error| (error, true))?;
+    let url = checked_link(raw_url, &service.origin).map_err(|error| (error, true))?;
     // Only a usable receipt releases the snapshot; until then a retry must
     // repeat these exact bytes to recover the link.
     forget(key);
@@ -1418,11 +1453,12 @@ async fn create_in(
         "messageCount":messages,
         "toolCallCount":tools,
         "memoryCount":memories,
+        "skillCount":skills,
     }))
 }
 
 async fn list(scope: Scope) -> Result<Value> {
-    let Some(browser) = scope.browser_origin().await? else {
+    let Some(service) = scope.handoff_service().await? else {
         return Ok(json!({"supported":false,"handoffs":[]}));
     };
     let value = scope
@@ -1471,7 +1507,7 @@ async fn list(scope: Scope) -> Result<Value> {
         }
         entry["url"] = handoff["url"]
             .as_str()
-            .and_then(|url| checked_link(url, &browser).ok())
+            .and_then(|url| checked_link(url, &service.origin).ok())
             .map_or(Value::Null, Value::String);
         handoffs.push(entry);
     }
@@ -1506,10 +1542,11 @@ pub(crate) fn candidates_command(
     snapshot: Option<&SessionSnapshotSelection>,
     account: Option<String>,
     origin: Option<String>,
+    include_skills: bool,
 ) -> Result<Value> {
     let scope = Scope::current_or(account, origin)?;
     let db = db::open()?;
-    let result = candidates_with(&db, session_id, snapshot)?;
+    let result = candidates_with(&db, session_id, snapshot, include_skills)?;
     scope.check(&db)?;
     Ok(result)
 }
@@ -1530,6 +1567,7 @@ pub async fn handoff_candidates(
     session_snapshot: Option<SessionSnapshotSelection>,
     account_id: Option<String>,
     service_origin: Option<String>,
+    include_skills: Option<bool>,
 ) -> Result<Value> {
     blocking(move || {
         candidates_command(
@@ -1537,6 +1575,7 @@ pub async fn handoff_candidates(
             session_snapshot.as_ref(),
             account_id,
             service_origin,
+            include_skills.unwrap_or(false),
         )
     })
     .await

@@ -381,6 +381,7 @@ const baselineGaps = {
     "Map.groupBy": "a loop into a Map",
     "Promise.withResolvers": "new Promise",
     "Array.fromAsync": "a for await loop",
+    "crypto.randomUUID": "createRequestId from lib/request-id",
   },
   methods: {
     at: "list[list.length - 1], or .pop() on a list made for the purpose",
@@ -392,6 +393,18 @@ const baselineGaps = {
   },
 };
 
+const browserGlobals = new Set(["globalThis", "window", "self"]);
+
+function memberName(node) {
+  if (!node.computed && node.property.type === "Identifier")
+    return node.property.name;
+  if (
+    node.property.type === "Literal" &&
+    typeof node.property.value === "string"
+  )
+    return node.property.value;
+}
+
 const webkitBaseline = {
   meta: {
     type: "problem",
@@ -402,38 +415,42 @@ const webkitBaseline = {
     },
   },
   create(context) {
-    const report = (node, name, instead) =>
-      context.report({ node, messageId: "missing", data: { name, instead } });
+    const isGlobal = (node) => context.sourceCode.isGlobalReference(node);
+    const globalName = (node) => {
+      if (isGlobal(node)) return node.name;
+      if (
+        node.type === "MemberExpression" &&
+        browserGlobals.has(node.object.name) &&
+        isGlobal(node.object)
+      )
+        return memberName(node);
+    };
+    const report = (node, key, gaps, name = key) => {
+      if (Object.hasOwn(gaps, key))
+        context.report({
+          node,
+          messageId: "missing",
+          data: { name, instead: gaps[key] },
+        });
+    };
     return {
       CallExpression(node) {
         const callee = node.callee;
-        if (
-          callee.type === "Identifier" &&
-          Object.prototype.hasOwnProperty.call(
-            baselineGaps.globals,
-            callee.name,
-          )
-        )
-          report(node, callee.name, baselineGaps.globals[callee.name]);
-        if (
-          callee.type === "MemberExpression" &&
-          !callee.computed &&
-          Object.prototype.hasOwnProperty.call(
-            baselineGaps.methods,
-            callee.property.name,
-          )
-        )
-          report(
-            node,
-            `.${callee.property.name}()`,
-            baselineGaps.methods[callee.property.name],
-          );
+        if (callee.type === "Identifier" && isGlobal(callee))
+          report(node, callee.name, baselineGaps.globals);
       },
       MemberExpression(node) {
-        if (node.computed || node.object.type !== "Identifier") return;
-        const name = `${node.object.name}.${node.property.name}`;
-        if (Object.prototype.hasOwnProperty.call(baselineGaps.statics, name))
-          report(node, name, baselineGaps.statics[name]);
+        const property = memberName(node);
+        if (!property) return;
+        const { parent } = node;
+        if (parent.type === "UnaryExpression" && parent.operator === "typeof")
+          return;
+        const owner = globalName(node.object);
+        if (browserGlobals.has(owner))
+          report(node, property, baselineGaps.globals);
+        if (owner) report(node, `${owner}.${property}`, baselineGaps.statics);
+        if (parent.type === "CallExpression" && parent.callee === node)
+          report(parent, property, baselineGaps.methods, `.${property}()`);
       },
     };
   },

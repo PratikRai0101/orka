@@ -1101,6 +1101,21 @@ pub fn inspect_resource(
             json!({"content":"This version removes the session from shared history.","previous":null,"paths":null}),
         );
     }
+    if crate::team_compact_session::compact(r) {
+        let records = snapshot.records()?;
+        let transcript = native::transcript(&records);
+        if max_bytes.is_some_and(|limit| transcript.len() > limit) {
+            let session_snapshot =
+                SessionSnapshotSelection::hashed(conflict_id, session_snapshot_hash(r));
+            return Ok(
+                json!({"content":null,"previous":null,"paths":null,"tooLarge":true,
+                "size":transcript.len(),"sessionSnapshot":session_snapshot}),
+            );
+        }
+        return Ok(json!({"content":transcript,"previous":null,"paths":null,
+            "messages":native::transcript_messages(&records),
+            "conversation":crate::session_presentation::conversation(&records)}));
+    }
     if let Some(limit) = max_bytes.filter(|_| r["kind"] == "session" && file == "session.jsonl") {
         let records = snapshot.records()?;
         let transcript = native::transcript(&records);

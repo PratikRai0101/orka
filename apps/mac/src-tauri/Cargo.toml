@@ -34,6 +34,7 @@ age = { version = "0.12", default-features = false }
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 rand = "0.10"
 base64 = "0.23"
+flate2 = "1"
 zeroize = { version = "1", features = ["derive"] }
 zstd = { version = "0.14.3", default-features = false }
 ignore = "0.4"
@@ -44,7 +45,7 @@ core-foundation = "0.10"
 security-framework = { version = "3.7", default-features = false }
 objc2 = "0.6.4"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAppearance", "NSScreen", "NSWindow", "NSView", "NSResponder", "NSButton", "NSControl", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphicsContext", "objc2-core-graphics"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSURL", "NSData", "NSDictionary", "NSGeometry", "NSError"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSURL", "NSData", "NSDictionary", "NSGeometry", "NSError", "NSLocale"] }
 
 [dev-dependencies]
 toml = "0.8"

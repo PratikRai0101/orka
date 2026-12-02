@@ -82,7 +82,9 @@ pub(crate) fn project_state(db: &rusqlite::Connection, project: &Value) -> Resul
 
 fn recover(db: &rusqlite::Connection, project: &Value, resource: &Value) -> Result<bool> {
     let id = resource["resourceId"].as_str().ok_or("Missing resource")?;
-    if !crate::projects::sharing_allowed(project, resource["kind"].as_str().unwrap_or("")) {
+    if !sync::local_sync_kind(resource["kind"].as_str().unwrap_or(""))
+        || resource["access"]["mode"] == "hidden"
+    {
         return Ok(false);
     }
     let mut b = binding(db, resource, indexer::binding(db, id)?)?;

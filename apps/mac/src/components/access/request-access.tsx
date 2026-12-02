@@ -1,3 +1,4 @@
+import { createRequestId } from "../../lib/request-id.js";
 import React, { useEffect, useState } from "react";
 import type { AccessMode, Resource } from "@portable/protocol";
 import type { Project, Snapshot } from "../../types.js";
@@ -38,7 +39,7 @@ export function RequestAccess({
   } | null>(null);
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<"read" | "suggest" | "publish">();
-  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [requestId, setRequestId] = useState(() => createRequestId());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [submittedId, setSubmittedId] = useState<string | null>(null);
@@ -118,7 +119,7 @@ export function RequestAccess({
         mode: requestedMode,
       });
       setSubmittedId(requestId);
-      setRequestId(crypto.randomUUID());
+      setRequestId(createRequestId());
       setOpen(false);
       await onRefresh();
     } catch (e) {
@@ -141,7 +142,7 @@ export function RequestAccess({
         ]}
         onChange={(value) => {
           setMode(value);
-          setRequestId(crypto.randomUUID());
+          setRequestId(createRequestId());
         }}
       />
     </label>
@@ -178,7 +179,7 @@ export function RequestAccess({
         disabled={busy || alreadyRequested}
         onClick={() => {
           setMode(defaultMode);
-          setRequestId(crypto.randomUUID());
+          setRequestId(createRequestId());
           setError("");
           setOpen(true);
         }}

@@ -1,3 +1,4 @@
+import "./lib/webkit-compat.js";
 import { createRoot } from "react-dom/client";
 import { MotionConfig } from "motion/react";
 import { App } from "./app.js";

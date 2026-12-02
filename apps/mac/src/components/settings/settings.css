@@ -91,6 +91,58 @@
     @apply m-0 text-body-xs text-muted;
     overflow-wrap: anywhere;
   }
+  .repository-folders-dialog .source-folders-heading {
+    display: none;
+  }
+  .repository-folders-dialog .source-folder-selection .actions {
+    @apply m-0 justify-start;
+  }
+  .repository-folders-dialog .source-folder-row + .source-folder-row {
+    @apply border-t border-line;
+  }
+  .repository-folders-dialog .source-folder-name {
+    @apply whitespace-normal;
+    overflow-wrap: anywhere;
+  }
+  .source-folder-result {
+    @apply block text-body-xs text-secondary;
+  }
+  .repository-folder-options,
+  .repository-connection-summary {
+    @apply rounded-xl border border-line bg-raised;
+  }
+  .repository-folder-option {
+    @apply flex items-center justify-between gap-3 px-3 py-2;
+  }
+  .repository-folder-option + .repository-folder-option {
+    @apply border-t border-line;
+  }
+  .repository-folder-option label {
+    @apply m-0 block text-label-xs;
+  }
+  .repository-folder-option .ui-switch-control,
+  .repository-connection-folder > button {
+    @apply shrink-0;
+  }
+  .repository-connection-summary {
+    @apply px-3 py-3;
+  }
+  .repository-connection-details {
+    @apply m-0 grid min-w-0 gap-1.5 text-body-xs;
+  }
+  .repository-connection-details > div {
+    @apply flex items-baseline gap-2;
+  }
+  .repository-connection-details dt {
+    @apply w-16 shrink-0 text-muted;
+  }
+  .repository-connection-details dd {
+    @apply m-0 min-w-0 select-text text-foreground;
+    overflow-wrap: anywhere;
+  }
+  .repository-connection-folder {
+    @apply flex flex-1 items-baseline justify-between gap-2;
+  }
   .repository-picker-fields {
     @apply flex min-w-0 flex-col gap-4;
   }
@@ -100,11 +152,25 @@
   .repository-location {
     @apply flex flex-col gap-2;
   }
-  .repository-location span {
+  .repository-location > p > span,
+  .repository-workspace-path > span {
     @apply text-foreground;
   }
-  .repository-location details[open] {
+  .repository-location details[open],
+  .repository-location-fields {
     @apply flex flex-col gap-3;
+  }
+  .repository-workspace-row {
+    @apply flex items-start justify-between gap-3;
+  }
+  .repository-workspace-path {
+    @apply min-w-0;
+  }
+  .repository-workspace-path > span {
+    @apply block select-text;
+  }
+  .repository-workspace-row > button {
+    @apply shrink-0;
   }
   .repository-dialog summary {
     @apply cursor-pointer text-label-caption text-muted;
@@ -115,7 +181,10 @@
   .repository-authorization {
     @apply flex flex-col gap-3;
   }
-  .repository-authorization > strong {
+  .repository-authorization-code {
+    @apply flex flex-wrap items-center gap-3;
+  }
+  .repository-authorization-code > strong {
     @apply text-heading-md tracking-widest;
   }
   .repository-local-option {
@@ -422,6 +491,12 @@
   }
   .settings-folder-name {
     @apply min-w-0 truncate;
+  }
+  .settings-folder-repair-identity {
+    @apply flex min-w-0 flex-col gap-1;
+  }
+  .settings-folder-repair-identity .settings-folder-hint {
+    @apply truncate;
   }
   .settings-folder-hint {
     @apply shrink-0 text-xs;

@@ -767,20 +767,12 @@ fn global_skills_local_catalog_requires_the_original_connected_folder_and_existi
 #[test]
 fn global_skills_fresh_import_of_a_previously_deleted_skill_is_readable_locally() {
     let mut f = Fixture::new();
-    global(&f, ".codex", "example");
+    let original = global(&f, ".codex", "example");
     f.project["governed"] = json!(true);
     f.project["sharing"] = json!({"skill":false});
     let rid = indexer::resource_id(f.project["id"].as_str().unwrap(), "skill", "example");
-    let removed = json!({"resourceId":rid,"projectId":f.project["id"],"kind":"skill","logicalPath":"example","title":"example","source":"shared","revision":10,"deleted":true,"files":[],"updatedAt":"2020-01-01T00:00:00.000Z"});
-    f.accept(&removed);
-    db::upsert(
-        &f.db,
-        "bindings",
-        &rid,
-        f.project["id"].as_str().unwrap(),
-        &json!({"base":removed,"paths":[]}),
-    )
-    .unwrap();
+    let removed = json!({"resourceId":rid,"projectId":f.project["id"],"kind":"skill","logicalPath":"example","title":"example","source":"shared","revision":1,"deleted":true,"files":[],"updatedAt":"2020-01-01T00:00:00.000Z"});
+    let removed = f.accept(&removed);
     let id = scan(&f)["skills"][0]["id"].as_str().unwrap().to_string();
     global_skills::add(&f.db, &f.project, &id).unwrap();
     assert_eq!(
@@ -798,9 +790,30 @@ fn global_skills_fresh_import_of_a_previously_deleted_skill_is_readable_locally(
     assert_eq!(inspection["paths"].as_array().unwrap().len(), 2);
     assert_eq!(f.resources()[0]["deleted"], true);
     assert!(f.outbox().is_empty());
+    sync::materialize(&f.db, &f.project, &removed).unwrap();
+    assert_eq!(
+        global_skills::local_skills(&f.db, &f.project)
+            .unwrap()
+            .len(),
+        1
+    );
+
     let mut newer_removal = removed;
+    newer_removal["revision"] = json!(2);
     newer_removal["updatedAt"] = json!("9999-01-01T00:00:00.000Z");
-    f.accept(&newer_removal);
+    sync::apply_event(&f.db, &json!({"resource":newer_removal,"conflicts":[]})).unwrap();
+    sync::materialize(&f.db, &f.project, &newer_removal).unwrap();
+    for folder in [".agents", ".claude"] {
+        assert_eq!(
+            fs::read(f.root.join(folder).join("skills/example/SKILL.md")).unwrap(),
+            fs::read(original.join("SKILL.md")).unwrap()
+        );
+    }
+    assert_eq!(
+        indexer::binding(&f.db, &rid).unwrap()["base"],
+        newer_removal
+    );
+    assert!(f.outbox().is_empty());
     assert!(global_skills::local_skills(&f.db, &f.project)
         .unwrap()
         .is_empty());

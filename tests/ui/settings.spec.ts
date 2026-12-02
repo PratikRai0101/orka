@@ -221,32 +221,116 @@ test("avatar cancellation and corrupt or oversized uploads retain the previous p
   expect(saved?.args.input.avatarData).toMatch(/^data:image\/png;base64,/);
 });
 
-test("one General save retains failed sharing and acknowledges successful name changes", async ({
+test("General saves a sharing dropdown immediately and keeps the project name draft", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, { sharingDelay: 500 });
+  const name = settings.getByRole("textbox", {
+    name: "Project name",
+    exact: true,
+  });
+  const save = button(settings, "Save changes");
+  const skills = settings.getByRole("combobox", { name: "Skills sharing" });
+  await expect(name).toHaveAccessibleDescription(
+    "Changes rename this project for everyone.",
+  );
+  await name.fill("Renamed workspace");
+  await skills.focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    page.getByRole("option", { name: "Only when asked" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(settings.getByText("Saving sharing choice…")).toBeVisible();
+  await expect(save).toBeDisabled();
+  await expect(settings.getByText("Sharing choice saved.")).toBeVisible();
+  await expect(skills).toBeFocused();
+  await expect(skills).toContainText("Only when asked");
+  await expect(name).toHaveValue("Renamed workspace");
+  await expect(save).toBeEnabled();
+  expect(
+    (await settingsCalls(page))
+      .filter((call) => call.command === "project_command")
+      .map((call) => call.args),
+  ).toContainEqual({
+    action: "sharing-kind",
+    input: { projectId: "one", kind: "skill", enabled: false },
+  });
+  expect(
+    (await settingsCalls(page)).some((call) => call.args.action === "rename"),
+  ).toBe(false);
+  await save.click();
+  await expect(settings.getByText("Changes saved.")).toBeVisible();
+  await button(settings, "Profile").click();
+  await button(settings, "General").click();
+  await expect(skills).toContainText("Only when asked");
+  await expect(name).toHaveValue("Renamed workspace");
+  await expect(save).toBeDisabled();
+});
+
+test("a quick keyboard sharing save closes the dropdown and restores focus", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page);
+  const skills = settings.getByRole("combobox", { name: "Skills sharing" });
+  await skills.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("option", { name: "Share automatically" }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    page.getByRole("option", { name: "Only when asked" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(settings.getByText("Sharing choice saved.")).toBeVisible();
+  await expect(skills).toBeFocused();
+});
+
+test("a failed sharing autosave shows the saved mode and can retry the exact change", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, { failSharing: true });
-  await expect(
-    settings.getByRole("textbox", { name: "Project name", exact: true }),
-  ).toHaveAccessibleDescription("Changes rename this project for everyone.");
-  await settings
-    .getByRole("textbox", { name: "Project name", exact: true })
-    .fill("Orka renamed");
+  const sessions = settings.getByRole("combobox", { name: "Sessions sharing" });
+  await expect(sessions).toContainText("Only when asked");
   await choose(settings, "Sessions sharing", "Share automatically");
-  await button(settings, "Save changes").click();
-  await expect(settings.getByRole("alert")).toContainText(
-    "Project name saved.",
-  );
-  await expect(
-    settings.getByRole("textbox", { name: "Project name", exact: true }),
-  ).toHaveValue("Orka renamed");
-  await expect(
-    settings.getByRole("combobox", { name: "Sessions sharing", exact: true }),
-  ).toContainText("Share automatically");
-  await button(settings, "Save changes").click();
+  await expect(settings.getByRole("alert")).toContainText("Sync is busy.");
+  await expect(sessions).toContainText("Only when asked");
   await expect(button(settings, "Save changes")).toBeDisabled();
+  await button(settings, "Retry sharing change").click();
+  await expect(settings.getByText("Sharing choice saved.")).toBeVisible();
+  await expect(sessions).toContainText("Share automatically");
   expect(
-    (await settingsCalls(page)).filter((call) => call.args.action === "rename"),
-  ).toHaveLength(1);
+    (await settingsCalls(page))
+      .filter((call) => call.args.action === "sharing-kind")
+      .map((call) => call.args.input),
+  ).toEqual([
+    { projectId: "one", kind: "session", enabled: true },
+    { projectId: "one", kind: "session", enabled: true },
+  ]);
+});
+
+test("an acknowledged sharing save stays visible while the workspace refresh fails", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    failSnapshotAfterSharing: true,
+  });
+  await choose(settings, "Skills sharing", "Only when asked");
+  await expect(settings.getByText("Sharing choice saved.")).toBeVisible();
+  await expect(
+    settings.getByRole("combobox", { name: "Skills sharing" }),
+  ).toContainText("Only when asked");
+  await expect(button(settings, "Retry sharing change")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await button(settings, "General").click();
+  await expect(
+    settings.getByRole("combobox", { name: "Skills sharing" }),
+  ).toContainText("Only when asked");
 });
 
 test("source picker cancellation and disconnect confirmation preserve unrelated drafts", async ({

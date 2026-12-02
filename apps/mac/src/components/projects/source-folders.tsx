@@ -12,7 +12,7 @@ export interface FolderCandidate {
 export function useSourceFolders() {
   const [candidates, setCandidates] = useState<FolderCandidate[]>([]);
   const [folders, setFolders] = useState<string[]>([]);
-  const [scanMessage, setScanMessage] = useState("");
+  const [scanCount, setScanCount] = useState<number>();
   const merge = (items: FolderCandidate[]) =>
     setCandidates((previous) => [
       ...new Map(
@@ -45,11 +45,7 @@ export function useSourceFolders() {
       path,
     });
     merge(found);
-    setScanMessage(
-      found.length
-        ? `Found ${found.length} repositories. Select the folders to add.`
-        : "No repositories found directly inside this folder.",
-    );
+    setScanCount(found.length);
   };
   const toggle = (path: string) =>
     setFolders((previous) =>
@@ -60,44 +56,29 @@ export function useSourceFolders() {
   const clear = () => {
     setCandidates([]);
     setFolders([]);
-    setScanMessage("");
+    setScanCount(undefined);
   };
-  return { candidates, folders, choose, scan, toggle, clear, scanMessage };
+  return { candidates, folders, choose, scan, toggle, clear, scanCount };
 }
 
 export function SourceFolders({
   selection,
   busy,
   run,
+  folderNotes,
+  folderResults,
 }: {
   selection: ReturnType<typeof useSourceFolders>;
   busy: boolean;
   run: (action: () => Promise<unknown>) => void;
+  folderNotes?: Record<string, string>;
+  folderResults?: Record<string, { error?: string }>;
 }) {
+  const { scanCount } = selection;
   return (
     <div className="source-folder-selection">
       <div className="source-folders-heading">
         <h3>Source folders</h3>
-      </div>
-      <div className="source-folder-list">
-        {selection.candidates.map((candidate) => (
-          <label
-            className="source-folder-row"
-            key={candidate.path}
-            title={candidate.path}
-          >
-            <input
-              type="checkbox"
-              checked={selection.folders.includes(candidate.path)}
-              disabled={busy}
-              onChange={() => selection.toggle(candidate.path)}
-            />
-            <span className="source-folder-name">
-              {candidate.name}
-              <span className="source-folder-path">{candidate.path}</span>
-            </span>
-          </label>
-        ))}
       </div>
       <div className="actions">
         <Button
@@ -117,10 +98,48 @@ export function SourceFolders({
           Scan parent folder
         </Button>
       </div>
-      {selection.scanMessage && (
-        <p className="source-scan-message" role="status">
-          {selection.scanMessage}
-        </p>
+      <p
+        className={scanCount === 0 ? "source-scan-message" : "sr-only"}
+        role="status"
+      >
+        {scanCount === 0
+          ? "No repositories found inside this folder."
+          : scanCount === 1
+            ? "1 repository found."
+            : scanCount !== undefined && `${scanCount} repositories found.`}
+      </p>
+      {selection.candidates.length > 0 && (
+        <div className="source-folder-list" role="group" aria-label="Folders">
+          {selection.candidates.map((candidate) => {
+            const result = folderResults?.[candidate.path];
+            const note = folderNotes?.[candidate.path];
+            return (
+              <label
+                className="source-folder-row"
+                key={candidate.path}
+                title={candidate.path}
+              >
+                <input
+                  type="checkbox"
+                  checked={selection.folders.includes(candidate.path)}
+                  disabled={busy}
+                  onChange={() => selection.toggle(candidate.path)}
+                />
+                <span className="source-folder-name">
+                  {candidate.name}
+                  <span className="source-folder-path">{candidate.path}</span>
+                  {folderResults ? (
+                    <span className="source-folder-result" role="status">
+                      {result ? (result.error ?? "Connected") : note}
+                    </span>
+                  ) : (
+                    note && <span className="source-folder-path">{note}</span>
+                  )}
+                </span>
+              </label>
+            );
+          })}
+        </div>
       )}
     </div>
   );

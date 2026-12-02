@@ -20,6 +20,7 @@ mod watch;
 
 const LEDGER: &str = "worktreeIntegration";
 const MAX_FILE: u64 = 1_000_000;
+const SKILL_DIRECTORIES: [&str; 2] = [".agents/skills", ".claude/skills"];
 
 pub(crate) struct Poll(tokio::task::JoinHandle<()>);
 
@@ -293,7 +294,7 @@ struct SkillFile {
 
 fn skills(root: &Path) -> Result<BTreeMap<PathBuf, SkillFile>> {
     let mut files = BTreeMap::new();
-    for folder in [".agents/skills", ".claude/skills"] {
+    for folder in SKILL_DIRECTORIES {
         let directory = root.join(folder);
         match directory.canonicalize() {
             Ok(resolved) if resolved == directory => (),
@@ -724,18 +725,15 @@ fn reconcile_with(
                 continue;
             }
         }
-        if crate::projects::sharing_allowed(source, "skill") {
-            inventories
-                .entry(root)
-                .or_insert_with(|| match skills(root) {
-                    Ok(files) => files,
-                    Err(error) => {
-                        unavailable_roots.insert(root.to_path_buf());
-                        pass.diagnostic(root, error);
-                        BTreeMap::new()
-                    }
-                });
-        }
+        inventories
+            .entry(root)
+            .or_insert_with(|| match skills(root) {
+                Ok(files) => Some(files),
+                Err(error) => {
+                    pass.diagnostic(root, error);
+                    None
+                }
+            });
         candidates.push((source, root, main, common));
     }
     let entries = ledger(db, repos)?;
@@ -791,10 +789,7 @@ fn reconcile_with(
             for (tool, path) in Hooks::FILES {
                 add(Path::new(path), Artifact::Hook(tool));
             }
-            if let Some(files) = inventories
-                .get(root)
-                .filter(|_| crate::projects::sharing_allowed(source, "skill"))
-            {
+            if let Some(Some(files)) = inventories.get(root) {
                 for (path, file) in files {
                     add(path, Artifact::Skill(file));
                 }
@@ -818,6 +813,12 @@ fn reconcile_with(
         let result = (|| -> Result<()> {
             if topology.unavailable.contains(entry.common()?)
                 || unavailable_roots.contains(&entry.source_root)
+                || (matches!(inventories.get(entry.source_root.as_path()), Some(None))
+                    && entry.relative.ancestors().any(|path| {
+                        SKILL_DIRECTORIES
+                            .iter()
+                            .any(|folder| path.ends_with(folder))
+                    }))
             {
                 return Ok(());
             }

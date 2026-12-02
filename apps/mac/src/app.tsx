@@ -196,7 +196,31 @@ export function App() {
     return (
       <main className="app-startup" data-tauri-drag-region>
         <div className="app-startup__content">
-          {workspace.refreshError ? (
+          {workspace.refreshError && !isTauri() ? (
+            <>
+              <p className="content-message" role="alert">
+                Orka loads your workspace in the desktop app.
+                {import.meta.env.DEV && (
+                  <>
+                    {" "}
+                    On macOS, run{" "}
+                    <code className="whitespace-nowrap">
+                      npm run dev:profile
+                    </code>{" "}
+                    from this repository.
+                  </>
+                )}
+              </p>
+              {import.meta.env.DEV && (
+                <a
+                  className="content-message underline"
+                  href="/onboarding-preview.html"
+                >
+                  Open the onboarding preview
+                </a>
+              )}
+            </>
+          ) : workspace.refreshError ? (
             <>
               <p className="content-message" role="alert">
                 Could not load Orka: {workspace.refreshError}
@@ -1434,6 +1458,7 @@ function WorkspaceApp({
               }}
               busy={busy}
               run={run}
+              onSharingSaved={workspace.acknowledgeProjectSharing}
               onSyncActivity={(id) => {
                 setProject(id);
                 setResource("");

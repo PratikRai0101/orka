@@ -10,9 +10,9 @@ npm run dev:profile
 
 The launcher derives a stable profile from this worktree's canonical path, chooses a free loopback frontend port, and builds into this worktree's own target directory. Each worktree gets independent app settings, service URLs, logins, device identities, SQLite caches, blobs, ENV keys, locks and sync agents. Profile names and controls are not shown in the window title, onboarding, or Settings. Profiles use the same app binary; no separate edition build is required.
 
-Choose Orka Cloud or enter an existing compatible self-hosted service, then sign in with an account provisioned by its operator. A browser-only preview can be used to develop the UI without an account. New named profiles start with background sync off. Enable **Settings → Run at login and after the window closes** when testing sync; its LaunchAgent is specific to that profile. Disable it before removing a worktree. The existing `default` profile keeps its original app data, Keychain and background-service identity.
+Choose Orka Cloud or enter an existing compatible self-hosted service, then sign in with an account provisioned by its operator. A browser-only onboarding preview can be used to develop those screens without an account. New named profiles start with background sync off. Enable **Settings → Run at login and after the window closes** when testing sync; its LaunchAgent is specific to that profile. Disable it before removing a worktree. The existing `default` profile keeps its original app data, Keychain and background-service identity.
 
-Double-clicking `Open Orka.command` starts the same worktree-aware launcher. Keep its Terminal window open while developing; Ctrl-C stops the development process. A browser-only preview (`npm run dev`) cannot exercise native commands. The raw `tauri dev` command still uses `default` unless `ORKA_PROFILE` is set.
+Double-clicking `Open Orka.command` starts the same worktree-aware launcher. Keep its Terminal window open while developing; Ctrl-C stops the development process. `npm run dev` serves the interface in a browser, where `/onboarding-preview.html` shows the onboarding screens. It cannot load a workspace or exercise native commands. The raw `tauri dev` command still uses `default` unless `ORKA_PROFILE` is set.
 
 ## Multiple profiles and worktrees
 
@@ -45,11 +45,11 @@ GitHub and magic links include a validated profile name in the callback. A callb
 
 ### Annotate the test app
 
-[Agentation](https://www.agentation.com/install) is available in development through `pnpm dev:profile`. Click **Start feedback mode** in the bottom-right corner, click the UI element, write a note, and choose **Add**. Use **Copy feedback**, then paste the result into this chat. Choose **Exit** to use the app normally again. Global Agentation shortcuts are disabled so Orka keeps its keyboard behavior.
+[Agentation](https://www.agentation.com/install) is available in development through `npm run dev:profile`. Click **Start feedback mode** in the bottom-right corner, click the UI element, write a note, and choose **Add**. Use **Copy feedback**, then paste the result into this chat. Choose **Exit** to use the app normally again. Global Agentation shortcuts are disabled so Orka keeps its keyboard behavior.
 
 Annotations stay in this WebView's local storage. No MCP endpoint or webhook is configured; feedback is delivered by copy/paste. Orka currently uses one page URL, so include the Settings section and scenario in each note. The tool shares active confirmation dialogs' focus boundary.
 
-For an explicitly local annotation bundle, build the frontend with `pnpm build -- --mode annotations` before bundling with a test Tauri config whose `beforeBuildCommand` is empty. The normal `pnpm build` and release builds exclude the annotation component and dependency. Annotation bundles are for internal testing only.
+For an explicitly local annotation bundle, build the frontend with `npm run build -w @portable/mac -- --mode annotations` before bundling with a test Tauri config whose `beforeBuildCommand` is empty. The normal `npm run build` and release builds exclude the annotation component and dependency. Annotation bundles are for internal testing only.
 
 ### Run checks
 

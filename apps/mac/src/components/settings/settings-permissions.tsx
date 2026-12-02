@@ -1,3 +1,4 @@
+import { createRequestId } from "../../lib/request-id.js";
 import { DesktopUsageScreen } from "../platform/desktop-usage.js";
 import {
   BookOpenIcon,
@@ -429,7 +430,7 @@ export const SettingsPermissions = forwardRef<
     setVerifiedMissing(false);
     setError("");
     const submission = record.submission ?? {
-      operationId: crypto.randomUUID(),
+      operationId: createRequestId(),
       expectedPolicyRevision: record.revision,
       policies: copyPolicies(record.draft),
       ...(migration ? { migrationHash: migration.migrationHash } : {}),

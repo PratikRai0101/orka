@@ -212,6 +212,7 @@ pub fn run() {
                     .as_ref(),
                     input["accountId"].as_str().map(str::to_owned),
                     input["serviceOrigin"].as_str().map(str::to_owned),
+                    input["includeSkills"] == true,
                 ),
                 "create-handoff" => {
                     runtime.block_on(crate::handoffs::create(input["input"].clone()))

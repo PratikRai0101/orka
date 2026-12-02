@@ -397,6 +397,7 @@ test("SettingsModal on section=handoffs does not emit settings_section_viewed:ha
             run={async (action) => {
               await action();
             }}
+            onSharingSaved={vi.fn()}
             onSignedOut={vi.fn()}
             onSyncActivity={vi.fn()}
             onManage={vi.fn()}

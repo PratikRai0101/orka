@@ -44,6 +44,28 @@ be attached, **Finish connecting** retries attachment without another clone.
 **⋯** contains existing-folder, unlink and local-disconnect actions. Unlinking
 GitHub does not remove local files.
 
+On services with repository recovery, **Use existing folder** is available
+even while GitHub access needs attention. Owners can also choose **Add local
+folders** and select several folders or scan a parent folder. Each folder has
+its own result, so you can retry a failed connection while using the others.
+Choose **Link GitHub repositories** if you want to share the repository
+names with the project and keep the connection working after a move. If Orka
+cannot link a repository, you can still attach an eligible local folder and
+link it later from its source menu.
+If Orka cannot verify a match, retry or choose **Allow separate sources** for
+repositories you intend to add as new sources. This also
+works when different repositories have the same folder name. Orka still reuses
+a verified match.
+
+If a source shows a repository mismatch, choose **Repair connection** and check
+the checkout you want to use. Orka can offer the matching source if it belongs
+to another row in the project. When a linked GitHub repository moves, Orka can
+verify its repository ID and connect the checkout at the new address. For an
+older source with only a saved remote, the project owner can enter the original
+GitHub repository and confirm a repair when GitHub verifies the move. The repair
+keeps the existing source and its shared history. If verification is unavailable,
+keep the selection and retry, choose another checkout, or finish setup later.
+
 When access is missing, the row offers **Request access**. Add a reason and send
 it to project Owners; follow the request in **Settings → Members → Repository
 access requests**. Owner review coordinates a GitHub administrator's grant and

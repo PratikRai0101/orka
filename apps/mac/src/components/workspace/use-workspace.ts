@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "../platform/product-command.js";
-import type { Snapshot, SyncProgress, SyncQueueEntry } from "../../types.js";
+import type {
+  ProjectSharing,
+  Snapshot,
+  SyncProgress,
+  SyncQueueEntry,
+} from "../../types.js";
 import type { ActionFeedback } from "../library/use-resource-actions.js";
 import { queueEntries } from "../sync/sync-queue.js";
 
@@ -240,6 +245,25 @@ export function useWorkspace() {
     };
   }, [profile, user, apiUrl, running, refreshQueue]);
 
+  const acknowledgeProjectSharing = useCallback(
+    (projectId: string, sharing: ProjectSharing) => {
+      setState((current) =>
+        current.profile === profile &&
+        current.user === user &&
+        current.config?.apiUrl === apiUrl &&
+        current.projects.some((item) => item.id === projectId)
+          ? {
+              ...current,
+              projects: current.projects.map((item) =>
+                item.id === projectId ? { ...item, sharing } : item,
+              ),
+            }
+          : current,
+      );
+    },
+    [profile, user, apiUrl],
+  );
+
   return {
     state,
     queue: queue?.scope === queueScope ? queue.entries : [],
@@ -257,5 +281,6 @@ export function useWorkspace() {
     run,
     refresh,
     refreshSnapshot,
+    acknowledgeProjectSharing,
   };
 }

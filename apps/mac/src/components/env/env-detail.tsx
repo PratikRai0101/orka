@@ -1,3 +1,4 @@
+import { createRequestId } from "../../lib/request-id.js";
 import { useProductView } from "../platform/desktop-usage.js";
 import {
   ClockIcon,
@@ -141,7 +142,7 @@ export function EnvDetail({
                             async () => {
                               await governanceCall("request-access", {
                                 projectId: c.project.id,
-                                id: crypto.randomUUID(),
+                                id: createRequestId(),
                                 class: "env",
                                 mode: "publish",
                               });
