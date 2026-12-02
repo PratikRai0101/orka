@@ -228,11 +228,18 @@ pub(crate) fn message(record: &Value) -> Option<(Message, usize)> {
         &value["content"]
     };
     let mut text = text_content(content);
-    // Readable text matches the display copy, so the two are deduplicated.
-    // The full text keeps the citation.
-    if role == "assistant" {
-        if let Some((answer, _)) = split_memory_citation(&text) {
-            text = answer.to_owned();
+    if matches!(kind, "response_item" | "event_msg") {
+        // Match Codex's display copy for deduplication. The full transcript
+        // retains both citations and the skill bodies that Codex injects.
+        if role == "assistant" {
+            if let Some((answer, _)) = split_memory_citation(&text) {
+                text = answer.to_owned();
+            }
+        } else if role == "user"
+            && text.trim().starts_with("<skill>\n<name>")
+            && text.trim().ends_with("</skill>")
+        {
+            text.clear();
         }
     }
     let full_text = if role == "Tool record" {
@@ -449,6 +456,25 @@ pub fn relocate_claude(records: &[Value], id: &str, root: &Path) -> Result<Vec<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_codex_messages_preserve_verbatim_citation_and_skill_examples() {
+        let text = "Example:\n\n<oai-mem-citation>\n<citation_entries>\nrollout_summaries/example.md:1|note=[example]\n</citation_entries>\n</oai-mem-citation>";
+        for kind in ["assistant", "message"] {
+            let record = json!({"type":kind,"message":{"role":"assistant","content":text}});
+            let (message, _) = message(&record).unwrap();
+            assert_eq!(message.text, text);
+            assert_eq!(message.full_text, text);
+        }
+        let skill =
+            "<skill>\n<name>example</name>\n<path>/fixture/SKILL.md</path>\nExample body\n</skill>";
+        for kind in ["user", "message"] {
+            let record = json!({"type":kind,"message":{"role":"user","content":skill}});
+            let (message, _) = message(&record).unwrap();
+            assert_eq!(message.text, skill);
+            assert_eq!(message.full_text, skill);
+        }
+    }
 
     #[test]
     fn codex_memory_citations_are_read_and_kept_out_of_readable_text() {

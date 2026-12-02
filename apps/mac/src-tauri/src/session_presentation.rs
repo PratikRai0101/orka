@@ -20,11 +20,6 @@ static INLINE: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 
 fn clean_request(text: &str) -> Option<String> {
-    // Codex inserts a mentioned skill's SKILL.md as a message of its own.
-    let whole = text.trim();
-    if whole.starts_with("<skill>\n<name>") && whole.ends_with("</skill>") {
-        return None;
-    }
     let text = text
         .split_once("## My request:")
         .map_or(text, |(_, request)| request);
