@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { PluginUpdateStatus } from "../../apps/mac/src/components/settings/settings-plugin-updates.js";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
@@ -1199,3 +1199,303 @@ test("legacy plugin links cannot create approval and Connections opens without a
     page.getByRole("dialog", { name: "Connections", exact: true }),
   ).toBeVisible();
 });
+
+test("connector skeletons never persist account or service details", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    localStorage.setItem("skullet:shapes", "old private layout");
+    const writes: string[] = [];
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "skullet:shapes") writes.push(value);
+      original.call(this, key, value);
+    };
+    Object.assign(window, { skeletonWrites: writes });
+  });
+  const settings = await settingsFixture(page);
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  const panel = page.locator('.settings-panel[data-section="connections"]');
+  await expect(
+    panel.getByText("morgan@example.com", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    panel.getByText("Version 0.3.3 included with Orka", { exact: true }),
+  ).toBeVisible();
+  await page.clock.runFor(1000);
+  expect(
+    await page.evaluate(() => localStorage.getItem("skullet:shapes")),
+  ).toBe(null);
+  expect(await page.evaluate(() => (window as any).skeletonWrites)).toEqual([]);
+});
+
+type ConnectorCheck = "connection" | "plugins";
+
+const finishConnectorCheck = (page: Page, check: ConnectorCheck) =>
+  page.evaluate(
+    (check) => (window as any).settingsControls.finishPluginCheck(check),
+    check,
+  );
+
+async function connectorAnchors(panel: Locator) {
+  return panel.evaluate(async (element) => {
+    await Promise.all(
+      element
+        .getAnimations({ subtree: true })
+        .filter(
+          (animation) => animation.effect?.getTiming().iterations !== Infinity,
+        )
+        .map((animation) => animation.finished.catch(() => {})),
+    );
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    return ["#connector-updates-title", "#connector-setup-title"].map(
+      (selector) => {
+        const { x, y, height } = element
+          .querySelector(selector)!
+          .getBoundingClientRect();
+        return { x, y: y + element.scrollTop, height };
+      },
+    );
+  });
+}
+
+const missingPlugins = pluginReport(
+  { host: "codex", status: "not_installed", installedVersion: null },
+  { host: "claude", status: "not_installed", installedVersion: null },
+);
+const connectionFailure = "Service unavailable. Try again.";
+const connectorLayouts: {
+  name: string;
+  options?: Parameters<typeof settingsFixture>[1];
+  failed?: ConnectorCheck[];
+  status?: string;
+}[] = [
+  { name: "no connections or installed plugins" },
+  {
+    name: "an email-only account",
+    options: {
+      pluginAccount: {
+        id: "owner",
+        email: "morgan@example.com",
+        displayName: null,
+      },
+    },
+  },
+  {
+    name: "a signed-out account",
+    options: { pluginAccount: null },
+    status: "Sign in to connect",
+  },
+  {
+    name: "a failed connection check",
+    options: { pluginStatusError: connectionFailure },
+    failed: ["connection"],
+  },
+  {
+    name: "a failed plugin check",
+    options: {
+      pluginUpdates: { status: missingPlugins, checkError: true },
+    },
+    failed: ["plugins"],
+  },
+  {
+    name: "both checks failing",
+    options: {
+      pluginStatusError: connectionFailure,
+      pluginUpdates: { status: missingPlugins, checkError: true },
+    },
+    failed: ["connection", "plugins"],
+  },
+  {
+    name: "wrapped plugin status messages",
+    options: {
+      pluginUpdates: {
+        status: pluginReport(
+          {
+            host: "codex",
+            status: "app_location_required",
+            installedVersion: null,
+          },
+          {
+            host: "claude",
+            status: "marketplace_conflict",
+            installedVersion: null,
+          },
+        ),
+      },
+    },
+  },
+];
+
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 900, height: 640 },
+]) {
+  for (const first of ["connection", "plugins"] as const) {
+    for (const scenario of connectorLayouts) {
+      test(`Connectors keeps its layout with ${scenario.name}, ${first} first at ${viewport.width}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize(viewport);
+        const settings = await settingsFixture(page, {
+          ...scenario.options,
+          deferPluginChecks: true,
+        });
+        await page.evaluate(() => document.fonts.ready.then(() => {}));
+        await settings
+          .getByRole("button", { name: "Connections", exact: true })
+          .click();
+        const panel = page.locator(
+          '.settings-panel[data-section="connections"]',
+        );
+        await expect(panel.getByRole("status")).toHaveText(
+          "Checking connection…",
+        );
+        await expect(
+          panel.getByText("Checking installed plugins…", { exact: true }),
+        ).toHaveAttribute("aria-live", "polite");
+        const loading = await connectorAnchors(panel);
+
+        const expectCheckResult = async (
+          check: ConnectorCheck,
+          failed: boolean,
+          retry = false,
+        ) => {
+          if (check === "connection") {
+            await expect(panel.getByRole("status")).toHaveText(
+              failed
+                ? "Couldn’t check connection"
+                : `${retry ? "Connection checked. " : ""}${scenario.status ?? "Not connected"}`,
+            );
+            if (failed) {
+              await expect(
+                panel.getByRole("alert").filter({ hasText: connectionFailure }),
+              ).toBeVisible();
+              await expect(
+                panel.getByText("Unavailable", { exact: true }),
+              ).toBeVisible();
+            }
+          } else {
+            await expect(
+              panel.getByText(
+                failed
+                  ? "Couldn’t check installed plugins."
+                  : "Version 0.3.3 included with Orka",
+                { exact: true },
+              ),
+            ).toBeVisible();
+            if (failed || retry)
+              await expect(
+                panel.getByRole("button", { name: /^Install Orka plugin for/ }),
+              ).toHaveCount(failed ? 0 : 2);
+          }
+        };
+        const order: ConnectorCheck[] = [
+          first,
+          first === "connection" ? "plugins" : "connection",
+        ];
+        for (const check of order) {
+          await finishConnectorCheck(page, check);
+          await expectCheckResult(
+            check,
+            scenario.failed?.includes(check) ?? false,
+          );
+          expect(await connectorAnchors(panel)).toEqual(loading);
+        }
+
+        for (const check of scenario.failed ?? []) {
+          await page.evaluate((check) => {
+            const controls = (window as any).settingsControls;
+            controls.pluginStatusError = "";
+            controls.deferPluginCheck(check);
+          }, check);
+          await panel
+            .getByRole("button", {
+              name: check === "connection" ? "Check connection" : "Retry check",
+              exact: true,
+            })
+            .click();
+          if (check === "plugins")
+            await expect(
+              panel.getByRole("button", { name: /^Install Orka plugin for/ }),
+            ).toHaveCount(0);
+          expect(await connectorAnchors(panel)).toEqual(loading);
+          await finishConnectorCheck(page, check);
+          await expectCheckResult(check, false, true);
+          expect(await connectorAnchors(panel)).toEqual(loading);
+        }
+      });
+    }
+  }
+
+  test(`Install keeps keyboard focus when the connection check finishes at ${viewport.width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const settings = await settingsFixture(page, {
+      deferPluginChecks: true,
+      pluginUpdates: { status: missingPlugins, deferInstall: true },
+    });
+    await settings
+      .getByRole("button", { name: "Connections", exact: true })
+      .click();
+    const panel = page.locator('.settings-panel[data-section="connections"]');
+    await finishConnectorCheck(page, "plugins");
+    const install = panel.getByRole("button", {
+      name: "Install Orka plugin for Codex",
+      exact: true,
+    });
+    await expect(install).toBeEnabled();
+    for (let tabs = 0; tabs < 20; tabs++) {
+      await page.keyboard.press("Tab");
+      if (
+        await install.evaluate((element) => document.activeElement === element)
+      )
+        break;
+    }
+    await expect(install).toBeFocused();
+    await expect(install).toHaveCSS("outline-style", "solid");
+    const button = await install.elementHandle();
+    await finishConnectorCheck(page, "connection");
+    await expect(panel.getByRole("status")).toHaveText("Not connected");
+    await connectorAnchors(panel);
+    await expect(install).toBeFocused();
+    expect(
+      await install.evaluate((element, button) => element === button, button),
+    ).toBe(true);
+    await install.press("Enter");
+    const installing = panel.getByRole("button", {
+      name: "Installing Orka plugin for Codex",
+      exact: true,
+    });
+    await expect(installing).toBeDisabled();
+    expect(
+      await installing.evaluate(
+        (element, button) => element === button,
+        button,
+      ),
+    ).toBe(true);
+    expect(
+      (await settingsCalls(page)).filter(
+        ({ command }) => command === "install_orka_plugin",
+      ),
+    ).toEqual([{ command: "install_orka_plugin", args: { host: "codex" } }]);
+    await page.evaluate(() =>
+      (window as any).settingsControls.finishPluginInstall(),
+    );
+    await expect(
+      panel.getByText("0.3.3 · Installed", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      panel.getByRole("button", {
+        name: "Install Orka plugin for Claude Code",
+        exact: true,
+      }),
+    ).toBeEnabled();
+  });
+}

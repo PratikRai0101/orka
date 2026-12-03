@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import type { PluginAccount } from "../../../apps/mac/src/components/connectors/plugin-authorization.js";
 import type { PluginUpdateStatus } from "../../../apps/mac/src/components/settings/settings-plugin-updates.js";
 import type { Project, ProjectSharing } from "../../../apps/mac/src/types.js";
 
@@ -61,6 +62,10 @@ export async function settingsFixture(
     pluginFirstConnection?: boolean;
     pluginRemembered?: boolean;
     pluginStatusDelay?: number;
+    pluginStatusError?: string;
+    pluginUpdateStatusDelay?: number;
+    pluginAccount?: PluginAccount | null;
+    deferPluginChecks?: boolean;
     pluginSessionCount?: number;
     pluginUpdates?: {
       status: PluginUpdateStatus;
@@ -380,6 +385,19 @@ export async function settingsFixture(
           finishPluginInstall = resolve;
         })
       : undefined;
+    type PluginCheck = "connection" | "plugins";
+    const pluginChecks = new Map<PluginCheck, Promise<void>>();
+    const finishPluginChecks = new Map<PluginCheck, () => void>();
+    const deferPluginCheck = (check: PluginCheck) => {
+      pluginChecks.set(
+        check,
+        new Promise<void>((resolve) => finishPluginChecks.set(check, resolve)),
+      );
+    };
+    if (options.deferPluginChecks) {
+      deferPluginCheck("connection");
+      deferPluginCheck("plugins");
+    }
     const controls = {
       codexTrust: options.codexTrust,
       restoreError: options.restoreError ?? "",
@@ -400,7 +418,7 @@ export async function settingsFixture(
       pluginError: options.pluginError ?? "",
       pluginStatusDelay: options.pluginStatusDelay ?? 0,
       pluginSessionCount: options.pluginSessionCount ?? 1,
-      pluginStatusError: "",
+      pluginStatusError: options.pluginStatusError ?? "",
       pluginUpdateStatus: options.pluginUpdates?.status ?? {
         bundledVersion: "0.3.3",
         hosts: [
@@ -412,6 +430,12 @@ export async function settingsFixture(
       pluginUpdateResults: options.pluginUpdates?.results ?? [],
       pluginInstallError: options.pluginUpdates?.installError ?? false,
       finishPluginInstall,
+      deferPluginCheck,
+      finishPluginCheck: (check: PluginCheck) => {
+        finishPluginChecks.get(check)?.();
+        finishPluginChecks.delete(check);
+        pluginChecks.delete(check);
+      },
       handoffs: Array.isArray(options.handoffs)
         ? clone(options.handoffs)
         : options.handoffs === "empty"
@@ -580,16 +604,22 @@ export async function settingsFixture(
           }
           if (command === "plugin_connection_status") {
             const result = {
-              state: controls.pluginRequestId
-                ? "pending"
-                : controls.pluginState === "idle"
-                  ? "not_linked"
-                  : controls.pluginState,
-              account: {
-                id: state.user,
-                email: profile.email,
-                displayName: profile.displayName,
-              },
+              state:
+                options.pluginAccount === null
+                  ? "signed_out"
+                  : controls.pluginRequestId
+                    ? "pending"
+                    : controls.pluginState === "idle"
+                      ? "not_linked"
+                      : controls.pluginState,
+              account:
+                options.pluginAccount === undefined
+                  ? {
+                      id: state.user,
+                      email: profile.email,
+                      displayName: profile.displayName,
+                    }
+                  : options.pluginAccount,
               serviceOrigin: state.config.apiUrl,
               connections: controls.pluginRequestId
                 ? [
@@ -634,17 +664,26 @@ export async function settingsFixture(
                     ],
               pendingCount: controls.pluginRequestId ? 1 : 0,
               reason:
-                controls.pluginState === "reconnect_required"
-                  ? "Your account or service changed. Reconnect your assistant."
-                  : null,
+                options.pluginAccount === null
+                  ? "Sign in to Orka desktop, then reconnect the connector in your assistant."
+                  : controls.pluginRequestId
+                    ? "Review the request below to allow access."
+                    : controls.pluginState === "linked"
+                      ? null
+                      : controls.pluginState === "idle"
+                        ? "No active assistant sessions. Saved access resumes when the assistant connects."
+                        : "Reconnect the Orka connector in your assistant, then approve the new session in Orka.",
               reconnectRequired: controls.pluginState === "reconnect_required",
             };
+            await pluginChecks.get("connection");
             await wait(controls.pluginStatusDelay);
             if (controls.pluginStatusError)
               throw new Error(controls.pluginStatusError);
             return result;
           }
           if (command === "plugin_update_status") {
+            await pluginChecks.get("plugins");
+            await wait(options.pluginUpdateStatusDelay ?? 0);
             if (controls.pluginUpdateCheckError) {
               controls.pluginUpdateCheckError = false;
               throw "Plugin status unavailable";

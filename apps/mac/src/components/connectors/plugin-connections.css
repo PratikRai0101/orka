@@ -154,6 +154,13 @@
     align-items: flex-start;
     gap: 16px;
   }
+  .connector-account-row {
+    min-height: calc(2 * var(--body-sm-line-height) + 4px);
+  }
+  .connector-connection-message {
+    align-self: stretch;
+    min-height: calc(2 * var(--body-sm-line-height));
+  }
   .connector-action-button {
     background: var(--surface-tertiary);
     box-shadow: inset 0 0 0 1px var(--border-default);
@@ -192,6 +199,10 @@
     gap: 12px;
   }
   .connector-plugin-update-status dd {
+    min-height: max(
+      var(--button-sm-height),
+      calc(2 * var(--body-sm-line-height))
+    );
     display: flex;
     flex-wrap: wrap;
     align-items: center;
