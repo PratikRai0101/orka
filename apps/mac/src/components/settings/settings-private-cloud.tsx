@@ -75,7 +75,7 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
 
   return (
     <section
-      className="settings-group settings-sync-group"
+      className="settings-group settings-private-cloud"
       aria-label="Private Cloud"
     >
       <div className="settings-row">
@@ -102,7 +102,10 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
         </div>
       )}
       {showBulk && preference.data && (
-        <div id="private-cloud-bulk-options">
+        <div
+          id="private-cloud-bulk-options"
+          className="settings-private-cloud-options"
+        >
           <div className="settings-row">
             <div>
               <h3>Allow read-only access via MCP</h3>

@@ -92,7 +92,10 @@ import {
   SettingsModal,
   type SettingsNavigationHandle,
 } from "./components/settings/settings-modal.js";
-import type { SettingsSection } from "./components/settings/settings-navigation.js";
+import {
+  settingsSections,
+  type SettingsSection,
+} from "./components/settings/settings-navigation.js";
 import { SidebarQuickAccess } from "./components/workspace/sidebar-quick-access.js";
 import { Onboarding } from "./components/onboarding/onboarding.js";
 import { onboardingCommand } from "./components/onboarding/use-onboarding.js";
@@ -441,7 +444,7 @@ function WorkspaceApp({
             title: `${name} couldn’t reconnect to Orka`,
             placement: "bottom-right",
             action: {
-              label: "Connectors",
+              label: settingsSections.connections.label,
               onClick: () => openSettings("connections"),
             },
             onDisplay: () => {
@@ -868,7 +871,7 @@ function WorkspaceApp({
   const connectorsDialog =
     settings === "connections" && (!state.user || state.onboarding?.active) ? (
       <Modal
-        title="Connectors"
+        title={settingsSections.connections.label}
         onClose={() => setSettings(null)}
         className="settings-updates-dialog"
         size="wide"

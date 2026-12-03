@@ -131,7 +131,7 @@ for (const noProject of [false, true]) {
         "Projects",
         "Handoff links",
         "Sync & startup",
-        "Connections & MCPs",
+        "Connections",
         "Updates",
         "General",
         "Members",

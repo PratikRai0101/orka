@@ -267,7 +267,7 @@ signed-in Dashboard, open **Account → Private Cloud** to find and remove your
 copies. A private save does not publish to any team project. You can still
 choose **Share with team** and follow the project's sharing policy separately.
 
-In **Settings → Connections & MCPs**, open **Save all to Private Cloud** to
+In **Settings → Connections**, open **Save all to Private Cloud** to
 make a one-time copy of your eligible items from connected projects. The bulk
 save keeps existing private copies. **Allow read-only access via MCP** applies
 to all private copies. Each agent still needs your approval before it can read them.

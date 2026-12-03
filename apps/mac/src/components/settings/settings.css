@@ -623,6 +623,16 @@
     border-radius: 8px;
     color: var(--text-primary);
   }
+  .settings-private-cloud {
+    @apply p-px;
+  }
+  .settings-private-cloud .settings-row {
+    @apply px-4 py-3.5;
+    overflow-wrap: anywhere;
+  }
+  .settings-private-cloud-options {
+    @apply border-t border-line;
+  }
   .settings-field-pair {
     @apply grid grid-cols-2 gap-5;
   }

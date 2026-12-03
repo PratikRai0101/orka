@@ -5,7 +5,12 @@ test("private bulk save requires confirmation and can pause MCP reads", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, { privateCloudBulk: true });
-  await settings.getByRole("button", { name: "Connections & MCPs" }).click();
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  await expect(
+    settings.getByRole("heading", { name: "Connections", exact: true }),
+  ).toBeVisible();
   const cloud = settings.getByRole("region", { name: "Private Cloud" });
   const bulk = cloud.getByRole("switch", { name: "Save all to Private Cloud" });
   const access = cloud.getByRole("switch", {
@@ -34,13 +39,22 @@ test("private bulk save requires confirmation and can pause MCP reads", async ({
   await expect(cloud.getByRole("status")).toHaveText(
     "3 saved · 2 skipped · 0 could not be saved",
   );
+  const rowEdges = await cloud.locator(".settings-row").evaluateAll((rows) =>
+    rows.map((row) => ({
+      left: row.firstElementChild!.getBoundingClientRect().left,
+      right: row.lastElementChild!.getBoundingClientRect().right,
+    })),
+  );
+  expect(rowEdges).toEqual([rowEdges[0], rowEdges[0], rowEdges[0]]);
 });
 
 test("older services do not show Private Cloud bulk settings", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, { olderService: true });
-  await settings.getByRole("button", { name: "Connections & MCPs" }).click();
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
   await expect(
     settings.getByRole("region", { name: "Private Cloud" }),
   ).toHaveCount(0);

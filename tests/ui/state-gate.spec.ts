@@ -206,7 +206,7 @@ const states: Record<string, State> = {
         },
       });
       await settings
-        .getByRole("button", { name: "Connections & MCPs", exact: true })
+        .getByRole("button", { name: "Connections", exact: true })
         .click();
       const surface = page.getByRole("region", {
         name: "Orka plugin",

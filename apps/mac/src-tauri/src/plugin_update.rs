@@ -618,7 +618,7 @@ fn stage_package(
     let staged = tempfile::tempdir_in(root).map_err(|_| ERROR)?;
     archive.extract(staged.path()).map_err(|_| ERROR)?;
     if !local_source_version(root).is_some_and(|source| source.cmp_precedence(version).is_le()) {
-        return Err("The local Orka marketplace changed. Reopen Connectors and try again.".into());
+        return Err("The local Orka marketplace changed. Reopen Connections and try again.".into());
     }
     // Keep a complete package at the registered path if Orka stops mid-update.
     rename_directory(
