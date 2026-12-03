@@ -12,7 +12,8 @@ import {
 
 function description(
   entry: Omit<ManagementLog, "action"> & {
-    action: ManagementLog["action"] | "invite.revoked";
+    action:
+      ManagementLog["action"] | "invite.revoked" | "project.source_merged";
   },
 ): string {
   const actor = displayText(entry.actorName),
@@ -48,6 +49,8 @@ function description(
       return `${actor} joined the project`;
     case "project.created":
       return `${actor} created the project`;
+    case "project.source_merged":
+      return `${actor} merged two source folders`;
     case "project.source_removed":
       return `${actor} removed a source folder from the project`;
     case "invite.created":

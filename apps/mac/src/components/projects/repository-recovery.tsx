@@ -16,6 +16,7 @@ type Verification = {
   previousRemote?: string;
   repository?: { id: string; fullName: string };
   matchingSource?: { id: string; name: string };
+  alreadyConnected?: { id: string; name: string; path?: string };
   expectedRemoteKey?: string;
   expectedRevision?: number;
 };
@@ -37,7 +38,7 @@ export function RepositoryRecovery({
   projectId: string;
   owner: boolean;
   call: RepositoryController["call"];
-  onClose: (selection: RecoverySelection) => void;
+  onClose: (selection?: RecoverySelection) => void;
   onConnected: () => void;
   onGitHub: (selection: RecoverySelection) => void;
   onAddRepository?: () => void;
@@ -53,6 +54,8 @@ export function RepositoryRecovery({
   const [copied, setCopied] = useState(false);
   const [repairDetails, setRepairDetails] = useState(Boolean(previousRemote));
   const matching = verification?.matchingSource;
+  const alreadyConnected = verification?.alreadyConnected;
+  const folderPath = alreadyConnected?.path ?? path;
   const found =
     verification?.repository?.fullName ?? verification?.checkoutRemote;
   const state = verification?.state;
@@ -100,7 +103,7 @@ export function RepositoryRecovery({
       directory: true,
       multiple: false,
       title: "Choose a repository folder",
-      defaultPath: path,
+      defaultPath: folderPath,
     });
     if (!selected) return;
     setPath(selected);
@@ -131,42 +134,46 @@ export function RepositoryRecovery({
 
   const canConnect = state === "verified" || repairable || Boolean(matching);
   const canCheck = Boolean(path) && (state !== "different" || repairDetails);
-  const primary = repairable
-    ? "Repair and connect"
-    : matching
-      ? "Connect matching source"
-      : canConnect
-        ? "Connect folder"
-        : !canCheck
-          ? "Choose folder"
-          : state === "unavailable"
-            ? "Retry"
-            : "Check folder";
+  const primary = alreadyConnected
+    ? "Done"
+    : repairable
+      ? "Repair and connect"
+      : matching
+        ? "Connect matching source"
+        : canConnect
+          ? "Connect folder"
+          : !canCheck
+            ? "Choose folder"
+            : state === "unavailable"
+              ? "Retry"
+              : "Check folder";
   const originalRemote = verification?.previousRemote ?? previousRemote.trim();
   const movedRemote =
     repairable &&
     originalRemote &&
     originalRemote.toLowerCase() !== repairable.fullName.toLowerCase();
-  const status = matching
-    ? `Matches ${matching.name}.`
-    : state === "verified"
-      ? "Repository matches."
-      : repairable
-        ? previousRemote.trim()
-          ? "Links the repository to this project and keeps shared history."
-          : "Confirm the original repository to link it for the project and keep shared history."
-        : state === "different"
-          ? (verification?.message ??
-            "This folder belongs to a different repository.")
-          : state === "needs-owner"
-            ? owner
-              ? ""
-              : "A project owner needs to verify the original repository."
-            : state === "unavailable"
-              ? "Couldn’t verify this folder."
-              : "";
-  const later = () => {
-    if (!busy) onClose({ path, previousRemote });
+  const status = alreadyConnected
+    ? `Already connected as ${alreadyConnected.name}.`
+    : matching
+      ? `Matches ${matching.name}.`
+      : state === "verified"
+        ? "Repository matches."
+        : repairable
+          ? previousRemote.trim()
+            ? "Links the repository to this project and keeps shared history."
+            : "Confirm the original repository to link it for the project and keep shared history."
+          : state === "different"
+            ? (verification?.message ??
+              "This folder belongs to a different repository.")
+            : state === "needs-owner"
+              ? owner
+                ? ""
+                : "A project owner needs to verify the original repository."
+              : state === "unavailable"
+                ? "Couldn’t verify this folder."
+                : "";
+  const dismiss = () => {
+    if (!busy) onClose(alreadyConnected ? undefined : { path, previousRemote });
   };
 
   return (
@@ -174,26 +181,31 @@ export function RepositoryRecovery({
       title="Connect repository folder"
       className="repository-dialog"
       closeDisabled={busy}
-      onClose={later}
+      onClose={dismiss}
       error={error}
       fullWidthError
       footer={
         <>
-          <Button size="sm" disabled={busy} onClick={later}>
-            Later
-          </Button>
+          {!alreadyConnected && (
+            <Button size="sm" disabled={busy} onClick={dismiss}>
+              Later
+            </Button>
+          )}
           <Button
             size="sm"
             variant="primary"
             disabled={busy}
-            onClick={() =>
-              void run(
-                canConnect
-                  ? connect
-                  : canCheck
-                    ? () => verify(path!)
-                    : chooseFolder,
-              )
+            onClick={
+              alreadyConnected
+                ? dismiss
+                : () =>
+                    void run(
+                      canConnect
+                        ? connect
+                        : canCheck
+                          ? () => verify(path!)
+                          : chooseFolder,
+                    )
             }
           >
             {busy && <ActivityIndicator />}
@@ -208,11 +220,11 @@ export function RepositoryRecovery({
             <dt>Source</dt>
             <dd>{source.repository?.fullName ?? source.name}</dd>
           </div>
-          {path && (
+          {folderPath && (
             <div>
               <dt>Folder</dt>
               <dd className="repository-connection-folder">
-                <span>{path}</span>
+                <span>{folderPath}</span>
                 {(canCheck || canConnect) && (
                   <Button
                     size="sm"
@@ -293,6 +305,7 @@ export function RepositoryRecovery({
       {owner &&
         !source.repository &&
         !repairable &&
+        !alreadyConnected &&
         (repairDetails ? (
           <TextField
             label="Original GitHub repository"

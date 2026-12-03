@@ -105,7 +105,7 @@ func (g *GitHub) matchSource(q *Queries, user string, raw any) any {
 		return nil
 	}
 	g.Store.member(q, user, project)
-	linked := q.One("select 1 from orka.source_repositories r join orka.project_sources s on s.project_id=r.project_id and s.id=r.source_id where r.project_id=$1 and s.removed_at is null and r.repository ? 'id' limit 1", project)
+	linked := q.One("select 1 from orka.source_repositories r join orka.project_sources s on s.project_id=r.project_id and s.id=r.source_id where r.project_id=$1 and s.removed_at is null and s.merged_into_source_id is null and r.repository ? 'id' limit 1", project)
 	if q.err != nil || linked == nil {
 		return Object{"state": "no-match"}
 	}
@@ -118,7 +118,7 @@ func (g *GitHub) matchSource(q *Queries, user string, raw any) any {
 		return unavailable
 	}
 	g.Store.member(q, user, project)
-	match := q.One("select s.id from orka.source_repositories r join orka.project_sources s on s.project_id=r.project_id and s.id=r.source_id where r.project_id=$1 and s.removed_at is null and r.repository->>'id'=$2", project, repo["id"])
+	match := activeRepositorySource(q, project, text(repo["id"]), nil)
 	if match == nil {
 		return Object{"state": "no-match"}
 	}
@@ -157,7 +157,7 @@ func (g *GitHub) recoverSource(q *Queries, user string, repair bool, raw any) an
 	}
 	remote, previous = strings.ToLower(remote), strings.ToLower(previous)
 	before := g.source(q, user, input, repair)
-	if q.err != nil {
+	if !q.Require(before["merged_into_source_id"] == nil, 409, "This source was merged into another source") {
 		return nil
 	}
 	binding := object(before["repository"])
@@ -204,6 +204,9 @@ func (g *GitHub) recoverSource(q *Queries, user string, repair bool, raw any) an
 	return g.tx(q, func(db *Queries) any {
 		db.One("select id from orka.projects where id=$1 for update", project)
 		current := g.source(db, user, input, repair)
+		if !db.Require(current["merged_into_source_id"] == nil, 409, "This source was merged into another source") {
+			return nil
+		}
 		currentBinding := object(current["repository"])
 		currentRevision := number(current["revision"])
 		samePin := current["remote_key"] == before["remote_key"]
@@ -216,7 +219,7 @@ func (g *GitHub) recoverSource(q *Queries, user string, repair bool, raw any) an
 			return nil
 		}
 		if id == "" {
-			if !db.Require(current["role"] == "owner", 403, "Only project owners can repair repositories") || !db.Require(db.One("select 1 from orka.source_repositories where project_id=$1 and source_id<>$2 and repository->>'id'=$3", project, source, repo["id"]) == nil, 409, "This repository is already linked to a source in this project") {
+			if !db.Require(current["role"] == "owner", 403, "Only project owners can repair repositories") || !db.Require(activeRepositorySource(db, project, text(repo["id"]), source) == nil, 409, "This repository is already linked to a source in this project") {
 				return nil
 			}
 			if !repair {

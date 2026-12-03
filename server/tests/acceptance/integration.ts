@@ -78,6 +78,7 @@ try {
             "tests/project-lifecycle-policy.integration.ts",
             "tests/project-purge.integration.ts",
             "tests/sources.integration.ts",
+            "tests/source-merge.integration.ts",
             "tests/source-removal.integration.ts",
             "tests/source-remote-key.integration.ts",
             "tests/project-invite.integration.ts",

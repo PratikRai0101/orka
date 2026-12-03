@@ -257,31 +257,59 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
     let project_id = input["projectId"].as_str().ok_or("Missing project")?;
     let source_id = input["sourceId"].as_str().ok_or("Missing source")?;
     let root = sources::selectable_root(input["path"].as_str().ok_or("Choose a folder")?)?;
-    let previous = previous_remote(&input["previousRemote"])?;
     let repairing = action == "repair-source-folder";
     context.check()?;
     let selected = source(context, project_id, source_id)?;
     let scope = (context.user.as_str(), context.service.as_str());
     let db = context.database()?;
     let mut lookup_alternate = false;
-    if !repairing && previous.is_none() {
+    let previous = if !repairing {
         let project = crate::governance::project(&db, project_id)?;
-        lookup_alternate = project["sources"].as_array().is_some_and(|sources| {
-            sources.iter().any(|source| {
-                source["id"] != source_id
-                    && source["removedAt"].is_null()
-                    && source["repository"]["id"].is_string()
-            })
-        });
-        if let Some(alternate) = sources::alternate_checkout_source(&project, source_id, &root) {
-            if let Err(message) =
-                sources::check_checkout_location(&db, project_id, alternate["id"].as_str(), &root)
-            {
-                return Ok(json!({"state":"different","message":message}));
-            }
-            return Ok(json!({"state":"different","matchingSource":alternate}));
+        if let Some(connected) = sources::connected_checkout_source(&project, &selected, &root) {
+            let connected_path = connected["path"]
+                .as_str()
+                .map(Path::new)
+                .ok_or("Missing connected folder")?;
+            return Ok(
+                match sources::check_checkout_location(
+                    &db,
+                    project_id,
+                    connected["id"].as_str(),
+                    connected_path,
+                ) {
+                    Ok(()) => json!({"state":"verified","alreadyConnected":{
+                        "id":connected["id"],"name":connected["name"],"path":connected["path"]
+                    }}),
+                    Err(message) => json!({"state":"different","message":message}),
+                },
+            );
         }
-    }
+        let previous = previous_remote(&input["previousRemote"])?;
+        if previous.is_none() {
+            lookup_alternate = project["sources"].as_array().is_some_and(|sources| {
+                sources.iter().any(|source| {
+                    source["id"] != source_id
+                        && sources::is_active_source(source)
+                        && source["repository"]["id"].is_string()
+                })
+            });
+            if let Some(alternate) = sources::alternate_checkout_source(&project, source_id, &root)
+            {
+                if let Err(message) = sources::check_checkout_location(
+                    &db,
+                    project_id,
+                    alternate["id"].as_str(),
+                    &root,
+                ) {
+                    return Ok(json!({"state":"different","message":message}));
+                }
+                return Ok(json!({"state":"different","matchingSource":alternate}));
+            }
+        }
+        previous
+    } else {
+        previous_remote(&input["previousRemote"])?
+    };
     let location = sources::check_checkout_location(&db, project_id, Some(source_id), &root);
     drop(db);
     let mut reply = match location {

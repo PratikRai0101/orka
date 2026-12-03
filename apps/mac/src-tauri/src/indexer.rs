@@ -338,9 +338,9 @@ struct ClaudeMemoryScan {
 }
 
 impl ClaudeMemoryScan {
-    fn new(project: &Value) -> Self {
+    fn new(sources: &[Value]) -> Self {
         let mut scan = Self::default();
-        for source in crate::sources::views(project) {
+        for source in sources {
             let Some(path) = source["path"].as_str() else {
                 continue;
             };
@@ -348,11 +348,10 @@ impl ClaudeMemoryScan {
             let memory = ClaudeMemory::resolve(Path::new(path));
             if let Ok(memory) = &memory {
                 let pinned = source["repository"]["id"].as_str().and_then(|repository| {
-                    project["sources"]
-                        .as_array()?
+                    sources
                         .iter()
                         .filter(|other| other["repository"]["id"] == repository)
-                        .filter_map(|other| other["id"].as_str())
+                        .filter_map(|other| other["sourceId"].as_str())
                         .min()
                 });
                 let priority = if pinned.is_some() {
@@ -1294,6 +1293,7 @@ fn discover_current(
         &generation,
         propagate_source_error,
         progress,
+        crate::sources::views(project),
     )?;
     // Sharing may use only fresh, publishable discoveries. Oversized rows and
     // older entries retained after incomplete scans are for local reading.
@@ -1335,7 +1335,15 @@ pub fn discover_library(
     project: &Value,
     kind: &str,
 ) -> Result<Vec<String>> {
-    refresh_catalog(db, project, kind, &Uuid::new_v4().to_string(), false, None)
+    refresh_catalog(
+        db,
+        project,
+        kind,
+        &Uuid::new_v4().to_string(),
+        false,
+        None,
+        crate::sources::registered_views(project),
+    )
 }
 
 fn refresh_catalog(
@@ -1345,6 +1353,7 @@ fn refresh_catalog(
     generation: &str,
     propagate_source_error: bool,
     progress: DiscoveryProgress<'_>,
+    sources: Vec<Value>,
 ) -> Result<Vec<String>> {
     if !matches!(kind, "memory" | "skill" | "session" | "plan") {
         return Err("Choose memories, skills, sessions, or plans".into());
@@ -1355,8 +1364,8 @@ fn refresh_catalog(
         history::clear_missing_session_errors(db)?;
     }
     let mut errors = Vec::new();
-    let claude_scan = (kind == "memory").then(|| ClaudeMemoryScan::new(project));
-    for mut source in crate::sources::views(project) {
+    let claude_scan = (kind == "memory").then(|| ClaudeMemoryScan::new(&sources));
+    for mut source in sources {
         if !source["path"].is_string() {
             continue;
         }
@@ -1691,9 +1700,10 @@ pub(crate) fn scan_with_status(
 ) -> Result<bool> {
     let mut failures = Vec::new();
     let mut complete = true;
-    let claude_scan =
-        crate::projects::sharing_allowed(project, "memory").then(|| ClaudeMemoryScan::new(project));
-    for source in crate::sources::views(project) {
+    let sources = crate::sources::views(project);
+    let claude_scan = crate::projects::sharing_allowed(project, "memory")
+        .then(|| ClaudeMemoryScan::new(&sources));
+    for source in sources {
         let result = scan_source(db, &source, report_progress, None, claude_scan.as_ref());
         let key = format!(
             "{}:source:{}",

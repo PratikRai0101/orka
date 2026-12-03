@@ -16,6 +16,15 @@ use std::{
 use uuid::Uuid;
 
 pub fn views(project: &Value) -> Vec<Value> {
+    registered_views(project)
+        .into_iter()
+        .filter(|source| source["mergedIntoSourceId"].is_null())
+        .collect()
+}
+
+// Merged sources keep their original checkout and resource bindings for
+// historical item actions. Only active sources take part in new folder work.
+pub(crate) fn registered_views(project: &Value) -> Vec<Value> {
     if !project["removedAt"].is_null() {
         return Vec::new();
     }
@@ -34,7 +43,13 @@ pub fn views(project: &Value) -> Vec<Value> {
 fn source_view(project: &Value, source: &Value) -> Value {
     let mut view = project.clone();
     view["sourceId"] = source["id"].clone();
-    for key in ["path", "folderIdentity", "repository", "repositoryRevision"] {
+    for key in [
+        "path",
+        "folderIdentity",
+        "repository",
+        "repositoryRevision",
+        "mergedIntoSourceId",
+    ] {
         view[key] = source[key].clone();
     }
     view["firstSyncWaiting"] = source["firstSyncWaiting"].clone();
@@ -45,7 +60,7 @@ fn source_view(project: &Value, source: &Value) -> Value {
 }
 
 pub fn for_resource(project: &Value, resource: &Value) -> Option<Value> {
-    views(project)
+    registered_views(project)
         .into_iter()
         .find(|view| view["path"].is_string() && view["sourceId"] == resource["sourceId"])
 }
@@ -65,10 +80,13 @@ pub fn select(project: &Value, source_id: Option<&str>) -> Result<Value> {
 }
 
 pub fn registered(project: &Value, source_id: Option<&str>) -> Result<Value> {
-    let candidates: Vec<_> = views(project)
-        .into_iter()
-        .filter(|view| source_id.is_none_or(|id| view["sourceId"] == id))
-        .collect();
+    let candidates: Vec<_> = match source_id {
+        Some(id) => registered_views(project)
+            .into_iter()
+            .filter(|view| view["sourceId"] == id)
+            .collect(),
+        None => views(project),
+    };
     match candidates.as_slice() {
         [source] => Ok(source.clone()),
         [] => Err("Add a source folder to this project first".into()),
@@ -292,6 +310,10 @@ fn has_repository(source: &Value) -> bool {
     source["remoteKey"].is_string() || source["repository"]["cloneUrl"].is_string()
 }
 
+pub(crate) fn is_active_source(source: &Value) -> bool {
+    source["removedAt"].is_null() && source["mergedIntoSourceId"].is_null()
+}
+
 fn same_repository(source: &Value, remotes: &Result<Vec<String>>) -> bool {
     has_repository(source)
         && check_pin(source, remotes).is_ok()
@@ -317,7 +339,7 @@ fn checkout_source_match(
         sources
             .iter()
             .enumerate()
-            .filter(|(_, source)| source["removedAt"].is_null())
+            .filter(|(_, source)| is_active_source(source))
     };
     if let Some((index, _)) = active().find(|(_, source)| {
         source["path"]
@@ -374,7 +396,7 @@ pub(crate) fn alternate_checkout_source(
 ) -> Option<Value> {
     let remotes = remote_keys(root);
     let mut matches = project["sources"].as_array()?.iter().filter(|source| {
-        source["removedAt"].is_null()
+        is_active_source(source)
             && source["repository"]["id"].is_null()
             && same_repository(source, &remotes)
     });
@@ -425,31 +447,84 @@ pub fn validate(project: &Value) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn paused_upload_sources(project: &Value) -> BTreeSet<String> {
-    views(project)
-        .into_iter()
-        .filter(|source| {
-            source["firstSyncWaiting"] == true
-                || (source["path"].is_string()
-                    && (source["sourceRemoteKey"].is_string()
-                        || source["repository"]["cloneUrl"].is_string())
-                    && validate(source).is_err())
-        })
-        .filter_map(|source| source["sourceId"].as_str().map(str::to_owned))
-        .collect()
+pub(crate) struct UploadHolds {
+    source_ids: BTreeSet<String>,
+    project_wide: bool,
 }
 
-pub(crate) fn upload_paused(paused_sources: &BTreeSet<String>, source_id: &Value) -> bool {
-    !paused_sources.is_empty()
-        && source_id
+impl UploadHolds {
+    pub(crate) fn contains(&self, source_id: &Value) -> bool {
+        source_id
             .as_str()
-            .is_none_or(|id| paused_sources.contains(id))
+            .map_or(self.project_wide, |id| self.source_ids.contains(id))
+    }
+}
+
+pub(crate) fn paused_upload_sources(project: &Value) -> UploadHolds {
+    let mut holds = UploadHolds {
+        source_ids: BTreeSet::new(),
+        project_wide: false,
+    };
+    for source in registered_views(project).into_iter().filter(|source| {
+        source["firstSyncWaiting"] == true
+            || (source["path"].is_string()
+                && (source["sourceRemoteKey"].is_string()
+                    || source["repository"]["cloneUrl"].is_string())
+                && validate(source).is_err())
+    }) {
+        if let Some(id) = source["sourceId"].as_str() {
+            holds.source_ids.insert(id.to_owned());
+            holds.project_wide |= source["mergedIntoSourceId"].is_null();
+        }
+    }
+    holds
 }
 
 pub fn source_folder_state(source: &Value) -> &'static str {
     let mut view = source.clone();
     view["sourceRemoteKey"] = source["remoteKey"].clone();
     folder_state(&view)
+}
+
+pub(crate) fn connected_checkout_source<'a>(
+    project: &'a Value,
+    selected: &Value,
+    root: &Path,
+) -> Option<&'a Value> {
+    let saved_conflict = selected["path"].as_str().map(Path::new) == Some(root)
+        && source_folder_state(selected) == "repository-conflict";
+    let mut candidates = project["sources"].as_array()?.iter().filter(|source| {
+        is_active_source(source)
+            && source["id"] != selected["id"]
+            && source["path"]
+                .as_str()
+                .is_some_and(|path| saved_conflict || Path::new(path) == root)
+            && same_saved_repository(selected, source)
+            && source_folder_state(source) == "connected"
+    });
+    let found = candidates.next()?;
+    candidates.next().is_none().then_some(found)
+}
+
+fn same_saved_repository(left: &Value, right: &Value) -> bool {
+    match (
+        left["repository"]["id"].as_str(),
+        right["repository"]["id"].as_str(),
+    ) {
+        (Some(left), Some(right)) => left == right,
+        _ => {
+            left["remoteKey"].as_str().is_some_and(|pin| {
+                right["remoteKey"] == pin
+                    || linked_keys(&right["repository"])
+                        .iter()
+                        .any(|key| key == pin)
+            }) || right["remoteKey"].as_str().is_some_and(|pin| {
+                linked_keys(&left["repository"])
+                    .iter()
+                    .any(|key| key == pin)
+            })
+        }
+    }
 }
 
 pub fn folder_state(source: &Value) -> &'static str {
@@ -609,7 +684,7 @@ pub(crate) fn check_checkout_location(
     root: &Path,
 ) -> Result<()> {
     for project in db::rows(db, "SELECT value FROM projects", &[])? {
-        for view in views(&project) {
+        for view in registered_views(&project) {
             let Some(path) = view["path"].as_str().map(Path::new) else {
                 continue;
             };
@@ -633,7 +708,7 @@ fn registration_id(sources: &[Value], pending: &Value, root: &Path) -> String {
                 item["path"] == json!(root)
                     && !sources
                         .iter()
-                        .any(|source| source["id"] == item["id"] && !source["removedAt"].is_null())
+                        .any(|source| source["id"] == item["id"] && !is_active_source(source))
             })
         })
         .and_then(|item| item["id"].as_str())
@@ -971,6 +1046,13 @@ pub(crate) async fn connect_sources_locked(
     }) {
         return Err("This source folder was removed from the project".into());
     }
+    if source_id.as_ref().is_some_and(|id| {
+        sources
+            .iter()
+            .any(|source| source["id"] == *id && !source["mergedIntoSourceId"].is_null())
+    }) {
+        return Err("This source was merged. Connect the surviving source.".into());
+    }
     if let Some(binding) = &binding {
         let same_link = sources.iter().any(|source| {
             source["id"].as_str() == source_id.as_deref()
@@ -1012,7 +1094,7 @@ pub(crate) async fn connect_sources_locked(
             Some(
                 sources
                     .iter()
-                    .position(|source| source["id"] == source_id && source["removedAt"].is_null())
+                    .position(|source| source["id"] == source_id && is_active_source(source))
                     .ok_or("Repository no longer belongs to this project; refresh and try again")?,
             )
         } else {
@@ -1021,12 +1103,12 @@ pub(crate) async fn connect_sources_locked(
             let matched = if recovery
                 && !matches!(local, Ok(CheckoutSourceMatch::Existing(_)))
                 && sources.iter().any(|source| {
-                    source["removedAt"].is_null() && source["repository"]["id"].is_string()
+                    is_active_source(source) && source["repository"]["id"].is_string()
                 }) {
                 if let Some((owner, origin)) = identity_scope {
                     match recovery::matching_source((owner, origin), &id, &root).await {
                         Ok(Some(matched)) => Some(sources.iter().position(|source| {
-                            source["removedAt"].is_null()
+                            is_active_source(source)
                                 && source["id"] == matched
                                 && source["repository"]["id"].is_string()
                         }).ok_or("The matching source changed. Refresh the project before connecting.")?),

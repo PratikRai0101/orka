@@ -2,7 +2,10 @@ import { KeyRoundIcon } from "lucide-react";
 import { useState } from "react";
 import { SearchField } from "../ui/search-field.js";
 import type { EnvController } from "./use-environments.js";
-import { repositoryLabel } from "../projects/project-sources.js";
+import {
+  repositoryLabel,
+  repositorySourceId,
+} from "../projects/project-sources.js";
 import { RepositoryLabel } from "../projects/repository-label.js";
 export function EnvSetList({
   c,
@@ -16,7 +19,8 @@ export function EnvSetList({
     c.listing?.sets.filter(
       (set) =>
         set.name.toLowerCase().includes(query.toLowerCase()) &&
-        (repository === "all" || set.sourceId === repository),
+        (repository === "all" ||
+          repositorySourceId(c.project.sources, set.sourceId) === repository),
     ) ?? [];
   return (
     <aside className="env-list" aria-label="ENV sets">

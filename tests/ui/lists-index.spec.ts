@@ -291,6 +291,29 @@ test("a row in two states shows the more urgent pill, and the Status filter file
   await expect(row).toHaveCount(0);
 });
 
+test("the surviving Repository filter includes history from a merged source", async ({
+  page,
+}) => {
+  await open(page, "Plans", { mergedRepository: true });
+  const original = rows(page).filter({ hasText: "Conflicts panel handoff" });
+  await expect(original.locator(".index-table-repository")).toHaveText(
+    "orka-public",
+  );
+  await pick(page, "Repository", "orka-public");
+  await expect(original).toBeVisible();
+  await expect(
+    rows(page).filter({ hasText: "Skills index production rollout" }),
+  ).toBeVisible();
+  await expect(rows(page).filter({ hasText: "Library icon gaps" })).toHaveCount(
+    0,
+  );
+  await filter(page).click();
+  await page.getByRole("menuitem", { name: "Repository" }).click();
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "orka-api", exact: true }),
+  ).toHaveCount(0);
+});
+
 test("a control-click anywhere on a row shows its menu and never opens the row", async ({
   page,
   browserName,

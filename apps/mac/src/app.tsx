@@ -15,6 +15,7 @@ import {
   hasConnectedSource,
   repositoryLabel,
   repositoryLabelSuffix,
+  repositorySourceId,
 } from "./components/projects/project-sources.js";
 import React, {
   lazy,
@@ -608,11 +609,15 @@ function WorkspaceApp({
       label: source.name + repositoryLabelSuffix(sources, source),
     }));
   }, [selectedProject?.sources]);
-  const repository = repositories.some(
-    (source) => source.id === index.repository,
-  )
-    ? index.repository
-    : "all";
+  const selectedRepositoryId = repositorySourceId(
+    selectedProject?.sources,
+    index.repository,
+  );
+  const repository =
+    selectedRepositoryId &&
+    repositories.some((source) => source.id === selectedRepositoryId)
+      ? selectedRepositoryId
+      : "all";
   const collectionFilters =
     tab === "home" || tab === "env" || tab === "members" || tab === "reviews"
       ? undefined
@@ -635,14 +640,16 @@ function WorkspaceApp({
       resourceCatalog(state.resources, [
         ...(state.localSkills ?? []),
         ...localCatalog.resources,
-      ]).map((item) => ({
-        ...item,
-        repositoryName: repositoryLabel(
+      ]).map((item) => {
+        const sources =
           state.projects.find((project) => project.id === item.projectId)
-            ?.sources ?? [],
-          item.sourceId,
-        ),
-      })),
+            ?.sources ?? [];
+        return {
+          ...item,
+          repositoryName: repositoryLabel(sources, item.sourceId),
+          repositorySourceId: repositorySourceId(sources, item.sourceId),
+        };
+      }),
     [
       state.resources,
       state.localSkills,

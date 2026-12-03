@@ -119,7 +119,7 @@ pub fn snapshot() -> Result<Value> {
     )?;
     let mut local_skills = Vec::new();
     for project in &projects {
-        for source in crate::sources::views(project) {
+        for source in crate::sources::registered_views(project) {
             local_skills.extend(crate::global_skills::local_skills(&db, &source)?);
         }
     }
@@ -251,7 +251,7 @@ fn upload_source_ready(project: &Value, source_id: &Value) -> bool {
             .is_some_and(ready),
         Some(sources) => sources
             .iter()
-            .filter(|source| source["removedAt"].is_null())
+            .filter(|source| crate::sources::is_active_source(source))
             .all(ready),
         None => ready(project),
     }

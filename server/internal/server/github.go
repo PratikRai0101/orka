@@ -270,10 +270,11 @@ func (g *GitHub) source(q *Queries, user string, input Object, owner bool) Objec
 		return nil
 	}
 	g.Store.member(q, user, project)
-	row := q.One("select s.id,s.removed_at,s.remote_key,r.repository,r.revision,m.role from orka.project_sources s join orka.members m on m.project_id=s.project_id and m.user_id=$3 left join orka.source_repositories r on r.project_id=s.project_id and r.source_id=s.id where s.project_id=$1 and s.id=$2", project, source, user)
+	row := q.One("select s.id,s.removed_at,s.remote_key,s.merged_into_source_id,r.repository,r.revision,m.role from orka.project_sources s join orka.members m on m.project_id=s.project_id and m.user_id=$3 left join orka.source_repositories r on r.project_id=s.project_id and r.source_id=s.id where s.project_id=$1 and s.id=$2", project, source, user)
 	q.Require(row != nil, 404, "Source no longer belongs to this project")
 	q.Require(row["removed_at"] == nil, 409, "Source folder was removed from this project")
 	q.Require(!owner || text(row["role"]) == "owner", 403, "Only project owners can link repositories")
+	q.Require(!owner || row["merged_into_source_id"] == nil, 409, "This source was merged into another source")
 	return row
 }
 func (g *GitHub) expire(q *Queries, project string) {
@@ -453,6 +454,14 @@ func githubSourceShape(extra map[string]Field) map[string]Field {
 	}
 	return shape
 }
+
+func activeRepositorySource(q *Queries, project, repositoryID string, exceptSourceID any) Object {
+	return q.One(`select s.id from orka.source_repositories r
+		join orka.project_sources s on s.project_id=r.project_id and s.id=r.source_id
+		where r.project_id=$1 and r.repository->>'id'=$2 and s.id is distinct from $3::uuid
+		  and s.removed_at is null and s.merged_into_source_id is null`, project, repositoryID, exceptSourceID)
+}
+
 func (g *GitHub) projectAction(q *Queries, user, action string, raw any) any {
 	switch action {
 	case "match-source":
@@ -467,7 +476,7 @@ func (g *GitHub) projectAction(q *Queries, user, action string, raw any) any {
 		return g.tx(q, func(db *Queries) any {
 			p := db.One("select source_model from orka.projects where id=$1 for update", project)
 			g.Store.member(db, user, project)
-			if !db.Require(number(p["source_model"]) == 1, 409, "Upgrade this project to add repository sources") || !db.Require(db.One("select 1 from orka.members where project_id=$1 and user_id=$2 and role='owner'", project, user) != nil, 403, "Only project owners can add repositories") || !db.Require(db.One("select 1 from orka.source_repositories where project_id=$1 and repository->>'id'=$2", project, v["repositoryId"]) == nil, 409, "This repository is already linked to a source in this project") || !db.Require(number(db.One("select count(*) as count from orka.project_sources where project_id=$1 and removed_at is null", project)["count"]) < 100, 400, "A project can contain at most 100 sources") {
+			if !db.Require(number(p["source_model"]) == 1, 409, "Upgrade this project to add repository sources") || !db.Require(db.One("select 1 from orka.members where project_id=$1 and user_id=$2 and role='owner'", project, user) != nil, 403, "Only project owners can add repositories") || !db.Require(activeRepositorySource(db, project, text(v["repositoryId"]), nil) == nil, 409, "This repository is already linked to a source in this project") || !db.Require(number(db.One("select count(*) as count from orka.project_sources where project_id=$1 and removed_at is null and merged_into_source_id is null", project)["count"]) < 100, 400, "A project can contain at most 100 sources") {
 				return nil
 			}
 			id := newID()
@@ -490,14 +499,11 @@ func (g *GitHub) projectAction(q *Queries, user, action string, raw any) any {
 		project, source := text(v["projectId"]), text(v["sourceId"])
 		return g.tx(q, func(db *Queries) any {
 			db.One("select id from orka.projects where id=$1 for update", project)
-			g.Store.member(db, user, project)
-			if !db.Require(db.One("select 1 from orka.members where project_id=$1 and user_id=$2 and role='owner'", project, user) != nil, 403, "Only project owners can link repositories") {
+			g.source(db, user, v, true)
+			if db.err != nil {
 				return nil
 			}
-			if !g.Store.requireActiveSource(db, project, source) {
-				return nil
-			}
-			if action == "bind" && !db.Require(db.One("select 1 from orka.source_repositories where project_id=$1 and source_id<>$2 and repository->>'id'=$3", project, source, repo["id"]) == nil, 409, "This repository is already linked to a source in this project") {
+			if action == "bind" && !db.Require(activeRepositorySource(db, project, text(repo["id"]), source) == nil, 409, "This repository is already linked to a source in this project") {
 				return nil
 			}
 			current := db.One("select revision,repository from orka.source_repositories where project_id=$1 and source_id=$2 for update", project, source)

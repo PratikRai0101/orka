@@ -138,7 +138,11 @@ impl Context {
         .into_iter()
         .next()
         .ok_or("Project is not connected")?;
-        let project = crate::sources::select(&project, source_id)?;
+        // Existing signed sets retain their original source and local folder.
+        let project = match source_id {
+            Some(source_id) => crate::sources::registered(&project, Some(source_id))?,
+            None => crate::sources::select(&project, None)?,
+        };
         crate::sources::validate(&project)?;
         let path = PathBuf::from(
             project["path"]

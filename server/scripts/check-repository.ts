@@ -24,6 +24,7 @@ assert.deepEqual(
     "009_project_tombstones.sql",
     "010_unscored_memory_holds.sql",
     "015_source_remote_key.sql",
+    "027_source_merge.sql",
   ],
 );
 const forbidden = files.filter((path) => {
