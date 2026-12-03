@@ -580,15 +580,18 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         # OpenCode and Antigravity list servers without starting them, so check the
         # exact registered command. The bridge itself is exercised below.
         bridge = [str(BINARY), "--orka-plugin"]
+        config = home / ".config"
+        cli_env = dict(
+            HOME=str(home), PATH=os.defpath, XDG_CONFIG_HOME=str(config),
+            XDG_DATA_HOME=str(home / ".local/share"),
+            XDG_STATE_HOME=str(home / ".local/state"),
+            XDG_CACHE_HOME=str(home / ".cache"),
+        )
         if options.opencode:
-            config = home / ".config"
             result = subprocess.run(
                 [str(options.opencode.absolute()), "mcp", "add", "--global", "orka", "--", *bridge],
                 cwd=project, text=True, capture_output=True, timeout=60,
-                env=dict(env, HOME=str(home), XDG_CONFIG_HOME=str(config),
-                         XDG_DATA_HOME=str(home / ".local/share"),
-                         XDG_STATE_HOME=str(home / ".local/state"),
-                         XDG_CACHE_HOME=str(home / ".cache")),
+                env=cli_env,
             )
             assert result.returncode == 0, (result.stdout, result.stderr)
             registered = json.loads((config / "opencode/opencode.json").read_text())
@@ -599,7 +602,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             result = subprocess.run(
                 [str(options.agy.absolute()), "mcp", "add", "orka", *bridge],
                 cwd=project, text=True, capture_output=True, timeout=60,
-                env=dict(env, HOME=str(home)),
+                env=cli_env,
             )
             assert result.returncode == 0, (result.stdout, result.stderr)
             registered = json.loads((home / ".gemini/config/mcp_config.json").read_text())
