@@ -47,6 +47,21 @@ Migration `015_source_remote_key.sql` adds the nullable column. Older desktops
 never set it and keep connecting folders as before; desktops check the pin only
 when the capability is advertised.
 
+When `/v2/projects/capabilities` advertises `sourcesMerge: 1`, project owners can
+send `POST /v2/projects/sources/merge {projectId,sourceId,targetSourceId}` to
+combine duplicate source entries with the same repository identity. The
+destination needs a verified GitHub link. The other source must have either
+that same GitHub ID or a saved fingerprint matching the destination's current
+or verified former address. A successful response contains
+`{sourceId,mergedIntoSourceId}`. Repeating the same merge is safe.
+
+The catalog keeps the original source ID and adds `mergedIntoSourceId` so
+supporting clients group history under the destination and use it for new
+connections. The merge only changes the source catalog. Resources, versions,
+review requests, signed ENV and access rules retain their original identities.
+Clients that predate the merge capability can still read and sync those
+original source IDs.
+
 When GitHub repositories are enabled, `sourceRepositoryRecovery: 1` advertises
 verification and in-place repair through `POST /v2/github/action`. A client sends
 `verify-source` with `projectId`, `sourceId` and the checkout's `remote` name

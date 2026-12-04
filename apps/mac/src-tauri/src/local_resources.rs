@@ -390,6 +390,25 @@ fn local_entry(db: &Connection, id: &str) -> Result<Option<(Value, Value)>> {
     Ok(None)
 }
 
+pub(crate) fn discovered_skill(
+    db: &Connection,
+    project: &Value,
+    id: &str,
+) -> Result<Option<Value>> {
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    let entry = db::rows(
+        db,
+        "SELECT value FROM local_resources WHERE id=? AND project=? AND json_extract(value,'$.resource.kind')='skill'",
+        &[&id, &project_id],
+    )?
+    .into_iter()
+    .next();
+    match entry {
+        Some(entry) => normalize(db, project, &entry),
+        None => Ok(None),
+    }
+}
+
 pub fn resource(db: &Connection, id: &str) -> Result<Value> {
     if let Some((project, entry)) = local_entry(db, id)? {
         if let Some(mut resource) = normalize(db, &project, &entry)? {

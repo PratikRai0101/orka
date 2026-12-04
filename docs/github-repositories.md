@@ -58,13 +58,20 @@ works when different repositories have the same folder name. Orka still reuses
 a verified match.
 
 If a source shows a repository mismatch, choose **Repair connection** and check
-the checkout you want to use. Orka can offer the matching source if it belongs
-to another row in the project. When a linked GitHub repository moves, Orka can
-verify its repository ID and connect the checkout at the new address. For an
-older source with only a saved remote, the project owner can enter the original
-GitHub repository and confirm a repair when GitHub verifies the move. The repair
+the checkout you want to use. If a matching repository is already connected to
+the project on this Mac, Orka shows that connection. When a linked GitHub
+repository moves, Orka can verify its repository ID and connect the checkout at
+the new address. For an older source with only a saved remote, the project owner
+can enter the original GitHub repository and confirm a repair when GitHub verifies the move. The repair
 keeps the existing source and its shared history. If verification is unavailable,
 keep the selection and retry, choose another checkout, or finish setup later.
+
+If two source entries represent the same repository, a project owner can use
+**⋯ → Merge source** in **Settings → Source folders** on a service that supports
+source merges. Confirm the destination to use its connection for new work and to
+find both entries' shared history under one repository. Existing items keep
+their original revisions and access rules. Older versions of Orka may still
+display the original source in their repository list.
 
 When access is missing, the row offers **Request access**. Add a reason and send
 it to project Owners; follow the request in **Settings → Members → Repository

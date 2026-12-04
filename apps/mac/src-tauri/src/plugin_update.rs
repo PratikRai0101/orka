@@ -1,6 +1,6 @@
 use crate::{
     db::{self, Result},
-    native,
+    native, profiles,
     session_launcher::{self, Tool},
 };
 use fs2::FileExt;
@@ -31,7 +31,11 @@ const CATALOGS: [&str; 2] = [
     ".claude-plugin/marketplace.json",
     ".agents/plugins/marketplace.json",
 ];
-const BRIDGE: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
+// Packages up to 0.3.3 baked the app path in. Later ones run libexec/orka-mcp,
+// which finds the app wherever it is installed.
+const LEGACY_BRIDGE: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
+const CLAUDE_BRIDGE: &str = "${CLAUDE_PLUGIN_ROOT}/libexec/orka-mcp";
+const CODEX_MCP: &str = "./.codex-plugin/mcp.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -395,15 +399,108 @@ fn local_source_version(root: &Path) -> Option<Version> {
     if !found_catalog {
         return None;
     }
-    let codex = plugin_version(&json_file(&source.join(CODEX_MANIFEST))?)?;
+    let codex_manifest = json_file(&source.join(CODEX_MANIFEST))?;
+    let codex = plugin_version(&codex_manifest)?;
     let claude = plugin_version(&json_file(&source.join(CLAUDE_MANIFEST))?)?;
-    let standard_bridge = json_file(&source.join(".mcp.json")).is_some_and(|manifest| {
-        manifest
-            == serde_json::json!({
-                "mcpServers": {"orka": {"command": BRIDGE, "args": ["--orka-plugin"]}}
-            })
-    });
-    (standard_bridge && codex == claude).then_some(codex)
+    (standard_bridge(&source, &codex_manifest) && codex == claude).then_some(codex)
+}
+
+fn standard_bridge(source: &Path, codex_manifest: &Value) -> bool {
+    let server = |command: &str| serde_json::json!({"mcpServers": {"orka": {"command": command, "args": ["--orka-plugin"]}}});
+    let Some(claude) = json_file(&source.join(".mcp.json")) else {
+        return false;
+    };
+    if claude == server(LEGACY_BRIDGE) {
+        return true;
+    }
+    let mut codex = server("./libexec/orka-mcp");
+    codex["mcpServers"]["orka"]["cwd"] = ".".into();
+    codex["mcpServers"]["orka"]["env_vars"] =
+        serde_json::json!(["ORKA_PLUGIN_BIN", "ORKA_PROFILE"]);
+    claude == server(CLAUDE_BRIDGE)
+        && codex_manifest["mcpServers"] == CODEX_MCP
+        && json_file(&source.join(CODEX_MCP)) == Some(codex)
+}
+
+fn bridge_record(home: &Path, profile: &str) -> PathBuf {
+    let state = home.join("Library/Application Support/com.orka.v1");
+    if profile == "default" {
+        state.join("plugin-bridge")
+    } else {
+        state.join("profiles").join(profile).join("plugin-bridge")
+    }
+}
+
+/// Writes the bridge executable path that `libexec/orka-mcp` reads first, so
+/// the plugin finds this app wherever it is installed. Best effort, and only
+/// for a packaged app the plugin can keep using.
+pub fn record_bridge() {
+    let executable = crate::updates::executable()
+        .ok()
+        .filter(|path| path.is_file())
+        .or_else(|| std::env::current_exe().ok());
+    if let (Ok(home), Some(executable)) = (db::home(), executable) {
+        if recordable_bridge(&executable) {
+            let _ = write_bridge(&home, profiles::current(), &executable);
+        }
+    }
+}
+
+/// Accepts `Something.app/Contents/MacOS/<bridge>` outside disk images, App
+/// Translocation and update leftovers. Dev builds and copies run from a DMG
+/// would leave a path that stops working.
+fn recordable_bridge(executable: &Path) -> bool {
+    let Some(path) = executable.to_str().filter(|_| executable.is_absolute()) else {
+        return false;
+    };
+    let mut parts = executable.iter().rev().skip(1);
+    matches!(
+        executable.file_name().and_then(|name| name.to_str()),
+        Some("portable-workspace-mac" | "orka-desktop")
+    ) && parts.next() == Some("MacOS".as_ref())
+        && parts.next() == Some("Contents".as_ref())
+        && parts
+            .next()
+            .and_then(|app| app.to_str())
+            .is_some_and(|app| app.len() > 4 && app.ends_with(".app"))
+        && !path.starts_with("/Volumes/")
+        && !path.contains("/AppTranslocation/")
+        && !executable
+            .iter()
+            .any(|part| part == "com.orka.updates" || part == "..")
+}
+
+fn write_bridge(home: &Path, profile: &str, executable: &Path) -> std::io::Result<()> {
+    use std::{io::Write, os::unix::fs::DirBuilderExt};
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+    let line = executable
+        .to_str()
+        .filter(|path| executable.is_absolute() && !path.contains(['\n', '\r', '\0']))
+        .ok_or_else(invalid)?;
+    let record = bridge_record(home, profile);
+    let parent = record.parent().ok_or_else(invalid)?;
+    // Create missing directories below home, refusing any symlink on the way.
+    let mut directory = home.to_path_buf();
+    for part in parent.strip_prefix(home).map_err(|_| invalid())? {
+        directory.push(part);
+        match fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Err(invalid()),
+            Err(_) => fs::DirBuilder::new().mode(0o700).create(&directory)?,
+        }
+    }
+    let contents = format!("{line}\n");
+    if fs::symlink_metadata(&record).is_ok_and(|metadata| metadata.is_file())
+        && fs::read(&record).is_ok_and(|current| current == contents.as_bytes())
+    {
+        return Ok(());
+    }
+    // NamedTempFile is created 0600 with O_EXCL; rename replaces a symlink
+    // at the target instead of following it.
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(contents.as_bytes())?;
+    file.persist(&record).map_err(|error| error.error)?;
+    Ok(())
 }
 
 fn packaged_install_blocked() -> Option<Status> {
@@ -424,10 +521,16 @@ fn packaged_install_blocked() -> Option<Status> {
     let Some(path) = command.as_str().map(Path::new) else {
         return Some(Status::Unavailable);
     };
-    // A relative command resolves the bridge from inside the installed package.
-    if path.is_absolute()
-        && !crate::updates::executable().is_ok_and(|running| same_path(command, &running))
-    {
+    // The resolver can locate a packaged app, but it deliberately skips
+    // transient copies such as a mounted installer.
+    let usable_location = crate::updates::executable().is_ok_and(|running| {
+        if path.is_absolute() {
+            same_path(command, &running)
+        } else {
+            running.is_file() && recordable_bridge(&running)
+        }
+    });
+    if !usable_location {
         return Some(Status::AppLocationRequired);
     }
     None
@@ -515,7 +618,7 @@ fn stage_package(
     let staged = tempfile::tempdir_in(root).map_err(|_| ERROR)?;
     archive.extract(staged.path()).map_err(|_| ERROR)?;
     if !local_source_version(root).is_some_and(|source| source.cmp_precedence(version).is_le()) {
-        return Err("The local Orka marketplace changed. Reopen Connectors and try again.".into());
+        return Err("The local Orka marketplace changed. Reopen Connections and try again.".into());
     }
     // Keep a complete package at the registered path if Orka stops mid-update.
     rename_directory(

@@ -6,32 +6,39 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/orka-test-installer.XXXXXXXX")
 mount="$work/mount"
 image="$work/test.dmg"
 mounted=false
+
+detach() {
+  # A runner process can briefly hold the disposable volume open.
+  hdiutil detach "$mount" || hdiutil detach -force "$mount" || return 1
+  mounted=false
+}
+
 cleanup() {
   if "$mounted"; then
-    hdiutil detach -quiet "$mount" || hdiutil detach -quiet -force "$mount" || return 1
+    detach || return 1
   fi
   rm -rf "$work"
 }
 trap cleanup EXIT
 
 attach() {
-  hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$mount" "$image"
+  hdiutil attach -nobrowse -noautoopen -mountpoint "$mount" "$image"
   mounted=true
-}
-detach() {
-  hdiutil detach -quiet "$mount"
-  mounted=false
 }
 expect_rejection() {
   if "$checker" "$image" > "$work/check.log" 2>&1; then
     echo "Installer check accepted the damaged image" >&2
     exit 1
   fi
-  grep -F "$1" "$work/check.log" || { cat "$work/check.log" >&2; exit 1; }
+  if ! grep -F "$1" "$work/check.log"; then
+    echo "Expected installer check to report: $1" >&2
+    cat "$work/check.log" >&2
+    exit 1
+  fi
 }
 
 mkdir "$mount"
-hdiutil convert -quiet "$input" -format UDRW -o "$image"
+hdiutil convert "$input" -format UDRW -o "$image"
 attach
 cp "$mount/.DS_Store" "$work/original-layout"
 python3 - "$mount/.DS_Store" <<'PY'

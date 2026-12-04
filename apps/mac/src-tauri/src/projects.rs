@@ -493,6 +493,11 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
                 {
                     source["path"] = local["path"].clone();
                     source["folderIdentity"] = local["folderIdentity"].clone();
+                    if source["mergedIntoSourceId"].is_null()
+                        && local["mergedIntoSourceId"].is_string()
+                    {
+                        source["mergedIntoSourceId"] = local["mergedIntoSourceId"].clone();
+                    }
                     if source["repository"]["id"] == local["repository"]["id"]
                         && source["repositoryRevision"] == local["repositoryRevision"]
                         && source["remoteKey"] == local["remoteKey"]
@@ -712,6 +717,39 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
                 Priority::User,
                 "repository reset",
             )?;
+        }
+        "merge-source" => {
+            let mut project = crate::governance::project(&db, id)?;
+            if project["role"] != "owner" {
+                return Err("Only project owners can merge sources".into());
+            }
+            let source_id = input["sourceId"]
+                .as_str()
+                .ok_or("Choose a source to merge")?;
+            let target_id = input["targetSourceId"]
+                .as_str()
+                .ok_or("Choose a source to keep")?;
+            uuid::Uuid::parse_str(source_id).map_err(|_| "Invalid source to merge")?;
+            uuid::Uuid::parse_str(target_id).map_err(|_| "Invalid source to keep")?;
+            let source = project["sources"]
+                .as_array_mut()
+                .and_then(|items| items.iter_mut().find(|source| source["id"] == source_id))
+                .ok_or("Source folder not found")?;
+            let config = db::get(&db, "config")?;
+            let service = config["apiUrl"].as_str().ok_or("Configure the service")?;
+            let receipt = sync::api_at(
+                &owner,
+                service,
+                "POST",
+                "/v2/projects/sources/merge",
+                Some(&json!({"projectId":id,"sourceId":source_id,"targetSourceId":target_id})),
+            )
+            .await?;
+            if receipt["sourceId"] != source_id || receipt["mergedIntoSourceId"] != target_id {
+                return Err("Invalid source merge response".into());
+            }
+            source["mergedIntoSourceId"] = receipt["mergedIntoSourceId"].clone();
+            db::upsert(&db, "projects", id, id, &project)?;
         }
         "remove-source" => {
             active(&db, id)?;

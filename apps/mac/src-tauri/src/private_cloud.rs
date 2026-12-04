@@ -6,6 +6,7 @@ use crate::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 const ITEMS: &str = "/v2/cloud/private-items";
@@ -58,13 +59,21 @@ fn file_bytes(file: &Value) -> Result<Vec<u8>> {
     db::blob_read(file["hash"].as_str().ok_or("Missing item contents")?)
 }
 
-fn snapshot(input: &Value) -> Result<Value> {
+fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
     let _guard = projects::lock()?;
     let db = db::open()?;
     let project = resource_commands::context(&db, input)?;
     let id = input["resourceId"].as_str().ok_or("Choose an item")?;
     let id = Uuid::parse_str(id).map_err(|_| "Invalid item")?.to_string();
-    let resource = local_resources::resource(&db, &id)?;
+    let discovered_skill = if bulk {
+        local_resources::discovered_skill(&db, &project, &id)?
+    } else {
+        None
+    };
+    let resource = match discovered_skill {
+        Some(skill) => skill,
+        None => local_resources::resource(&db, &id)?,
+    };
     if resource["projectId"] != project["id"]
         || resource["owner"] != input["accountId"]
         || resource["access"]["mode"] == "hidden"
@@ -72,6 +81,11 @@ fn snapshot(input: &Value) -> Result<Value> {
         || resource["oversizedLocalSession"].is_object()
     {
         return Err("This item is unavailable for Private Cloud.".into());
+    }
+    if bulk {
+        let source = crate::sources::for_resource(&project, &resource)
+            .ok_or("Connect this item's source folder to this Mac.")?;
+        crate::sources::validate(&source)?;
     }
     let kind = resource["kind"].as_str().ok_or("Missing item category")?;
     let kind = if kind == "memory"
@@ -100,7 +114,12 @@ fn snapshot(input: &Value) -> Result<Value> {
                 .map(|file| {
                     let bytes = file_bytes(file)?;
                     let (content, encoding) = match String::from_utf8(bytes) {
-                        Ok(text) => (text, "utf8"),
+                        Ok(text) => {
+                            if bulk {
+                                SessionRedactor::check_upload(text.as_bytes())?;
+                            }
+                            (text, "utf8")
+                        }
                         Err(error) => (STANDARD.encode(error.as_bytes()), "base64"),
                     };
                     Ok(json!({
@@ -119,6 +138,9 @@ fn snapshot(input: &Value) -> Result<Value> {
                 return Err("Choose an item with one text file.".into());
             };
             let text = String::from_utf8(file_bytes(file)?).map_err(|_| "Item is not UTF-8")?;
+            if bulk {
+                SessionRedactor::check_upload(text.as_bytes())?;
+            }
             json!({"text":text})
         }
         _ => return Err("This category is unavailable for Private Cloud.".into()),
@@ -136,8 +158,13 @@ fn snapshot(input: &Value) -> Result<Value> {
     .chars()
     .take(300)
     .collect();
+    let id = if bulk {
+        resource["resourceId"].as_str().ok_or("Missing item ID")?
+    } else {
+        id.as_str()
+    };
     let mut body = json!({"id":id,"kind":kind,"title":title,"content":content});
-    if include_tools {
+    if include_tools && !bulk {
         body["toolDetailsConsent"] = json!("selected");
     }
     Ok(body)
@@ -146,7 +173,7 @@ fn snapshot(input: &Value) -> Result<Value> {
 pub(crate) async fn run(action: &str, input: &Value) -> Result<Value> {
     let owner = input["accountId"].as_str().ok_or("Sign in first")?;
     let origin = input["serviceOrigin"].as_str().ok_or("Choose a service")?;
-    let mut body = snapshot(input)?;
+    let mut body = snapshot(input, false)?;
     let bytes = serde_json::to_vec(&body).map_err(|error| error.to_string())?;
     let digest = db::digest(&bytes);
     let id = body["id"].as_str().ok_or("Missing item")?;
@@ -190,6 +217,186 @@ pub(crate) async fn run(action: &str, input: &Value) -> Result<Value> {
     .await;
     resource_commands::context(&db::open()?, input)?;
     saved.map(|record| json!({"id":record["id"],"revision":record["revision"]}))
+}
+
+const SETTINGS: &str = "/v2/cloud/private-cloud-settings";
+const ACCOUNT_CHANGED: &str = "Account or service changed. Reopen Settings.";
+
+fn check_account(owner: &str, origin: &str) -> Result<rusqlite::Connection> {
+    let db = db::open()?;
+    if db::get(&db, "user")? != owner
+        || db::get(&db, "config")?["apiUrl"]
+            .as_str()
+            .map(|value| value.trim_end_matches('/'))
+            != Some(origin.trim_end_matches('/'))
+    {
+        return Err(ACCOUNT_CHANGED.into());
+    }
+    Ok(db)
+}
+
+fn discover_bulk_items(owner: &str, origin: &str) -> Result<(BTreeSet<(String, String)>, usize)> {
+    let _guard = projects::lock()?;
+    let db = check_account(owner, origin)?;
+    let mut items = BTreeSet::new();
+    let mut scan_errors = 0;
+    for project in db::rows(
+        &db,
+        &format!("SELECT value FROM projects WHERE {}", projects::ACTIVE),
+        &[],
+    )? {
+        let Some(project_id) = project["id"].as_str() else {
+            continue;
+        };
+        for kind in ["memory", "plan", "session", "skill"] {
+            match crate::indexer::discover(&db, &project, kind) {
+                Ok(entries) => {
+                    for entry in entries {
+                        if entry["owner"].is_string() && entry["owner"] != owner {
+                            continue;
+                        }
+                        if let Some(id) = entry["resource"]["resourceId"].as_str() {
+                            items.insert((project_id.to_owned(), id.to_owned()));
+                        }
+                    }
+                }
+                Err(_) => scan_errors += 1,
+            }
+        }
+        let drafts = db::rows(
+            &db,
+            "SELECT value FROM drafts WHERE project=? AND json_extract(value,'$.resource.kind') IN ('memory','plan','session') AND json_extract(value,'$.status') IN ('local','proposed')",
+            &[&project_id],
+        )?;
+        for draft in drafts {
+            let resource = &draft["resource"];
+            if resource["owner"] == owner
+                && crate::sources::for_resource(&project, resource).is_some()
+            {
+                if let Some(id) = resource["resourceId"].as_str() {
+                    items.insert((project_id.to_owned(), id.to_owned()));
+                }
+            }
+        }
+    }
+    Ok((items, scan_errors))
+}
+
+async fn saved_private_ids(owner: &str, origin: &str) -> Result<BTreeSet<String>> {
+    let mut saved = BTreeSet::new();
+    let mut cursor = String::new();
+    loop {
+        check_account(owner, origin)?;
+        let query = reqwest::Url::parse_with_params(
+            "https://localhost/",
+            [("limit", "100"), ("cursor", cursor.as_str())],
+        )
+        .map_err(|_| "Invalid Private Cloud cursor")?
+        .query()
+        .unwrap_or_default()
+        .to_owned();
+        let page = sync::api_at(owner, origin, "GET", &format!("{ITEMS}?{query}"), None).await?;
+        for item in page["items"]
+            .as_array()
+            .ok_or("Invalid Private Cloud list")?
+        {
+            if let Some(id) = item["id"].as_str() {
+                saved.insert(id.to_owned());
+            }
+        }
+        match page["nextCursor"].as_str() {
+            Some(next) if !next.is_empty() && next != cursor => cursor = next.to_owned(),
+            Some(_) => return Err("Invalid Private Cloud cursor".into()),
+            None => return Ok(saved),
+        }
+    }
+}
+
+pub(crate) async fn bulk_command(
+    action: &str,
+    owner: &str,
+    origin: &str,
+    input: Option<&Value>,
+) -> Result<Value> {
+    check_account(owner, origin)?;
+    if action != "save-all-private-cloud" {
+        let result = if action == "set-private-mcp-access" {
+            let allow = input
+                .and_then(|value| value["allowMcpRead"].as_bool())
+                .ok_or("Choose whether to allow read-only MCP access")?;
+            sync::api_at(
+                owner,
+                origin,
+                "PUT",
+                SETTINGS,
+                Some(&json!({"allowMcpRead": allow})),
+            )
+            .await
+        } else {
+            sync::api_at(owner, origin, "GET", SETTINGS, None).await
+        };
+        check_account(owner, origin)?;
+        return result;
+    }
+
+    static BULK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = BULK
+        .try_lock()
+        .map_err(|_| "A Private Cloud save is already running.")?;
+    let mut saved_ids = saved_private_ids(owner, origin).await?;
+    let include_tools = preferences("cloud-session-preferences", owner, origin, None).await?
+        ["includeToolCalls"]
+        == true;
+    let owner_scope = owner.to_owned();
+    let origin_scope = origin.to_owned();
+    let (items, scan_errors) = tauri::async_runtime::spawn_blocking(move || {
+        discover_bulk_items(&owner_scope, &origin_scope)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    let (mut saved, mut skipped, mut failed) = (0, 0, 0);
+    for (project_id, id) in items {
+        check_account(owner, origin)?;
+        if saved_ids.contains(&id) {
+            skipped += 1;
+            continue;
+        }
+        let selection = json!({"accountId":owner,"serviceOrigin":origin,"projectId":project_id,"resourceId":id,"includeToolCalls":include_tools});
+        let snapshot = tauri::async_runtime::spawn_blocking(move || snapshot(&selection, true))
+            .await
+            .map_err(|error| error.to_string())?;
+        let Ok(snapshot) = snapshot else {
+            failed += 1;
+            continue;
+        };
+        let snapshot_id = snapshot["id"]
+            .as_str()
+            .ok_or("Missing Private Cloud item ID")?;
+        if saved_ids.contains(snapshot_id) {
+            skipped += 1;
+            continue;
+        }
+        check_account(owner, origin)?;
+        match sync::api_at(
+            owner,
+            origin,
+            "POST",
+            &format!("{ITEMS}?metadata=1"),
+            Some(&snapshot),
+        )
+        .await
+        {
+            Ok(result) if result["id"] == snapshot_id => {
+                saved_ids.insert(snapshot_id.to_owned());
+                saved += 1;
+            }
+            // An existing copy, including a removed copy, wins over bulk creation.
+            Err(error) if error.starts_with("409: Private cloud item changed") => skipped += 1,
+            _ => failed += 1,
+        }
+    }
+    check_account(owner, origin)?;
+    Ok(json!({"saved":saved,"skipped":skipped,"failed":failed,"scanErrors":scan_errors}))
 }
 
 pub(crate) async fn preferences(

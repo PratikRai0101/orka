@@ -2331,7 +2331,7 @@ impl PullApplyState {
             }
         }
         let mut valid_sources = HashMap::new();
-        for view in crate::sources::views(project) {
+        for view in crate::sources::registered_views(project) {
             let key = view["sourceId"].as_str().map(str::to_owned);
             valid_sources.insert(key, crate::sources::validate(&view).is_ok());
         }
@@ -3820,7 +3820,7 @@ impl<'p> ProjectOutbox<'p> {
             .queued(db)?
             .into_iter()
             .filter(|q| {
-                if crate::sources::upload_paused(&paused_sources, &q["sourceId"]) {
+                if paused_sources.contains(&q["sourceId"]) {
                     return false;
                 }
                 if q["path"] == crate::selective_sharing::QUEUE_PATH {

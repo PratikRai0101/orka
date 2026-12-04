@@ -77,6 +77,19 @@ pub async fn settings_command(
         }
         return result;
     }
+    if matches!(
+        action.as_str(),
+        "private-cloud-settings" | "set-private-mcp-access" | "save-all-private-cloud"
+    ) {
+        drop(db);
+        return crate::private_cloud::bulk_command(
+            &action,
+            owner.as_str().ok_or("Sign in first")?,
+            service.as_str().ok_or("Choose a service")?,
+            input.as_ref(),
+        )
+        .await;
+    }
     let path = match action.as_str() {
         "capabilities" => "/v2/projects/capabilities",
         "devices" => "/v2/devices",

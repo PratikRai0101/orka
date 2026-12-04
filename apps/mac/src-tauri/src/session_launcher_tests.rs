@@ -183,6 +183,7 @@ fn local_library_launcher_resumes_private_native_session_without_publishing_or_f
         session_launcher::launch_with(id, Tool::Codex, Destination::Terminal, false, &host)
             .unwrap();
     assert_eq!(result["forked"], false);
+    crate::plugin_mcp::check_output("open_session", &result).unwrap();
     assert!(host.forks.borrow().is_empty());
     assert_eq!(host.calls.borrow().len(), 1);
     assert!(f.outbox().is_empty());
@@ -258,6 +259,8 @@ fn open_in_pi_retains_a_private_copy_and_reuses_its_exact_path() {
     let second = session_launcher::resume_with(id, Tool::Pi, Destination::Terminal, &host).unwrap();
     assert_eq!(first["forked"], true);
     assert_eq!(second["forked"], false);
+    crate::plugin_mcp::check_output("open_session", &first).unwrap();
+    crate::plugin_mcp::check_output("open_session", &second).unwrap();
     assert_eq!(first["nativeId"], second["nativeId"]);
     assert_eq!(host.forks.borrow().len(), 1);
     let calls = host.calls.borrow();
@@ -1093,6 +1096,8 @@ fn cross_provider_lineage_uses_the_first_prompt_in_the_matching_repository() {
     )
     .unwrap();
     assert_ne!(cli_handoff["handoff"], result["handoff"]);
+    crate::plugin_mcp::check_output("open_session", &result).unwrap();
+    crate::plugin_mcp::check_output("open_session", &cli_handoff).unwrap();
     let native_id = uuid::Uuid::new_v4().to_string();
     let directory = native::claude_home().unwrap().join("projects/repository");
     fs::create_dir_all(&directory).unwrap();
@@ -2278,6 +2283,7 @@ fn manual_fallback_does_not_claim_a_session_opened_or_replace_its_binding() {
     let result = session_launcher::resume_with(id, Tool::Codex, Destination::Warp, &host).unwrap();
     assert_eq!(result["opened"], false);
     assert_eq!(result["manualCommand"], "exact resume command");
+    crate::plugin_mcp::check_output("open_session", &result).unwrap();
     assert_eq!(indexer::binding(&f.db, id).unwrap(), binding);
     assert_eq!(governance_resource(&f, id), resource);
 }

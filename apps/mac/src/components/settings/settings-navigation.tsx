@@ -18,7 +18,7 @@ export const settingsSections = {
   projects: { label: "Projects", icon: FolderIcon },
   handoffs: { label: "Handoff links", icon: LinkIcon },
   updates: { label: "Updates", icon: DownloadIcon },
-  connections: { label: "Connectors", icon: PlugIcon },
+  connections: { label: "Connections", icon: PlugIcon },
   sync: { label: "Sync & startup", icon: RefreshCwIcon },
   general: { label: "General", icon: FolderIcon },
   members: { label: "Members", icon: UsersIcon },

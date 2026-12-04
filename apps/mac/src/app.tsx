@@ -15,6 +15,7 @@ import {
   hasConnectedSource,
   repositoryLabel,
   repositoryLabelSuffix,
+  repositorySourceId,
 } from "./components/projects/project-sources.js";
 import React, {
   lazy,
@@ -91,7 +92,10 @@ import {
   SettingsModal,
   type SettingsNavigationHandle,
 } from "./components/settings/settings-modal.js";
-import type { SettingsSection } from "./components/settings/settings-navigation.js";
+import {
+  settingsSections,
+  type SettingsSection,
+} from "./components/settings/settings-navigation.js";
 import { SidebarQuickAccess } from "./components/workspace/sidebar-quick-access.js";
 import { Onboarding } from "./components/onboarding/onboarding.js";
 import { onboardingCommand } from "./components/onboarding/use-onboarding.js";
@@ -440,7 +444,7 @@ function WorkspaceApp({
             title: `${name} couldn’t reconnect to Orka`,
             placement: "bottom-right",
             action: {
-              label: "Connectors",
+              label: settingsSections.connections.label,
               onClick: () => openSettings("connections"),
             },
             onDisplay: () => {
@@ -608,11 +612,15 @@ function WorkspaceApp({
       label: source.name + repositoryLabelSuffix(sources, source),
     }));
   }, [selectedProject?.sources]);
-  const repository = repositories.some(
-    (source) => source.id === index.repository,
-  )
-    ? index.repository
-    : "all";
+  const selectedRepositoryId = repositorySourceId(
+    selectedProject?.sources,
+    index.repository,
+  );
+  const repository =
+    selectedRepositoryId &&
+    repositories.some((source) => source.id === selectedRepositoryId)
+      ? selectedRepositoryId
+      : "all";
   const collectionFilters =
     tab === "home" || tab === "env" || tab === "members" || tab === "reviews"
       ? undefined
@@ -635,14 +643,16 @@ function WorkspaceApp({
       resourceCatalog(state.resources, [
         ...(state.localSkills ?? []),
         ...localCatalog.resources,
-      ]).map((item) => ({
-        ...item,
-        repositoryName: repositoryLabel(
+      ]).map((item) => {
+        const sources =
           state.projects.find((project) => project.id === item.projectId)
-            ?.sources ?? [],
-          item.sourceId,
-        ),
-      })),
+            ?.sources ?? [];
+        return {
+          ...item,
+          repositoryName: repositoryLabel(sources, item.sourceId),
+          repositorySourceId: repositorySourceId(sources, item.sourceId),
+        };
+      }),
     [
       state.resources,
       state.localSkills,
@@ -861,7 +871,7 @@ function WorkspaceApp({
   const connectorsDialog =
     settings === "connections" && (!state.user || state.onboarding?.active) ? (
       <Modal
-        title="Connectors"
+        title={settingsSections.connections.label}
         onClose={() => setSettings(null)}
         className="settings-updates-dialog"
         size="wide"

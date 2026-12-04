@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { Skeleton } from "skullet/react";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
 import { invoke } from "../platform/product-command.js";
@@ -54,6 +55,23 @@ const statusLabels: Record<PluginHostUpdate["status"], string> = {
   host_update_required: "Update the command-line tools to install",
   package_update_required: "Update the local plugin package to install",
   newer_package: "Update Orka to use the newer local plugin package",
+};
+
+const sampleReport: PluginUpdateStatus = {
+  bundledVersion: "0.0.0",
+  hosts: [
+    { host: "codex", status: "up_to_date", installedVersion: "0.0.0" },
+    { host: "claude", status: "up_to_date", installedVersion: "0.0.0" },
+  ],
+};
+
+const unavailableReport: PluginUpdateStatus = {
+  bundledVersion: "",
+  hosts: sampleReport.hosts.map(({ host }) => ({
+    host,
+    status: "unavailable",
+    installedVersion: null,
+  })),
 };
 
 type Action = "check" | "update";
@@ -192,46 +210,51 @@ export function SettingsPluginUpdates() {
           {buttonText}
         </Button>
       </div>
-      {report && (
-        <dl
-          className="connector-card-section connector-plugin-update-status"
-          aria-live="polite"
-        >
-          {report.hosts.map(({ host, installedVersion, status }) => (
-            <div key={host}>
-              <dt>{hostNames[host]}</dt>
-              <dd>
-                <span role={status === "install_error" ? "alert" : undefined}>
-                  {installedVersion ? `${installedVersion} · ` : ""}
-                  {statusLabels[status]}
-                </span>
-                {(status === "not_installed" || status === "install_error") && (
-                  <Button
-                    className="connector-action-button"
-                    size="sm"
-                    disabled={pending !== null || failed === "check"}
-                    aria-label={
-                      pending === host
-                        ? `Installing Orka plugin for ${hostNames[host]}`
+      <Skeleton
+        id=""
+        className="loading-region connector-card-section"
+        data={report ?? (failed === "check" ? unavailableReport : null)}
+        sample={sampleReport}
+      >
+        {(shown) => (
+          <dl className="connector-plugin-update-status" aria-live="polite">
+            {shown.hosts.map(({ host, installedVersion, status }) => (
+              <div key={host}>
+                <dt>{hostNames[host]}</dt>
+                <dd>
+                  <span role={status === "install_error" ? "alert" : undefined}>
+                    {installedVersion ? `${installedVersion} · ` : ""}
+                    {statusLabels[status]}
+                  </span>
+                  {(status === "not_installed" ||
+                    status === "install_error") && (
+                    <Button
+                      className="connector-action-button"
+                      size="sm"
+                      disabled={pending !== null || failed === "check"}
+                      aria-label={
+                        pending === host
+                          ? `Installing Orka plugin for ${hostNames[host]}`
+                          : status === "install_error"
+                            ? `Retry install for ${hostNames[host]}`
+                            : `Install Orka plugin for ${hostNames[host]}`
+                      }
+                      onClick={() => void install(host)}
+                    >
+                      {pending === host && <ActivityIndicator />}
+                      {pending === host
+                        ? "Installing…"
                         : status === "install_error"
-                          ? `Retry install for ${hostNames[host]}`
-                          : `Install Orka plugin for ${hostNames[host]}`
-                    }
-                    onClick={() => void install(host)}
-                  >
-                    {pending === host && <ActivityIndicator />}
-                    {pending === host
-                      ? "Installing…"
-                      : status === "install_error"
-                        ? "Retry install"
-                        : "Install"}
-                  </Button>
-                )}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
+                          ? "Retry install"
+                          : "Install"}
+                    </Button>
+                  )}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </Skeleton>
       {reopen?.length ? (
         <div className="connector-card-section">
           <p aria-live="polite">

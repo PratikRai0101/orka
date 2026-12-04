@@ -27,6 +27,27 @@ pub(super) fn prepare(f: &mut Fixture) {
     }
 }
 
+#[test]
+fn private_cloud_discovers_owned_local_skill_with_companion_files() {
+    let f = Fixture::new();
+    let skill = f.root.join(".agents/skills/local-guide");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(skill.join("SKILL.md"), "See checklist.md.\n").unwrap();
+    fs::write(skill.join("checklist.md"), "Run the checks.\n").unwrap();
+    let discoveries = indexer::discover(&f.db, &f.project, "skill").unwrap();
+    let id = discoveries[0]["resource"]["resourceId"].as_str().unwrap();
+    let skill = local_resources::discovered_skill(&f.db, &f.project, id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(skill["owner"], db::get(&f.db, "user").unwrap());
+    assert_eq!(skill["files"].as_array().unwrap().len(), 2);
+    let mut disconnected = f.project.clone();
+    disconnected["path"] = Value::Null;
+    assert!(local_resources::discovered_skill(&f.db, &disconnected, id)
+        .unwrap()
+        .is_none());
+}
+
 #[tokio::test]
 async fn private_session_refresh_read_and_export_leave_transcripts_in_the_native_store() {
     let mut f = Fixture::new();

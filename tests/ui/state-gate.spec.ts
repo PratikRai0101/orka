@@ -4,7 +4,7 @@ import { settled } from "./fixtures/design-measure.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
-import { settingsFixture } from "./fixtures/settings.js";
+import { duplicateSourceRows, settingsFixture } from "./fixtures/settings.js";
 import {
   skillsIndexFixture,
   type SkillsScene,
@@ -78,6 +78,47 @@ const states: Record<string, State> = {
         .getByRole("button", { name: "Repair connection for desktop" })
         .click();
       return page.getByRole("dialog", { name: "Connect repository folder" });
+    },
+  },
+  "settings: reuse an existing repository connection": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) =>
+      page.getByRole("button", { name: "Repair connection for desktop" }),
+    open: async (page) => {
+      await settingsFixture(page, {
+        sourceRows: [...duplicateSourceRows],
+        repositoryRecovery: "already-connected",
+      });
+      await page
+        .getByRole("button", { name: "Repair connection for desktop" })
+        .click();
+      const dialog = page.getByRole("dialog", {
+        name: "Connect repository folder",
+      });
+      await dialog.getByRole("button", { name: "Change folder" }).click();
+      await expect(dialog.getByRole("status")).toHaveText(
+        "Already connected as public desktop.",
+      );
+      return dialog;
+    },
+  },
+  "settings: merge source folders": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) =>
+      page.getByRole("button", { name: "Options for desktop", exact: true }),
+    open: async (page) => {
+      await settingsFixture(page, {
+        sourceRows: [...duplicateSourceRows],
+        repositoryRecovery: "already-connected",
+        sourceMerge: true,
+      });
+      await page
+        .getByRole("button", { name: "Options for desktop", exact: true })
+        .click();
+      await page.getByRole("menuitem", { name: "Merge source…" }).click();
+      return page.getByRole("dialog", { name: "Merge source folders?" });
     },
   },
   "connect repository: GitHub authorization": {
@@ -165,7 +206,7 @@ const states: Record<string, State> = {
         },
       });
       await settings
-        .getByRole("button", { name: "Connectors", exact: true })
+        .getByRole("button", { name: "Connections", exact: true })
         .click();
       const surface = page.getByRole("region", {
         name: "Orka plugin",

@@ -3,6 +3,7 @@ import {
   ExternalLinkIcon,
   FolderIcon,
   FolderSearchIcon,
+  GitMergeIcon,
   Link2OffIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -42,7 +43,7 @@ import {
 import { RepositoryFolders } from "./repository-folders.js";
 import { useRepositories, useRepositoryCommand } from "./use-repositories.js";
 import { LoadingRegion } from "../ui/loading-region.js";
-import { activeSources } from "./project-sources.js";
+import { activeSources, sourceMergeTarget } from "./project-sources.js";
 import { useToastNotice } from "../ui/toasts.js";
 export { useRepositoryCommand } from "./use-repositories.js";
 
@@ -65,6 +66,7 @@ export function RepositoryConnections({
   onLocalFolder,
   onDisconnectSource,
   onRemoveSource,
+  onMergeSource,
   onResetSourceRemote,
   folderBusy = false,
   queued = 0,
@@ -85,6 +87,7 @@ export function RepositoryConnections({
   onLocalFolder?: () => Promise<unknown>;
   onDisconnectSource?: (sourceId: string) => void;
   onRemoveSource?: (sourceId: string) => void;
+  onMergeSource?: (sourceId: string, targetSourceId: string) => void;
   onResetSourceRemote?: (sourceId: string) => void;
   folderBusy?: boolean;
   queued?: number;
@@ -203,10 +206,11 @@ export function RepositoryConnections({
         call={call}
         selection={dialog.selection}
         onClose={(selection) => {
-          setPendingRecovery({
-            ...pendingRecovery,
-            [recoveryKey(dialog.source.id)]: selection,
-          });
+          const nextPending = { ...pendingRecovery };
+          const key = recoveryKey(dialog.source.id);
+          if (selection) nextPending[key] = selection;
+          else delete nextPending[key];
+          setPendingRecovery(nextPending);
           close();
         }}
         onConnected={() => {
@@ -508,6 +512,17 @@ export function RepositoryConnections({
                 disabled,
                 onSelect: () => onResetSourceRemote(source.id),
               });
+            const mergeTarget =
+              onMergeSource && sourceMergeTarget(sources, source);
+            if (onMergeSource && mergeTarget)
+              actions.push({
+                id: "merge",
+                label: "Merge source…",
+                icon: GitMergeIcon,
+                restoreFocus: false,
+                disabled,
+                onSelect: () => onMergeSource(source.id, mergeTarget.id),
+              });
             if (project.role === "owner" && onRemoveSource)
               actions.push({
                 id: "remove",
@@ -528,7 +543,7 @@ export function RepositoryConnections({
               actions={actions}
               label={`Options for ${source.name}`}
             >
-              <div className="repository-card-row">
+              <div className="repository-card-row" data-source-id={source.id}>
                 <div className="repository-card-main">
                   <FolderIcon size={18} aria-hidden="true" />
                   <div className="repository-card-identity">

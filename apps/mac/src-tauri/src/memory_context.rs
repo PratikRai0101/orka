@@ -253,6 +253,14 @@ pub fn preview(text: &str) -> String {
 }
 
 pub fn catalog(db: &Connection, project: &Value) -> db::Result<Vec<Entry>> {
+    catalog_entries(db, project, false)
+}
+
+fn catalog_entries(
+    db: &Connection,
+    project: &Value,
+    include_merged_sources: bool,
+) -> db::Result<Vec<Entry>> {
     let id = project["id"].as_str().ok_or("Missing project")?;
     let resources = db::rows(db,"SELECT value FROM resources WHERE project=? AND json_extract(value,'$.kind')='memory' AND json_extract(value,'$.deleted')=0 ORDER BY json_extract(value,'$.updatedAt') DESC, id",&[&id])?;
     let superseded: BTreeSet<_> = resources
@@ -265,9 +273,24 @@ pub fn catalog(db: &Connection, project: &Value) -> db::Result<Vec<Entry>> {
         })
         .filter_map(|id| id.as_str().map(str::to_owned))
         .collect();
+    let aliases: BTreeSet<_> = project["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|source| {
+            include_merged_sources
+                && project["sourceId"].is_string()
+                && source["mergedIntoSourceId"] == project["sourceId"]
+        })
+        .filter_map(|source| source["id"].as_str())
+        .collect();
     let mut entries = Vec::new();
     for resource in resources {
-        if !crate::sources::matches(project, &resource) {
+        if !crate::sources::matches(project, &resource)
+            && !resource["sourceId"]
+                .as_str()
+                .is_some_and(|id| aliases.contains(id))
+        {
             continue;
         }
         let logical = resource["logicalPath"].as_str().unwrap_or("");
@@ -372,7 +395,7 @@ fn scoped_entries(db: &Connection, project: &Value, cwd: &Path) -> db::Result<Ve
         .filter_map(Value::as_str)
         .collect();
     let mut scoped = Vec::new();
-    for entry in catalog(db, project)? {
+    for entry in catalog_entries(db, project, true)? {
         if entry.resource["resourceId"]
             .as_str()
             .is_some_and(|id| held.contains(id))

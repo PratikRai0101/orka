@@ -68,6 +68,7 @@ assert.deepEqual(
     "packages/server-core/migrations/009_project_tombstones.sql",
     "packages/server-core/migrations/010_unscored_memory_holds.sql",
     "packages/server-core/migrations/015_source_remote_key.sql",
+    "packages/server-core/migrations/027_source_merge.sql",
   ],
 );
 assert.equal(

@@ -763,6 +763,7 @@ async fn desktop_pi_share_requires_acknowledging_the_exact_frozen_tree() {
         .await
         .unwrap();
     assert_eq!(queued["status"], "queued");
+    crate::plugin_mcp::check_output("share_selected", &queued).unwrap();
     let rows = db::rows(
         &f.db,
         "select value from outbox where path=?",

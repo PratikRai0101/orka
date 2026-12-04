@@ -412,7 +412,7 @@ pub fn local_skill(db: &Connection, id: &str) -> Result<Option<Value>> {
         return Ok(None);
     };
     let project = governance::project(db, project_id)?;
-    for source in crate::sources::views(&project) {
+    for source in crate::sources::registered_views(&project) {
         if let Some(skill) = local_skills(db, &source)?
             .into_iter()
             .find(|skill| skill["resourceId"] == id)

@@ -836,6 +836,32 @@ for (const mode of ["cloud", "self-hosted"] as const)
         (await api("access", source, member)).value.state,
         "not_connected",
       );
+      const mergedSourceId = randomUUID();
+      await pool.query(
+        "insert into orka.project_sources(project_id,id,name) values($1,$2,'Historic source')",
+        [projectId, mergedSourceId],
+      );
+      await pool.query(
+        "insert into orka.source_repositories select project_id,$3,repository,revision from orka.source_repositories where project_id=$1 and source_id=$2",
+        [projectId, sourceId, mergedSourceId],
+      );
+      const merged = await fetch(`${base}/v2/projects/sources/merge`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${owner}`,
+          "Content-Type": "application/json",
+          "X-Orka-Governance": "1",
+        },
+        body: JSON.stringify({
+          projectId,
+          sourceId: mergedSourceId,
+          targetSourceId: sourceId,
+        }),
+      });
+      assert.equal(merged.status, 200);
+      const matched = () =>
+        api("match-source", { projectId, remote: "fixtures/private-repo" });
+      assert.deepEqual((await matched()).value, { state: "matched", sourceId });
       const removed = await fetch(`${base}/v2/projects/sources/remove`, {
         method: "POST",
         headers: {
@@ -862,6 +888,7 @@ for (const mode of ["cloud", "self-hosted"] as const)
         409,
         "a removed source cannot be linked again",
       );
+      assert.deepEqual((await matched()).value, { state: "no-match" });
       const replacement = await api("add-source", {
         projectId,
         repositoryId: "4242",
@@ -872,6 +899,59 @@ for (const mode of ["cloud", "self-hosted"] as const)
         sourceId,
         "removing a source releases the repository for a fresh connection",
       );
+      const replacementSource = {
+        projectId,
+        sourceId: replacement.value.sourceId,
+      };
+      assert.equal(
+        (await api("unlink", { ...replacementSource, expectedRevision: 1 }))
+          .status,
+        200,
+      );
+      assert.equal(
+        (
+          await api("bind", {
+            ...replacementSource,
+            expectedRevision: 2,
+            repositoryId: "4242",
+          })
+        ).status,
+        200,
+      );
+      assert.equal(
+        (await api("unlink", { ...replacementSource, expectedRevision: 3 }))
+          .status,
+        200,
+      );
+      const remote = "fixtures/private-repo";
+      const expectedRemoteKey = remoteKey(remote);
+      await sourcePin(expectedRemoteKey, replacementSource);
+      const previewReplacement = { ...replacementSource, remote };
+      assert.equal(
+        (await api("verify-source", previewReplacement)).value.state,
+        "repairable",
+      );
+      const repairedReplacement = await api("repair-source", {
+        ...previewReplacement,
+        previousRemote: remote,
+        expectedRevision: 4,
+        expectedRepositoryId: "4242",
+        expectedRemoteKey,
+      });
+      assert.equal(
+        repairedReplacement.status,
+        200,
+        JSON.stringify(repairedReplacement.value),
+      );
+      assert.deepEqual((await matched()).value, {
+        state: "matched",
+        sourceId: replacement.value.sourceId,
+      });
+      const historicalBinding = await pool.query(
+        "select repository->>'id' as id from orka.source_repositories where project_id=$1 and source_id=$2",
+        [projectId, mergedSourceId],
+      );
+      assert.equal(historicalBinding.rows[0].id, "4242");
       assert.equal((await api("disconnect")).status, 200);
       assert.equal((await api("status")).value.connected, false);
       assert.ok(

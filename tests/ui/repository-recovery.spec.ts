@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
+import {
+  duplicateSourceRows,
+  settingsCalls,
+  settingsFixture,
+} from "./fixtures/settings.js";
 
 const desktop = {
   id: "desktop",
@@ -167,3 +171,140 @@ test("a member can attach a folder to the source it matches", async ({
     path: "/Projects/website",
   });
 });
+
+test("checking the stale folder shows the already-connected checkout without prompting", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    sourceRows: [...duplicateSourceRows],
+    repositoryRecovery: "reuse-default-connection",
+  });
+  await settings
+    .getByRole("button", { name: "Repair connection for desktop" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Connect repository folder",
+  });
+  await expect(
+    dialog.getByText("/Projects/desktop", { exact: true }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Check folder" }).click();
+  await expect(dialog.getByRole("status")).toHaveText(
+    "Already connected as public desktop.",
+  );
+  await expect(
+    dialog.getByText("/Projects/website", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("textbox", { name: "Original GitHub repository" }),
+  ).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(
+    (await settingsCalls(page)).filter(({ args }) =>
+      ["connect-source-folder", "repair-source-folder"].includes(args.action),
+    ),
+  ).toEqual([]);
+});
+
+test("reuses the connected checkout even after an original remote was entered", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    sourceRows: [...duplicateSourceRows],
+    repositoryRecovery: "already-connected",
+  });
+  await settings
+    .getByRole("button", { name: "Repair connection for desktop" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Connect repository folder",
+  });
+  await dialog.getByRole("button", { name: "Check folder" }).click();
+  await dialog
+    .getByRole("textbox", { name: "Original GitHub repository" })
+    .fill("former/desktop");
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+  await expect(dialog.getByRole("status")).toHaveText(
+    "Already connected as public desktop.",
+  );
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toHaveCount(0);
+  const calls = await settingsCalls(page);
+  expect(
+    calls.find(({ args }) => args.input?.path === "/Projects/website")?.args
+      .input,
+  ).toMatchObject({ previousRemote: "former/desktop" });
+  expect(
+    calls.filter(({ args }) =>
+      [
+        "connect-source-folder",
+        "repair-source-folder",
+        "merge-source",
+      ].includes(args.action),
+    ),
+  ).toEqual([]);
+});
+
+test("an owner can confirm a merge into the linked source", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    sourceRows: [...duplicateSourceRows],
+    repositoryRecovery: "already-connected",
+    sourceMerge: true,
+    queued: true,
+  });
+  await settings
+    .getByRole("button", { name: "Options for desktop", exact: true })
+    .click();
+  await page.getByRole("menuitem", { name: "Merge source…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Merge source folders?" });
+  await expect(dialog).toContainText(
+    "History from desktop will appear under public desktop.",
+  );
+  await expect(dialog).toContainText("Existing access stays the same.");
+  expect(
+    (await settingsCalls(page)).some(
+      ({ args }) => args.action === "merge-source",
+    ),
+  ).toBe(false);
+  await dialog.getByRole("button", { name: "Merge source folders" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    settings.getByRole("button", { name: "Options for desktop", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    settings.getByRole("button", { name: "Options for public desktop" }),
+  ).toBeVisible();
+  expect(
+    (await settingsCalls(page)).find(
+      ({ args }) => args.action === "merge-source",
+    )?.args.input,
+  ).toEqual({
+    projectId: "one",
+    sourceId: "desktop",
+    targetSourceId: "public",
+  });
+});
+
+for (const role of ["owner", "member"] as const)
+  test(`the merge action stays hidden for ${role === "owner" ? "older services" : "members"}`, async ({
+    page,
+  }) => {
+    const settings = await settingsFixture(page, {
+      sourceRows: [...duplicateSourceRows],
+      repositoryRecovery: "already-connected",
+      sourceMerge: role === "member",
+      role,
+    });
+    await settings
+      .getByRole("button", { name: "Options for desktop", exact: true })
+      .click();
+    await expect(
+      page.getByRole("menu", { name: "Options for desktop" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("menuitem", { name: "Merge source…" }),
+    ).toHaveCount(0);
+  });

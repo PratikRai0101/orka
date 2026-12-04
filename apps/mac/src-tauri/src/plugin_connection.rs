@@ -452,7 +452,7 @@ pub(crate) fn authorize(id: &str, secret: &str, scope: &str) -> Result<Binding> 
     };
     if value["state"] != "approved" {
         return Err(match value["state"].as_str() {
-            Some("pending") if expires(&value["expiresAt"]) => "Approve this request in Orka Settings → Connectors, then retry the tool.",
+            Some("pending") if expires(&value["expiresAt"]) => "Approve this request in Orka Settings → Connections, then retry the tool.",
             Some("signed_out") => "Sign in to Orka desktop, then reconnect this connector in your assistant and approve it in Orka.",
             Some("denied") => "This connector session was denied in Orka. Reconnect in your assistant to request approval again.",
             _ => RECONNECT,
@@ -465,7 +465,7 @@ pub(crate) fn authorize(id: &str, secret: &str, scope: &str) -> Result<Binding> 
         .as_array()
         .is_some_and(|s| s.contains(&json!(scope)))
     {
-        return Err(format!("This connector session lacks {scope}. In Orka Settings → Connectors, revoke its access, then reconnect in your assistant and approve the required access."));
+        return Err(format!("This connector session lacks {scope}. In Orka Settings → Connections, revoke its access, then reconnect in your assistant and approve the required access."));
     }
     if account(&db::open()?)?["id"] != binding.account_id {
         return Err(RECONNECT.into());
@@ -610,7 +610,7 @@ pub(crate) fn session_status(id: &str, secret: &str) -> Result<Value> {
     result["state"] = result["connection"]["state"].clone();
     result["reconnectRequired"] = json!(result["state"] != "approved");
     if result["state"] != "approved" {
-        result["reason"]=json!(match result["state"].as_str(){Some("pending")=>"Approve this request in Orka Settings → Connectors, then retry.",Some("denied")=>"This connector session was denied. Reconnect in your assistant to request approval again.",Some("signed_out")=>"Sign in to Orka desktop, then reconnect in your assistant.",_=>RECONNECT});
+        result["reason"]=json!(match result["state"].as_str(){Some("pending")=>"Approve this request in Orka Settings → Connections, then retry.",Some("denied")=>"This connector session was denied. Reconnect in your assistant to request approval again.",Some("signed_out")=>"Sign in to Orka desktop, then reconnect in your assistant.",_=>RECONNECT});
     }
     Ok(result)
 }

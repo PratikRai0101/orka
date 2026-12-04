@@ -446,7 +446,7 @@ pub(crate) fn pending_publications(
     )? {
         if preserve_removed_draft(db, project, &mut draft)?
             || require_active_source(project, &draft).is_err()
-            || crate::sources::upload_paused(&paused_sources, &draft["resource"]["sourceId"])
+            || paused_sources.contains(&draft["resource"]["sourceId"])
         {
             continue;
         }

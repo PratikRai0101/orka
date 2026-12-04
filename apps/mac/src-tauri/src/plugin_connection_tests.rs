@@ -265,6 +265,7 @@ fn legacy_approvals_are_not_reported_live_until_their_secret_identifies_a_real_h
     plugin_connection::identify_session(&id, &secret, &peer).unwrap();
     let live = plugin_connection::plugin_connection_status().unwrap();
     assert_eq!(live["connections"][0]["sessionCount"], 1);
+    crate::plugin_mcp::check_output("get_connection_status", &live).unwrap();
     assert_eq!(live["connections"][0]["scopes"], json!(["orka.read"]));
     assert_eq!(plugin_connection::generation().unwrap(), binding.generation);
     let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -542,6 +543,19 @@ async fn connector_pi_shares_require_consent_for_the_frozen_preview_from_either_
     )
     .await
     .unwrap();
+
+    let status =
+        crate::plugin_mcp::call_session(&session, &secret, "get_connection_status", &json!({}))
+            .await
+            .unwrap();
+    assert_eq!(
+        status["content"][0]["text"],
+        status["structuredContent"].to_string()
+    );
+    let status = &status["structuredContent"];
+    assert_eq!(status["state"], "approved");
+    assert_eq!(status["connection"]["state"], "approved");
+    assert!(status.get("connections").is_none());
 
     let pi = Uuid::new_v4().to_string();
     let directory = crate::pi_sessions::directory().unwrap();

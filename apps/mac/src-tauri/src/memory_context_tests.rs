@@ -70,6 +70,46 @@ fn memory_retrieval_filters_tasks_and_collapses_summary_lineage() {
 }
 
 #[test]
+fn merged_history_is_available_conditioned_on_the_original_memory_access() {
+    let f = Fixture::new();
+    let mut project = f.project.clone();
+    project["sourceId"] = json!("surviving");
+    project["sources"] = json!([
+        {"id":"legacy","mergedIntoSourceId":"surviving"},
+        {"id":"surviving"}
+    ]);
+    let mut visible = memory(
+        &f,
+        "claude/signing.md",
+        "Signing",
+        "Signing uses Developer ID.",
+    );
+    let mut hidden = memory(
+        &f,
+        "claude/recovery.md",
+        "Signing recovery",
+        "Keep the signing recovery code private.",
+    );
+    hidden["access"] = json!({"mode":"hidden"});
+    for resource in [&mut visible, &mut hidden] {
+        resource["sourceId"] = json!("legacy");
+        db::upsert(
+            &f.db,
+            "resources",
+            resource["resourceId"].as_str().unwrap(),
+            project["id"].as_str().unwrap(),
+            resource,
+        )
+        .unwrap();
+    }
+    let entries = memory_context::select(&f.db, &project, &f.root, Some("Signing"), false).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].resource["resourceId"], visible["resourceId"]);
+    assert_eq!(entries[0].resource["sourceId"], "legacy");
+    assert!(memory_context::catalog(&f.db, &project).unwrap().is_empty());
+}
+
+#[test]
 fn hooks_deliver_relevant_changes_once_in_both_project_modes() {
     let mut f = Fixture::new();
     let mut fact = memory(

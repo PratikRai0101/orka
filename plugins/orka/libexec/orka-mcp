@@ -1,0 +1,134 @@
+#!/bin/sh
+# Finds the installed Orka desktop app and runs its plugin bridge with the
+# given arguments. It checks, in order:
+# ORKA_PLUGIN_BIN, the path the desktop last wrote for this profile,
+# Orka.app in /Applications and ~/Applications, then Spotlight hits inside
+# those two folders. Apps found by searching must pass a full code signature
+# check for Orka's Developer ID, which also covers the helper it runs.
+#
+# It never asks Launch Services (osascript "path to application") because
+# that starts Orka when it is not running.
+
+BUNDLE_ID=com.relay.portable-workspace
+# Orka's Developer ID signature, the same requirement the release workflow
+# checks. 4H62787SYY is the team that signs the shipped app.
+REQUIREMENT='anchor apple generic and identifier "com.relay.portable-workspace" and certificate leaf[subject.OU] = "4H62787SYY" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+NEWLINE='
+'
+# Tests point these at a fake Applications folder and stub tools. The
+# system tools are called by absolute path so PATH can't stand in for them.
+APPLICATIONS=${ORKA_PLUGIN_APPLICATIONS_DIR:-/Applications}
+CODESIGN=${ORKA_PLUGIN_CODESIGN:-/usr/bin/codesign}
+MDFIND=${ORKA_PLUGIN_MDFIND:-/usr/bin/mdfind}
+
+bundle_id() {
+  if [ -x /usr/libexec/PlistBuddy ]; then
+    /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1" 2>/dev/null
+  elif [ -x /usr/bin/plutil ]; then
+    /usr/bin/plutil -extract CFBundleIdentifier raw -o - "$1" 2>/dev/null
+  fi
+}
+
+# Verifies the whole bundle, nested helpers included, against Orka's
+# signature. Fails closed when codesign is missing.
+signed_by_orka() {
+  [ -x "$CODESIGN" ] &&
+    "$CODESIGN" --verify --deep --strict --all-architectures -R="$REQUIREMENT" "$1" >/dev/null 2>&1
+}
+
+# Prints the physical path of an acceptable bridge binary, or fails.
+# With "signed", the binary must sit in an .app signed by Orka's team.
+valid() {
+  case $1 in /*) ;; *) return 1 ;; esac
+  case $1 in *"$NEWLINE"*) return 1 ;; esac
+  name=${1##*/}
+  case $name in portable-workspace-mac | orka-desktop) ;; *) return 1 ;; esac
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] || return 1
+  dir=$(CDPATH='' cd -P -- "${1%/*}" 2>/dev/null && pwd -P) || return 1
+  case $dir/ in */com.orka.updates/*) return 1 ;; esac
+  case $dir in
+    *.app/Contents/MacOS)
+      [ "$(bundle_id "${dir%/MacOS}/Info.plist")" = "$BUNDLE_ID" ] || return 1
+      ;;
+    *) [ "${2:-}" != signed ] || return 1 ;;
+  esac
+  if [ "${2:-}" = signed ]; then
+    signed_by_orka "${dir%/Contents/MacOS}" || return 1
+  fi
+  printf '%s\n' "$dir/$name"
+}
+
+try() {
+  candidate=$1
+  shift
+  if found=$(valid "$candidate"); then
+    exec "$found" "$@"
+  fi
+}
+
+# Runs a searched-for app only when Orka signed it.
+try_app() {
+  app=${1%/}
+  shift
+  case $app/ in */../* | */./*) return ;; esac
+  for name in portable-workspace-mac orka-desktop; do
+    if found=$(valid "$app/Contents/MacOS/$name" signed); then
+      exec "$found" "$@"
+    fi
+  done
+}
+
+# 1. Explicit override.
+if [ -n "${ORKA_PLUGIN_BIN+set}" ]; then
+  if found=$(valid "$ORKA_PLUGIN_BIN"); then
+    exec "$found" "$@"
+  fi
+  printf 'orka-mcp: ORKA_PLUGIN_BIN must be the absolute path to the Orka app executable\n' >&2
+  exit 1
+fi
+
+# 2. Path written by the desktop for this profile.
+profile=${ORKA_PROFILE:-default}
+previous=
+for arg in "$@"; do
+  [ "$previous" = --profile ] && profile=$arg
+  previous=$arg
+done
+state="$HOME/Library/Application Support/com.orka.v1"
+case $profile in
+  default) record="$state/plugin-bridge" ;;
+  [a-z]*)
+    case $profile in
+      *[!a-z0-9-]*) record= ;;
+      *) [ "${#profile}" -le 48 ] && record="$state/profiles/$profile/plugin-bridge" || record= ;;
+    esac
+    ;;
+  *) record= ;;
+esac
+if [ -n "$record" ] && [ -n "${HOME:-}" ] && [ -f "$record" ] && [ ! -L "$record" ] && [ -r "$record" ] &&
+  [ "$(wc -c <"$record")" -le 4096 ]; then
+  try "$(cat "$record")" "$@"
+fi
+
+# 3. The usual install locations.
+try_app "$APPLICATIONS/Orka.app" "$@"
+try_app "$HOME/Applications/Orka.app" "$@"
+
+# 4. Spotlight, only inside those Applications folders.
+if [ -x "$MDFIND" ]; then
+  hits=$("$MDFIND" "kMDItemCFBundleIdentifier == \"$BUNDLE_ID\"" 2>/dev/null)
+  set -f
+  for prefix in "$APPLICATIONS/" "$HOME/Applications/"; do
+    old_ifs=$IFS
+    IFS=$NEWLINE
+    for app in $hits; do
+      IFS=$old_ifs
+      case $app in "$prefix"*) try_app "$app" "$@" ;; esac
+    done
+    IFS=$old_ifs
+  done
+  set +f
+fi
+
+printf 'orka-mcp: could not find the Orka app. Install Orka in /Applications or ~/Applications, or set ORKA_PLUGIN_BIN to its executable (for example /Applications/Orka.app/Contents/MacOS/portable-workspace-mac). Recent Orka versions also record their location when opened.\n' >&2
+exit 1

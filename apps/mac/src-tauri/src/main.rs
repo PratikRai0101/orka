@@ -118,6 +118,7 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "--orka-plugin") {
+        plugin_update::record_bridge();
         if let Err(error) = plugin_mcp::run() {
             eprintln!("{error}");
             std::process::exit(1);
@@ -313,6 +314,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    plugin_update::record_bridge();
     let mut context = tauri::generate_context!();
     if profiles::current() != "default" {
         for window in &mut context.config_mut().app.windows {

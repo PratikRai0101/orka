@@ -55,6 +55,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "009_project_tombstones.sql",
       "010_unscored_memory_holds.sql",
       "015_source_remote_key.sql",
+      "027_source_merge.sql",
     ],
   );
   await database(async (pool) => {
@@ -71,6 +72,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "009_project_tombstones.sql",
       "010_unscored_memory_holds.sql",
       "015_source_remote_key.sql",
+      "027_source_merge.sql",
     ]);
     assert.equal(
       (
@@ -107,6 +109,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "009_project_tombstones.sql",
       "010_unscored_memory_holds.sql",
       "015_source_remote_key.sql",
+      "027_source_merge.sql",
     ]);
   });
 });
@@ -192,6 +195,7 @@ await test("an existing baseline upgrades GitHub tables without replacing projec
       "009_project_tombstones.sql",
       "010_unscored_memory_holds.sql",
       "015_source_remote_key.sql",
+      "027_source_merge.sql",
     ]);
     assert.equal(
       (
@@ -291,6 +295,7 @@ await test("baseline failure rolls back its DDL and ledger without touching pre-
       "009_project_tombstones.sql",
       "010_unscored_memory_holds.sql",
       "015_source_remote_key.sql",
+      "027_source_merge.sql",
     ]);
   });
 });
@@ -324,6 +329,7 @@ await test("resetting a completed historical ledger is explicit and preserves ap
       "009_project_tombstones.sql",
       "010_unscored_memory_holds.sql",
       "015_source_remote_key.sql",
+      "027_source_merge.sql",
     ]);
     assert.equal(
       (

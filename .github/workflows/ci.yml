@@ -196,6 +196,8 @@ jobs:
             ~/.cargo/git/db/
             apps/mac/src-tauri/target/
       - run: npm ci
+      - name: Test the plugin package and macOS resolver
+        run: npm exec -- tsx --test tests/plugin-package.test.ts tests/plugin-resolver.test.ts
       - run: npm run package:local
       - run: scripts/test-installer.sh artifacts/Portable-Workspace-local.dmg
       - run: npm run test:plugin-native

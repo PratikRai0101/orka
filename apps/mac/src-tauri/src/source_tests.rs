@@ -317,6 +317,63 @@ fn source_catalog_refresh_preserves_each_macs_bindings_by_id() {
 }
 
 #[test]
+fn source_merge_keeps_the_original_resource_and_local_checkout() {
+    let f = Fixture::new();
+    let project = multi_source(&f);
+    let id = project["id"].as_str().unwrap();
+    let legacy = project["sources"][0]["id"].as_str().unwrap();
+    let surviving = project["sources"][1]["id"].as_str().unwrap();
+    let resource_id = uuid::Uuid::new_v4().to_string();
+    let resource = json!({"resourceId":resource_id,"sourceId":legacy,"revision":7});
+    let binding = json!({"base":resource,"paths":[f.root.join("AGENTS.md")]});
+    db::upsert(&f.db, "projects", id, id, &project).unwrap();
+    db::upsert(&f.db, "resources", &resource_id, id, &resource).unwrap();
+    db::upsert(&f.db, "bindings", &resource_id, id, &binding).unwrap();
+
+    let mut catalog = project.clone();
+    catalog["sources"][0]["mergedIntoSourceId"] = json!(surviving);
+    crate::projects::merge_catalog(&f.db, &json!([catalog])).unwrap();
+    // A catalog read dispatched before the merge may arrive late.
+    crate::projects::merge_catalog(&f.db, &json!([project])).unwrap();
+    let saved = crate::governance::project(&f.db, id).unwrap();
+    let views = sources::views(&saved);
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0]["sourceId"], surviving);
+    assert_eq!(saved["sources"][0]["mergedIntoSourceId"], surviving);
+    assert!(sources::select(&saved, Some(legacy)).is_err());
+    let original = sources::for_resource(&saved, &resource).unwrap();
+    assert_eq!(original["sourceId"], legacy);
+    assert_eq!(original["path"], json!(f.root));
+    assert_eq!(sources::registered(&saved, Some(legacy)).unwrap(), original);
+    assert_eq!(f.resources(), vec![resource]);
+    assert_eq!(
+        db::rows(
+            &f.db,
+            "SELECT value FROM bindings WHERE id=?",
+            &[&resource_id]
+        )
+        .unwrap(),
+        vec![binding],
+    );
+    let mut pending = saved;
+    pending["sources"][0]["firstSyncWaiting"] = json!(true);
+    let holds = sources::paused_upload_sources(&pending);
+    assert!(holds.contains(&json!(legacy)));
+    assert!(!holds.contains(&json!(surviving)));
+    assert!(!holds.contains(&Value::Null));
+
+    fs::write(f.root.join("AGENTS.md"), "Historical private instructions").unwrap();
+    assert!(indexer::discover(&f.db, &pending, "memory")
+        .unwrap()
+        .is_empty());
+    indexer::discover_library(&f.db, &pending, "memory").unwrap();
+    let local = db::rows(&f.db, "SELECT value FROM local_resources", &[]).unwrap();
+    assert_eq!(local.len(), 1);
+    assert_eq!(local[0]["resource"]["sourceId"], legacy);
+    assert!(f.outbox().is_empty());
+}
+
+#[test]
 fn removed_sources_disconnect_without_deleting_files_or_shared_history() {
     let f = Fixture::new();
     let project = multi_source(&f);
@@ -663,6 +720,7 @@ fn permission_reset_never_reads_or_removes_files_in_a_replaced_checkout() {
     let f = Fixture::new();
     let mut project = multi_source(&f);
     project["governed"] = json!(true);
+    project["sources"][0]["mergedIntoSourceId"] = project["sources"][1]["id"].clone();
     project["sources"][0]["folderIdentity"] = json!("replaced");
     let id = uuid::Uuid::new_v4().to_string();
     let path = f.root.join(".agents/skills/keep/SKILL.md");
@@ -779,7 +837,7 @@ fn a_newly_connected_folder_waits_before_sync_scans_or_writes_into_it() {
     assert!(states[0]["notBefore"].is_string());
 
     sources::clear_sync_after(&f.db, id, desktop).unwrap();
-    assert!(sources::paused_upload_sources(&view).contains(desktop));
+    assert!(sources::paused_upload_sources(&view).contains(&json!(desktop)));
     let (view, earliest) = sources::without_waiting(&f.db, &project).unwrap();
     assert_eq!(earliest, None);
     assert_eq!(view["sources"][0]["path"], project["sources"][0]["path"]);

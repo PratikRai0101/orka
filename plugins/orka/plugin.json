@@ -1,11 +1,13 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "orka",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Search Orka context, manage project knowledge and reviews, install complete skills, and diagnose local synchronization.",
   "author": {
-    "name": "Orka"
+    "name": "Orka",
+    "url": "https://tryorka.ai"
   },
+  "homepage": "https://tryorka.ai",
   "license": "GPL-3.0-only",
   "keywords": ["project-context", "memory", "team-sessions", "claude-code"],
   "extensions": {
@@ -15,6 +17,7 @@
         "shortDescription": "Project context across agents",
         "longDescription": "Use the Orka account already signed in on this Mac. Approve the connector session in Orka to search shared context and history, save memories and plans, manage requests and permissions, install complete skills and inspect local sync within your access. The desktop app owns login and tool execution. Changing accounts or services requires a new connection. ENV content is excluded.",
         "developerName": "Orka",
+        "websiteURL": "https://tryorka.ai",
         "category": "Developer Tools",
         "capabilities": [],
         "logo": "./assets/icon.png",

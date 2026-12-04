@@ -32,6 +32,7 @@ const expectedMigrations = [
   "009_project_tombstones.sql",
   "010_unscored_memory_holds.sql",
   "015_source_remote_key.sql",
+  "027_source_merge.sql",
 ].join("\n");
 const installation = join(temporary, "server");
 const recovery = join(temporary, "recovery");

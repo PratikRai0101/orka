@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { catalogEntry } from "./connector-catalog.mjs";
 
 const [tag, source] = process.argv.slice(2);
 assert.match(
@@ -114,19 +115,7 @@ try {
   assert.equal(local.length, 1, "Keep the desktop account tool in the catalog");
   writeFileSync(
     catalogPath,
-    JSON.stringify(
-      [
-        ...local,
-        ...orkaTools.map((tool) => ({
-          name: tool.name,
-          description: tool.description,
-          scope: tool.scope,
-          inputSchema: tool.schema.toJSONSchema(),
-        })),
-      ],
-      null,
-      2,
-    ) + "\n",
+    JSON.stringify([...local, ...orkaTools.map(catalogEntry)], null, 2) + "\n",
   );
   console.log(
     `Pinned protocol ${tag} from ${manifest.commit}${manifest.candidate ? ` with candidate source tree ${manifest.sourceTreeSha256}` : ""}; run the desktop compatibility checks before committing.`,

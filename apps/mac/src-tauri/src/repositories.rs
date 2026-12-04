@@ -125,7 +125,7 @@ fn source(context: &Context, project: &str, id: &str) -> Result<Value> {
         .and_then(|items| {
             items
                 .iter()
-                .find(|item| item["id"] == id && item["removedAt"].is_null())
+                .find(|item| item["id"] == id && sources::is_active_source(item))
         })
         .cloned()
         .ok_or("Source no longer belongs to this project".into())
