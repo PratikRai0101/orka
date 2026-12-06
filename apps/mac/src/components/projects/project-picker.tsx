@@ -129,7 +129,7 @@ export function ProjectPicker({
     ? `Matches (${visible.length})`
     : showAll
       ? `All discovered (${totalCount})`
-      : "Recent Projects";
+      : "Recent projects";
 
   return (
     <div className={`project-picker ${className}`.trim()}>
@@ -194,7 +194,7 @@ export function ProjectPicker({
               disabled={busy}
               onClick={() => setShowAll(false)}
             >
-              Recent Projects
+              Recent projects
             </Button>
           )}
           {showSelectAll && selectionMode === "multiple" && onToggleVisible && (

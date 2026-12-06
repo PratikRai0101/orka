@@ -169,8 +169,8 @@ test("skipped onboarding user connects yesterday's non-Git workspace from Add Pr
   const dialog = page.getByRole("dialog");
   await expect(dialog).toHaveAccessibleName("Create project");
 
-  // Leads with Recent Projects: yesterday's non-Git workspace is visible; older & weak-signal Downloads are hidden behind All discovered.
-  await expect(dialog.getByText("Recent Projects")).toBeVisible();
+  // Leads with Recent projects: yesterday's non-Git workspace is visible; older & weak-signal Downloads are hidden behind All discovered.
+  await expect(dialog.getByText("Recent projects")).toBeVisible();
   await expect(dialog.getByText("client-notes", { exact: true })).toBeVisible();
   await expect(
     dialog.getByText("legacy-archive", { exact: true }),

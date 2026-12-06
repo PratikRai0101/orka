@@ -118,11 +118,11 @@ export function ConnectFolderDialog({
         </div>
       }
     >
-      <p className="connect-folder-modal__hint">
-        {relinking
-          ? "Choose the moved folder on this Mac to resume syncing without losing project history."
-          : "Pick a recent workspace or browse to connect any folder on this Mac."}
-      </p>
+      {relinking && (
+        <p className="connect-folder-modal__hint">
+          Choose the folder’s new location to resume syncing.
+        </p>
+      )}
       <ProjectPicker
         projects={discovery.projects}
         selected={selected}

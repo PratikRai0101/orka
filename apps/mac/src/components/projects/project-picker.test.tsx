@@ -116,7 +116,7 @@ test("ProjectPicker renders Recent Projects, All discovered, Browse folders, Con
     />,
   );
 
-  expect(screen.getByText("Recent Projects")).toBeTruthy();
+  expect(screen.getByText("Recent projects")).toBeTruthy();
   expect(screen.getByText("Suggested match")).toBeTruthy();
   expect(screen.getByText("Connected to Core")).toBeTruthy();
   expect(screen.getByText("Some history couldn’t be scanned.")).toBeTruthy();
