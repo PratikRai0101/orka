@@ -14,7 +14,12 @@ import { Modal } from "../ui/modal.js";
 import { ProjectSharingChoices } from "./project-sharing.js";
 import { SegmentedControl } from "../ui/segmented-control.js";
 import type { ProjectSharing } from "../../types.js";
-import { SourceFolders, type useSourceFolders } from "./source-folders.js";
+import type { useSourceFolders } from "./source-folders.js";
+import { ProjectPicker } from "./project-picker.js";
+import {
+  folderDisplayName,
+  useProjectDiscovery,
+} from "./use-project-discovery.js";
 import { joinErrorMessage } from "./project-invite.js";
 import type { InviteDialog } from "./use-invite-preview.js";
 
@@ -70,6 +75,9 @@ export function ProjectSetupDialog({
   onSwitchService?: () => void;
 }) {
   const creating = mode === "create";
+  const showLocalPicker =
+    creating && (sourceMode === "folder" || connectingFolders);
+  const discovery = useProjectDiscovery({ enabled: showLocalPicker });
   const action = creating ? "Create project" : "Join project";
   const title = connectingFolders
     ? "Connect project folders"
@@ -206,7 +214,39 @@ export function ProjectSetupDialog({
                   Choose an account and repository next.
                 </p>
               ) : (
-                <SourceFolders selection={selection} busy={busy} run={run} />
+                <ProjectPicker
+                  projects={discovery.projects}
+                  selected={selection.folders}
+                  selectionMode="multiple"
+                  onToggle={(path, project) => {
+                    const willSelect = !selection.folders.includes(path);
+                    selection.toggle(path);
+                    if (willSelect && !value.trim()) {
+                      onChange(project.name || folderDisplayName(path));
+                    }
+                  }}
+                  loading={discovery.loading}
+                  busy={busy}
+                  error={discovery.error}
+                  incomplete={discovery.incomplete}
+                  onRescan={() => void discovery.refresh()}
+                  onBrowseFolders={() =>
+                    run(async () => {
+                      const picked = await discovery.browseFolders(true);
+                      if (!picked.length) return;
+                      selection.addPaths(picked);
+                      if (!value.trim()) {
+                        onChange(folderDisplayName(picked[0]));
+                      }
+                    })
+                  }
+                  onConnectGitHub={
+                    repositoryEnabled && !connectingFolders
+                      ? () => onSourceMode?.("github")
+                      : undefined
+                  }
+                  disableConnected
+                />
               )}
             </>
           ) : (

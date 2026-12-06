@@ -349,13 +349,15 @@ export function useOnboarding(
       return;
     const next = reconcile(before, projects, history);
     const step = restoredDiscoveryStep(before, next.projects);
+    const incomplete = Boolean(history.incomplete || history.truncated);
     if (
       step === before.step &&
+      incomplete === Boolean(before.incomplete) &&
       JSON.stringify(next.projects) === JSON.stringify(before.projects) &&
       JSON.stringify(next.selected) === JSON.stringify(before.selected)
     )
       return;
-    queueDraft({ ...before, ...next, step }, false);
+    queueDraft({ ...before, ...next, step, incomplete }, false);
   }, [historyWithFallback, mergeDiscovery, queueDraft]);
   const restored = useRef(draft.step);
   const rescanned = useRef(false);
@@ -418,6 +420,7 @@ export function useOnboarding(
       await checkpoint({
         projects,
         selected,
+        incomplete: Boolean(history.incomplete || history.truncated),
         folder: paths?.[0] ?? "",
         step: discoveryStep(projects),
         reviewed: false,

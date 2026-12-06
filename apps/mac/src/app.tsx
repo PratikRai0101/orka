@@ -72,6 +72,7 @@ import {
   ProjectEmptyState,
   ProjectSetupDialog,
 } from "./components/projects/project-setup.js";
+import { ConnectFolderDialog } from "./components/projects/connect-folder-dialog.js";
 import { ResourceIndex } from "./components/library/resource-index.js";
 import {
   ReviewsPage,
@@ -300,6 +301,13 @@ function WorkspaceApp({
   const account = useAccount(state.config, !state.user);
   useBackgroundRepositoryAccess(state);
   const [repositorySetup, setRepositorySetup] = useState("");
+  const [connectDialog, setConnectDialog] = useState<{
+    projectId: string;
+    projectName: string;
+    sourceId?: string;
+    sourceName?: string;
+    defaultPath?: string;
+  } | null>(null);
   const connectProject = useConnectProject();
   const setup = useProjectSetup(
     setProject,
@@ -1098,7 +1106,12 @@ function WorkspaceApp({
     onConnect: () =>
       repositoryProject
         ? openSettings("general")
-        : void act(() => connectProject(project)),
+        : selectedProject
+          ? setConnectDialog({
+              projectId: project,
+              projectName: projectLabel(selectedProject),
+            })
+          : undefined,
   };
   const accessRequest =
     selectedProject &&
@@ -1771,6 +1784,25 @@ function WorkspaceApp({
             initialEnv={governance.env}
             onClose={() => setGovernance(null)}
             onRefresh={refresh}
+          />
+        )}
+        {connectDialog !== null && (
+          <ConnectFolderDialog
+            projectId={connectDialog.projectId}
+            projectName={connectDialog.projectName}
+            sourceId={connectDialog.sourceId}
+            sourceName={connectDialog.sourceName}
+            defaultPath={connectDialog.defaultPath}
+            onClose={() => setConnectDialog(null)}
+            onConnected={refresh}
+            onConnectGitHub={
+              setup.repositoryEnabled
+                ? () => {
+                    setConnectDialog(null);
+                    openSettings("general");
+                  }
+                : undefined
+            }
           />
         )}
         {connectorDialog}

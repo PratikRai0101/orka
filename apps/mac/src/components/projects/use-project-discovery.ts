@@ -1,0 +1,199 @@
+import { open } from "@tauri-apps/plugin-dialog";
+import { useCallback, useEffect, useState } from "react";
+import { invoke } from "../platform/product-command.js";
+import type {
+  DiscoveredProject,
+  DiscoveryResult,
+} from "./project-discovery-types.js";
+
+const DAY_MS = 86_400_000;
+const RECENT_WINDOW_DAYS = 30;
+const RECENT_LIMIT = 8;
+
+export function folderDisplayName(path: string) {
+  return path.split("/").filter(Boolean).pop() ?? path;
+}
+
+export function isRecentCandidate(project: DiscoveredProject, now: number) {
+  if (project.folderPick || project.matchHint) return true;
+  if (project.weakSignal) return false;
+  if (!project.lastActiveAt || project.lastActiveAt <= 0) return false;
+  return now - project.lastActiveAt <= RECENT_WINDOW_DAYS * DAY_MS;
+}
+
+export function partitionDiscoveredProjects(
+  projects: readonly DiscoveredProject[],
+  query: string,
+  showAll: boolean,
+  now = Date.now(),
+) {
+  const trimmed = query.trim().toLowerCase();
+  if (trimmed) {
+    const matched = projects.filter((project) =>
+      [
+        project.name,
+        project.repository,
+        project.path,
+        project.displayPath,
+        project.connectedProjectName,
+      ].some((value) => value?.toLowerCase().includes(trimmed)),
+    );
+    return {
+      visible: matched,
+      recentCount: matched.length,
+      totalCount: projects.length,
+      hiddenCount: 0,
+      searching: true,
+    };
+  }
+
+  const recentPool = projects.filter((project) =>
+    isRecentCandidate(project, now),
+  );
+  const recent =
+    recentPool.length > 0
+      ? recentPool.slice(0, RECENT_LIMIT)
+      : projects
+          .filter((project) => !project.weakSignal)
+          .slice(0, RECENT_LIMIT);
+  const effectiveRecent =
+    recent.length > 0 ? recent : projects.slice(0, RECENT_LIMIT);
+
+  if (showAll) {
+    return {
+      visible: [...projects],
+      recentCount: effectiveRecent.length,
+      totalCount: projects.length,
+      hiddenCount: 0,
+      searching: false,
+    };
+  }
+
+  return {
+    visible: effectiveRecent,
+    recentCount: effectiveRecent.length,
+    totalCount: projects.length,
+    hiddenCount: Math.max(0, projects.length - effectiveRecent.length),
+    searching: false,
+  };
+}
+
+export function formatRelativeActivity(
+  timestamp: number | undefined,
+  now = Date.now(),
+) {
+  if (!timestamp || timestamp <= 0) return "";
+  const diffMs = Math.max(0, now - timestamp);
+  const minutes = Math.floor(diffMs / 60_000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "Yesterday";
+  if (days < 30) return `${days}d ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months}mo ago`;
+  const years = Math.floor(days / 365);
+  return `${years}y ago`;
+}
+
+export function useProjectDiscovery({
+  enabled = true,
+  projectId,
+  sourceId,
+}: {
+  enabled?: boolean;
+  projectId?: string;
+  sourceId?: string;
+} = {}) {
+  const [projects, setProjects] = useState<DiscoveredProject[]>([]);
+  const [manualPicks, setManualPicks] = useState<DiscoveredProject[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [incomplete, setIncomplete] = useState(false);
+  const [truncated, setTruncated] = useState(false);
+
+  const load = useCallback(
+    async (force = false) => {
+      setLoading(true);
+      setError("");
+      try {
+        const result = await invoke<DiscoveryResult>("discover_projects", {
+          force,
+          projectId: projectId ?? null,
+          sourceId: sourceId ?? null,
+        });
+        setProjects(result?.projects ?? []);
+        setIncomplete(Boolean(result?.incomplete || result?.truncated));
+        setTruncated(Boolean(result?.truncated));
+      } catch (caught) {
+        setError(String(caught).replace(/^Error:\s*/, ""));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [projectId, sourceId],
+  );
+
+  useEffect(() => {
+    if (!enabled) return;
+    void load(false);
+  }, [enabled, load]);
+
+  const browseFolders = useCallback(
+    async (multiple = true, defaultPath?: string) => {
+      const picked = await open({
+        directory: true,
+        multiple,
+        title: multiple ? "Browse folders" : "Choose a folder",
+        defaultPath,
+      });
+      const paths = typeof picked === "string" ? [picked] : (picked ?? []);
+      if (!paths.length) return [];
+      setManualPicks((previous) => {
+        const next = new Map(previous.map((item) => [item.path, item]));
+        for (const path of paths) {
+          if (!next.has(path)) {
+            next.set(path, {
+              path,
+              displayPath: path,
+              name: folderDisplayName(path),
+              sources: [],
+              readable: true,
+              folderPick: true,
+            });
+          }
+        }
+        return [...next.values()];
+      });
+      return paths;
+    },
+    [],
+  );
+
+  const merged = (() => {
+    const byPath = new Map<string, DiscoveredProject>();
+    for (const pick of manualPicks) {
+      byPath.set(pick.path, pick);
+    }
+    for (const item of projects) {
+      const existing = byPath.get(item.path);
+      byPath.set(item.path, existing ? { ...item, folderPick: true } : item);
+    }
+    return [...byPath.values()];
+  })();
+
+  const clearManual = useCallback(() => setManualPicks([]), []);
+
+  return {
+    projects: merged,
+    loading,
+    error,
+    incomplete,
+    truncated,
+    refresh: () => load(true),
+    browseFolders,
+    clearManual,
+  };
+}

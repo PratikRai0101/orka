@@ -1,3 +1,7 @@
+mod cache;
+mod filter;
+mod providers;
+
 use crate::{
     db::{self, Result},
     native,
@@ -11,6 +15,10 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+pub(crate) fn invalidate_cache() {
+    cache::invalidate();
+}
+
 #[derive(Default)]
 struct Candidate {
     tools: BTreeSet<String>,
@@ -20,6 +28,7 @@ struct Candidate {
     days: BTreeSet<u64>,
     worktree_paths: BTreeSet<PathBuf>,
     linked_worktree_paths: BTreeSet<PathBuf>,
+    registered: bool,
 }
 impl Candidate {
     fn activity(&mut self, tool: Option<&str>, last: u64, sessions: usize, days: BTreeSet<u64>) {
@@ -39,6 +48,7 @@ impl Candidate {
         self.worktree_paths.extend(other.worktree_paths);
         self.linked_worktree_paths
             .extend(other.linked_worktree_paths);
+        self.registered |= other.registered;
     }
 }
 const DAY: u64 = 86_400_000;
@@ -276,10 +286,7 @@ impl ImportedHistory {
 }
 
 fn usable_root(path: &Path, home: &Path) -> bool {
-    path.is_dir()
-        && path != Path::new("/")
-        && path != home
-        && (path.starts_with(home) || !(path.starts_with("/tmp") || path.starts_with("/private")))
+    filter::usable_root(path, home)
 }
 fn git_metadata(path: &Path) -> Option<String> {
     const LIMIT: u64 = 16 * 1024;
@@ -583,6 +590,9 @@ fn cwd_record(path: &Path, codex: bool, budget: &mut Budget) -> Option<Value> {
             }
             break;
         }
+        if record["isSidechain"] == true {
+            continue;
+        }
         if record["cwd"].is_string() {
             return Some(record);
         }
@@ -638,15 +648,21 @@ fn claude(
     budget: &mut Budget,
 ) -> Result<Vec<Record>> {
     let mut records = Vec::new();
-    for folder in budget.entries(&root.join("projects"), true, |entry| {
+    let mut folders = budget.entries(&root.join("projects"), true, |entry| {
         entry.file_type().map(|kind| kind.is_dir())
-    }) {
+    });
+    folders.sort_by_key(|folder| std::cmp::Reverse(modified(&folder.path())));
+    for folder in folders {
         if !budget.tick() {
             break;
         }
         let mut files = budget.entries(&folder.path(), false, |file| {
             let path = file.path();
             if !path.extension().is_some_and(|e| e == "jsonl")
+                || path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("agent-"))
                 || path
                     .file_stem()
                     .and_then(|name| name.to_str())
@@ -671,6 +687,7 @@ fn claude(
                     sessions: count,
                     days,
                     remote: None,
+                    registered: false,
                 });
                 break;
             }
@@ -694,6 +711,7 @@ fn claude(
                     sessions: 0,
                     days: active_days([last]),
                     remote: None,
+                    registered: true,
                 });
             }
         }
@@ -782,6 +800,20 @@ fn history(
     budget: &mut Budget,
 ) -> Result<Vec<Record>> {
     let mut records = claude(home, claude_root, &imported.claude, budget)?;
+    for path in providers::codex_registered_projects(codex_root, budget) {
+        records.push(Record {
+            cwd: path,
+            tool: Some("codex"),
+            last: 0,
+            sessions: 0,
+            days: BTreeSet::new(),
+            remote: None,
+            registered: true,
+        });
+    }
+    let codex_index = providers::load_codex_index(codex_root, &imported.codex, home);
+    records.extend(codex_index.records);
+
     let mut files = vec![];
     codex_files(
         &codex_root.join("sessions"),
@@ -789,36 +821,77 @@ fn history(
         budget,
         &mut files,
     );
+    codex_files(
+        &codex_root.join("archived_sessions"),
+        CODEX_HISTORY_DEPTH,
+        budget,
+        &mut files,
+    );
     files.sort_by_key(|p| std::cmp::Reverse(modified(p)));
     for file in files {
+        if codex_index.seen_rollouts.contains(&file)
+            || fs::canonicalize(&file)
+                .ok()
+                .is_some_and(|canon| codex_index.seen_rollouts.contains(&canon))
+        {
+            continue;
+        }
         if !budget.next() {
             break;
         }
         if let Some(record) = cwd_record(&file, true, budget) {
-            if record["payload"]["id"]
+            let payload = &record["payload"];
+            if payload["id"]
                 .as_str()
-                .is_some_and(|id| imported.codex.contains(id))
+                .is_some_and(|id| imported.codex.contains(id) || codex_index.seen_ids.contains(id))
             {
                 continue;
             }
-            let payload = &record["payload"];
             let derived = payload["parent_thread_id"]
                 .as_str()
                 .is_some_and(|parent| Some(parent) != payload["id"].as_str())
                 || matches!(
                     payload["thread_source"].as_str(),
                     Some("subagent") | Some("guardian_review")
-                );
+                )
+                || payload["source"].as_object().is_some_and(|obj| {
+                    obj.contains_key("subagent") || obj.contains_key("subAgent")
+                });
+            if derived {
+                continue;
+            }
+            let reassigned = payload["id"]
+                .as_str()
+                .and_then(|id| codex_index.project_roots_by_thread.get(id))
+                .map(PathBuf::as_path);
+            let cwd = providers::effective_codex_cwd(
+                PathBuf::from(payload["cwd"].as_str().unwrap()),
+                reassigned,
+                home,
+            );
+            let last = modified(&file);
             records.push(Record {
-                cwd: PathBuf::from(payload["cwd"].as_str().unwrap()),
+                cwd,
                 tool: Some("codex"),
-                last: modified(&file),
-                sessions: usize::from(!derived),
-                days: active_days([modified(&file)]),
+                last,
+                sessions: 1,
+                days: active_days([last]),
                 remote: payload["git"]["repository_url"].as_str().map(str::to_owned),
+                registered: false,
             });
         }
     }
+    let pi_root = if db::home().ok().as_deref() == Some(home) {
+        crate::pi_sessions::directory().unwrap_or_else(|_| home.join(".pi/agent/sessions"))
+    } else {
+        home.join(".pi/agent/sessions")
+    };
+    let pi_copies = crate::pi_sessions::copy_directory().ok();
+    records.extend(providers::collect_pi(
+        &pi_root,
+        pi_copies.as_deref(),
+        budget,
+    ));
     Ok(records)
 }
 struct Record {
@@ -828,6 +901,7 @@ struct Record {
     sessions: usize,
     days: BTreeSet<u64>,
     remote: Option<String>,
+    registered: bool,
 }
 fn resolve(
     records: Vec<Record>,
@@ -837,14 +911,15 @@ fn resolve(
     connected: &BTreeMap<PathBuf, u64>,
 ) {
     let mut missing = Vec::new();
+    let mut by_inode: BTreeMap<(u64, u64), PathBuf> = BTreeMap::new();
     for record in records {
         match project_root(&record.cwd, home) {
-            Some(path) => found.entry(path).or_default().activity(
-                record.tool,
-                record.last,
-                record.sessions,
-                record.days,
-            ),
+            Some(path) => {
+                let target = dedup_path(path, &mut by_inode);
+                let candidate = found.entry(target).or_default();
+                candidate.activity(record.tool, record.last, record.sessions, record.days);
+                candidate.registered |= record.registered;
+            }
             None if record.cwd.is_absolute()
                 && !record
                     .cwd
@@ -1023,12 +1098,157 @@ pub(super) fn excluded_history_folders<'a>(paths: &[&'a str]) -> Result<BTreeSet
         .collect())
 }
 
+fn dedup_path(path: PathBuf, by_inode: &mut BTreeMap<(u64, u64), PathBuf>) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(meta) = fs::metadata(&path) {
+            let key = (meta.dev(), meta.ino());
+            if key.1 > 0 {
+                return by_inode.entry(key).or_insert(path).clone();
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = by_inode;
+    path
+}
+
+fn connected_project_info(
+    db: &rusqlite::Connection,
+) -> Result<BTreeMap<PathBuf, (String, String)>> {
+    let projects = db::rows(
+        db,
+        &format!(
+            "SELECT value FROM projects WHERE {}",
+            crate::projects::ACTIVE
+        ),
+        &[],
+    )?;
+    Ok(projects
+        .iter()
+        .flat_map(|project| {
+            let id = project["id"].as_str().unwrap_or_default().to_owned();
+            let name = project["name"].as_str().unwrap_or_default().to_owned();
+            crate::sources::views(project)
+                .into_iter()
+                .filter_map(move |view| {
+                    Some((
+                        PathBuf::from(view["path"].as_str()?),
+                        (id.clone(), name.clone()),
+                    ))
+                })
+        })
+        .collect())
+}
+
+#[derive(Default)]
+struct MatchTargets {
+    remote_keys: BTreeSet<String>,
+    names: BTreeSet<String>,
+}
+
+fn match_targets(
+    db: &rusqlite::Connection,
+    project_id: Option<&str>,
+    source_id: Option<&str>,
+) -> MatchTargets {
+    let mut targets = MatchTargets::default();
+    let Some(project_id) = project_id else {
+        return targets;
+    };
+    let Ok(project) = crate::governance::project(db, project_id) else {
+        return targets;
+    };
+    if source_id.is_none() {
+        if let Some(name) = project["name"].as_str().filter(|v| !v.trim().is_empty()) {
+            targets.names.insert(name.to_ascii_lowercase());
+        }
+    }
+    if let Some(sources) = project["sources"].as_array() {
+        for source in sources {
+            if !source["removedAt"].is_null() {
+                continue;
+            }
+            if source_id.is_some_and(|wanted| source["id"].as_str() != Some(wanted)) {
+                continue;
+            }
+            if let Some(key) = source["remoteKey"].as_str().filter(|v| !v.is_empty()) {
+                targets.remote_keys.insert(key.to_owned());
+            }
+            if let Some(url) = source["repository"]["cloneUrl"].as_str() {
+                if let Some(key) = key_for_remote(url) {
+                    targets.remote_keys.insert(key);
+                }
+            }
+            if let Some(name) = source["name"].as_str().filter(|v| !v.trim().is_empty()) {
+                targets.names.insert(name.to_ascii_lowercase());
+            }
+        }
+    }
+    targets
+}
+
+fn cache_key(
+    connected: &BTreeMap<PathBuf, u64>,
+    project_id: Option<&str>,
+    source_id: Option<&str>,
+) -> String {
+    let mut raw = format!(
+        "profile={}|project={}|source={}|",
+        crate::profiles::current(),
+        project_id.unwrap_or_default(),
+        source_id.unwrap_or_default()
+    );
+    for (path, pending) in connected {
+        raw.push_str(&format!("{}:{pending};", path.display()));
+    }
+    db::digest(raw.as_bytes())
+}
+
 pub fn discover(path: Option<&str>) -> Result<Value> {
+    discover_projects_sync(true, path, None, None)
+}
+
+#[tauri::command]
+pub async fn discover_projects(
+    force: Option<bool>,
+    path: Option<String>,
+    project_id: Option<String>,
+    source_id: Option<String>,
+) -> Result<Value> {
+    tauri::async_runtime::spawn_blocking(move || {
+        discover_projects_sync(
+            force.unwrap_or(false),
+            path.as_deref(),
+            project_id.as_deref(),
+            source_id.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+pub fn discover_projects_sync(
+    force: bool,
+    path: Option<&str>,
+    project_id: Option<&str>,
+    source_id: Option<&str>,
+) -> Result<Value> {
     let home = db::home()?;
     let db = db::open()?;
+    let connected_folders = connected_folders(&db)?;
+    let key =
+        (path.is_none() && !force).then(|| cache_key(&connected_folders, project_id, source_id));
+    if let Some(ref key) = key {
+        if let Some(cached) = cache::get(key) {
+            return Ok(cached);
+        }
+    }
+    let connected_info = connected_project_info(&db)?;
+    let targets = match_targets(&db, project_id, source_id);
     let mut found = BTreeMap::new();
     let mut budget = Budget::new();
-    let connected_folders = connected_folders(&db)?;
     if let Some(path) = path {
         let root = fs::canonicalize(path)
             .map_err(|_| "Orka couldn’t read this folder. Choose it again to give Orka access.")?;
@@ -1059,7 +1279,7 @@ pub fn discover(path: Option<&str>) -> Result<Value> {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|v| v.as_millis() as u64)
         .unwrap_or(0);
-    let projects: Vec<Value> = ranked(found, &home, now)
+    let mut rows: Vec<(u8, bool, Value)> = ranked(found, &home, now)
         .into_iter()
         .filter(|row| {
             path.is_some()
@@ -1068,30 +1288,66 @@ pub fn discover(path: Option<&str>) -> Result<Value> {
                     .excluded_from_history(connected_folders.contains_key(&row.path))
         })
         .map(|row| {
-            let path = row.path;
+            let folder_path = row.path;
             let c = row.candidate;
-            let display = path
+            let is_connected = connected_folders.contains_key(&folder_path);
+            let weak_signal = path.is_none()
+                && !is_connected
+                && !c.registered
+                && filter::is_downloads_path(&folder_path, &home);
+            let display = folder_path
                 .strip_prefix(&home)
                 .map(|p| format!("~/{}", p.display()))
-                .unwrap_or_else(|_| path.display().to_string());
+                .unwrap_or_else(|_| folder_path.display().to_string());
             let relevance = (row.relevance * 10.0).round() / 10.0;
+            let name = folder_path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let match_hint = if !targets.remote_keys.is_empty()
+                && source_remote_keys(&folder_path, Some(&home))
+                    .ok()
+                    .is_some_and(|keys| keys.iter().any(|k| targets.remote_keys.contains(k)))
+            {
+                Some("remote")
+            } else if targets.names.contains(&name.to_ascii_lowercase()) {
+                Some("name")
+            } else {
+                None
+            };
+            let match_rank = match match_hint {
+                Some("remote") => 0,
+                Some("name") => 1,
+                _ => 2,
+            };
             let mut project = json!({
-                "name":path.file_name().unwrap_or_default().to_string_lossy(),
-                "path":path,
-                "displayPath":display,
-                "sources":c.tools,
-                "lastActiveAt":c.last,
-                "sessions":c.sessions,
-                "worktrees":c.worktrees,
-                "relevance":relevance,
-                "readable":fs::read_dir(&path).is_ok(),
-                "alreadyConnected":connected_folders.contains_key(&path),
-                "pendingChanges":connected_folders.get(&path).copied().unwrap_or(0)
+                "name": name,
+                "path": folder_path,
+                "displayPath": display,
+                "sources": c.tools,
+                "lastActiveAt": c.last,
+                "sessions": c.sessions,
+                "worktrees": c.worktrees,
+                "relevance": relevance,
+                "readable": fs::read_dir(&folder_path).is_ok(),
+                "alreadyConnected": is_connected,
+                "pendingChanges": connected_folders.get(&folder_path).copied().unwrap_or(0),
+                "weakSignal": weak_signal,
+                "registered": c.registered,
+                "isGit": row.kind == Kind::Project
             });
+            if let Some((pid, pname)) = connected_info.get(&folder_path) {
+                project["connectedProjectId"] = json!(pid);
+                project["connectedProjectName"] = json!(pname);
+            }
+            if let Some(hint) = match_hint {
+                project["matchHint"] = json!(hint);
+            }
             if c.sessions > 0 {
                 project["sessionsPartial"] = json!(budget.incomplete());
             }
-            if let Some(repository) = repository_name(&path, budget.start + SCAN_TIMEOUT) {
+            if let Some(repository) = repository_name(&folder_path, budget.start + SCAN_TIMEOUT) {
                 project["repository"] = json!(repository);
             }
             if !c.worktree_paths.is_empty() {
@@ -1100,18 +1356,28 @@ pub fn discover(path: Option<&str>) -> Result<Value> {
             if !c.linked_worktree_paths.is_empty() {
                 project["linkedWorktreePaths"] = json!(c.linked_worktree_paths);
             }
-            project
+            (match_rank, weak_signal, project)
         })
         .collect();
+    rows.sort_by_key(|(match_rank, weak_signal, _)| (*match_rank, *weak_signal));
+    let projects: Vec<Value> = rows.into_iter().map(|(_, _, project)| project).collect();
     if budget.truncated {
         eprintln!("Some history was skipped (onboarding discovery budget)");
     }
-    Ok(json!({
-        "projects":projects,
-        "tools":{"claude":native::binary("claude").is_ok(),"codex":native::binary("codex").is_ok()},
-        "truncated":budget.truncated,
-        "incomplete":budget.incomplete()
-    }))
+    let payload = json!({
+        "projects": projects,
+        "tools": {
+            "claude": native::binary("claude").is_ok(),
+            "codex": native::binary("codex").is_ok(),
+            "pi": native::binary("pi").is_ok()
+        },
+        "truncated": budget.truncated,
+        "incomplete": budget.incomplete()
+    });
+    if let Some(key) = key {
+        cache::set(key, payload.clone());
+    }
+    Ok(payload)
 }
 
 pub fn normalize_remote(raw: &str) -> Option<String> {
@@ -1496,6 +1762,7 @@ mod tests {
             sessions,
             days: active_days([last]),
             remote: None,
+            registered: false,
         }
     }
     #[test]
@@ -1639,6 +1906,7 @@ mod tests {
                 sessions: 1,
                 days: active_days([20]),
                 remote: Some("https://github.com/owner/repo.git".into()),
+                registered: false,
             },
         ];
         let mut found = BTreeMap::new();
@@ -2174,6 +2442,7 @@ mod tests {
                 sessions: 1,
                 days: BTreeSet::new(),
                 remote: Some("https://github.com/owner/b.git".into()),
+                registered: false,
             };
             assert_eq!(
                 credited_root(
@@ -2519,5 +2788,214 @@ mod tests {
             true,
         );
         assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn codex_config_registers_projects_including_downloads() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(temp.path()).unwrap();
+        let in_downloads = home.join("Downloads/client-site");
+        let plain = home.join("Workspace/notes");
+        fs::create_dir_all(&in_downloads).unwrap();
+        fs::create_dir_all(&plain).unwrap();
+        let codex = home.join(".codex");
+        fs::create_dir_all(&codex).unwrap();
+        fs::write(
+            codex.join("config.toml"),
+            format!(
+                "[projects.\"{}\"]\ntrust_level = \"trusted\"\n[projects.'{}']\ntrust_level = \"trusted\"\n",
+                in_downloads.display(),
+                plain.display()
+            ),
+        )
+        .unwrap();
+        let records = history(
+            &home,
+            &home.join(".claude"),
+            &codex,
+            &ImportedHistory::default(),
+            &mut Budget::new(),
+        )
+        .unwrap();
+        let mut found = BTreeMap::new();
+        resolve(records, &home, &codex, &mut found, &BTreeMap::new());
+        assert!(found[&in_downloads].registered);
+        assert!(found[&plain].registered);
+    }
+
+    #[test]
+    fn codex_sqlite_reads_resumed_archived_reassigned_and_skips_subagents() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(temp.path()).unwrap();
+        let plain = home.join("Work/plain-app");
+        let archived_repo = home.join("Work/old-repo");
+        let subagent_only = home.join("Work/subagent-only");
+        let scratch = home.join("Documents/Codex/chat-1");
+        fs::create_dir_all(&plain).unwrap();
+        fs::create_dir_all(archived_repo.join(".git")).unwrap();
+        fs::create_dir_all(&subagent_only).unwrap();
+        fs::create_dir_all(&scratch).unwrap();
+        let codex = home.join(".codex");
+        fs::create_dir_all(&codex).unwrap();
+        let conn = rusqlite::Connection::open(codex.join("state_5.sqlite")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE project_roots (project_id TEXT, position INTEGER, path TEXT);
+             CREATE TABLE threads (
+               id TEXT PRIMARY KEY,
+               rollout_path TEXT,
+               updated_at INTEGER,
+               updated_at_ms INTEGER,
+               recency_at_ms INTEGER,
+               source TEXT,
+               thread_source TEXT,
+               attached_thread_parent_id TEXT,
+               cwd TEXT,
+               archived INTEGER,
+               git_origin_url TEXT,
+               project_id TEXT
+             );",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO project_roots VALUES ('p1', 0, ?1)",
+            [plain.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        // Scratch chat reassigned to plain-app via project_roots
+        conn.execute(
+            "INSERT INTO threads VALUES ('t1', '', 100, 100000, 900000, 'cli', NULL, NULL, ?1, 0, NULL, 'p1')",
+            [scratch.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        // Archived thread
+        conn.execute(
+            "INSERT INTO threads VALUES ('t2', '', 200, 200000, 500000, 'cli', NULL, NULL, ?1, 1, NULL, NULL)",
+            [archived_repo.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        // Subagent-only thread should not create a project
+        conn.execute(
+            "INSERT INTO threads VALUES ('t3', '', 300, 300000, 999999, 'cli', 'subagent', 't1', ?1, 0, NULL, NULL)",
+            [subagent_only.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        drop(conn);
+
+        let records = history(
+            &home,
+            &home.join(".claude"),
+            &codex,
+            &ImportedHistory::default(),
+            &mut Budget::new(),
+        )
+        .unwrap();
+        let mut found = BTreeMap::new();
+        resolve(records, &home, &codex, &mut found, &BTreeMap::new());
+        assert_eq!(found[&plain].last, 900_000);
+        assert_eq!(found[&plain].sessions, 1);
+        assert_eq!(found[&archived_repo].last, 500_000);
+        assert!(!found.contains_key(&scratch));
+        assert!(!found.contains_key(&subagent_only));
+    }
+
+    #[test]
+    fn codex_archived_sessions_and_subagent_only_filtering_work_without_sqlite() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(temp.path()).unwrap();
+        let archived_proj = home.join("Work/archived-plain");
+        let sub_only = home.join("Work/sub-only");
+        fs::create_dir_all(&archived_proj).unwrap();
+        fs::create_dir_all(&sub_only).unwrap();
+        let codex = home.join(".codex");
+        fs::create_dir_all(codex.join("archived_sessions")).unwrap();
+        fs::create_dir_all(codex.join("sessions/2026/11/19")).unwrap();
+        fs::write(
+            codex.join("archived_sessions/rollout-old.jsonl"),
+            format!(
+                "{}\n",
+                json!({"type":"session_meta","payload":{"id":"arch-1","cwd":archived_proj}})
+            ),
+        )
+        .unwrap();
+        fs::write(
+            codex.join("sessions/2026/11/19/rollout-sub.jsonl"),
+            format!(
+                "{}\n",
+                json!({"type":"session_meta","payload":{"id":"sub-1","thread_source":"subagent","cwd":sub_only}})
+            ),
+        )
+        .unwrap();
+        let records = history(
+            &home,
+            &home.join(".claude"),
+            &codex,
+            &ImportedHistory::default(),
+            &mut Budget::new(),
+        )
+        .unwrap();
+        let mut found = BTreeMap::new();
+        resolve(records, &home, &codex, &mut found, &BTreeMap::new());
+        assert!(found.contains_key(&archived_proj));
+        assert!(!found.contains_key(&sub_only));
+    }
+
+    #[test]
+    fn claude_ignores_agent_and_sidechain_subagents_and_pi_discovers_plain_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(temp.path()).unwrap();
+        let sidechain_only = home.join("Work/sidechain-only");
+        let pi_project = home.join("Work/pi-workspace");
+        let noisy_dep = home.join("Work/app/node_modules/pkg");
+        fs::create_dir_all(&sidechain_only).unwrap();
+        fs::create_dir_all(&pi_project).unwrap();
+        fs::create_dir_all(&noisy_dep).unwrap();
+
+        let claude_proj = home.join(".claude/projects/sidechain");
+        fs::create_dir_all(&claude_proj).unwrap();
+        fs::write(
+            claude_proj.join("agent-123.jsonl"),
+            format!("{}\n", json!({"cwd": sidechain_only})),
+        )
+        .unwrap();
+        fs::write(
+            claude_proj.join("session.jsonl"),
+            format!("{}\n", json!({"cwd": sidechain_only, "isSidechain": true})),
+        )
+        .unwrap();
+
+        let pi_dir = home.join(".pi/agent/sessions/--Work-pi-workspace--");
+        fs::create_dir_all(&pi_dir).unwrap();
+        fs::write(
+            pi_dir.join("2026-12-01.jsonl"),
+            format!("{}\n", json!({"type": "session", "cwd": pi_project})),
+        )
+        .unwrap();
+        let pi_noisy = home.join(".pi/agent/sessions/--noisy--");
+        fs::create_dir_all(&pi_noisy).unwrap();
+        fs::write(
+            pi_noisy.join("2026-12-01.jsonl"),
+            format!("{}\n", json!({"type": "session", "cwd": noisy_dep})),
+        )
+        .unwrap();
+
+        let records = history(
+            &home,
+            &home.join(".claude"),
+            &home.join(".codex"),
+            &ImportedHistory::default(),
+            &mut Budget::new(),
+        )
+        .unwrap();
+        let mut found = BTreeMap::new();
+        resolve(
+            records,
+            &home,
+            &home.join(".codex"),
+            &mut found,
+            &BTreeMap::new(),
+        );
+        assert!(!found.contains_key(&sidechain_only));
+        assert!(!found.contains_key(&noisy_dep));
+        assert!(found[&pi_project].tools.contains("pi"));
     }
 }

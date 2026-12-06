@@ -51,6 +51,7 @@ export type NativeCommand =
   | "disconnect_project_source"
   | "start_source_sync"
   | "scan_project_folders"
+  | "discover_projects"
   | "disconnect_project"
   | "inspect_resource"
   | "open_transcript"

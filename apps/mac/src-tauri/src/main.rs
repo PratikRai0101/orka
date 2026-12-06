@@ -407,6 +407,7 @@ fn main() {
                 sources::disconnect_project_source,
                 sources::start_source_sync,
                 sources::scan_project_folders,
+                onboarding::discovery::discover_projects,
                 commands::disconnect_project,
                 commands::inspect_resource,
                 transcript::open_transcript,

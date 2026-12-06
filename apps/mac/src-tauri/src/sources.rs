@@ -942,7 +942,11 @@ pub async fn connect_project_sources(
     paths: Vec<String>,
     source_id: Option<String>,
 ) -> Result<bool> {
-    connect_sources(id, paths, source_id, None, None, FirstSync::AfterDelay).await
+    let result = connect_sources(id, paths, source_id, None, None, FirstSync::AfterDelay).await;
+    if result.is_ok() {
+        crate::onboarding::discovery::invalidate_cache();
+    }
+    result
 }
 pub(crate) async fn connect_sources(
     id: String,
@@ -1484,6 +1488,7 @@ pub async fn disconnect_project_source(id: String, source_id: String) -> Result<
     db::upsert(&db, "projects", &id, &id, &project)?;
     clear_sync_after(&db, &id, &source_id)?;
     forget_source_bindings(&db, &id, &source_id)?;
+    crate::onboarding::discovery::invalidate_cache();
     Ok(())
 }
 

@@ -53,12 +53,31 @@ export function useSourceFolders() {
         ? previous.filter((item) => item !== path)
         : [...previous, path],
     );
+  const addPaths = (paths: string[]) => {
+    if (!paths.length) return;
+    merge(
+      paths.map((path) => ({
+        path,
+        name: path.split("/").filter(Boolean).pop() ?? path,
+      })),
+    );
+    setFolders((previous) => [...new Set([...previous, ...paths])]);
+  };
   const clear = () => {
     setCandidates([]);
     setFolders([]);
     setScanCount(undefined);
   };
-  return { candidates, folders, choose, scan, toggle, clear, scanCount };
+  return {
+    candidates,
+    folders,
+    choose,
+    scan,
+    toggle,
+    addPaths,
+    clear,
+    scanCount,
+  };
 }
 
 export function SourceFolders({

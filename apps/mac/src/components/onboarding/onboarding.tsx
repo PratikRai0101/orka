@@ -9,9 +9,9 @@ import React, {
 } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Button } from "../ui/button.js";
-import { TextField } from "../ui/text-field.js";
 import { Icon } from "../ui/icon.js";
 import { PermissionSelect } from "../access/permission-select.js";
+import { ProjectPicker } from "../projects/project-picker.js";
 import { SharingModeSelect } from "../projects/project-sharing.js";
 import {
   OnboardingError,
@@ -22,13 +22,11 @@ import { AuthRecovery } from "../account/auth-recovery.js";
 import { ProfileStep } from "./profile-step.js";
 import { RecoveryStep } from "./recovery-step.js";
 import {
-  activityTime,
   destinationCandidates,
   frameForStep,
   rankedProjects,
   readableSelection,
   suggestedSource,
-  type DiscoveredProject,
   type OnboardingStep,
 } from "./model.js";
 import { useOnboarding } from "./use-onboarding.js";
@@ -37,7 +35,6 @@ import "./onboarding.css";
 import { RepositoryOnboarding } from "../projects/repository-onboarding.js";
 import { useRepositoryCommand } from "../projects/repository-connections.js";
 import { firstSyncLabel } from "../sync/sync-queue.js";
-import { UpdatedTime } from "../ui/updated-time.js";
 
 const descriptions = {
   memory: ["Memories", "Project instructions and knowledge."],
@@ -85,7 +82,6 @@ export function Onboarding({
     id: string;
     name: string;
   } | null>(null);
-  const [search, setSearch] = useState("");
   const title = useRef<HTMLHeadingElement>(null);
   const continueAfterSync = useEffectEvent(() =>
     flow.go(state.background ? "invite" : "background"),
@@ -111,21 +107,11 @@ export function Onboarding({
     step === "scanning" ||
     (syncing && showProgress) ||
     (step === "ready" && showProgress);
-  const now = new Date();
-  const query = search.trim().toLowerCase();
   // A restored review can return to the picker without running discovery again.
   const pickerProjects = useMemo(
     () => (step === "select" ? rankedProjects(draft.projects) : draft.projects),
     [draft.projects, step],
   );
-  const visibleProjects = pickerProjects.filter((p) =>
-    [p.repository, p.name, p.path, p.displayPath].some((value) =>
-      value?.toLowerCase().includes(query),
-    ),
-  );
-  const visiblePaths = visibleProjects
-    .filter((p) => p.readable !== false)
-    .map((p) => p.path);
   const needsChoice = projects.some(({ path, name }) => {
     if (draft.matches?.[path]?.connectedId) return false;
     const candidates = destinationCandidates(draft, path);
@@ -464,88 +450,29 @@ export function Onboarding({
                   </div>
                 ) : (
                   <div className="onboarding-flow__selection">
-                    <TextField
-                      type="search"
-                      aria-label="Search projects"
-                      placeholder="Search by project name or folder"
-                      value={search}
-                      onChange={(event) => setSearch(event.target.value)}
-                    />
                     <div className="onboarding-flow__selection-toolbar">
                       <span aria-live="polite">
                         {projects.length} of {draft.projects.length} selected
                       </span>
-                      <Button
-                        size="sm"
-                        disabled={busy || !visiblePaths.length}
-                        onClick={() => flow.toggleVisible(visiblePaths)}
-                      >
-                        {visiblePaths.length > 0 &&
-                        visiblePaths.every((path) =>
-                          draft.selected.includes(path),
-                        )
-                          ? query
-                            ? "Unselect visible"
-                            : "Unselect all"
-                          : query
-                            ? "Select visible"
-                            : "Select all"}
-                      </Button>
                     </div>
-                    <div className="onboarding-flow__project-list">
-                      {visibleProjects.length === 0 && (
-                        <p className="onboarding-flow__no-results">
-                          No projects match this search.
-                        </p>
-                      )}
-                      {visibleProjects.map((project) => (
-                        <label
-                          className="onboarding-flow__project"
-                          key={project.path}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={
-                              project.readable !== false &&
-                              draft.selected.includes(project.path)
-                            }
-                            disabled={busy || project.readable === false}
-                            onChange={() => flow.toggle(project.path)}
-                          />
-                          <span className="onboarding-flow__project-details">
-                            <strong title={project.repository ?? project.name}>
-                              {project.repository ?? project.name}
-                            </strong>
-                            <small title={project.path}>
-                              {project.displayPath}
-                            </small>
-                          </span>
-                          <span className="onboarding-flow__tools">
-                            {project.sources.map((tool) => (
-                              <span
-                                className="onboarding-flow__tool"
-                                key={tool}
-                              >
-                                <img
-                                  src={onboardingAsset(`tool-${tool}.png`)}
-                                  srcSet={`${onboardingAsset(`tool-${tool}@2x.png`)} 2x`}
-                                  width={28}
-                                  height={28}
-                                  alt={
-                                    tool === "claude" ? "Claude Code" : "Codex"
-                                  }
-                                />
-                              </span>
-                            ))}
-                          </span>
-                          {project.readable === false ? (
-                            <span>Needs access</span>
-                          ) : (
-                            <ProjectActivity project={project} now={now} />
-                          )}
-                        </label>
-                      ))}
-                    </div>
+                    <ProjectPicker
+                      projects={pickerProjects}
+                      selected={draft.selected}
+                      selectionMode="multiple"
+                      variant="onboarding"
+                      onToggle={(path) => flow.toggle(path)}
+                      onToggleVisible={flow.toggleVisible}
+                      busy={busy}
+                      incomplete={draft.incomplete}
+                      onRescan={flow.find}
+                      onBrowseFolders={() => flow.chooseFolder(true)}
+                      onConnectGitHub={
+                        repositoryEnabled
+                          ? () => setGithubSetup(true)
+                          : undefined
+                      }
+                      showSelectAll
+                    />
                     <div className="onboarding-flow__actions">
                       <Button
                         disabled={busy}
@@ -854,37 +781,5 @@ export function Onboarding({
         />
       )}
     </main>
-  );
-}
-
-/** How much and how recently someone worked here, from their coding history. */
-function ProjectActivity({
-  project,
-  now,
-}: {
-  project: DiscoveredProject;
-  now: Date;
-}) {
-  const sessions = project.sessions ?? 0;
-  const lastActive = activityTime(project.lastActiveAt);
-  const exactCount = project.sessionsPartial === false;
-  if (!sessions && !lastActive) return null;
-  return (
-    <span className="onboarding-flow__activity">
-      {sessions > 0 && (
-        <span>
-          {sessions}
-          {exactCount ? "" : "+"}{" "}
-          {sessions === 1 && exactCount ? "session" : "sessions"}
-        </span>
-      )}
-      {lastActive > 0 && (
-        <UpdatedTime
-          value={new Date(lastActive).toISOString()}
-          now={now}
-          label="Last active"
-        />
-      )}
-    </span>
   );
 }

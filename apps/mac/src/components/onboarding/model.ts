@@ -1,6 +1,12 @@
 import type { ProjectSharing } from "../../types.js";
+import type { DiscoveredProject } from "../projects/project-discovery-types.js";
 import { defaultSharing } from "../projects/project-sharing.js";
 export { defaultSharing } from "../projects/project-sharing.js";
+export type {
+  DiscoveredProject,
+  DiscoveryResult,
+  DiscoverySource,
+} from "../projects/project-discovery-types.js";
 export type OnboardingStep =
   | "location"
   | "profile"
@@ -36,42 +42,6 @@ export interface AccountProfile {
   pending?: boolean;
   offline?: boolean;
 }
-export interface DiscoveredProject {
-  path: string;
-  displayPath: string;
-  name: string;
-  sources: ("claude" | "codex")[];
-  readable?: boolean;
-  alreadyConnected?: boolean;
-  lastActiveAt?: number;
-  sessions?: number;
-  // Older drafts stored counts without recording whether the scan completed.
-  sessionsPartial?: boolean;
-  // GitHub-style `owner/repo` from the checkout's remote.
-  repository?: string;
-  // Drafts saved before 0.3.16 have no relevance score.
-  relevance?: number;
-  worktrees?: number;
-  worktreePaths?: string[];
-  linkedWorktreePaths?: string[];
-  folderPick?: boolean;
-  pendingChanges?: number;
-  projectId?: string;
-  status?:
-    | "creating"
-    | "connecting"
-    | "scanning"
-    | "syncing"
-    | "scheduled"
-    | "synced"
-    | "error"
-    | "skipped";
-  error?: string;
-  issues?: { error: string; item?: string }[];
-  conflicts?: number;
-  reviewPending?: number;
-  syncStartsAt?: number | null;
-}
 export interface ProjectMatch {
   id: string;
   name: string;
@@ -103,6 +73,7 @@ export interface OnboardingDraft {
   reviewed?: boolean;
   completedAt?: string;
   deferred?: boolean;
+  incomplete?: boolean;
 }
 /** Unknown activity sorts last. External history can exceed the JavaScript Date range. */
 export function activityTime(value?: number): number {
