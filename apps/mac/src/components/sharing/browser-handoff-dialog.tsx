@@ -86,6 +86,8 @@ export function handoffSourceLabel(source?: string | null) {
       return "Codex";
     case "pi":
       return "Pi";
+    case "opencode":
+      return "OpenCode";
     default:
       return source?.trim() || "Session";
   }

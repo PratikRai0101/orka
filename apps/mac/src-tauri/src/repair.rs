@@ -153,7 +153,9 @@ fn recover(db: &rusqlite::Connection, project: &Value, resource: &Value) -> Resu
 
 fn settled_deletion(resource: &Value, mut binding: Value) -> Value {
     binding["base"] = resource.clone();
-    if !binding["paths"].is_array() || (resource["kind"] == "session" && resource["source"] == "pi")
+    if !binding["paths"].is_array()
+        || (resource["kind"] == "session"
+            && crate::agent_sessions::snapshot_source(&resource["source"]))
     {
         binding["paths"] = json!([]);
     }
@@ -215,7 +217,10 @@ pub fn deletion_complete(resource: &Value, binding: &Value) -> Result<bool> {
     if resource["deleted"] != true {
         return Ok(false);
     }
-    if resource["kind"] == "session" && resource["source"] == "pi" {
+    // Pi and OpenCode sessions belong to their agent. Orka only ever had a
+    // shared snapshot, so acknowledging the deletion touches no native files.
+    if resource["kind"] == "session" && crate::agent_sessions::snapshot_source(&resource["source"])
+    {
         return Ok(true);
     }
     let Some(paths) = binding["paths"].as_array() else {

@@ -883,8 +883,8 @@ pub(crate) fn snapshot_handoff_prompt(
     revision: &Value,
 ) -> Result<Value> {
     let resource = &snapshot.resource;
-    let source = if resource["source"] == "pi" {
-        "Pi"
+    let source = if crate::agent_sessions::snapshot_source(&resource["source"]) {
+        crate::agent_sessions::name(resource["source"].as_str().unwrap_or(""))
     } else {
         Tool::parse(resource["source"].as_str().unwrap_or(""))?.name()
     };

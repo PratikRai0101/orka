@@ -1,0 +1,489 @@
+//! OpenCode keeps sessions in its own database. Orka reads them only through
+//! OpenCode's `session list` and `session export` commands, then mirrors each
+//! export as one JSONL snapshot that the session indexer reads like a file
+//! transcript. Orka never writes OpenCode's data.
+use crate::db::{self, Result};
+use serde_json::{json, Value};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::Read,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_OUTPUT: u64 = 256 * 1024 * 1024;
+
+/// Orka-owned mirror of OpenCode exports, one `<session id>.jsonl` per session.
+pub(crate) fn directory() -> Result<PathBuf> {
+    Ok(db::root()?.join("opencode-sessions"))
+}
+
+fn data_files() -> Result<Vec<PathBuf>> {
+    let data = match std::env::var_os("XDG_DATA_HOME").filter(|p| !p.is_empty()) {
+        Some(path) if Path::new(&path).is_absolute() => PathBuf::from(path),
+        _ => db::home()?.join(".local/share"),
+    };
+    let database = data.join("opencode/opencode.db");
+    Ok(vec![database.with_extension("db-wal"), database])
+}
+
+/// Changes whenever OpenCode commits to its database, so unchanged history
+/// costs a few stat calls instead of a CLI launch on every scan.
+fn fingerprint() -> Result<Value> {
+    let mut parts = Vec::new();
+    for path in data_files()? {
+        let state = fs::metadata(&path).ok().map(|meta| {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|time| time.as_nanos().to_string());
+            json!([meta.len(), modified])
+        });
+        parts.push(state.unwrap_or(Value::Null));
+    }
+    Ok(json!(parts))
+}
+
+pub(crate) fn binary() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("ORKA_TEST_HOME").is_some() {
+        // Tests never read the developer's own OpenCode history.
+        return std::env::var_os("ORKA_TEST_OPENCODE").map(PathBuf::from);
+    }
+    first_supported(crate::native::installed("opencode").ok()?)
+}
+
+/// An older OpenCode earlier in the search order must not hide a newer one.
+fn first_supported(candidates: Vec<PathBuf>) -> Option<PathBuf> {
+    candidates.into_iter().find(|binary| supported(binary))
+}
+
+/// OpenCode 2.4 added `--standalone`, which keeps Orka off OpenCode's
+/// background service, and `--session` for opening a session. A completed
+/// answer is cached until the executable is replaced or changed.
+fn supported(binary: &Path) -> bool {
+    static CHECKED: Mutex<Option<HashMap<PathBuf, (Value, bool)>>> = Mutex::new(None);
+    let state = fs::metadata(binary)
+        .map(|meta| {
+            use std::os::unix::fs::MetadataExt;
+            json!([
+                meta.ino(),
+                meta.len(),
+                meta.mtime(),
+                meta.mtime_nsec(),
+                meta.ctime(),
+                meta.ctime_nsec()
+            ])
+        })
+        .unwrap_or(Value::Null);
+    let cached = CHECKED.lock().ok().and_then(|checked| {
+        checked
+            .as_ref()?
+            .get(binary)
+            .filter(|(seen, _)| *seen == state)
+            .map(|(_, ok)| *ok)
+    });
+    if let Some(ok) = cached {
+        return ok;
+    }
+    // A launch that fails or times out is checked again next time.
+    let Ok(help) = run(binary, Path::new("/"), &["--help"]) else {
+        return false;
+    };
+    let help = String::from_utf8_lossy(&help);
+    let ok = help.contains("--session") && help.contains("--standalone");
+    if let Ok(mut checked) = CHECKED.lock() {
+        checked
+            .get_or_insert_with(HashMap::new)
+            .insert(binary.to_path_buf(), (state, ok));
+    }
+    ok
+}
+
+/// Whether only copies too old for Orka are installed.
+fn only_unsupported() -> bool {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("ORKA_TEST_HOME").is_some() {
+        return false;
+    }
+    crate::native::installed("opencode").is_ok_and(|found| !found.is_empty())
+}
+
+fn run(binary: &Path, cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let mut child = Command::new(binary)
+        .args(args)
+        .current_dir(cwd)
+        .env("PATH", crate::native::cli_path(binary))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Could not run OpenCode: {e}"))?;
+    let mut stdout = child.stdout.take().ok_or("OpenCode output unavailable")?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        (&mut stdout)
+            .take(MAX_OUTPUT + 1)
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
+    });
+    let deadline = Instant::now() + COMMAND_TIMEOUT;
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("OpenCode did not respond in time".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let bytes = reader
+        .join()
+        .map_err(|_| "OpenCode output unavailable")?
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("OpenCode could not read its sessions".into());
+    }
+    if bytes.len() as u64 > MAX_OUTPUT {
+        return Err("OpenCode session is too large to share".into());
+    }
+    Ok(bytes)
+}
+
+/// Turn one `opencode session export` document into snapshot records.
+pub(crate) fn records(export: &Value) -> Result<Vec<Value>> {
+    let info = &export["info"];
+    let id = info["id"].as_str().ok_or("Missing OpenCode session ID")?;
+    let cwd = info["location"]["directory"]
+        .as_str()
+        .ok_or("Missing OpenCode session directory")?;
+    let mut records = vec![json!({
+        "type": "opencode.session",
+        "version": 1,
+        "id": id,
+        "cwd": cwd,
+        "info": info,
+    })];
+    records.extend(
+        export["messages"]
+            .as_array()
+            .ok_or("Missing OpenCode messages")?
+            .iter()
+            .map(|message| json!({"type": "opencode.message", "message": message})),
+    );
+    crate::native::session_info("opencode", &records)?;
+    Ok(records)
+}
+
+/// The `info.time.updated` stamp of a mirrored session, read from its header.
+fn mirrored_update(path: &Path) -> Option<Value> {
+    let file = fs::File::open(path).ok()?;
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut line).ok()?;
+    let header: Value = serde_json::from_str(&line).ok()?;
+    (header["type"] == "opencode.session").then(|| header["info"]["time"]["updated"].clone())
+}
+
+fn mirrored_cwd(path: &Path) -> Option<PathBuf> {
+    let file = fs::File::open(path).ok()?;
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut line).ok()?;
+    let header: Value = serde_json::from_str(&line).ok()?;
+    header["cwd"].as_str().map(PathBuf::from)
+}
+
+pub(crate) fn mirror(directory: &Path, records: &[Value]) -> Result<PathBuf> {
+    let id = records[0]["id"]
+        .as_str()
+        .ok_or("Missing OpenCode session ID")?;
+    if !crate::session_translation::opencode_session_id(id) {
+        return Err("Invalid OpenCode session ID".into());
+    }
+    let path = directory.join(format!("{id}.jsonl"));
+    db::atomic(&path, &crate::native::encode(records))?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+fn ensure_directory(directory: &Path) -> Result<()> {
+    if fs::symlink_metadata(directory).is_ok_and(|meta| !meta.is_dir()) {
+        return Err("OpenCode session mirror is not a folder".into());
+    }
+    fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+    fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())
+}
+
+/// Bring the mirror up to date for OpenCode sessions started under `root`.
+/// `relevant` decides which listed directories belong to the connected folder
+/// (including its worktrees). Sessions OpenCode no longer lists for those
+/// directories leave the mirror; a listing failure removes nothing.
+pub(crate) fn refresh(
+    db: &rusqlite::Connection,
+    root: &Path,
+    relevant: &dyn Fn(&Path) -> bool,
+) -> Result<()> {
+    let Some(binary) = binary() else {
+        if only_unsupported() {
+            return Err("Install OpenCode 2.4 or later to list its sessions.".into());
+        }
+        return Ok(());
+    };
+    let directory = directory()?;
+    let key = format!("opencodeMirror:{}", root.display());
+    let source = json!({"fingerprint": fingerprint()?, "binary": binary});
+    let saved = db::get(db, &key)?;
+    // The listing only changes when OpenCode writes its database. Relevance is
+    // checked again on every scan because worktrees can change on their own.
+    let listed = if saved["source"] == source && saved["sessions"].is_array() {
+        saved["sessions"].clone()
+    } else {
+        serde_json::from_slice::<Value>(&run(
+            &binary,
+            root,
+            &[
+                "session",
+                "list",
+                "--standalone",
+                "--format",
+                "json",
+                "--max-count",
+                "100000",
+            ],
+        )?)
+        .ok()
+        .filter(Value::is_array)
+        .ok_or("Unknown OpenCode session list format")?
+    };
+    let sessions = listed
+        .as_array()
+        .ok_or("Unknown OpenCode session list format")?;
+    ensure_directory(&directory)?;
+    let mut current = HashSet::new();
+    let mut failures = Vec::new();
+    if sessions.len() >= 100000 {
+        failures.push("OpenCode session listing reached its limit".into());
+    }
+    for session in sessions {
+        let (Some(id), Some(cwd)) = (session["id"].as_str(), session["directory"].as_str()) else {
+            failures.push("Incomplete OpenCode session list entry".into());
+            continue;
+        };
+        if !crate::session_translation::opencode_session_id(id) || !Path::new(cwd).is_absolute() {
+            failures.push("Invalid OpenCode session list entry".into());
+            continue;
+        }
+        if !relevant(Path::new(cwd)) {
+            continue;
+        }
+        current.insert(id.to_owned());
+        let path = directory.join(format!("{id}.jsonl"));
+        if mirrored_update(&path).is_some_and(|updated| updated == session["updated"])
+            && mirrored_cwd(&path).as_deref() == Some(Path::new(cwd))
+        {
+            continue;
+        }
+        let exported = run(&binary, root, &["session", "export", "--standalone", id])
+            .and_then(|bytes| {
+                serde_json::from_slice::<Value>(&bytes)
+                    .map_err(|_| "Unknown OpenCode export format".into())
+            })
+            .and_then(|export| records(&export));
+        match exported {
+            Ok(records) if records[0]["id"] == id && records[0]["cwd"] == cwd => {
+                mirror(&directory, &records)?;
+            }
+            Ok(_) => failures.push(format!(
+                "{id}: OpenCode exported a different session or directory"
+            )),
+            Err(error) => failures.push(format!("{id}: {error}")),
+        }
+    }
+    if !failures.is_empty() {
+        return Err(format!(
+            "Some OpenCode sessions could not be read: {}",
+            failures.join("; ")
+        ));
+    }
+    for entry in fs::read_dir(&directory).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        let Some(id) = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|_| path.extension().is_some_and(|ext| ext == "jsonl"))
+        else {
+            continue;
+        };
+        if !current.contains(id) && mirrored_cwd(&path).is_some_and(|cwd| relevant(&cwd)) {
+            fs::remove_file(&path).map_err(|e| e.to_string())?;
+        }
+    }
+    db::set(db, &key, &json!({"source": source, "sessions": listed}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_cli(directory: &Path, name: &str, help: &str) -> PathBuf {
+        let path = directory.join(name);
+        fs::write(&path, format!("#!/bin/sh\nprintf '%s\\n' '{help}'\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_opencode_installer_copy_and_path_are_searched_before_package_manager_folders() {
+        let _lock = crate::tests::SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = tempfile::tempdir().unwrap();
+        let installer = home.path().join(".opencode/bin");
+        let local = home.path().join(".local/bin");
+        let listed = home.path().join("listed");
+        for directory in [&installer, &local, &listed] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        let old = fake_cli(&installer, "opencode", "-s, --session");
+        let current = fake_cli(&listed, "opencode", "--session --standalone");
+        fake_cli(&local, "opencode", "--session --standalone");
+        let saved = (std::env::var_os("ORKA_TEST_HOME"), std::env::var_os("PATH"));
+        let mut path = vec![listed.clone(), installer.clone()];
+        path.extend(saved.1.iter().flat_map(std::env::split_paths));
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        std::env::set_var("PATH", std::env::join_paths(path).unwrap());
+        let found = crate::native::installed("opencode");
+        for (key, value) in [("ORKA_TEST_HOME", saved.0), ("PATH", saved.1)] {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+        let found = found.unwrap();
+        let position = |path: &Path| found.iter().position(|found| found == path).unwrap();
+        assert_eq!(position(&old), 0);
+        assert!(position(&current) < position(&local.join("opencode")));
+        assert_eq!(found.iter().filter(|path| **path == old).count(), 1);
+        // The older installer copy is skipped for the next copy on PATH.
+        assert_eq!(first_supported(found), Some(current));
+    }
+
+    #[test]
+    fn an_older_opencode_earlier_in_the_search_does_not_hide_a_supported_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let old = fake_cli(
+            directory.path(),
+            "old",
+            "-s, --session  session id to continue",
+        );
+        let current = fake_cli(
+            directory.path(),
+            "current",
+            "--session, -s string  Session ID --standalone  Run with a private server",
+        );
+        let broken = directory.path().join("broken");
+        fs::write(&broken, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&broken, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            first_supported(vec![broken.clone(), old.clone(), current.clone()]),
+            Some(current.clone())
+        );
+        assert_eq!(first_supported(vec![old.clone(), broken]), None);
+        // Upgrading a copy in place is noticed despite the cached answer.
+        fake_cli(
+            directory.path(),
+            "old",
+            "--session --standalone and more help text",
+        );
+        assert_eq!(first_supported(vec![old.clone(), current]), Some(old));
+        // A copy that failed to start is checked again instead of staying hidden.
+        let ready = directory.path().join("ready");
+        let blocked = directory.path().join("blocked");
+        fs::write(
+            &blocked,
+            format!(
+                "#!/bin/sh\n[ -f '{}' ] || exit 1\necho '--session --standalone'\n",
+                ready.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(first_supported(vec![blocked.clone()]), None);
+        fs::write(&ready, "").unwrap();
+        assert_eq!(first_supported(vec![blocked.clone()]), Some(blocked));
+    }
+
+    fn export() -> Value {
+        json!({
+            "info": {"id": "ses_abc123", "title": "Fix login", "location": {"directory": "/work/app"}, "time": {"updated": 2}},
+            "messages": [
+                {"id": "msg_1", "type": "synthetic", "text": "Goal set"},
+                {"id": "msg_2", "type": "user", "text": "Fix the login form"},
+                {"id": "msg_3", "type": "assistant", "content": [{"type": "reasoning", "text": "hidden"}, {"type": "text", "text": "Fixed"}]},
+                {"id": "msg_4", "type": "idle", "outcome": "succeeded"}
+            ]
+        })
+    }
+
+    #[test]
+    fn exports_become_snapshot_records() {
+        let records = records(&export()).unwrap();
+        assert_eq!(records[0]["type"], "opencode.session");
+        assert_eq!(records[0]["cwd"], "/work/app");
+        assert_eq!(records[1]["message"]["id"], "msg_1");
+        let (id, cwd, title) = crate::native::session_info("opencode", &records).unwrap();
+        assert_eq!(
+            (id.as_str(), cwd, title.as_str()),
+            ("ses_abc123", PathBuf::from("/work/app"), "Fix login")
+        );
+        let messages = crate::session_presentation::conversation_messages(&records);
+        let shown: Vec<_> = messages.iter().map(|m| (m.role, m.text.as_str())).collect();
+        assert_eq!(
+            shown,
+            [("user", "Fix the login form"), ("assistant", "Fixed")]
+        );
+    }
+
+    #[test]
+    fn invalid_exports_are_rejected() {
+        let mut duplicate = export();
+        duplicate["messages"][1]["id"] = json!("msg_1");
+        let mut relative = export();
+        relative["info"]["location"]["directory"] = json!("work/app");
+        let mut parent = export();
+        parent["info"]["location"]["directory"] = json!("/work/../app");
+        let mut id = export();
+        id["info"]["id"] = json!("../ses_x");
+        let mut untyped = export();
+        untyped["messages"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("type");
+        for export in [duplicate, relative, parent, id, untyped] {
+            assert!(records(&export).is_err(), "{export}");
+        }
+    }
+
+    #[test]
+    fn mirrors_are_private_files_named_by_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let records = records(&export()).unwrap();
+        let path = mirror(directory.path(), &records).unwrap();
+        assert_eq!(path, directory.path().join("ses_abc123.jsonl"));
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(mirrored_update(&path), Some(json!(2)));
+        assert_eq!(mirrored_cwd(&path), Some(PathBuf::from("/work/app")));
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(crate::native::complete_records(&bytes).unwrap(), records);
+    }
+}

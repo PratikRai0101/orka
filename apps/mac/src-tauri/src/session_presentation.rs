@@ -192,6 +192,15 @@ pub fn name_line(name: &str) -> Option<String> {
 }
 
 pub fn title(records: &[Value]) -> Option<String> {
+    if let Some(title) = records
+        .first()
+        .filter(|record| record["type"] == "opencode.session")
+        .and_then(|record| record["info"]["title"].as_str())
+    {
+        if let Some(title) = request_text(&crate::session_redaction::SessionRedactor::text(title)) {
+            return Some(title);
+        }
+    }
     if let Some(name) = native_name(records).and_then(|name| name_title(&name)) {
         return Some(name);
     }

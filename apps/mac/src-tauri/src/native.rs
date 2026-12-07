@@ -15,18 +15,38 @@ use std::{
 };
 use uuid::Uuid;
 pub fn binary(tool: &str) -> Result<PathBuf> {
-    if !["codex", "claude", "pi"].contains(&tool) {
+    installed(tool)?
+        .into_iter()
+        .next()
+        .ok_or(format!("Install {tool} to enable native sessions"))
+}
+
+/// Every installed executable for `tool`, most preferred first.
+pub(crate) fn installed(tool: &str) -> Result<Vec<PathBuf>> {
+    if !["codex", "claude", "pi", "opencode"].contains(&tool) {
         return Err("Unknown tool".into());
     }
-    let mut candidates = vec![
-        db::home()?.join(".local/bin").join(tool),
+    let home = db::home()?;
+    let fixed = [
+        home.join(".local/bin").join(tool),
         PathBuf::from("/opt/homebrew/bin").join(tool),
         PathBuf::from("/usr/local/bin").join(tool),
     ];
-    if let Some(path) = std::env::var_os("PATH") {
-        candidates.extend(std::env::split_paths(&path).map(|p| p.join(tool)));
+    let listed: Vec<_> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).map(|p| p.join(tool)).collect())
+        .unwrap_or_default();
+    let mut candidates = Vec::new();
+    if tool == "opencode" {
+        // OpenCode's installer updates its own copy, and PATH reflects the
+        // user's choice. A package manager copy in a fixed folder can be much
+        // older.
+        candidates.push(home.join(".opencode/bin/opencode"));
+        candidates.extend(listed);
+        candidates.extend(fixed);
+    } else {
+        candidates.extend(fixed);
+        candidates.extend(listed);
     }
-    let home = db::home()?;
     for directory in [
         ".volta/bin",
         ".npm-global/bin",
@@ -57,14 +77,16 @@ pub fn binary(tool: &str) -> Result<PathBuf> {
             candidates.push(applications.join("ChatGPT.app/Contents/Resources/codex"));
         }
     }
-    candidates
+    let mut seen = std::collections::HashSet::new();
+    Ok(candidates
         .into_iter()
-        .find(|p| {
+        .filter(|p| {
             use std::os::unix::fs::PermissionsExt;
             fs::metadata(p)
                 .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
         })
-        .ok_or(format!("Install {tool} to enable native sessions"))
+        .filter(|p| seen.insert(p.clone()))
+        .collect())
 }
 pub(crate) fn cli_path(binary: &Path) -> std::ffi::OsString {
     let mut paths = vec![binary
@@ -582,12 +604,12 @@ pub fn session_cwd(tool: &str, records: &[Value]) -> Result<PathBuf> {
     if !cwd.is_absolute() {
         return Err("Session cwd must be absolute".into());
     }
-    if tool == "pi"
+    if matches!(tool, "pi" | "opencode")
         && cwd
             .components()
             .any(|part| part == std::path::Component::ParentDir)
     {
-        return Err("Pi session cwd cannot contain parent components".into());
+        return Err("Session cwd cannot contain parent components".into());
     }
     Ok(cwd)
 }
@@ -604,6 +626,8 @@ pub fn session_info(tool: &str, records: &[Value]) -> Result<(String, PathBuf, S
             .filter(|record| record["type"] == "message")
             .find_map(title_from_record)
             .unwrap_or_else(|| "Pi session".into())
+    } else if tool == "opencode" {
+        crate::session_presentation::title(records).unwrap_or_else(|| "OpenCode session".into())
     } else {
         transcript_title(records)
     };

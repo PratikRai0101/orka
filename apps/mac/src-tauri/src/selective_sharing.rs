@@ -14,8 +14,6 @@ pub(crate) const LEGACY_UNGOVERNED: &str =
     "409: This project does not use approvals. Review the snapshot again to confirm a direct share.";
 const LEGACY_CHANGED: &str =
     "409: The shared item changed before Orka confirmed the earlier share. Check the shared version and review the snapshot again.";
-pub(crate) const PI_SERVICE_UPGRADE: &str =
-    "Update the Orka service to share Pi sessions. The selected snapshot is queued on this Mac.";
 
 pub(crate) const OWNER_DECISION_PENDING: &str =
     "503: Memory consolidation pending: owner_decision_pending";
@@ -243,6 +241,8 @@ pub(crate) fn preview_from_local_with_progress(
         "Team members can read this compressed conversation and use it to start a continuation."
     } else if is_pi {
         "This snapshot includes all saved branches, including abandoned branches, tool records and reasoning omitted from the reader. Later edits and future turns stay private unless you share again."
+    } else if resource["source"] == "opencode" {
+        "This snapshot includes reasoning, tool records and OpenCode prompts not shown in the reader. Future turns stay private unless you share again."
     } else {
         "This exact snapshot will be shared. Later edits and future turns remain private unless automatic sharing is enabled or you explicitly share again."
     };
@@ -713,8 +713,9 @@ pub async fn send(db: &Connection, owner: &str, queued: &Value) -> Result<Value>
     if capabilities["selectedSharing"] != 1 {
         return Err(SELECTED_SHARING_UPGRADE.into());
     }
-    if queued["value"]["resource"]["source"] == "pi" && capabilities["piSessions"] != 1 {
-        return Err(PI_SERVICE_UPGRADE.into());
+    let source = queued["value"]["resource"]["source"].as_str().unwrap_or("");
+    if !crate::agent_sessions::supported(source, &capabilities) {
+        return Err(crate::agent_sessions::service_upgrade(source).unwrap_or_default());
     }
     let device = queued["value"]["deviceId"]
         .as_str()
@@ -863,7 +864,7 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
             }
             crate::memory_upload_review::apply_memory_event(db, &result["receipt"], outcome)?;
             if status == "published"
-                && actual["source"] != "pi"
+                && !crate::agent_sessions::snapshot_source(&actual["source"])
                 && actual["resourceId"] == receipt["localResourceId"]
                 && actual["files"] == selected["files"]
                 && receipt["paths"]
@@ -1032,7 +1033,7 @@ async fn command_bound(
 pub(crate) fn queued_receipt(id: &str, error: &str) -> Value {
     let mut receipt =
         json!({"requestId":id,"status":"queued","error":error,"automaticSharingChanged":false});
-    if error == SELECTED_SHARING_UPGRADE || error == PI_SERVICE_UPGRADE {
+    if error == SELECTED_SHARING_UPGRADE || crate::agent_sessions::service_upgrade_error(error) {
         receipt["reason"] = json!("unsupported");
     } else if sync::project_held_error(error) {
         receipt["reason"] = json!("project_inactive");

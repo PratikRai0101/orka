@@ -23,6 +23,7 @@ pub enum Format {
     CodexPaginated,
     Claude,
     Pi,
+    OpenCode,
 }
 
 pub fn metadata<'a>(tool: &str, records: &'a [Value]) -> Result<&'a Value> {
@@ -49,6 +50,10 @@ pub fn metadata<'a>(tool: &str, records: &'a [Value]) -> Result<&'a Value> {
             .first()
             .filter(|r| r["type"] == "session")
             .ok_or("Missing Pi session header".into()),
+        "opencode" => records
+            .first()
+            .filter(|r| r["type"] == "opencode.session")
+            .ok_or("Missing OpenCode session header".into()),
         _ => Err("Unknown session tool".into()),
     }
 }
@@ -83,6 +88,9 @@ pub fn resume_cwd(tool: &str, records: &[Value]) -> Option<std::path::PathBuf> {
 
 pub fn format(tool: &str, records: &[Value]) -> Result<Format> {
     let meta = metadata(tool, records)?;
+    if tool == "opencode" {
+        return opencode_format(meta, records);
+    }
     let id_key = if tool == "claude" { "sessionId" } else { "id" };
     Uuid::parse_str(meta[id_key].as_str().ok_or("Missing native ID")?)
         .map_err(|_| "Invalid native session ID")?;
@@ -117,6 +125,40 @@ pub fn format(tool: &str, records: &[Value]) -> Result<Format> {
         Some("legacy") if meta["history_base"].is_null() => Ok(Format::CodexLegacy),
         _ => Err("Unsupported Codex history format; source preserved".into()),
     }
+}
+
+/// OpenCode session IDs are opaque `ses_` identifiers rather than UUIDs.
+pub fn opencode_session_id(id: &str) -> bool {
+    id.strip_prefix("ses_").is_some_and(|rest| {
+        (1..=64).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+/// An OpenCode snapshot is its session export split into lines: a header that
+/// names the session and its directory, then each exported message in order.
+fn opencode_format(meta: &Value, records: &[Value]) -> Result<Format> {
+    let id = meta["id"].as_str().ok_or("Missing native ID")?;
+    let cwd = meta["cwd"].as_str().ok_or("Missing session cwd")?;
+    if meta["version"] != 1
+        || !opencode_session_id(id)
+        || meta["info"]["id"] != id
+        || meta["info"]["location"]["directory"] != cwd
+    {
+        return Err("Unknown OpenCode session format; original preserved".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for record in &records[1..] {
+        let message = &record["message"];
+        if record["type"] != "opencode.message"
+            || !message["type"].is_string()
+            || !message["id"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty() && seen.insert(id))
+        {
+            return Err("Unsupported OpenCode session record; original preserved".into());
+        }
+    }
+    Ok(Format::OpenCode)
 }
 
 #[derive(Clone)]
@@ -181,6 +223,24 @@ fn full_content(content: &Value) -> String {
     }
 }
 
+fn opencode_message(value: &Value) -> Option<Message> {
+    let (role, content, hidden) = match value["type"].as_str()? {
+        "user" => ("user", &value["text"], false),
+        // Goals and compaction prompts are written by OpenCode, not the person.
+        "synthetic" => ("user", &value["text"], true),
+        "system" => ("system", &value["text"], true),
+        "assistant" => ("assistant", &value["content"], false),
+        _ => return None,
+    };
+    let full_text = full_content(content);
+    (!full_text.is_empty()).then(|| Message {
+        role,
+        text: text_content(content),
+        full_text,
+        hidden,
+    })
+}
+
 fn message_fields<'a>(kind: &str, record: &'a Value) -> Option<(&'a Value, usize)> {
     match kind {
         "response_item" => Some((&record["payload"], 0)),
@@ -200,11 +260,14 @@ fn message_fields<'a>(kind: &str, record: &'a Value) -> Option<(&'a Value, usize
 pub(crate) fn is_transcript_candidate(record: &Value) -> bool {
     record["type"]
         .as_str()
-        .is_some_and(|kind| message_fields(kind, record).is_some())
+        .is_some_and(|kind| kind == "opencode.message" || message_fields(kind, record).is_some())
 }
 
 pub(crate) fn message(record: &Value) -> Option<(Message, usize)> {
     let kind = record["type"].as_str()?;
+    if kind == "opencode.message" {
+        return opencode_message(&record["message"]).map(|message| (message, 0));
+    }
     let (value, tier) = message_fields(kind, record)?;
     let role = match value["role"]
         .as_str()

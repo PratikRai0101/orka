@@ -172,6 +172,7 @@ export function SessionLauncher({
           ? `Fork and open in ${label}`
           : `Open in ${label}`;
   useEffect(() => {
+    if (!tool) return;
     let cancelled = false;
     void invoke<SessionLaunchOption[]>("session_launch_options", {
       id: resource.resourceId,
@@ -191,7 +192,7 @@ export function SessionLauncher({
     return () => {
       cancelled = true;
     };
-  }, [key, resource.resourceId, refresh]);
+  }, [key, resource.resourceId, refresh, tool]);
 
   const hintId = (name: string) => `${hints}-${name}`;
   const renderOption = (option: SessionLaunchOption) => {
@@ -237,6 +238,8 @@ export function SessionLauncher({
       </React.Fragment>
     );
   };
+  // Sessions from agents Orka cannot open yet stay readable and shareable.
+  if (!tool) return null;
   return (
     <div className="session-launcher">
       <Button

@@ -429,6 +429,7 @@ fn session_home(tool: &str) -> Result<PathBuf> {
         "codex" => native::codex_home(),
         "claude" => Ok(native::claude_home()?.join("projects")),
         "pi" => crate::pi_sessions::directory(),
+        "opencode" => crate::opencode_sessions::directory(),
         _ => Err("Unsupported session provider".into()),
     }
 }
@@ -1083,6 +1084,8 @@ pub fn native_binding(db: &Connection, resource: &Value) -> Result<Option<Value>
         crate::native::codex_home()?
     } else if resource["source"] == "pi" {
         crate::pi_sessions::directory()?
+    } else if resource["source"] == "opencode" {
+        crate::opencode_sessions::directory()?
     } else {
         crate::native::claude_home()?
     };
@@ -1093,7 +1096,9 @@ pub fn native_binding(db: &Connection, resource: &Value) -> Result<Option<Value>
     {
         return Err("This session uses a different native home. Open the collection again.".into());
     }
-    let bytes = if resource["source"] == "codex" || resource["source"] == "pi" {
+    let bytes = if resource["source"] == "codex"
+        || crate::agent_sessions::snapshot_source(&resource["source"])
+    {
         crate::history::read_session(path)?
     } else {
         std::fs::read(path).map_err(|e| e.to_string())?

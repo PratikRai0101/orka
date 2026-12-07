@@ -823,7 +823,8 @@ fn collect_with_session(
     if let Some(native_id) = native_id {
         if let Some(b) = db::rows(
             db,
-            "SELECT value FROM bindings WHERE project=? AND json_extract(value,'$.nativeId')=? AND coalesce(json_extract(value,'$.base.sourceId'),'')=? AND (json_extract(value,'$.base.source')=? OR (? != 'pi' AND json_extract(value,'$.base.source') IS NULL))",
+            // Legacy bindings predate the provider field and must keep matching.
+            "SELECT value FROM bindings WHERE project=? AND json_extract(value,'$.nativeId')=? AND coalesce(json_extract(value,'$.base.sourceId'),'')=? AND (json_extract(value,'$.base.source')=? OR (? IN ('codex','claude') AND json_extract(value,'$.base.source') IS NULL))",
             &[&project_id, &native_id, &project["sourceId"].as_str().unwrap_or(""), &source, &source],
         )?
         .first()
@@ -868,11 +869,12 @@ fn collect_with_session(
         } else {
             None
         };
-        resource["contextSources"] = if source == "pi" || oversized.is_some() {
-            json!([])
-        } else {
-            scanned_sources(db, project, logical, native_id)?
-        };
+        resource["contextSources"] =
+            if crate::agent_sessions::snapshot_source(source) || oversized.is_some() {
+                json!([])
+            } else {
+                scanned_sources(db, project, logical, native_id)?
+            };
         let previous = db::rows(db, "SELECT value FROM local_resources WHERE id=?", &[&id])?
             .into_iter()
             .next()
@@ -1383,15 +1385,22 @@ fn refresh_catalog(
         let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
         let previous = db::rows(&tx, "SELECT value FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND coalesce(json_extract(value,'$.resource.sourceId'),'')=?", &[&id,&kind,&source_id])?;
         let scan = scan_source(&tx, &source, false, progress, claude_scan.as_ref());
+        let scan_prefix = format!("{scan_id}:scan:");
         let failures = db::rows(
             &tx,
-            "SELECT json_object('error',error) FROM errors WHERE source GLOB ? OR (? AND source GLOB ?)",
+            "SELECT json_object('source',source,'error',error) FROM errors WHERE source GLOB ? OR (? AND source GLOB ?)",
             &[
-                &format!("{scan_id}:scan:*"),
+                &format!("{scan_prefix}*"),
                 &reads_history,
                 &format!("{}*", history::UNATTRIBUTED_SESSION_PREFIX),
             ],
         )?;
+        let mut unavailable_snapshots: BTreeSet<_> = failures
+            .iter()
+            .filter_map(|failure| failure["source"].as_str()?.strip_prefix(&scan_prefix))
+            .filter(|tool| crate::agent_sessions::snapshot_source(*tool))
+            .collect();
+        let mut can_prune = unavailable_snapshots.len() == failures.len();
         let mut messages = failures
             .iter()
             .filter_map(|value| value["error"].as_str().map(str::to_owned))
@@ -1413,6 +1422,11 @@ fn refresh_catalog(
                                 }))
                 });
                 if previously_discovered && !directory.is_dir() {
+                    if crate::agent_sessions::snapshot_source(tool) {
+                        unavailable_snapshots.insert(tool);
+                    } else {
+                        can_prune = false;
+                    }
                     messages.push(format!(
                         "{tool} history is unavailable; keeping previously discovered items"
                     ));
@@ -1421,8 +1435,11 @@ fn refresh_catalog(
         }
         match scan {
             Ok(()) => {
-                if messages.is_empty() {
-                    tx.execute("DELETE FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND coalesce(json_extract(value,'$.resource.sourceId'),'')=? AND coalesce(json_extract(value,'$.generation'),'')!=?",params![id,kind,source_id,generation]).map_err(|e|e.to_string())?;
+                if can_prune {
+                    tx.execute(
+                        "DELETE FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND coalesce(json_extract(value,'$.resource.sourceId'),'')=? AND coalesce(json_extract(value,'$.generation'),'')!=? AND coalesce(json_extract(value,'$.resource.source'),'') NOT IN (SELECT value FROM json_each(?))",
+                        params![id, kind, source_id, generation, json!(unavailable_snapshots).to_string()],
+                    ).map_err(|e| e.to_string())?;
                 }
                 restore_catalog_metadata(&tx, id, previous)?;
                 tx.commit().map_err(|e| e.to_string())?;
@@ -1603,17 +1620,21 @@ fn collect_session_embedded_plans(
     Ok(())
 }
 
+/// Pi and OpenCode histories are private catalogs. Each session is shared
+/// only as an explicitly selected snapshot, so they are read only when
+/// building that catalog.
 fn session_directories(
     codex: &Path,
     claude: &Path,
-    include_pi: bool,
+    include_snapshots: bool,
 ) -> Result<Vec<(&'static str, PathBuf)>> {
     let mut directories = vec![
         ("codex", codex.join("sessions")),
         ("claude", claude.join("projects")),
     ];
-    if include_pi {
+    if include_snapshots {
         directories.push(("pi", crate::pi_sessions::directory()?));
+        directories.push(("opencode", crate::opencode_sessions::directory()?));
     }
     Ok(directories)
 }
@@ -2488,11 +2509,19 @@ fn scan_source(
         let codex_index = history::CodexSegmentIndex::new(&codex);
         let mut plan_dirs: HashMap<(PathBuf, &'static str), Result<PathBuf>> = HashMap::new();
         let mut last_history_progress = None;
-        let include_pi =
+        let include_snapshots =
             project["catalogOnly"] == true && crate::projects::sharing_allowed(project, "session");
-        for (tool, directory) in session_directories(&codex, &claude, include_pi)? {
+        if include_snapshots {
+            let relevant = |cwd: &Path| session_scope.checkout_scope(cwd).is_some();
+            if let Err(err) = crate::opencode_sessions::refresh(db, &root, &relevant) {
+                // Previously mirrored sessions stay listed; nothing is removed.
+                error(db, &format!("{scan_id}:scan:opencode"), &err)?;
+                sessions_complete = false;
+            }
+        }
+        for (tool, directory) in session_directories(&codex, &claude, include_snapshots)? {
             if !directory.exists() {
-                if tool != "pi" {
+                if !crate::agent_sessions::snapshot_source(tool) {
                     sessions_complete = false;
                 }
                 continue;
@@ -2564,7 +2593,9 @@ fn scan_source(
                                         let ancestors_valid = tool != "codex"
                                             || cached.ancestors_match(&codex_index, &checkout);
                                         let need_plans =
-                                            tool != "pi" && !checkout.historical && share_plans;
+                                            !crate::agent_sessions::snapshot_source(tool)
+                                                && !checkout.historical
+                                                && share_plans;
                                         let current_plans_dir = if need_plans {
                                             resolve_plans_dir(&mut plan_dirs, &checkout.scope, tool)
                                                 .ok()
@@ -2683,7 +2714,8 @@ fn scan_source(
                         }
                     }
                 }
-                let unrelated_prefix = if matches!(tool, "codex" | "pi") {
+                // Codex, Pi and OpenCode put the working directory in the first record.
+                let unrelated_prefix = if matches!(tool, "codex" | "pi" | "opencode") {
                     match history::session_route_prefix(e.path(), tool) {
                         Some((Some(id), cwd)) => {
                             session_scope.for_session(tool, &id, &cwd)?.is_none()
@@ -2887,7 +2919,10 @@ fn scan_source(
                 let mut cached_plans_dir = None;
                 let mut cached_plan_refs = Vec::new();
                 let mut cached_embedded_plans = Vec::new();
-                if tool != "pi" && !checkout.historical && share_plans {
+                if !crate::agent_sessions::snapshot_source(tool)
+                    && !checkout.historical
+                    && share_plans
+                {
                     let mut has_plan_file = false;
                     let mut plan_refs_ok = false;
                     match resolve_plans_dir(&mut plan_dirs, checkout_scope, tool) {

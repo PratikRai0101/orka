@@ -44,12 +44,16 @@ pub fn tools() -> Value {
     let shared: Vec<Value> = serde_json::from_str(include_str!("connector-tools.json"))
         .expect("Bundled connector catalog");
     for mut tool in shared {
+        // Newer protocol bundles include Pi and OpenCode. Keep the pinned catalog
+        // intact and require the service's capability before forwarding.
         if tool["name"] == "list_sessions" {
             let providers = tool["inputSchema"]["properties"]["provider"]["enum"]
                 .as_array_mut()
                 .expect("Bundled session provider filter");
-            if !providers.contains(&json!("pi")) {
-                providers.push(json!("pi"));
+            for source in crate::agent_sessions::SOURCES {
+                if !providers.contains(&json!(source)) {
+                    providers.push(json!(source));
+                }
             }
         }
         if tool["name"] == "prepare_claude_handoff" {
@@ -243,7 +247,8 @@ pub(crate) async fn call_session(
                     .map_err(|_| "Connector capability unavailable")?
                     .insert(binding.generation.clone());
             }
-            if name == "list_sessions" && arguments["provider"] == "pi" {
+            let provider = arguments["provider"].as_str().unwrap_or("");
+            if name == "list_sessions" && crate::agent_sessions::capability(provider).is_some() {
                 let capabilities = crate::sync::api_at(
                     &binding.account_id,
                     &binding.service_origin,
@@ -253,8 +258,11 @@ pub(crate) async fn call_session(
                 )
                 .await?;
                 binding.check_current()?;
-                if capabilities["piSessions"] != 1 {
-                    return Err("Update the Orka service to list shared Pi sessions.".into());
+                if !crate::agent_sessions::supported(provider, &capabilities) {
+                    return Err(format!(
+                        "Update the Orka service to list shared {} sessions.",
+                        crate::agent_sessions::name(provider)
+                    ));
                 }
             }
             return if name == "prepare_claude_handoff" {

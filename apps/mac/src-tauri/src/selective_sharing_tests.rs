@@ -872,9 +872,15 @@ fn discovers_pi_session_when_its_cwd_is_a_symlink_to_the_project() {
 fn queued_shares_name_a_service_update_only_when_one_is_needed() {
     for error in [
         "Update the Orka service to support one-off sharing. The selected snapshot is queued on this Mac.",
-        selective_sharing::PI_SERVICE_UPGRADE,
-    ] {
-        let receipt = selective_sharing::queued_receipt("request", error);
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain(
+        crate::agent_sessions::SOURCES
+            .iter()
+            .filter_map(|source| crate::agent_sessions::service_upgrade(source)),
+    ) {
+        let receipt = selective_sharing::queued_receipt("request", &error);
         assert_eq!(receipt["status"], "queued");
         assert_eq!(receipt["reason"], "unsupported");
     }
@@ -1301,4 +1307,200 @@ fn corrected_share_preserves_unrelated_waiting_held_and_more_recent_attempts() {
     )
     .unwrap();
     assert_eq!(pending, keep);
+}
+
+/// A stand-in `opencode` that answers `session list` and `session export`
+/// from fixture files, so the test never reads the developer's history.
+fn fake_opencode(home: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let fixtures = home.join("opencode-fixtures");
+    fs::create_dir_all(&fixtures).unwrap();
+    let script = fixtures.join("opencode");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nset -e\ncd '{0}'\n[ -f fail ] && exit 1\nif [ \"$2\" = list ]; then cat list.json; else cat \"$4.json\"; fi\n",
+            fixtures.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+struct OpenCodeOverride;
+impl Drop for OpenCodeOverride {
+    fn drop(&mut self) {
+        std::env::remove_var("ORKA_TEST_OPENCODE");
+    }
+}
+
+#[tokio::test]
+async fn opencode_session_discovery_mirrors_exports_and_queues_only_an_explicit_snapshot() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    f.db = db::open().unwrap();
+    let home = f._home.path().to_path_buf();
+    let fixtures = home.join("opencode-fixtures");
+    std::env::set_var("ORKA_TEST_OPENCODE", fake_opencode(&home));
+    let _restore = OpenCodeOverride;
+    let database = home.join(".local/share/opencode/opencode.db");
+    fs::create_dir_all(database.parent().unwrap()).unwrap();
+    fs::write(&database, "1").unwrap();
+    let root = f.root.canonicalize().unwrap();
+    let elsewhere = home.join("different-project");
+    let list = |sessions: &[(&str, &Path, u64)]| {
+        let listed: Vec<_> = sessions
+            .iter()
+            .map(|(id, cwd, updated)| json!({"id":id,"title":"Listed","updated":updated,"directory":cwd}))
+            .collect();
+        fs::write(fixtures.join("list.json"), json!(listed).to_string()).unwrap();
+    };
+    let export = |id: &str, cwd: &Path, updated: u64, reply: &str| {
+        fs::write(
+            fixtures.join(format!("{id}.json")),
+            json!({
+                "info": {"id": id, "title": "Fix login", "location": {"directory": cwd}, "time": {"updated": updated}},
+                "messages": [
+                    {"id": "msg_1", "type": "synthetic", "text": "A goal is now active"},
+                    {"id": "msg_2", "type": "user", "text": "Fix the login form"},
+                    {"id": "msg_3", "type": "assistant", "content": [{"type": "reasoning", "text": "Hidden reasoning"}, {"type": "text", "text": reply}]},
+                    {"id": "msg_4", "type": "idle", "outcome": "succeeded"}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    list(&[("ses_here1", &root, 1), ("ses_away1", &elsewhere, 1)]);
+    export("ses_here1", &root, 1, "Fixed it");
+    export("ses_away1", &elsewhere, 1, "Elsewhere");
+    let opencode = |f: &Fixture| -> Vec<Value> {
+        indexer::discover(&f.db, &f.project, "session")
+            .unwrap()
+            .into_iter()
+            .filter(|item| item["resource"]["source"] == "opencode")
+            .collect()
+    };
+
+    let found = opencode(&f);
+    assert_eq!(found.len(), 1);
+    let mirror = crate::opencode_sessions::directory()
+        .unwrap()
+        .join("ses_here1.jsonl");
+    assert!(mirror.is_file());
+    assert!(!mirror.with_file_name("ses_away1.jsonl").exists());
+    let resource = found[0]["resource"].clone();
+    assert_eq!(resource["title"], "Fix login");
+    assert_eq!(found[0]["nativeId"], "ses_here1");
+    let resource_id = resource["resourceId"].as_str().unwrap();
+    let page = crate::commands::session_messages(resource_id.into(), None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        page["messages"],
+        json!([
+            {"index":0,"role":"user","text":"Fix the login form"},
+            {"index":1,"role":"assistant","text":"Fixed it"}
+        ])
+    );
+    let prompt = crate::session_launcher::handoff_prompt(resource_id).unwrap();
+    assert!(prompt["text"].as_str().unwrap().contains("Fixed it"));
+
+    let mut auto = f.project.clone();
+    auto["sharing"]["session"] = json!(true);
+    indexer::scan(&f.db, &auto).unwrap();
+    assert!(f
+        .outbox()
+        .iter()
+        .all(|entry| entry["resource"]["source"] != "opencode"));
+
+    let mut request = input(&f);
+    request["kind"] = json!("session");
+    request["resourceId"] = json!(resource_id);
+    let preview = selective_sharing::preview(&f.db, &f.project, &request).unwrap();
+    assert!(preview["note"].as_str().unwrap().contains("reasoning"));
+    request["previewToken"] = preview["previewToken"].clone();
+    assert_eq!(
+        selective_sharing::queue(&f.db, &f.project, &request).unwrap()["status"],
+        "queued"
+    );
+    let queued = db::rows(
+        &f.db,
+        "SELECT value FROM outbox WHERE path=?",
+        &[&selective_sharing::QUEUE_PATH],
+    )
+    .unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0]["resource"]["source"], "opencode");
+    let records = crate::history::resource_records(&queued[0]["resource"]).unwrap();
+    assert_eq!(records[0]["type"], "opencode.session");
+    assert_eq!(records.len(), 5);
+
+    let mut incoming = queued[0]["resource"].clone();
+    incoming["resourceId"] = json!(uuid::Uuid::new_v4());
+    incoming["revision"] = json!(1);
+    sync::materialize(&f.db, &auto, &incoming).unwrap();
+    let cached = indexer::binding(&f.db, incoming["resourceId"].as_str().unwrap()).unwrap();
+    assert_eq!(cached["paths"], json!([]));
+
+    // Unchanged OpenCode data is not exported again.
+    export("ses_here1", &root, 2, "Changed without a database write");
+    opencode(&f);
+    assert!(!fs::read_to_string(&mirror).unwrap().contains("Changed"));
+    // A new turn reaches the mirror once OpenCode writes its database.
+    list(&[("ses_here1", &root, 2)]);
+    fs::write(&database, "22").unwrap();
+    let found = opencode(&f);
+    assert_eq!(found.len(), 1);
+    assert!(fs::read_to_string(&mirror).unwrap().contains("Changed"));
+
+    // OpenCode failures preserve that provider's last snapshot and still let
+    // a successful Pi scan remove a deleted local session.
+    let pi_directory = crate::pi_sessions::directory().unwrap();
+    fs::create_dir_all(&pi_directory).unwrap();
+    let pi_id = uuid::Uuid::new_v4().to_string();
+    let pi_file = pi_directory.join(format!("{pi_id}.jsonl"));
+    fs::write(
+        &pi_file,
+        native::encode(&[
+            json!({"type":"session","version":3,"id":pi_id,"cwd":root}),
+            json!({"type":"message","id":"root","parentId":null,"message":{"role":"user","content":"Explore Pi"}}),
+        ]),
+    )
+    .unwrap();
+    let discover = || indexer::discover(&f.db, &f.project, "session").unwrap();
+    let pi_resource = discover()
+        .into_iter()
+        .find(|item| item["nativeId"] == pi_id)
+        .unwrap();
+    let pi_resource_id = pi_resource["resource"]["resourceId"].as_str().unwrap();
+    fs::remove_file(pi_file).unwrap();
+    fs::write(fixtures.join("fail"), "").unwrap();
+    fs::write(&database, "333").unwrap();
+    let found = discover();
+    assert!(found.iter().any(|item| item["nativeId"] == "ses_here1"));
+    assert!(db::rows(
+        &f.db,
+        "SELECT value FROM local_resources WHERE id=?",
+        &[&pi_resource_id]
+    )
+    .unwrap()
+    .is_empty());
+    fs::remove_file(fixtures.join("fail")).unwrap();
+
+    // A malformed list entry and an export that moved between listing and
+    // export must leave the last good in-scope snapshot available.
+    let previous = fs::read(&mirror).unwrap();
+    fs::write(fixtures.join("list.json"), r#"[{"id":"ses_here1"}]"#).unwrap();
+    assert_eq!(opencode(&f).len(), 1);
+    assert_eq!(fs::read(&mirror).unwrap(), previous);
+    list(&[("ses_here1", &root, 3)]);
+    export("ses_here1", &elsewhere, 3, "Moved");
+    assert_eq!(opencode(&f).len(), 1);
+    assert_eq!(fs::read(&mirror).unwrap(), previous);
+
+    list(&[]);
+    assert!(opencode(&f).is_empty());
+    assert!(!mirror.exists());
 }

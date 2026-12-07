@@ -1,5 +1,8 @@
 import { expect, type Page } from "@playwright/test";
-import type { ProjectResource } from "../../../apps/mac/src/types.js";
+import type {
+  ProjectResource,
+  SnapshotSource,
+} from "../../../apps/mac/src/types.js";
 
 export interface LibraryState {
   user: string;
@@ -69,7 +72,7 @@ export async function resourceLibraryFixture(
       id: string,
       title: string,
       owner: string,
-      extra: Partial<Exclude<ProjectResource, { source: "pi" }>> = {},
+      extra: Partial<Exclude<ProjectResource, { source: SnapshotSource }>> = {},
     ): ProjectResource => ({
       resourceId: `${kind}-${id}`,
       projectId: "project",
