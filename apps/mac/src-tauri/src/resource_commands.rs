@@ -113,6 +113,8 @@ fn checked_paths(resource: &Value, source: &Value, binding: &Value) -> Result<Ve
                     crate::pi_sessions::directory()?
                 } else if resource["source"] == "opencode" {
                     crate::opencode_sessions::directory()?
+                } else if resource["source"] == "antigravity" {
+                    crate::antigravity_sessions::directory()?
                 } else {
                     crate::native::claude_home()?
                 }
@@ -345,6 +347,7 @@ pub(crate) fn preview_delete(db: &Connection, project: &Value, input: &Value) ->
         Some("plan") => "Removes this plan from shared project context and materialized plan files on Macs that sync plans. An extracted plan's original session remains intact.",
         Some("session") if resource["source"] == "pi" => "Removes this snapshot from shared history. The original Pi session stays on its Mac.",
         Some("session") if resource["source"] == "opencode" => "Removes this snapshot from shared history. The original OpenCode session stays on its Mac.",
+        Some("session") if resource["source"] == "antigravity" => "Removes this snapshot from shared history. The original Antigravity conversation stays on its Mac.",
         Some("session") => "Removes this session from shared history. Synced native copies may be archived in Codex or removed from Claude history. Active or locally changed sessions are preserved until reviewed.",
         _ => unreachable!(),
     };

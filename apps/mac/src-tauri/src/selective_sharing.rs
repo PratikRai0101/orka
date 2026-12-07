@@ -243,6 +243,8 @@ pub(crate) fn preview_from_local_with_progress(
         "This snapshot includes all saved branches, including abandoned branches, tool records and reasoning omitted from the reader. Later edits and future turns stay private unless you share again."
     } else if resource["source"] == "opencode" {
         "This snapshot includes reasoning, tool records and OpenCode prompts not shown in the reader. Future turns stay private unless you share again."
+    } else if resource["source"] == "antigravity" {
+        "This snapshot includes your messages, replies, reasoning and tool calls Orka could read from the conversation. Browser state, checkpoints and file previews are not included. Future turns stay private unless you share again."
     } else {
         "This exact snapshot will be shared. Later edits and future turns remain private unless automatic sharing is enabled or you explicitly share again."
     };

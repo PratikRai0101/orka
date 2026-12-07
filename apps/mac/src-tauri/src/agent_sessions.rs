@@ -2,7 +2,7 @@
 //! The agent keeps the original; Orka never writes or deletes its history.
 use serde_json::Value;
 
-pub(crate) const SOURCES: [&str; 2] = ["pi", "opencode"];
+pub(crate) const SOURCES: [&str; 3] = ["pi", "opencode", "antigravity"];
 
 pub(crate) fn snapshot_source(source: impl PartialEq<&'static str>) -> bool {
     SOURCES.iter().any(|known| source == *known)
@@ -12,6 +12,7 @@ pub(crate) fn name(source: &str) -> &'static str {
     match source {
         "pi" => "Pi",
         "opencode" => "OpenCode",
+        "antigravity" => "Antigravity",
         _ => "agent",
     }
 }
@@ -21,6 +22,7 @@ pub(crate) fn capability(source: &str) -> Option<&'static str> {
     match source {
         "pi" => Some("piSessions"),
         "opencode" => Some("openCodeSessions"),
+        "antigravity" => Some("antigravitySessions"),
         _ => None,
     }
 }
@@ -49,11 +51,15 @@ pub(crate) fn supported(source: &str, capabilities: &Value) -> bool {
 
 #[test]
 fn snapshot_sources_need_their_service_capability() {
-    assert!(snapshot_source("pi") && snapshot_source("opencode"));
+    assert!(snapshot_source("pi") && snapshot_source("opencode") && snapshot_source("antigravity"));
     assert!(!snapshot_source("codex") && !snapshot_source("claude"));
     let pi = serde_json::json!({"piSessions": 1});
     assert!(supported("pi", &pi) && supported("codex", &pi));
-    assert!(!supported("opencode", &pi));
+    assert!(!supported("opencode", &pi) && !supported("antigravity", &pi));
+    assert!(supported(
+        "antigravity",
+        &serde_json::json!({"antigravitySessions": 1})
+    ));
     assert!(supported(
         "opencode",
         &serde_json::json!({"openCodeSessions": 1})

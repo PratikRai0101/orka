@@ -1620,7 +1620,7 @@ fn collect_session_embedded_plans(
     Ok(())
 }
 
-/// Pi and OpenCode histories are private catalogs. Each session is shared
+/// Pi, OpenCode and Antigravity histories are private catalogs. Each session is shared
 /// only as an explicitly selected snapshot, so they are read only when
 /// building that catalog.
 fn session_directories(
@@ -1635,6 +1635,7 @@ fn session_directories(
     if include_snapshots {
         directories.push(("pi", crate::pi_sessions::directory()?));
         directories.push(("opencode", crate::opencode_sessions::directory()?));
+        directories.push(("antigravity", crate::antigravity_sessions::directory()?));
     }
     Ok(directories)
 }
@@ -2518,6 +2519,10 @@ fn scan_source(
                 error(db, &format!("{scan_id}:scan:opencode"), &err)?;
                 sessions_complete = false;
             }
+            if let Err(err) = crate::antigravity_sessions::refresh(db, &relevant) {
+                error(db, &format!("{scan_id}:scan:antigravity"), &err)?;
+                sessions_complete = false;
+            }
         }
         for (tool, directory) in session_directories(&codex, &claude, include_snapshots)? {
             if !directory.exists() {
@@ -2714,18 +2719,19 @@ fn scan_source(
                         }
                     }
                 }
-                // Codex, Pi and OpenCode put the working directory in the first record.
-                let unrelated_prefix = if matches!(tool, "codex" | "pi" | "opencode") {
-                    match history::session_route_prefix(e.path(), tool) {
-                        Some((Some(id), cwd)) => {
-                            session_scope.for_session(tool, &id, &cwd)?.is_none()
+                // Codex, Pi, OpenCode and Antigravity put the working directory in the first record.
+                let unrelated_prefix =
+                    if matches!(tool, "codex" | "pi" | "opencode" | "antigravity") {
+                        match history::session_route_prefix(e.path(), tool) {
+                            Some((Some(id), cwd)) => {
+                                session_scope.for_session(tool, &id, &cwd)?.is_none()
+                            }
+                            Some((None, cwd)) => session_scope.checkout_scope(&cwd).is_none(),
+                            None => false,
                         }
-                        Some((None, cwd)) => session_scope.checkout_scope(&cwd).is_none(),
-                        None => false,
-                    }
-                } else {
-                    false
-                };
+                    } else {
+                        false
+                    };
                 if unrelated_prefix {
                     if let Some(cache) = &negative {
                         cache.remember(db, e.path())?;

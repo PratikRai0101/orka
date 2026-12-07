@@ -10,7 +10,7 @@ import type {
   RolePolicies,
 } from "@portable/protocol";
 /** Agents whose sessions are shared only as explicitly selected snapshots. */
-export type SnapshotSource = "pi" | "opencode";
+export type SnapshotSource = "pi" | "opencode" | "antigravity";
 export type ResourceSource = Resource["source"] | SnapshotSource;
 export type WorkspaceResource =
   | Resource

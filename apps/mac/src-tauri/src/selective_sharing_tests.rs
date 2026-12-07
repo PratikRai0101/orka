@@ -1504,3 +1504,185 @@ async fn opencode_session_discovery_mirrors_exports_and_queues_only_an_explicit_
     assert!(opencode(&f).is_empty());
     assert!(!mirror.exists());
 }
+
+/// Write an Antigravity summaries index the way the app, CLI and IDE do:
+/// one row per conversation naming its workspace and owning data folder.
+fn antigravity_index(home: &Path, data_dir: &str, rows: &[(&str, &str, &Path, &str)]) {
+    let folder = home.join(".gemini").join(data_dir);
+    fs::create_dir_all(folder.join("conversations")).unwrap();
+    let path = folder.join("conversation_summaries.db");
+    let _ = fs::remove_file(&path);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY NOT NULL, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, app_data_dir TEXT, raw_summary BLOB NOT NULL)",
+    )
+    .unwrap();
+    for (id, title, cwd, owner) in rows {
+        let uri = reqwest::Url::from_file_path(cwd).unwrap().to_string();
+        db.execute(
+            "INSERT INTO conversation_summaries VALUES(?,?,?,'',0,?,x'')",
+            rusqlite::params![id, title, json!([uri]).to_string(), owner],
+        )
+        .unwrap();
+    }
+}
+
+fn antigravity_steps(home: &Path, data_dir: &str, id: &str, steps: &[(i64, Vec<u8>)]) {
+    let path = home
+        .join(".gemini")
+        .join(data_dir)
+        .join("conversations")
+        .join(format!("{id}.db"));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let _ = fs::remove_file(&path);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, step_payload BLOB)",
+    )
+    .unwrap();
+    for (index, (kind, payload)) in steps.iter().enumerate() {
+        db.execute(
+            "INSERT INTO steps VALUES(?,?,?)",
+            rusqlite::params![index as i64, kind, payload],
+        )
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn antigravity_conversations_are_decoded_read_only_and_queue_only_an_explicit_snapshot() {
+    use crate::antigravity_sessions::tests::{message, reply, tool, user};
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    f.db = db::open().unwrap();
+    let home = f._home.path().to_path_buf();
+    let root = f.root.canonicalize().unwrap();
+    let elsewhere = home.join("different-project");
+    let here = "0b6f6a43-0f5c-4d9f-9d3c-7d7b2c4e1a01";
+    let away = "5f0c3b0e-2a7d-4c1b-8f1e-3a9d6b2c7e02";
+    // The app's index names the app as owner, but the CLI holds the steps.
+    antigravity_index(
+        &home,
+        "antigravity",
+        &[
+            (here, "Fix login", &root, "antigravity"),
+            (away, "Elsewhere", &elsewhere, "antigravity"),
+        ],
+    );
+    let steps = vec![
+        (14, user("Fix the login form")),
+        (15, reply("Fixed it", "Hidden reasoning")),
+        (8, tool("view_file", r#"{"path":"login.tsx"}"#)),
+        (23, message(&[(9, b"checkpoint".to_vec())])),
+    ];
+    antigravity_steps(&home, "antigravity-cli", here, &steps);
+    antigravity_steps(&home, "antigravity", away, &steps);
+    let antigravity = |f: &Fixture| -> Vec<Value> {
+        indexer::discover(&f.db, &f.project, "session")
+            .unwrap()
+            .into_iter()
+            .filter(|item| item["resource"]["source"] == "antigravity")
+            .collect()
+    };
+
+    let found = antigravity(&f);
+    assert_eq!(found.len(), 1);
+    let mirror = crate::antigravity_sessions::directory()
+        .unwrap()
+        .join(format!("{here}.jsonl"));
+    assert!(mirror.is_file());
+    assert!(!mirror.with_file_name(format!("{away}.jsonl")).exists());
+    let header: Value =
+        serde_json::from_str(fs::read_to_string(&mirror).unwrap().lines().next().unwrap()).unwrap();
+    assert_eq!(header["surface"], "cli");
+    let resource = found[0]["resource"].clone();
+    assert_eq!(resource["title"], "Fix login");
+    assert_eq!(found[0]["nativeId"], here);
+    let resource_id = resource["resourceId"].as_str().unwrap();
+    let page = crate::commands::session_messages(resource_id.into(), None, None, None)
+        .await
+        .unwrap();
+    let shown: Vec<_> = page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| (message["role"].clone(), message["text"].clone()))
+        .collect();
+    assert!(shown.contains(&(json!("user"), json!("Fix the login form"))));
+    assert!(shown.contains(&(json!("assistant"), json!("Fixed it"))));
+    let prompt = crate::session_launcher::handoff_prompt(resource_id).unwrap();
+    assert!(prompt["text"].as_str().unwrap().contains("Fixed it"));
+
+    let mut auto = f.project.clone();
+    auto["sharing"]["session"] = json!(true);
+    indexer::scan(&f.db, &auto).unwrap();
+    assert!(f
+        .outbox()
+        .iter()
+        .all(|entry| entry["resource"]["source"] != "antigravity"));
+
+    let mut request = input(&f);
+    request["kind"] = json!("session");
+    request["resourceId"] = json!(resource_id);
+    let preview = selective_sharing::preview(&f.db, &f.project, &request).unwrap();
+    assert!(preview["note"].as_str().unwrap().contains("reasoning"));
+    request["previewToken"] = preview["previewToken"].clone();
+    assert_eq!(
+        selective_sharing::queue(&f.db, &f.project, &request).unwrap()["status"],
+        "queued"
+    );
+    let queued = db::rows(
+        &f.db,
+        "SELECT value FROM outbox WHERE path=?",
+        &[&selective_sharing::QUEUE_PATH],
+    )
+    .unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0]["resource"]["source"], "antigravity");
+    let records = crate::history::resource_records(&queued[0]["resource"]).unwrap();
+    assert_eq!(records[0]["type"], "antigravity.conversation");
+    // The header, the input, the reply and the tool call; the checkpoint is skipped.
+    assert_eq!(records.len(), 4);
+
+    let mut incoming = queued[0]["resource"].clone();
+    incoming["resourceId"] = json!(uuid::Uuid::new_v4());
+    incoming["revision"] = json!(1);
+    sync::materialize(&f.db, &auto, &incoming).unwrap();
+    let cached = indexer::binding(&f.db, incoming["resourceId"].as_str().unwrap()).unwrap();
+    assert_eq!(cached["paths"], json!([]));
+
+    // A new turn reaches the mirror once Antigravity writes the step file.
+    let mut longer = steps.clone();
+    longer.push((14, user("Now add a test")));
+    antigravity_steps(&home, "antigravity-cli", here, &longer);
+    assert_eq!(antigravity(&f).len(), 1);
+    assert!(fs::read_to_string(&mirror)
+        .unwrap()
+        .contains("Now add a test"));
+
+    // A missing step DB or a malformed tail cannot erase earlier good steps.
+    let previous = fs::read(&mirror).unwrap();
+    let data = home
+        .join(".gemini/antigravity-cli/conversations")
+        .join(format!("{here}.db"));
+    fs::remove_file(&data).unwrap();
+    assert_eq!(antigravity(&f).len(), 1);
+    assert_eq!(fs::read(&mirror).unwrap(), previous);
+    // The second case has valid outer framing and a truncated reply message.
+    for payload in [vec![0xff], message(&[(20, vec![0xff])])] {
+        longer.push((15, payload));
+        antigravity_steps(&home, "antigravity-cli", here, &longer);
+        assert_eq!(antigravity(&f).len(), 1);
+        assert_eq!(fs::read(&mirror).unwrap(), previous);
+        longer.pop();
+    }
+
+    // An unreadable index keeps what was found; a conversation Antigravity no
+    // longer lists leaves the catalog without touching the shared snapshot.
+    let index = home.join(".gemini/antigravity/conversation_summaries.db");
+    fs::write(&index, "not a database").unwrap();
+    assert_eq!(antigravity(&f).len(), 1);
+    antigravity_index(&home, "antigravity", &[]);
+    assert!(antigravity(&f).is_empty());
+    assert!(!mirror.exists());
+}

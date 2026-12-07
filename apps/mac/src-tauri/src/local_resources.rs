@@ -430,6 +430,7 @@ fn session_home(tool: &str) -> Result<PathBuf> {
         "claude" => Ok(native::claude_home()?.join("projects")),
         "pi" => crate::pi_sessions::directory(),
         "opencode" => crate::opencode_sessions::directory(),
+        "antigravity" => crate::antigravity_sessions::directory(),
         _ => Err("Unsupported session provider".into()),
     }
 }
@@ -1086,6 +1087,8 @@ pub fn native_binding(db: &Connection, resource: &Value) -> Result<Option<Value>
         crate::pi_sessions::directory()?
     } else if resource["source"] == "opencode" {
         crate::opencode_sessions::directory()?
+    } else if resource["source"] == "antigravity" {
+        crate::antigravity_sessions::directory()?
     } else {
         crate::native::claude_home()?
     };

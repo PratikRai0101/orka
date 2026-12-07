@@ -604,7 +604,7 @@ pub fn session_cwd(tool: &str, records: &[Value]) -> Result<PathBuf> {
     if !cwd.is_absolute() {
         return Err("Session cwd must be absolute".into());
     }
-    if matches!(tool, "pi" | "opencode")
+    if matches!(tool, "pi" | "opencode" | "antigravity")
         && cwd
             .components()
             .any(|part| part == std::path::Component::ParentDir)
@@ -628,6 +628,10 @@ pub fn session_info(tool: &str, records: &[Value]) -> Result<(String, PathBuf, S
             .unwrap_or_else(|| "Pi session".into())
     } else if tool == "opencode" {
         crate::session_presentation::title(records).unwrap_or_else(|| "OpenCode session".into())
+    } else if tool == "antigravity" {
+        crate::session_presentation::title(records)
+            .or_else(|| records.iter().find_map(title_from_record))
+            .unwrap_or_else(|| "Antigravity conversation".into())
     } else {
         transcript_title(records)
     };

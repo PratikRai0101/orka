@@ -111,6 +111,42 @@ sessions open only in OpenCode, and Codex or Claude sessions don't open in
 OpenCode. A compact OpenCode snapshot can start a new Codex or Claude
 conversation from its transcript.
 
+## Antigravity conversation discovery and sharing
+
+The Antigravity app, CLI and IDE keep their data in `~/.gemini/antigravity`,
+`~/.gemini/antigravity-cli` and `~/.gemini/antigravity-ide`. Each folder has a
+`conversation_summaries.db` index and one SQLite file per conversation in
+`conversations/<id>.db`, whose steps are protobuf messages. Orka reads a
+private copy of each database and its write-ahead log to leave the provider
+files and directory untouched. The indexes can disagree about which surface
+owns a conversation, so Orka uses the folder that holds its step file.
+
+Orka decodes only the steps it understands: your inputs, Antigravity's replies
+and reasoning, and tool calls with their arguments. Checkpoints, browser state,
+file previews and other steps are skipped. Each conversation is saved as a
+private JSONL mirror in the Orka profile
+(`antigravity-conversations/<id>.jsonl`, mode 0600): a header with the
+conversation ID, workspace, surface and title, then one record per decoded step.
+Orka decodes a conversation again only when its step file or write-ahead log
+changes.
+
+Top-level conversations whose first workspace belongs to a connected folder or
+one of its worktrees appear in the private Sessions collection. Conversations
+without a workspace, and subagent conversations, are not listed. The reader
+shows your inputs and Antigravity's replies; reasoning and tool calls stay in
+the snapshot and in exported transcripts. Snapshots apply Orka's usual secret
+redaction. If an index can't be read, Orka keeps the conversations it already
+found. A conversation Antigravity no longer lists leaves the private collection;
+its shared snapshot stays until someone deletes it, and deleting it leaves the
+conversation in Antigravity untouched.
+
+Share one conversation through the existing snapshot preview. The uploader
+checks for `antigravitySessions: 1`, and an older service leaves the snapshot
+queued on the Mac. As with OpenCode, upgrade recipient desktops before sharing:
+an older desktop's session sync can report `Unknown tool`. Antigravity
+snapshots can be read, exported and handed off, but not opened in Antigravity,
+which has no import. Automatic sharing is not included.
+
 ## Codex multi-agent rollout replacements
 
 Codex can enter multi-agent v2 by writing a replacement rollout with the same

@@ -8,12 +8,14 @@ export const sourceName = (source: ResourceSource) =>
     claude: "Claude",
     pi: "Pi",
     opencode: "OpenCode",
+    antigravity: "Antigravity",
     shared: "Shared",
   })[source];
 
 export const isSnapshotSource = (
   source: ResourceSource,
-): source is SnapshotSource => source === "pi" || source === "opencode";
+): source is SnapshotSource =>
+  source === "pi" || source === "opencode" || source === "antigravity";
 
 export function SourceLabel({ source }: { source: ResourceSource }) {
   return (

@@ -96,7 +96,7 @@ Antigravity loads skills from `~/.agents/skills/` and `~/.gemini/config/skills/`
 
 Start a new conversation, ask Antigravity to check the Orka connection, then approve the request in Orka. To remove the setup, run `agy mcp remove orka` or delete the entry from the app's MCP config.
 
-OpenCode and Antigravity can fetch shared memories, skills and sessions, and both read `AGENTS.md` instructions. Orka desktop lists OpenCode sessions from connected folders in your private Sessions collection, and you can share one from there. Connecting the plugin doesn't change which sessions are shared.
+OpenCode and Antigravity can fetch shared memories, skills and sessions, and both read `AGENTS.md` instructions. Orka desktop lists OpenCode sessions and Antigravity conversations from connected folders in your private Sessions collection, and you can share one from there. Connecting the plugin doesn't change which sessions are shared.
 
 ## Access and tools
 

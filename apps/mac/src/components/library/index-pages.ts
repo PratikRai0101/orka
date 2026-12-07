@@ -128,7 +128,13 @@ const statusOptions = (
     group: group(status),
   }));
 
-const agents: ResourceSource[] = ["claude", "codex", "pi", "opencode"];
+const agents: ResourceSource[] = [
+  "claude",
+  "codex",
+  "pi",
+  "opencode",
+  "antigravity",
+];
 export const agentOf = (resource: ProjectResource) =>
   resource.source === "shared" ? undefined : resource.source;
 

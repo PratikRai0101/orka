@@ -24,6 +24,7 @@ pub enum Format {
     Claude,
     Pi,
     OpenCode,
+    Antigravity,
 }
 
 pub fn metadata<'a>(tool: &str, records: &'a [Value]) -> Result<&'a Value> {
@@ -54,6 +55,10 @@ pub fn metadata<'a>(tool: &str, records: &'a [Value]) -> Result<&'a Value> {
             .first()
             .filter(|r| r["type"] == "opencode.session")
             .ok_or("Missing OpenCode session header".into()),
+        "antigravity" => records
+            .first()
+            .filter(|r| r["type"] == "antigravity.conversation")
+            .ok_or("Missing Antigravity conversation header".into()),
         _ => Err("Unknown session tool".into()),
     }
 }
@@ -90,6 +95,9 @@ pub fn format(tool: &str, records: &[Value]) -> Result<Format> {
     let meta = metadata(tool, records)?;
     if tool == "opencode" {
         return opencode_format(meta, records);
+    }
+    if tool == "antigravity" {
+        return antigravity_format(meta, records);
     }
     let id_key = if tool == "claude" { "sessionId" } else { "id" };
     Uuid::parse_str(meta[id_key].as_str().ok_or("Missing native ID")?)
@@ -159,6 +167,40 @@ fn opencode_format(meta: &Value, records: &[Value]) -> Result<Format> {
         }
     }
     Ok(Format::OpenCode)
+}
+
+/// An Antigravity snapshot is Orka's decoding of one conversation: a header
+/// that names the conversation, its workspace and the surface that ran it, then
+/// the user inputs, replies and tool calls in step order.
+fn antigravity_format(meta: &Value, records: &[Value]) -> Result<Format> {
+    let id = meta["id"].as_str().ok_or("Missing native ID")?;
+    let cwd = meta["cwd"].as_str().ok_or("Missing session cwd")?;
+    if meta["version"] != 1
+        || Uuid::parse_str(id).is_err()
+        || !Path::new(cwd).is_absolute()
+        || !matches!(meta["surface"].as_str(), Some("app" | "cli" | "ide"))
+        || !(meta["title"].is_null() || meta["title"].is_string())
+    {
+        return Err("Unknown Antigravity conversation format; original preserved".into());
+    }
+    let mut last = -1;
+    for record in &records[1..] {
+        let index = record["index"].as_i64().filter(|index| *index > last);
+        let valid = record["type"] == "antigravity.step"
+            && index.is_some()
+            && record["stepType"].is_i64()
+            && match record["role"].as_str() {
+                Some("user") => record["text"].is_string(),
+                Some("assistant") => record["text"].is_string() || record["thinking"].is_string(),
+                Some("tool") => record["tool"]["name"].is_string(),
+                _ => false,
+            };
+        if !valid {
+            return Err("Unsupported Antigravity conversation record; original preserved".into());
+        }
+        last = index.unwrap_or(last);
+    }
+    Ok(Format::Antigravity)
 }
 
 #[derive(Clone)]
@@ -241,6 +283,41 @@ fn opencode_message(value: &Value) -> Option<Message> {
     })
 }
 
+fn antigravity_message(record: &Value) -> Option<Message> {
+    let text = record["text"].as_str().unwrap_or_default();
+    match record["role"].as_str()? {
+        "user" => (!text.is_empty()).then(|| Message {
+            role: "user",
+            text: text.into(),
+            full_text: text.into(),
+            hidden: false,
+        }),
+        "assistant" => {
+            let thinking = record["thinking"].as_str().unwrap_or_default();
+            let full_text = match (text.is_empty(), thinking.is_empty()) {
+                (true, true) => return None,
+                (_, true) => text.to_owned(),
+                (true, _) => thinking.to_owned(),
+                _ => format!("{text}\n\n{thinking}"),
+            };
+            Some(Message {
+                role: "assistant",
+                text: text.into(),
+                full_text,
+                // Reasoning without a reply is not part of the readable conversation.
+                hidden: text.is_empty(),
+            })
+        }
+        "tool" => Some(Message {
+            role: "Tool record",
+            text: String::new(),
+            full_text: format!("```json\n{}\n```", record["tool"]),
+            hidden: false,
+        }),
+        _ => None,
+    }
+}
+
 fn message_fields<'a>(kind: &str, record: &'a Value) -> Option<(&'a Value, usize)> {
     match kind {
         "response_item" => Some((&record["payload"], 0)),
@@ -258,15 +335,19 @@ fn message_fields<'a>(kind: &str, record: &'a Value) -> Option<(&'a Value, usize
 }
 
 pub(crate) fn is_transcript_candidate(record: &Value) -> bool {
-    record["type"]
-        .as_str()
-        .is_some_and(|kind| kind == "opencode.message" || message_fields(kind, record).is_some())
+    record["type"].as_str().is_some_and(|kind| {
+        matches!(kind, "opencode.message" | "antigravity.step")
+            || message_fields(kind, record).is_some()
+    })
 }
 
 pub(crate) fn message(record: &Value) -> Option<(Message, usize)> {
     let kind = record["type"].as_str()?;
     if kind == "opencode.message" {
         return opencode_message(&record["message"]).map(|message| (message, 0));
+    }
+    if kind == "antigravity.step" {
+        return antigravity_message(record).map(|message| (message, 0));
     }
     let (value, tier) = message_fields(kind, record)?;
     let role = match value["role"]
