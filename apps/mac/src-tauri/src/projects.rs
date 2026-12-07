@@ -647,12 +647,11 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
         if action == "capabilities" {
             return Ok(capabilities);
         }
-        let capable = capabilities["lifecycle"] == 1;
         let list = sync::api_as(owner, "GET", CATALOG_PATH, None).await?;
         let _lock = lock()?;
         merge_catalog(&db, &list)?;
         return Ok(
-            json!({"supported":capable,"projects":db::rows(&db,"SELECT value FROM projects ORDER BY json_extract(value,'$.name')",&[])?}),
+            json!({"projects":db::rows(&db,"SELECT value FROM projects ORDER BY json_extract(value,'$.name')",&[])?}),
         );
     }
     let id = input["projectId"].as_str().ok_or("Choose a project")?;

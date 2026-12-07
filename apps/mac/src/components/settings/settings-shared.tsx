@@ -8,10 +8,6 @@ export interface SettingsEditor {
   draftText?: () => string;
   discard: () => void;
 }
-export const settingsContext = (state: Snapshot) => ({
-  user: state.user,
-  service: state.config?.apiUrl,
-});
 export const settingsScope = (state: Snapshot, projectId = "") =>
   JSON.stringify([state.profile, state.user, state.config?.apiUrl, projectId]);
 

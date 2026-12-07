@@ -674,23 +674,6 @@
   font-size: 12px;
   line-height: 18px;
 }
-.onboarding-flow__background-on-row .onboarding-flow__status-details {
-  flex: none;
-  width: 338px;
-}
-.onboarding-flow__sync-status .onboarding-flow__background-on-state {
-  display: flex;
-  width: 48px;
-  height: 40px;
-  align-items: center;
-  justify-content: center;
-  padding: 10px 16px;
-  font-size: 14px;
-  line-height: 20px;
-  letter-spacing: -0.07px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
 .onboarding-flow__project-progress {
   display: flex;
   flex-direction: column;
@@ -741,33 +724,6 @@
   font-size: 14px;
   line-height: 20px;
   letter-spacing: -0.07px;
-}
-.onboarding-flow__status-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.onboarding-flow__status-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 16px;
-  background: var(--surface-tertiary);
-  border-radius: 12px;
-  min-height: 64px;
-}
-.onboarding-flow__status-row > span:first-child {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 3px;
-}
-.onboarding-flow__status-row small {
-  color: var(--text-tertiary);
-  font-size: 12px;
-  line-height: 18px;
-  overflow-wrap: anywhere;
 }
 .onboarding-flow__error {
   width: 520px;

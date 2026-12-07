@@ -376,16 +376,6 @@
     @apply shrink-0;
     height: 24px;
   }
-  .project-selector-actions {
-    display: flex;
-    flex-shrink: 0;
-    gap: 2px;
-  }
-  .sidebar-collapsed .project-selector-actions {
-    flex-direction: column;
-    align-items: center;
-    width: 100%;
-  }
   .project-selector {
     @apply inline-flex min-w-0 flex-1 items-center justify-between gap-2 bg-transparent text-label-sm;
   }
@@ -454,12 +444,6 @@
   .project-menu-item:focus-visible {
     outline: 1px solid var(--border-focus);
     outline-offset: -1px;
-  }
-  .project-menu-folder {
-    @apply shrink-0 text-secondary;
-  }
-  .project-menu-scroll {
-    @apply flex h-6 items-center justify-center text-secondary;
   }
   .project-selector:hover:not(:disabled) {
     box-shadow: inset 0 0 0 100vmax var(--state-hover);
@@ -555,9 +539,6 @@
   }
   .workspace-header h1 {
     @apply m-0 shrink-0 text-label-sm;
-  }
-  .workspace-header .page-actions {
-    @apply ml-auto flex-nowrap;
   }
   .path {
     @apply mt-1.5 break-all font-sans text-body-xs text-muted;
@@ -1099,25 +1080,6 @@
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-workspace);
   }
-  .auth-heading {
-    @apply flex flex-col gap-2;
-  }
-  .auth-navigation {
-    @apply flex items-center justify-between gap-3 text-body-xs text-secondary;
-  }
-  .auth-heading h1 {
-    @apply m-0 text-heading-sm;
-    outline: none;
-  }
-  .auth-heading p {
-    @apply m-0 text-body-sm text-secondary;
-  }
-  .auth-credentials {
-    @apply flex flex-col gap-3 border-t border-line pt-4;
-  }
-  .auth-divider {
-    @apply m-0 text-center text-body-xs text-muted;
-  }
   .auth .setup-error {
     @apply m-0;
   }
@@ -1157,9 +1119,6 @@
   .source-folders-heading h3 {
     @apply m-0 text-label-sm;
   }
-  .source-folders-empty {
-    @apply flex min-h-[88px] items-center justify-center rounded-xl bg-raised;
-  }
   .source-folder-list {
     @apply overflow-hidden rounded-xl bg-raised;
   }
@@ -1171,9 +1130,6 @@
   }
   .source-folder-name {
     @apply min-w-0 flex-1 truncate;
-  }
-  .change-source-folder {
-    @apply w-full justify-start rounded-none;
   }
   .modal.ui-modal .create-project-status {
     @apply m-0 min-w-0 flex-1 text-body-xs text-secondary;
@@ -1576,10 +1532,6 @@
   .management-content {
     padding: 20px 20px 68px;
   }
-  .members-page .management-log-button {
-    right: 20px;
-    bottom: 16px;
-  }
   .member-row > .management-meta {
     display: none;
   }
@@ -1666,12 +1618,6 @@
 .member-list-entry .member-row {
   flex: 1;
   min-width: 0;
-}
-.management-log-button {
-  position: absolute;
-  right: 32px;
-  bottom: 20px;
-  z-index: 5;
 }
 .management-danger {
   color: var(--red-text);

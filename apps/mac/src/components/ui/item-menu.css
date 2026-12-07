@@ -222,35 +222,6 @@
   font-weight: var(--label-sm-font-weight);
   line-height: var(--label-sm-line-height);
 }
-
-.resource-command-destination {
-  display: grid;
-  gap: 6px;
-  flex-shrink: 0;
-  margin: 16px 0 10px;
-  font-size: var(--body-xs-font-size);
-  line-height: var(--body-xs-line-height);
-}
-
-.resource-command-destination > div {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
-  gap: 12px;
-}
-
-.resource-command-destination dt {
-  color: var(--text-tertiary);
-}
-
-.resource-command-destination dd {
-  overflow: hidden;
-  margin: 0;
-  color: var(--text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.modal.resource-command-dialog .command-copy,
 .modal.resource-command-dialog .resource-command-note {
   flex-shrink: 0;
   color: var(--text-secondary);

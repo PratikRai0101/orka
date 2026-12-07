@@ -1070,8 +1070,7 @@ export async function settingsFixture(
                 projectRestoreWindowDays: restoreWindowDays,
               };
             }
-            if (args.action === "list")
-              return { supported: true, projects: clone(projects) };
+            if (args.action === "list") return { projects: clone(projects) };
             if (args.action === "show") {
               const index = disabledProjects.findIndex(
                 (item) => item.id === args.input.projectId,

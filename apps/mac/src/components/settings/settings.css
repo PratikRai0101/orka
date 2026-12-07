@@ -27,16 +27,6 @@
   .repository-source {
     @apply flex min-w-0 flex-col gap-2 border-t border-line pt-3;
   }
-  .repository-browser {
-    @apply flex min-w-0 flex-col gap-3;
-  }
-  .repository-browser label {
-    @apply flex flex-col gap-2 text-label-sm;
-  }
-  .repository-browser select {
-    @apply min-h-9 w-full border border-line bg-raised px-2 text-body-xs;
-    border-radius: var(--radius-control);
-  }
   .repository-panel .settings-row {
     @apply flex min-w-0 flex-wrap items-center justify-between gap-3;
   }

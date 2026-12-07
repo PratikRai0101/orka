@@ -13,14 +13,6 @@ import { Switch } from "../ui/switch.js";
 import { PermissionSelect } from "../access/permission-select.js";
 import { ENV_ENABLED } from "../../lib/features.js";
 
-export const privateSharing: ProjectSharing = {
-  memory: false,
-  skill: false,
-  session: false,
-  plan: false,
-  env: false,
-};
-
 export const defaultSharing: ProjectSharing = {
   memory: true,
   skill: true,

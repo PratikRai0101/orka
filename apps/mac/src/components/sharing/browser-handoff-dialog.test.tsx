@@ -206,7 +206,7 @@ test("loads candidates, preselects recommended memories, toggles bulk actions, a
   expect(urlField.value).toBe(validUrl);
 
   const copyBtn = screen.getByRole("button", { name: "Copy link" });
-  expect(document.activeElement).toBe(copyBtn);
+  await waitFor(() => expect(document.activeElement).toBe(copyBtn));
   expect(screen.getByRole("status").textContent).toBe(
     "Copy this link before closing. Orka cannot show it again.",
   );
