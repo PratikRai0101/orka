@@ -1,6 +1,7 @@
 use crate::{db::Result, plugin_broker, plugin_connection, plugin_operations, selective_sharing};
 
 mod decision_context;
+mod inbox_tools;
 mod output_schema;
 #[cfg(test)]
 pub(crate) use output_schema::check as check_output;
@@ -35,6 +36,7 @@ pub fn tools() -> Value {
         let annotations = tool_annotations(name);
         result.push(json!({"name":name,"title":annotations["title"],"annotations":annotations,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required_fields,"additionalProperties":false}}));
     }
+    result.extend(inbox_tools::definitions());
     for tool in &mut result {
         let name = tool["name"].as_str().unwrap_or_default().to_owned();
         tool["outputSchema"] = output_schema::for_tool(&name).expect("Local tool output schema");
@@ -76,6 +78,10 @@ pub(crate) fn tool_annotations(name: &str) -> Value {
         // A repeat can process another batch, and sync can also call Codex.
         "retry_sync" => ("Retry sync", false, true, false, true),
         "repair_sync" => ("Repair sync", false, true, false, true),
+        "list_inbox_messages" => ("List inbox messages", true, false, true, false),
+        "read_inbox_message" => ("Read inbox message", true, false, true, false),
+        "send_inbox_message" => ("Send inbox message", false, false, true, false),
+        "update_inbox_message" => ("Update inbox message", false, false, false, false),
         "get_profile" => ("Get profile", true, false, true, false),
         "list_projects" => ("List projects", true, false, true, false),
         "get_project_context" => ("Get project context", true, false, true, false),
@@ -179,6 +185,19 @@ pub(crate) async fn call_session(
         return plugin_connection::session_status(id, secret)
             .and_then(|status| structured(name, status));
     }
+    if let Some((action, input)) = inbox_tools::request(name, arguments)? {
+        let scope = plugin_connection::INBOX_SCOPE;
+        let scopes: &[&str] = if matches!(action, "send" | "update") {
+            &[scope, "orka.write"]
+        } else {
+            &[scope]
+        };
+        let binding = plugin_connection::authorize(id, secret, scopes)?;
+        let result =
+            crate::inbox::run(action, &binding.account_id, &binding.service_origin, &input).await?;
+        binding.check_current()?;
+        return structured(name, result);
+    }
     let shared: Vec<Value> = serde_json::from_str(include_str!("connector-tools.json"))
         .map_err(|_| "Invalid connector catalog")?;
     let scope = shared
@@ -190,7 +209,7 @@ pub(crate) async fn call_session(
             "share_selected" | "install_skill" | "retry_sync" | "repair_sync" => "orka.write",
             _ => "orka.read",
         });
-    let binding = plugin_connection::authorize(id, secret, scope)?;
+    let binding = plugin_connection::authorize(id, secret, &[scope])?;
     let outcome = async {
         if shared.iter().any(|t| t["name"] == name) {
             let _operation = crate::projects::lock()?;

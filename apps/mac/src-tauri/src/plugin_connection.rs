@@ -13,7 +13,14 @@ pub const RECONNECT: &str =
     "Reconnect the Orka connector in your assistant, then approve the new session in Orka.";
 const STATE_FILE: &str = "plugin-connection.json";
 pub(crate) const OPEN_SESSION_SCOPE: &str = "orka.open_session";
-const SCOPES: [&str; 4] = ["orka.read", "orka.write", "orka.manage", OPEN_SESSION_SCOPE];
+pub(crate) const INBOX_SCOPE: &str = "orka.inbox";
+const SCOPES: [&str; 5] = [
+    "orka.read",
+    "orka.write",
+    "orka.manage",
+    OPEN_SESSION_SCOPE,
+    INBOX_SCOPE,
+];
 
 fn state_lock() -> Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -263,6 +270,7 @@ fn preview(value: &Value) -> Value {
             ),
             "orka.manage" => Some("Manage project permissions and review requests."),
             OPEN_SESSION_SCOPE => Some("Open selected sessions in Codex or Claude."),
+            INBOX_SCOPE => Some("Read your Private Cloud and team inbox messages. Write access also allows sending and managing messages."),
             _ => None,
         })
         .collect();
@@ -445,7 +453,7 @@ pub(crate) fn identify_session(id: &str, secret: &str, peer: &Peer) -> Result<()
     Ok(())
 }
 
-pub(crate) fn authorize(id: &str, secret: &str, scope: &str) -> Result<Binding> {
+pub(crate) fn authorize(id: &str, secret: &str, scopes: &[&str]) -> Result<Binding> {
     let value = {
         let _lock = state_lock()?;
         session(&live_state()?, id, secret)?.clone()
@@ -461,10 +469,11 @@ pub(crate) fn authorize(id: &str, secret: &str, scope: &str) -> Result<Binding> 
     let mut binding: Binding =
         serde_json::from_value(value["binding"].clone()).map_err(|_| RECONNECT)?;
     binding.check_current()?;
-    if !value["scopes"]
-        .as_array()
-        .is_some_and(|s| s.contains(&json!(scope)))
-    {
+    if let Some(scope) = scopes.iter().find(|scope| {
+        !value["scopes"]
+            .as_array()
+            .is_some_and(|granted| granted.iter().any(|item| item == **scope))
+    }) {
         return Err(format!("This connector session lacks {scope}. In Orka Settings → Connections, revoke its access, then reconnect in your assistant and approve the required access."));
     }
     if account(&db::open()?)?["id"] != binding.account_id {
@@ -685,10 +694,14 @@ pub async fn plugin_authorization(operation: String, input: Value) -> Result<Val
     if operation != "approve" {
         return Err("Unknown connector action".into());
     }
-    let scopes = input
-        .get("scopes")
-        .cloned()
-        .unwrap_or_else(|| value["requestedScopes"].clone());
+    let scopes = input.get("scopes").cloned().unwrap_or_else(|| {
+        json!(value["requestedScopes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|scope| **scope != INBOX_SCOPE)
+            .collect::<Vec<_>>())
+    });
     let list = scopes.as_array().ok_or("Choose connector access")?;
     let requested = value["requestedScopes"]
         .as_array()

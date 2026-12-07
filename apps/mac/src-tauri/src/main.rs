@@ -18,6 +18,7 @@ mod global_skills;
 mod governance;
 mod handoffs;
 mod history;
+mod inbox;
 mod indexer;
 mod local_resources;
 mod main_window;
@@ -378,6 +379,7 @@ fn main() {
                 plugin_update::update_orka_plugins,
                 plugin_update::install_orka_plugin,
                 commands::snapshot,
+                inbox::inbox_command,
                 desktop_usage::record_desktop_usage,
                 local_resources::local_resource_catalog,
                 resource_commands::resource_command,

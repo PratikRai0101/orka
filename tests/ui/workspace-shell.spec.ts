@@ -220,6 +220,13 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
   expect(expandedToggle).toMatchObject({ width: 32, height: 32 });
   const title = (await page.locator(".workspace-heading h1").boundingBox())!;
   expect(title.x - expandedToggle.x - expandedToggle.width).toBe(8);
+  const inbox = page.getByRole("button", { name: "Inbox", exact: true });
+  expect(await inbox.boundingBox()).toMatchObject({
+    x: 12,
+    y: 60,
+    width: 216,
+    height: 36,
+  });
   const nav = page.getByRole("navigation", { name: "Orka resources" });
   await expect(nav.getByRole("button")).toHaveText([
     "Home",
@@ -238,7 +245,7 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
   boxes.forEach((box, index) =>
     expect(box).toMatchObject({
       x: 12,
-      y: 60 + index * 44,
+      y: 116 + index * 44,
       width: 216,
       height: 36,
     }),

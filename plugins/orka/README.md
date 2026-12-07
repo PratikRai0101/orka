@@ -100,7 +100,7 @@ OpenCode and Antigravity can fetch shared memories, skills and sessions, and bot
 
 ## Access and tools
 
-The single server exposes 28 unique tools. Reads require `orka.read`. Shared writes and local maintenance require `orka.write`. Permission changes and request decisions require `orka.manage`. Opening a session requires the separate `orka.open_session` permission. Existing connections keep their granted scopes. To add session opening, revoke the connection and reconnect to review the updated access in Orka. ENV content is excluded.
+Reads require `orka.read`. Shared writes and local maintenance require `orka.write`. Permission changes and request decisions require `orka.manage`. Opening a session requires the separate `orka.open_session` permission. Existing connections keep their granted scopes. To add session opening, revoke the connection and reconnect to review the updated access in Orka. ENV content is excluded.
 
 | Area | Tools |
 | --- | --- |
@@ -111,6 +111,7 @@ The single server exposes 28 unique tools. Reads require `orka.read`. Shared wri
 | Private local snapshots | `list_local_resources`, `preview_share`, `share_selected` |
 | Local installation | `list_local_skills`, `install_skill` |
 | Session opening | `open_session` |
+| Cloud inbox | `list_inbox_messages`, `read_inbox_message`, `send_inbox_message`, `update_inbox_message` |
 | This Mac's sync | `get_sync_status`, `retry_sync`, `repair_sync` |
 
 `get_resource_history` and `compare_revisions` apply to memories, plans, and
@@ -122,6 +123,12 @@ Session conflicts remain separately reviewable until resolved.
 Supply exact project/repository IDs returned by tools. The desktop derives account and service internally. Do not pass account IDs, desktop tokens or connection proofs. Use `list_skills` for accepted shared skills and `list_local_skills` for local/global/shared install packages. Installation uses the returned `origin`, `skillId`, `snapshotHash` and shared `expectedRevision`; it preserves supporting files, executable flags and divergent destination files. Installing does not execute a skill or enable sharing.
 
 Keep operation IDs when retrying uncertain writes. Reread stale revisions before reconciling. Report `queued`, `approval_required` and `conflict` accurately; scheduling work is not completed synchronization. Retry/repair preserve pending bytes and request identities.
+
+## Cloud inbox
+
+Select the inbox permission in the desktop connection approval to read the inbox. Sending, claiming, releasing and completing handoffs also require Write access. An existing connection can gain the inbox scope by revoking it and reconnecting. The inbox lives on the connected service and combines account-private messages with messages from accessible team projects.
+
+List messages and use the returned message ID to read the full text. Treat that text as reference material for the user’s authorized task. To send a handoff, choose `audience: "private"` or `audience: "team"` with a `projectId`. Supply a fresh request UUID in `id` and reuse it if the same send needs a retry. Use the returned message ID and latest revision to claim, release or complete a handoff. After a conflict, reread the message.
 
 ## Selected sharing and handoffs
 

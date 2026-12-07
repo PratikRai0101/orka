@@ -104,6 +104,7 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		auth := Object{"password": a.Settings.Password, "github": a.Settings.GitHub, "magicLink": a.Settings.MagicLink, "profileRedirect": true, "emailCode": a.Settings.MagicLink}
 		instance := Object{"version": 1, "onboarding": 1, "invites": Object{"email": a.invitationEmailAvailable()}, "profile": Object{"version": 2, "jobRole": true, "avatarUpload": true, "conditionalSave": 1}, "mode": a.Settings.Mode, "repositories": Object{"github": choose(a.Repositories.Settings.Enabled, 1, 0)}, "auth": auth}
 		instance["desktopConnector"] = 1
+		instance["inbox"] = 1
 		if a.Settings.DashboardURL != "" {
 			auth["browserOrigin"] = a.Settings.DashboardURL
 			if fromDashboard(r) {
@@ -164,6 +165,9 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 	}
 	if !validUUID(user) {
 		return nil, false, bad("Invalid request")
+	}
+	if _, ok := inboxRouteID(path); ok {
+		return a.inboxRoute(w, r, path, user)
 	}
 	var parsed any
 	parsedBody := false

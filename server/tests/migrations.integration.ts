@@ -56,6 +56,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "010_unscored_memory_holds.sql",
       "015_source_remote_key.sql",
       "027_source_merge.sql",
+      "029_inbox.sql",
     ],
   );
   await database(async (pool) => {
@@ -73,6 +74,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "010_unscored_memory_holds.sql",
       "015_source_remote_key.sql",
       "027_source_merge.sql",
+      "029_inbox.sql",
     ]);
     assert.equal(
       (
@@ -80,7 +82,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
           "select count(*) from pg_tables where schemaname='orka'",
         )
       ).rows[0].count,
-      "48",
+      "49",
     );
     const project = randomUUID(),
       owner = randomUUID();
@@ -110,6 +112,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "010_unscored_memory_holds.sql",
       "015_source_remote_key.sql",
       "027_source_merge.sql",
+      "029_inbox.sql",
     ]);
   });
 });
@@ -196,6 +199,7 @@ await test("an existing baseline upgrades GitHub tables without replacing projec
       "010_unscored_memory_holds.sql",
       "015_source_remote_key.sql",
       "027_source_merge.sql",
+      "029_inbox.sql",
     ]);
     assert.equal(
       (
@@ -296,6 +300,7 @@ await test("baseline failure rolls back its DDL and ledger without touching pre-
       "010_unscored_memory_holds.sql",
       "015_source_remote_key.sql",
       "027_source_merge.sql",
+      "029_inbox.sql",
     ]);
   });
 });
@@ -307,6 +312,11 @@ await test("resetting a completed historical ledger is explicit and preserves ap
     await pool.query(
       "insert into orka.projects(id,name,created_by) values($1,'Historical project',$2)",
       [project, randomUUID()],
+    );
+    const message = randomUUID();
+    await pool.query(
+      "insert into orka.inbox_messages(id,request_id,author_id,project_id,title,body) values($1,$2,$3,$4,'Retain the handoff','Review this migration')",
+      [message, randomUUID(), randomUUID(), project],
     );
     await pool.query("delete from orka.schema_migrations");
     await pool.query(
@@ -330,6 +340,7 @@ await test("resetting a completed historical ledger is explicit and preserves ap
       "010_unscored_memory_holds.sql",
       "015_source_remote_key.sql",
       "027_source_merge.sql",
+      "029_inbox.sql",
     ]);
     assert.equal(
       (
@@ -338,6 +349,14 @@ await test("resetting a completed historical ledger is explicit and preserves ap
         ])
       ).rows[0].name,
       "Historical project",
+    );
+    assert.equal(
+      (
+        await pool.query("select body from orka.inbox_messages where id=$1", [
+          message,
+        ])
+      ).rows[0].body,
+      "Review this migration",
     );
   });
 });

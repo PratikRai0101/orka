@@ -1,0 +1,247 @@
+package server
+
+import (
+	"encoding/base64"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const inboxPath = "/v2/inbox"
+const inboxPageSize = 40
+
+// A nil project slice means all active project memberships for a signed-in
+// account. Hosted MCP always passes a non-nil set of consented projects.
+type inboxAccess struct {
+	user     string
+	personal bool
+	projects []string
+}
+
+type inboxMessageInput struct {
+	ID        string  `json:"id"`
+	ProjectID *string `json:"projectId"`
+	Title     string  `json:"title"`
+	Body      string  `json:"body"`
+	Audience  *string `json:"audience"`
+}
+
+type inboxActionInput struct {
+	ID               string `json:"id"`
+	Action           string `json:"action"`
+	ExpectedRevision int64  `json:"expectedRevision"`
+}
+
+func inboxRouteID(path string) (string, bool) {
+	if path == inboxPath {
+		return "", true
+	}
+	id, found := strings.CutPrefix(path, inboxPath+"/")
+	return strings.ToLower(id), found && validUUID(id)
+}
+
+func inboxDashboardRoute(method, path string) bool {
+	_, route := inboxRouteID(path)
+	return route && (method == http.MethodGet || method == http.MethodPost)
+}
+
+func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user string) (any, bool, error) {
+	id, _ := inboxRouteID(path)
+	access := inboxAccess{user: user, personal: true}
+	ctx := r.Context()
+	switch r.Method {
+	case http.MethodGet:
+		result, err := a.Store.read(ctx, func(q *Queries) any {
+			if id != "" {
+				return access.message(q, id)
+			}
+			query := r.URL.Query()
+			return access.list(q, query.Get("status"), query.Get("cursor"))
+		})
+		return result, false, err
+	case http.MethodPost:
+		raw, err := readBytes(w, r, 65_536)
+		if err != nil {
+			return nil, false, err
+		}
+		if id == "" {
+			input, err := parseInboxMessage(raw, false)
+			if err != nil {
+				return nil, false, err
+			}
+			result, err := a.Store.transaction(ctx, func(q *Queries) any { return access.send(q, input) })
+			return result, false, err
+		}
+		input, err := parseInboxAction(raw, id)
+		if err != nil {
+			return nil, false, err
+		}
+		result, err := a.Store.transaction(ctx, func(q *Queries) any { return access.update(q, input) })
+		return result, false, err
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		return nil, false, &HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed"}
+	}
+}
+
+func parseInboxMessage(raw []byte, tool bool) (inboxMessageInput, error) {
+	var input inboxMessageInput
+	if !decodeStrictJSON(raw, &input) || !validUUID(input.ID) {
+		return input, bad("Choose a valid inbox request ID")
+	}
+	input.ID = strings.ToLower(input.ID)
+	input.Title = strings.TrimSpace(input.Title)
+	if !validInboxText(input.Title, 160) || !validInboxText(input.Body, 8000) {
+		return input, bad("Enter a title up to 160 characters and a message up to 8,000 characters")
+	}
+	if input.ProjectID != nil {
+		project := strings.ToLower(*input.ProjectID)
+		if !validUUID(project) {
+			return input, bad("Choose a valid team project")
+		}
+		input.ProjectID = &project
+	}
+	if tool {
+		audience := "private"
+		if input.ProjectID != nil {
+			audience = "team"
+		}
+		if input.Audience == nil || *input.Audience != audience {
+			return input, bad("Choose a private destination or a team project")
+		}
+	} else if input.Audience != nil {
+		return input, bad("Use projectId to choose a team destination")
+	}
+	return input, nil
+}
+
+func validInboxText(s string, maxLength int) bool {
+	return strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= maxLength && !strings.ContainsRune(s, 0)
+}
+
+func parseInboxAction(raw []byte, routeID string) (inboxActionInput, error) {
+	var input inboxActionInput
+	if !decodeStrictJSON(raw, &input) {
+		return input, bad("Invalid inbox action")
+	}
+	if routeID != "" && input.ID == "" {
+		input.ID = routeID
+	}
+	input.ID = strings.ToLower(input.ID)
+	if !validUUID(input.ID) || routeID != "" && input.ID != routeID || input.ExpectedRevision < 1 ||
+		!includes([]string{"claim", "release", "complete"}, input.Action) {
+		return input, bad("Choose a message, current revision, and valid inbox action")
+	}
+	return input, nil
+}
+
+// The same membership predicate selects team destinations, filters messages,
+// and locks the active membership before changing its inbox.
+const inboxProjects = ` from orka.projects p join orka.members m on m.project_id=p.id
+	where m.user_id=$1 and p.archived_at is null and p.deleted_at is null
+	and ($2::text[] is null or p.id=any($2::text[]::uuid[]))`
+
+const inboxVisibility = `((i.project_id is null and $3 and i.author_id=$1)
+	or i.project_id in (select p.id` + inboxProjects + `))`
+
+const inboxColumns = `i.id,i.project_id as "projectId",project.name as "projectName",i.title,left(i.body,160) as preview,
+	i.created_at as "createdAt",i.status,i.revision,coalesce(author.display_name,'Orka member') as "authorName",
+	case when i.claimed_by is not null then coalesce(claimant.display_name,'Orka member') end as "claimedByName",
+	coalesce(i.claimed_by=$1,false) as "claimedByYou"`
+
+const inboxRows = ` from orka.inbox_messages i
+	left join orka.projects project on project.id=i.project_id
+	left join orka.profiles author on author.user_id=i.author_id
+	left join orka.profiles claimant on claimant.user_id=i.claimed_by`
+
+func (access inboxAccess) list(q *Queries, status, cursor string) Object {
+	if !q.Require(status == "" || includes([]string{"open", "claimed", "done"}, status), 400, "Invalid inbox status") {
+		return nil
+	}
+	var at *time.Time
+	var id *string
+	if cursor != "" {
+		if !q.Require(len(cursor) <= 128, 400, "Invalid inbox cursor") {
+			return nil
+		}
+		decoded, err := base64.RawURLEncoding.DecodeString(cursor)
+		stamp, key, found := strings.Cut(string(decoded), " ")
+		parsed, timeErr := time.Parse(time.RFC3339Nano, stamp)
+		if !q.Require(err == nil && found && timeErr == nil && validUUID(key), 400, "Invalid inbox cursor") {
+			return nil
+		}
+		at, id = &parsed, &key
+	}
+	rows := q.Rows(`select `+inboxColumns+`,to_char(i.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at`+inboxRows+`
+		where `+inboxVisibility+` and ($4='' or i.status=$4)
+		and ($5::timestamptz is null or (i.created_at,i.id)<($5,$6::uuid))
+		order by i.created_at desc,i.id desc limit $7`, access.user, access.projects, access.personal, status, at, id, inboxPageSize+1)
+	var next any
+	if len(rows) > inboxPageSize {
+		rows = rows[:inboxPageSize]
+		last := rows[len(rows)-1]
+		next = base64.RawURLEncoding.EncodeToString([]byte(text(last["cursor_at"]) + " " + text(last["id"])))
+	}
+	for _, row := range rows {
+		delete(row, "cursor_at")
+	}
+	projects := q.Rows("select p.id,p.name"+inboxProjects+" order by p.name,p.id", access.user, access.projects)
+	return Object{"items": rows, "nextCursor": next, "projects": projects, "privateAvailable": access.personal}
+}
+
+func (access inboxAccess) message(q *Queries, id string) Object {
+	row := q.One("select "+inboxColumns+",i.body"+inboxRows+" where i.id=$4 and "+inboxVisibility, access.user, access.projects, access.personal, id)
+	q.Require(row != nil, 404, "Inbox message unavailable")
+	return row
+}
+
+func (access inboxAccess) lockProject(q *Queries, project *string) bool {
+	if project == nil {
+		return q.Require(access.personal, 404, "Inbox destination unavailable")
+	}
+	row := q.One("select p.id"+inboxProjects+" and p.id=$3 for share of p,m", access.user, access.projects, *project)
+	return q.Require(row != nil, 404, "Inbox destination unavailable")
+}
+
+func (access inboxAccess) send(q *Queries, input inboxMessageInput) Object {
+	if !access.lockProject(q, input.ProjectID) {
+		return nil
+	}
+	row := q.One(`insert into orka.inbox_messages (id,request_id,author_id,project_id,title,body)
+		values ($1,$2,$3,$4,$5,$6) on conflict (author_id,request_id) do nothing returning id`,
+		newID(), input.ID, access.user, input.ProjectID, input.Title, input.Body)
+	if row == nil && q.Err() == nil {
+		// A retry is keyed to the sender, including retries that race the first send.
+		row = q.One(`select id from orka.inbox_messages where author_id=$1 and request_id=$2
+			and project_id is not distinct from $3 and title=$4 and body=$5`,
+			access.user, input.ID, input.ProjectID, input.Title, input.Body)
+		q.Require(row != nil, 409, "This inbox request ID was already used for a different message")
+	}
+	return access.message(q, text(row["id"]))
+}
+
+func (access inboxAccess) update(q *Queries, input inboxActionInput) Object {
+	row := access.message(q, input.ID)
+	if q.Err() != nil {
+		return nil
+	}
+	var project *string
+	if id := text(row["projectId"]); id != "" {
+		project = &id
+	}
+	if !access.lockProject(q, project) {
+		return nil
+	}
+	changed := q.Exec(`update orka.inbox_messages
+		set status=case $3 when 'claim' then 'claimed' when 'release' then 'open' else 'done' end,
+		claimed_by=case $3 when 'release' then null else $4::uuid end,
+		revision=revision+1
+		where id=$1 and revision=$2
+		and (($3='claim' and status='open') or ($3 in ('release','complete') and status='claimed' and claimed_by=$4))`,
+		input.ID, input.ExpectedRevision, input.Action, access.user)
+	if !q.Require(changed == 1, 409, "This handoff changed. Refresh the inbox and try again.") {
+		return nil
+	}
+	return access.message(q, input.ID)
+}

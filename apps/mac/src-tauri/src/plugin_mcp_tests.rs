@@ -9,7 +9,7 @@ const HINTS: [&str; 4] = [
     "openWorldHint",
 ];
 
-const EXPECTED: [(&str, &str, &str); 28] = [
+const EXPECTED: [(&str, &str, &str); 32] = [
     ("get_connection_status", "Check connection status", "TFTF"),
     ("list_local_resources", "List local resources", "TFTF"),
     ("preview_share", "Preview a share", "FFFF"),
@@ -20,6 +20,10 @@ const EXPECTED: [(&str, &str, &str); 28] = [
     ("get_sync_status", "Get sync status", "TFTF"),
     ("retry_sync", "Retry sync", "FTFT"),
     ("repair_sync", "Repair sync", "FTFT"),
+    ("list_inbox_messages", "List inbox messages", "TFTF"),
+    ("read_inbox_message", "Read inbox message", "TFTF"),
+    ("send_inbox_message", "Send inbox message", "FFTF"),
+    ("update_inbox_message", "Update inbox message", "FFFF"),
     ("get_profile", "Get profile", "TFTF"),
     ("list_projects", "List projects", "TFTF"),
     ("get_project_context", "Get project context", "TFTF"),

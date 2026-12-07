@@ -48,7 +48,8 @@ if service_fixture:
     uid = service_fixture["accounts"][0]["id"]
     pid = service_fixture["projectId"]
 active_user = uid
-scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session"]
+scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session", "orka.inbox"]
+inbox_messages = {}
 
 def compact(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -187,8 +188,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.respond({})
             else:
                 self.respond(blobs[digest], raw=True)
+        elif self.path.split("?", 1)[0] == "/v2/inbox":
+            if self.command == "POST":
+                assert set(body).issubset({"id", "projectId", "title", "body"})
+                ident = str(uuid.uuid4())
+                project = body.get("projectId")
+                assert project is None or project == pid
+                message = {
+                    "id": ident, "projectId": project,
+                    "projectName": "Native fixture" if project else None,
+                    "title": body["title"], "preview": body["body"], "body": body["body"],
+                    "createdAt": "2026-01-01T00:00:00Z", "status": "open", "revision": 1,
+                    "authorName": "Fixture member", "claimedByName": None, "claimedByYou": False,
+                }
+                inbox_messages[ident] = message
+                self.respond(message)
+            else:
+                self.respond({
+                    "items": [
+                        {key: value for key, value in item.items() if key != "body"}
+                        for item in inbox_messages.values()
+                    ],
+                    "nextCursor": None, "privateAvailable": True,
+                    "projects": [{"id": pid, "name": "Native fixture"}],
+                })
+        elif self.path.startswith("/v2/inbox/"):
+            message = inbox_messages[self.path.rsplit("/", 1)[1]]
+            if self.command == "POST":
+                assert body == {"action": "claim", "expectedRevision": message["revision"]}
+                message.update(status="claimed", revision=2, claimedByName="Fixture member", claimedByYou=True)
+            self.respond(message)
         elif self.path == "/v2/instance":
-            self.respond({"desktopConnector": desktop_connector_capability})
+            self.respond({"desktopConnector": desktop_connector_capability, "inbox": 1})
         elif self.path == "/v2/projects/capabilities":
             self.respond({"deviceHardware": 0, "selectedSharing": 1})
         elif self.path == "/v2/devices":
@@ -717,7 +748,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         listed = bridge.rpc("tools/list")
         assert "error" not in listed, listed
         catalog = listed["result"]["tools"]
-        assert len(catalog) == 28 and len({t["name"] for t in catalog}) == 28
+        assert len(catalog) == 32 and len({t["name"] for t in catalog}) == 32
         assert all(
             "connectionProof" not in compact(t)
             and "accountId" not in t["inputSchema"]["properties"]
@@ -734,6 +765,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert readonly.tool("get_profile")["accountId"] == uid
         before = len(requests)
         readonly.tool("retry_sync", {"projectId": pid}, error="orka.write")
+        readonly.tool("list_inbox_messages", error="orka.inbox")
         open_session = {
             "projectId": pid,
             "resourceId": str(uuid.uuid4()),
@@ -756,6 +788,25 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         writer_without_launch.tool("open_session", open_session, error="orka.open_session")
         writer_without_launch.close()
         approve(bridge)
+        draft = {"id": str(uuid.uuid4()), "title": "Review build", "body": "Check the fixture."}
+        inbox_reader = Bridge("Inbox reader")
+        approve(inbox_reader, ["orka.read", "orka.inbox"])
+        assert inbox_reader.tool("list_inbox_messages")["items"] == []
+        before = len(requests)
+        inbox_reader.tool("send_inbox_message", dict(draft, audience="private"), error="orka.write")
+        assert len(requests) == before
+        private = bridge.tool("send_inbox_message", dict(draft, audience="private"))
+        team = bridge.tool("send_inbox_message", dict(draft, id=str(uuid.uuid4()), audience="team", projectId=pid))
+        assert private["projectId"] is None and team["projectId"] == pid
+        messages = inbox_reader.tool("list_inbox_messages", {"status": "open"})
+        assert [item["id"] for item in messages["items"]] == [private["id"], team["id"]]
+        assert all("body" not in item for item in messages["items"])
+        assert inbox_reader.tool("read_inbox_message", {"id": team["id"]})["body"] == draft["body"]
+        claimed = bridge.tool("update_inbox_message", {
+            "id": team["id"], "action": "claim", "expectedRevision": team["revision"],
+        })
+        assert claimed["status"] == "claimed" and claimed["revision"] == 2
+        inbox_reader.close()
         bridge.tool("open_session", open_session, error="Resource unavailable")
         assert bridge.tool("get_profile")["accountId"] == uid
         assert bridge.tool("list_projects")["items"][0]["id"] == pid
@@ -1072,7 +1123,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert not (pathlib.Path(location) / "broker.sock").exists()
         unavailable = Bridge("Unavailable desktop")
         listed = unavailable.rpc("tools/list")
-        assert len(listed["result"]["tools"]) == 28, listed
+        assert len(listed["result"]["tools"]) == 32, listed
         assert unavailable.tool("get_connection_status")["state"] == "unavailable"
         assert not (pathlib.Path(location) / "broker.sock").exists()
         native({"action": "plugin-start"})
@@ -1087,7 +1138,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         with (home / "orka/workspace.lock").open("rb") as workspace_lock:
             fcntl.flock(workspace_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             busy = Bridge("Busy desktop")
-            assert len(busy.rpc("tools/list")["result"]["tools"]) == 28
+            assert len(busy.rpc("tools/list")["result"]["tools"]) == 32
             assert busy.tool("get_connection_status")["state"] == "busy"
         deadline = time.monotonic() + 8
         while not native({"action": "plugin-requests"})["value"]:

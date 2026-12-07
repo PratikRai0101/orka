@@ -47,6 +47,41 @@ function QuickAction({
   );
 }
 
+export function SidebarInbox({
+  collapsed,
+  selected,
+  onOpen,
+  icon,
+}: {
+  collapsed: boolean;
+  selected: boolean;
+  onOpen: () => void;
+  icon: IconGlyph;
+}) {
+  const ref = React.useRef<HTMLElement>(null);
+  const hover = useFluidHover(ref, { axis: "y" });
+  return (
+    <nav
+      ref={ref}
+      className="sidebar-bottom sidebar-inbox"
+      aria-label="Workspace"
+      {...hover.handlers}
+    >
+      <FluidHoverHighlight hover={hover} className="project-hover-highlight" />
+      <QuickAction
+        icon={icon}
+        text="Inbox"
+        label="Inbox"
+        index={0}
+        run={onOpen}
+        registerItem={hover.registerItem}
+        collapsed={collapsed}
+        selected={selected}
+      />
+    </nav>
+  );
+}
+
 export function SidebarQuickAccess({
   collapsed,
   settingsActive = false,

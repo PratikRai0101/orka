@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // Object keeps optional wire fields distinct from explicitly null values.
@@ -146,6 +147,15 @@ func decode(data []byte) (any, error) {
 	}
 	return value, nil
 }
+func decodeStrictJSON(raw []byte, value any) bool {
+	if !utf8.Valid(raw) {
+		return false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(value) == nil && errors.Is(decoder.Decode(new(any)), io.EOF)
+}
+
 func jsonBytes(v any) []byte {
 	var b bytes.Buffer
 	e := json.NewEncoder(&b)

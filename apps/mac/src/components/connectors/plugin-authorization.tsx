@@ -60,7 +60,7 @@ export function PluginAuthorization({
           return;
         }
         setPreview(result);
-        setScopes(result.scopes);
+        setScopes(result.scopes.filter((scope) => scope !== "orka.inbox"));
       },
       (failure: unknown) => {
         if (!stopped) setError(String(failure));

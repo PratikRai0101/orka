@@ -54,6 +54,11 @@ and Intel Macs with macOS 12 or later. Open Orka, choose **Connect to your serve
 `http://127.0.0.1:8080`, and sign in with that email and the generated password.
 Create/connect a project and choose what to share as usual.
 
+Use **Inbox** in the desktop app to send an account-private message or leave a
+handoff for the members of a team project. Both destinations are stored on this
+server. The desktop connector can use the inbox when you approve its inbox
+permission. Sending and changing a handoff also require Write access.
+
 Local mode is available only on this computer. To use the server from other Macs,
 follow the public HTTPS setup below. If port 8080 is busy, use:
 

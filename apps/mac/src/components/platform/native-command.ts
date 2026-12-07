@@ -22,6 +22,7 @@ export type NativeCommand =
   | "update_orka_plugins"
   | "install_orka_plugin"
   | "snapshot"
+  | "inbox_command"
   | "record_desktop_usage"
   | "local_resource_catalog"
   | "resource_command"

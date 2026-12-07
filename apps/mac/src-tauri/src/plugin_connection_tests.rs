@@ -382,7 +382,7 @@ fn verified_first_connector_request_is_offered_once_and_retries_notify_once() {
         ),
         json!({"approved":true})
     );
-    assert!(plugin_connection::authorize(&replacement, secret, "orka.read").is_ok());
+    assert!(plugin_connection::authorize(&replacement, secret, &["orka.read"]).is_ok());
     assert!(attention(true).is_null());
     plugin_connection::close_session(&replacement, secret).unwrap();
 
@@ -396,7 +396,7 @@ fn verified_first_connector_request_is_offered_once_and_retries_notify_once() {
     sign_in_connector_fixture(&f);
     let (resumed, state) = init(Some(AssistantApp::Codex));
     assert_eq!(state["state"], "approved");
-    assert!(plugin_connection::authorize(&resumed, secret, "orka.read").is_ok());
+    assert!(plugin_connection::authorize(&resumed, secret, &["orka.read"]).is_ok());
     assert!(attention(true).is_null());
     plugin_connection::close_session(&resumed, secret).unwrap();
     assert!(attention(true).is_null());
@@ -476,13 +476,13 @@ fn existing_verified_grants_keep_reconnects_quiet_after_upgrade() {
     previous["sessions"][&revoked]["members"] = json!({});
     db::atomic(&path, previous.to_string().as_bytes()).unwrap();
 
-    assert!(plugin_connection::authorize(&active, secret, "orka.read").is_ok());
+    assert!(plugin_connection::authorize(&active, secret, &["orka.read"]).is_ok());
     assert!(plugin_connection::plugin_connection_attention(true, None)
         .unwrap()
         .is_null());
     let (resumed, state) = init(AssistantApp::ClaudeCode);
     assert_eq!(state["state"], "approved");
-    assert!(plugin_connection::authorize(&resumed, secret, "orka.read").is_ok());
+    assert!(plugin_connection::authorize(&resumed, secret, &["orka.read"]).is_ok());
     assert!(plugin_connection::plugin_connection_attention(true, None)
         .unwrap()
         .is_null());
@@ -490,7 +490,7 @@ fn existing_verified_grants_keep_reconnects_quiet_after_upgrade() {
     let (replacement, state) = init(AssistantApp::ClaudeDesktop);
     assert_eq!(state["state"], "pending");
     assert_eq!(state["raiseConsent"], false);
-    assert!(plugin_connection::authorize(&replacement, secret, "orka.read").is_err());
+    assert!(plugin_connection::authorize(&replacement, secret, &["orka.read"]).is_err());
     let attention = plugin_connection::plugin_connection_attention(true, None).unwrap();
     assert_eq!(attention["reconnect"]["name"], "Claude");
     assert!(attention["reconnect"]["id"].is_string());
@@ -678,7 +678,7 @@ fn verified_connector_access_survives_new_processes_but_not_revocation_or_worksp
     let (first_id, request) = init(&first, Some(AssistantApp::Codex));
     assert_eq!(request["state"], "pending");
     assert_eq!(approve(&request), json!({"approved":true}));
-    assert!(plugin_connection::authorize(&first_id, secret, "orka.read").is_ok());
+    assert!(plugin_connection::authorize(&first_id, secret, &["orka.read"]).is_ok());
     first_parent.kill().unwrap();
     first_parent.wait().unwrap();
     assert!(plugin_connection::identify_session(&first_id, secret, &first).is_err());
@@ -694,7 +694,7 @@ fn verified_connector_access_survives_new_processes_but_not_revocation_or_worksp
     ] {
         let (id, request) = init(&second, app);
         assert_eq!(request["state"], "pending");
-        assert!(plugin_connection::authorize(&id, secret, "orka.read").is_err());
+        assert!(plugin_connection::authorize(&id, secret, &["orka.read"]).is_err());
         plugin_connection::close_session(&id, secret).unwrap();
         assert!(review("preview", json!({"requestId":request["requestId"]})).is_null());
         assert!(approve(&request).is_null());
@@ -703,9 +703,9 @@ fn verified_connector_access_survives_new_processes_but_not_revocation_or_worksp
     assert_eq!(state["state"], "approved");
     assert!(plugin_connection::identify_session(&returned, secret, &first).is_err());
     assert!(plugin_connection::identify_session(&returned, secret, &second).is_ok());
-    assert!(plugin_connection::authorize(&returned, secret, "orka.read").is_ok());
-    for scope in ["orka.write", "orka.manage"] {
-        assert!(plugin_connection::authorize(&returned, secret, scope).is_err());
+    assert!(plugin_connection::authorize(&returned, secret, &["orka.read"]).is_ok());
+    for scope in ["orka.write", "orka.manage", plugin_connection::INBOX_SCOPE] {
+        assert!(plugin_connection::authorize(&returned, secret, &[scope]).is_err());
     }
     plugin_connection::close_session(&returned, secret).unwrap();
     review("revoke", json!({"connectionId":first_id}));
@@ -716,13 +716,13 @@ fn verified_connector_access_survives_new_processes_but_not_revocation_or_worksp
     db::set(&f.db, "config", &json!({"apiUrl":"https://other.example"})).unwrap();
     db::set(&f.db, "config", &config).unwrap();
     sign_in();
-    assert!(plugin_connection::authorize(&replacement, secret, "orka.read").is_err());
+    assert!(plugin_connection::authorize(&replacement, secret, &["orka.read"]).is_err());
     let (new_session, request) = init(&second, Some(AssistantApp::Codex));
     assert_eq!(request["state"], "pending");
     assert_eq!(approve(&request), json!({"approved":true}));
     db::guest().unwrap();
     sign_in();
-    assert!(plugin_connection::authorize(&new_session, secret, "orka.read").is_err());
+    assert!(plugin_connection::authorize(&new_session, secret, &["orka.read"]).is_err());
     assert_eq!(
         init(&second, Some(AssistantApp::Codex)).1["state"],
         "pending"

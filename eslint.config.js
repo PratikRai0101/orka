@@ -92,6 +92,7 @@ const featureDependencies = {
   connectors: shared,
   dev: shared,
   "menu-bar": shared,
+  inbox: [...shared, "library"],
   updates: shared,
   account: [...shared, "projects"],
   access: [...shared, "library", "projects", "reader", "sharing", "workspace"],

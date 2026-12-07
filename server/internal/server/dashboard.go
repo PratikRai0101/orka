@@ -28,7 +28,7 @@ func (s AuthSettings) dashboardRequest(r *http.Request, path string) *http.Reque
 	case http.MethodPost:
 		allowed = includes([]string{"/auth/otp", "/auth/token", "/auth/logout", "/mcp/connect"}, path)
 	}
-	if !allowed {
+	if !allowed && !inboxDashboardRoute(r.Method, path) {
 		return nil
 	}
 

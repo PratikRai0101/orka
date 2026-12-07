@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { settled } from "./fixtures/design-measure.js";
+import { inboxFixture } from "./fixtures/inbox.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
@@ -46,6 +47,42 @@ const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
 
 const states: Record<string, State> = {
+  "inbox: new message": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) => page.getByRole("button", { name: "New message" }),
+    open: async (page) => {
+      await inboxFixture(page);
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page.getByRole("button", { name: "New message" }).click();
+      return page.getByRole("dialog", { name: "New message" });
+    },
+  },
+  "inbox: empty": {
+    kind: "empty",
+    open: async (page) => {
+      await inboxFixture(page, { scene: "empty" });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      return page.locator(".inbox-content .empty-state");
+    },
+  },
+  "inbox: failed load": {
+    kind: "error",
+    errorHeading: /Couldn’t load Inbox/,
+    open: async (page) => {
+      await inboxFixture(page, { scene: "error" });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      return page.locator(".inbox-content");
+    },
+  },
+  "inbox: loading": {
+    kind: "loading",
+    open: async (page) => {
+      await inboxFixture(page, { scene: "loading" });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      return page.locator(".inbox-content");
+    },
+  },
   "settings: connect local folders": {
     kind: "dialog",
     trapFocus: true,
