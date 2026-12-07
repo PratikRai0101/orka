@@ -1,51 +1,4 @@
 @layer components {
-  .modal.toast-host-modal.ui-modal.plugin-authorization {
-    height: min(560px, calc(100dvh - 48px));
-  }
-  .plugin-authorization .ui-modal-body {
-    overflow: hidden;
-  }
-  .plugin-authorization-content {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-  }
-  .plugin-authorization-content:focus-visible,
-  .connector-feedback:focus-visible {
-    outline: 2px solid var(--border-focus);
-    outline-offset: -2px;
-  }
-  .plugin-authorization .plugin-authorization-content p {
-    margin: 0;
-    font-size: var(--body-sm-font-size);
-    line-height: var(--body-sm-line-height);
-  }
-  .plugin-authorization .plugin-authorization-content h3 {
-    margin: 0;
-    font-size: var(--label-sm-font-size);
-    line-height: var(--label-sm-line-height);
-    font-weight: var(--label-sm-font-weight);
-  }
-  .plugin-authorization .connector-consent-note {
-    color: var(--text-tertiary);
-    font-size: var(--body-xs-font-size);
-    line-height: var(--body-xs-line-height);
-  }
-  .plugin-authorization .connector-feedback {
-    flex-shrink: 0;
-    max-height: 100px;
-    overflow-y: auto;
-    overflow-wrap: anywhere;
-    margin: 0;
-    padding: 12px 24px;
-    border-bottom: 1px solid var(--border-default);
-    color: var(--red-text);
-    font-size: var(--body-xs-font-size);
-    line-height: var(--body-xs-line-height);
-  }
   .plugin-connection-identity {
     display: grid;
     gap: 16px;
@@ -70,30 +23,6 @@
     color: var(--text-secondary);
     margin-top: 4px;
   }
-  .plugin-permissions {
-    margin: 12px 0 0;
-    padding-left: 0;
-    display: grid;
-    gap: 12px;
-    list-style: none;
-    color: var(--text-secondary);
-    font-size: var(--body-xs-font-size);
-    line-height: var(--body-xs-line-height);
-  }
-  .connector-permission {
-    display: flex;
-    flex-direction: row;
-    margin: 0;
-    font: inherit;
-    letter-spacing: inherit;
-    align-items: flex-start;
-    gap: 12px;
-  }
-  .connector-permission input {
-    flex-shrink: 0;
-    margin-top: 2px;
-    accent-color: var(--text-primary);
-  }
   .connector-session {
     display: flex;
     align-items: center;
@@ -108,10 +37,6 @@
   }
   .connector-session button {
     flex-shrink: 0;
-  }
-  .connector-consent-account {
-    padding: 20px 0;
-    border-block: 1px solid var(--border-default);
   }
   .connector-identity {
     display: flex;

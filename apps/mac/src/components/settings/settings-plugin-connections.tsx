@@ -6,6 +6,7 @@ import type { Snapshot } from "../../types.js";
 import {
   PluginAuthorization,
   type PluginAccount,
+  connectionScopeLabel,
 } from "../connectors/plugin-authorization.js";
 import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
@@ -274,17 +275,7 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
                 <p>
                   {connection.state === "approved" ||
                   connection.state === "idle"
-                    ? connection.scopes
-                        .map(
-                          (value) =>
-                            ({
-                              "orka.read": "Read",
-                              "orka.write": "Write",
-                              "orka.manage": "Manage",
-                              "orka.open_session": "Open sessions",
-                            })[value] ?? value,
-                        )
-                        .join(" · ")
+                    ? connection.scopes.map(connectionScopeLabel).join(" · ")
                     : connection.state === "pending"
                       ? "Awaiting approval"
                       : connection.state === "denied"

@@ -50,7 +50,47 @@ const repositoryPanel = (page: Page) =>
 const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
 
+const connectorConsent = async (page: Page) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await settingsFixture(page, {
+    openSettings: false,
+    pluginRequestId: "fixture-request",
+    pluginFirstConnection: true,
+  });
+  const dialog = page.getByRole("dialog", { name: "Connect to Orka" });
+  await expect(
+    dialog.getByRole("button", { name: "Advanced permissions" }),
+  ).toBeVisible();
+  return dialog;
+};
+
 const states: Record<string, State> = {
+  "connector: approval": {
+    kind: "dialog",
+    trapFocus: true,
+    open: connectorConsent,
+  },
+  "connector: light approval": {
+    kind: "dialog",
+    trapFocus: true,
+    open: async (page) => {
+      const dialog = await connectorConsent(page);
+      await page.emulateMedia({ colorScheme: "light" });
+      return dialog;
+    },
+  },
+  "connector: advanced permissions": {
+    kind: "dialog",
+    opener: (page) =>
+      page.getByRole("button", { name: "Advanced permissions" }),
+    open: async (page) => {
+      const dialog = await connectorConsent(page);
+      await dialog
+        .getByRole("button", { name: "Advanced permissions" })
+        .click();
+      return dialog.getByRole("dialog", { name: "Advanced permissions" });
+    },
+  },
   "inbox: new message": {
     kind: "dialog",
     trapFocus: true,

@@ -79,6 +79,7 @@ const overlayOwners = component(
   "workspace/project-navigation.tsx",
   "projects/repository-filter.tsx",
   "library/resource-actions.tsx",
+  "connectors/plugin-authorization.tsx",
   "sync/sync-menu.tsx",
 );
 
