@@ -23,6 +23,8 @@ export interface InboxMessage {
   title: string;
   preview: string;
   createdAt: string;
+  lastActivityAt?: string;
+  replyCount?: number;
   status: InboxStatus;
   revision: number;
   author?: string | null;
@@ -36,12 +38,26 @@ export interface InboxDetail extends InboxMessage {
   metadata?: Record<string, unknown>;
 }
 
+export interface InboxReply {
+  id: string;
+  messageId: string;
+  body: string;
+  authorName: string;
+  createdAt: string;
+}
+
+interface ReplyPage {
+  items: InboxReply[];
+  nextCursor: string | null;
+}
+
 interface InboxPage {
   items: InboxMessage[];
   nextCursor: string | null;
   projects: { id: string; name: string }[];
   privateAvailable: boolean;
   detailsSupported?: boolean;
+  threadsSupported?: boolean;
 }
 
 export type InboxDestinations = Pick<
@@ -70,9 +86,16 @@ export function inboxFailure(failure: unknown, code: InboxFailure) {
   );
 }
 
+export function inboxAccessLost(failure: unknown) {
+  return (
+    inboxFailure(failure, "unavailable") ||
+    inboxFailure(failure, "scope_changed")
+  );
+}
+
 function inboxRequest<T>(
   account: InboxAccount,
-  action: "list" | "read" | "send" | "update",
+  action: "list" | "read" | "send" | "update" | "replies" | "reply",
   input: object,
 ) {
   return invoke<T>("inbox_command", { ...account, action, input });
@@ -101,6 +124,54 @@ export function useInboxMessage(account: InboxAccount, id: string) {
     queryFn: () => inboxRequest<InboxDetail>(account, "read", { id }),
     staleTime: 0,
     refetchOnWindowFocus: true,
+  });
+}
+
+export function useRefreshInbox() {
+  const scope = useWorkspaceScope();
+  const client = useQueryClient();
+  return () => void client.invalidateQueries({ queryKey: ["inbox", scope] });
+}
+
+export function useInboxReplies(
+  account: InboxAccount,
+  messageId: string,
+  enabled: boolean,
+) {
+  const scope = useWorkspaceScope();
+  return useInfiniteQuery({
+    queryKey: ["inbox", scope, "replies", messageId],
+    enabled,
+    queryFn: ({ pageParam }) =>
+      inboxRequest<ReplyPage>(account, "replies", {
+        messageId,
+        ...(pageParam ? { cursor: pageParam } : {}),
+      }),
+    initialPageParam: "",
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function useReplyToInboxMessage(
+  account: InboxAccount,
+  messageId: string,
+) {
+  const scope = useWorkspaceScope();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (reply: { id: string; body: string }) =>
+      inboxRequest<InboxReply>(account, "reply", { messageId, ...reply }),
+    onSuccess: () => {
+      // A retried reply may have been accepted before the current reply pages.
+      // Refetch with the server's cursors to keep the timeline in order.
+      void client.invalidateQueries({ queryKey: ["inbox", scope] });
+    },
+    onError: (failure) => {
+      if (inboxAccessLost(failure))
+        void client.invalidateQueries({ queryKey: ["inbox", scope] });
+    },
   });
 }
 

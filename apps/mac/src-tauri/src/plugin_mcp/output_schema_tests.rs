@@ -1,7 +1,7 @@
 use super::output_schema::{conforms, for_tool};
 use super::*;
 
-const LOCAL: [&str; 14] = [
+const LOCAL: [&str; 16] = [
     "get_connection_status",
     "list_local_resources",
     "preview_share",
@@ -14,8 +14,10 @@ const LOCAL: [&str; 14] = [
     "repair_sync",
     "list_inbox_messages",
     "read_inbox_message",
+    "list_inbox_replies",
     "send_inbox_message",
     "update_inbox_message",
+    "reply_to_inbox_message",
 ];
 
 fn declared(schema: &Value, path: &str) {
@@ -39,7 +41,7 @@ fn declared(schema: &Value, path: &str) {
 fn local_tools_advertise_object_output_schemas_and_shared_tools_do_not() {
     let definitions = tools();
     let definitions = definitions.as_array().unwrap();
-    assert_eq!(definitions.len(), 32);
+    assert_eq!(definitions.len(), 34);
     for tool in definitions {
         let name = tool["name"].as_str().unwrap();
         if LOCAL.contains(&name) {

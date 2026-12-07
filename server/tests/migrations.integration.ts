@@ -58,6 +58,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "027_source_merge.sql",
       "029_inbox.sql",
       "030_inbox_message_metadata.sql",
+      "031_inbox_replies.sql",
     ],
   );
   await database(async (pool) => {
@@ -77,6 +78,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "027_source_merge.sql",
       "029_inbox.sql",
       "030_inbox_message_metadata.sql",
+      "031_inbox_replies.sql",
     ]);
     assert.equal(
       (
@@ -84,7 +86,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
           "select count(*) from pg_tables where schemaname='orka'",
         )
       ).rows[0].count,
-      "49",
+      "50",
     );
     const project = randomUUID(),
       owner = randomUUID();
@@ -116,6 +118,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "027_source_merge.sql",
       "029_inbox.sql",
       "030_inbox_message_metadata.sql",
+      "031_inbox_replies.sql",
     ]);
   });
 });
@@ -204,6 +207,7 @@ await test("an existing baseline upgrades GitHub tables without replacing projec
       "027_source_merge.sql",
       "029_inbox.sql",
       "030_inbox_message_metadata.sql",
+      "031_inbox_replies.sql",
     ]);
     assert.equal(
       (
@@ -306,6 +310,7 @@ await test("baseline failure rolls back its DDL and ledger without touching pre-
       "027_source_merge.sql",
       "029_inbox.sql",
       "030_inbox_message_metadata.sql",
+      "031_inbox_replies.sql",
     ]);
   });
 });
@@ -347,6 +352,7 @@ await test("resetting a completed historical ledger is explicit and preserves ap
       "027_source_merge.sql",
       "029_inbox.sql",
       "030_inbox_message_metadata.sql",
+      "031_inbox_replies.sql",
     ]);
     assert.equal(
       (

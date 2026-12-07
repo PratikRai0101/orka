@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/whysosaket/orka-api",
-  "commit": "5a731cf50430b149de6be1fecd91e02188795874",
+  "commit": "4d99dc9459ad7bc6dd8752628733b83a90660eba",
   "candidate": false,
-  "sourceTreeSha256": "e41246330bd52084a7c81aca176d00a9b26ad232bf66be7dca4bd717117674e4",
+  "sourceTreeSha256": "1545b0db55a315049dbafbac877272aba58060e6c538603c6245512d6aec2e31",
   "files": [
     {
       "path": ".dockerignore",
@@ -256,7 +256,7 @@
     },
     {
       "path": "internal/server/api.go",
-      "sha256": "2b238864894eb82b3faf4fb65e518f2696d2052558ec8c400b30943d5e3447cc",
+      "sha256": "34c91f32fa7a6ea0ef6d9009b0766b6f825a5787860b0bedc2d9201460e1da17",
       "mode": 420
     },
     {
@@ -355,13 +355,18 @@
       "mode": 420
     },
     {
+      "path": "internal/server/inbox_replies.go",
+      "sha256": "6092459e43767c743ccb1763d318f72e704d5c3e5a0ad182e24b9b586e8f7fb8",
+      "mode": 420
+    },
+    {
       "path": "internal/server/inbox_test.go",
-      "sha256": "f5f9da262b03935d1d546591d28b94f067db651fabe55809f821027ce0340a59",
+      "sha256": "b02d3d104e458f6ff0b8fb5016c01ccaefac67da1569d635e8d3caf70121918f",
       "mode": 420
     },
     {
       "path": "internal/server/inbox.go",
-      "sha256": "a7975d42108596d1d63a361369bc8e09304542e0c47c3c2e5ad419ea72aa3ffe",
+      "sha256": "649270e48d06538e83c5710204d12625f76304775fc7007e7ec037d2706bbcb6",
       "mode": 420
     },
     {
@@ -780,13 +785,18 @@
       "mode": 420
     },
     {
+      "path": "packages/server-core/migrations/031_inbox_replies.sql",
+      "sha256": "6fa2b3c495583a26f8ee51ea04a6cfd50d7cde402acc5e0a6de5accbbbe31436",
+      "mode": 420
+    },
+    {
       "path": "packages/server-core/migrations/assets.go",
       "sha256": "c251e8ed88aad92c47371cd7fa6f1ccc56bdb7f4660a9f41398b6e0876318127",
       "mode": 420
     },
     {
       "path": "README.md",
-      "sha256": "c77f2f5b23d6de24fc499fa042d261b4c809ed31b5a775bb5fbd6d401d24b067",
+      "sha256": "7ef3d5b8db90ee94545a72ff59a1b253666701a02c53cc3f2a3e6eb57f7ecfca",
       "mode": 420
     },
     {
@@ -796,7 +806,7 @@
     },
     {
       "path": "scripts/check-repository.ts",
-      "sha256": "d5f86e4b99fd8a84701241d201088c408e48a75df633b4da5617a01d9d71b77c",
+      "sha256": "35473250747c5d1fc4421647d4df518c36f0c58415f51af22fba9faa632723e1",
       "mode": 420
     },
     {
@@ -896,7 +906,7 @@
     },
     {
       "path": "tests/acceptance/self-hosted-e2e.ts",
-      "sha256": "2c054ad2ccecbd3edf3f594eb0c1880ced21fbc7b2d05a4cd0dccbcf926f24a1",
+      "sha256": "2bf09cfad1fdffab32a2cccfae2f66b4148aee65e55c190f9435f7241d60f294",
       "mode": 420
     },
     {
@@ -1061,7 +1071,7 @@
     },
     {
       "path": "tests/migrations.integration.ts",
-      "sha256": "7ff50f58051a7d1efd04a8fb05a8fab739ff9aebd17ccf4f4772c445e60f2131",
+      "sha256": "8fdd482ec1abb12e9fd5d80a8ab01ee070885ea087bfc4d4b54d77824cba3b34",
       "mode": 420
     },
     {

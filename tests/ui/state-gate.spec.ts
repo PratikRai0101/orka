@@ -96,6 +96,40 @@ const states: Record<string, State> = {
       return page.locator(".inbox-content");
     },
   },
+  "inbox: empty thread": {
+    kind: "empty",
+    open: async (page) => {
+      await inboxFixture(page);
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page
+        .getByRole("button", { name: /^Review the onboarding copy/ })
+        .click();
+      return page.getByRole("region", { name: "Replies" });
+    },
+  },
+  "inbox: replies loading": {
+    kind: "loading",
+    open: async (page) => {
+      await inboxFixture(page, { replyRead: "loading" });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page
+        .getByRole("button", { name: /^Review the onboarding copy/ })
+        .click();
+      return page.getByRole("region", { name: "Replies" });
+    },
+  },
+  "inbox: replies failed read": {
+    kind: "error",
+    errorHeading: /^Replies$/,
+    open: async (page) => {
+      await inboxFixture(page, { replyRead: "error" });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page
+        .getByRole("button", { name: /^Review the onboarding copy/ })
+        .click();
+      return page.getByRole("region", { name: "Replies" });
+    },
+  },
   "settings: connect local folders": {
     kind: "dialog",
     trapFocus: true,

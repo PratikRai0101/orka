@@ -1,4 +1,5 @@
 import argparse, base64, hashlib, http.server, json, os, pathlib, queue, sqlite3, subprocess, tempfile, threading, uuid, socket, struct, time, sys, signal, fcntl
+from urllib.parse import parse_qs
 
 parser = argparse.ArgumentParser(
     description="Exercise local Orka plugin operations with disposable native and HTTP fixtures."
@@ -51,6 +52,8 @@ active_user = uid
 scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session", "orka.inbox"]
 inbox_messages = {}
 inbox_details_supported = False
+inbox_threads_supported = False
+inbox_replies = {}
 
 def compact(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -190,7 +193,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 self.respond(blobs[digest], raw=True)
         elif self.path.split("?", 1)[0] == "/v2/inbox":
-            assert "details=1" in self.path.partition("?")[2].split("&")
+            query = parse_qs(self.path.partition("?")[2])
+            assert query["details"] == query["threads"] == ["1"]
             if self.command == "POST":
                 fields = {"id", "projectId", "title", "body"}
                 if inbox_details_supported:
@@ -211,21 +215,57 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if project:
                         metadata.update(projectId=project, projectName="Native fixture")
                     message.update(author=body.get("author"), metadata=metadata)
+                if inbox_threads_supported:
+                    message.update(replyCount=0, lastActivityAt=message["createdAt"])
                 inbox_messages[ident] = message
                 self.respond(message)
             else:
                 self.respond({
                     "items": [
                         {key: value for key, value in item.items() if key not in {"body", "metadata"}}
-                        for item in inbox_messages.values()
+                        for item in sorted(
+                            inbox_messages.values(),
+                            key=lambda item: item.get("lastActivityAt", item["createdAt"]),
+                            reverse=True,
+                        )
                     ],
                     "nextCursor": None, "privateAvailable": True,
                     "projects": [{"id": pid, "name": "Native fixture"}],
                     **({"detailsSupported": True} if inbox_details_supported else {}),
+                    **({"threadsSupported": True} if inbox_threads_supported else {}),
                 })
         elif self.path.startswith("/v2/inbox/"):
             path, _, query = self.path.partition("?")
-            assert query == "details=1"
+            if path.endswith("/replies"):
+                if not inbox_threads_supported:
+                    self.respond({"error": "Inbox replies unavailable"}, 404)
+                    return
+                message_id = path.split("/")[-2]
+                message = inbox_messages[message_id]
+                replies = inbox_replies.setdefault(message_id, {})
+                if self.command == "POST":
+                    assert set(body) == {"id", "body"}
+                    request_id = str(uuid.UUID(body["id"]))
+                    assert request_id == body["id"]
+                    if request_id not in replies:
+                        reply = {
+                            "id": str(uuid.uuid4()), "messageId": message_id,
+                            "body": body["body"], "authorName": "Fixture member",
+                            "createdAt": f"2026-01-01T00:00:0{len(replies) + 1}Z",
+                        }
+                        replies[request_id] = reply
+                        message.update(replyCount=len(replies), lastActivityAt=reply["createdAt"])
+                    self.respond(replies[request_id])
+                else:
+                    items = list(reversed(replies.values()))
+                    cursor = "older&more=1"
+                    if query:
+                        assert parse_qs(query) == {"cursor": [cursor]}
+                        self.respond({"items": items[1:], "nextCursor": None})
+                    else:
+                        self.respond({"items": items[:1], "nextCursor": cursor if len(items) > 1 else None})
+                return
+            assert parse_qs(query) == {"details": ["1"], "threads": ["1"]}
             message = inbox_messages[path.rsplit("/", 1)[1]]
             if self.command == "POST":
                 assert body == {"action": "claim", "expectedRevision": message["revision"]}
@@ -761,7 +801,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         listed = bridge.rpc("tools/list")
         assert "error" not in listed, listed
         catalog = listed["result"]["tools"]
-        assert len(catalog) == 32 and len({t["name"] for t in catalog}) == 32
+        assert len(catalog) == 34 and len({t["name"] for t in catalog}) == 34
         assert all(
             "connectionProof" not in compact(t)
             and "accountId" not in t["inputSchema"]["properties"]
@@ -805,13 +845,16 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         inbox_reader = Bridge("Inbox reader")
         approve(inbox_reader, ["orka.read", "orka.inbox"])
         old_list = inbox_reader.tool("list_inbox_messages")
-        assert old_list["items"] == [] and "detailsSupported" not in old_list
+        assert old_list["items"] == [] and {"detailsSupported", "threadsSupported"}.isdisjoint(old_list)
         before = len(requests)
         inbox_reader.tool("send_inbox_message", dict(draft, audience="private"), error="orka.write")
         assert len(requests) == before
         private = bridge.tool("send_inbox_message", dict(draft, audience="private"))
         assert "author" not in private and "metadata" not in private
+        inbox_reader.tool("list_inbox_replies", {"messageId": private["id"]}, error="404")
         inbox_details_supported = True
+        inbox_threads_supported = True
+        inbox_messages[private["id"]].update(replyCount=0, lastActivityAt=private["createdAt"])
         authored = dict(draft, id=str(uuid.uuid4()), audience="team", projectId=pid, author="Release assistant")
         before = len(requests)
         bridge.tool("send_inbox_message", dict(authored, metadata=[]), error="Invalid tool argument: metadata")
@@ -822,7 +865,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert team["author"] == "Release assistant" and team["authorName"] == "Fixture member"
         assert team["metadata"] == dict(metadata, projectId=pid, projectName="Native fixture")
         messages = inbox_reader.tool("list_inbox_messages", {"status": "open"})
-        assert messages["detailsSupported"] is True
+        assert messages["detailsSupported"] is True and messages["threadsSupported"] is True
         assert [item["id"] for item in messages["items"]] == [private["id"], team["id"]]
         assert all("body" not in item and "metadata" not in item for item in messages["items"])
         assert messages["items"][1]["author"] == "Release assistant"
@@ -832,6 +875,26 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             "id": team["id"], "action": "claim", "expectedRevision": team["revision"],
         })
         assert claimed["status"] == "claimed" and claimed["revision"] == 2
+        thread = {"messageId": team["id"]}
+        draft_reply = dict(thread, id=str(uuid.uuid4()), body="The build is ready.")
+        before = len(requests)
+        readonly.tool("list_inbox_replies", thread, error="orka.inbox")
+        inbox_reader.tool("reply_to_inbox_message", draft_reply, error="orka.write")
+        assert len(requests) == before
+        assert inbox_reader.tool("list_inbox_replies", thread) == {"items": [], "nextCursor": None}
+        first_reply = bridge.tool("reply_to_inbox_message", draft_reply)
+        assert first_reply["messageId"] == team["id"] and first_reply["authorName"] == "Fixture member"
+        assert bridge.tool("reply_to_inbox_message", draft_reply) == first_reply
+        second_reply = bridge.tool(
+            "reply_to_inbox_message", dict(draft_reply, id=str(uuid.uuid4()), body="Checks passed.")
+        )
+        latest = inbox_reader.tool("list_inbox_replies", thread)
+        assert latest["items"] == [second_reply]
+        older = inbox_reader.tool("list_inbox_replies", dict(thread, cursor=latest["nextCursor"]))
+        assert older == {"items": [first_reply], "nextCursor": None}
+        newest_thread = inbox_reader.tool("list_inbox_messages")["items"][0]
+        assert newest_thread["id"] == team["id"] and newest_thread["replyCount"] == 2
+        assert newest_thread["lastActivityAt"] == second_reply["createdAt"] and newest_thread["revision"] == 2
         inbox_reader.close()
         bridge.tool("open_session", open_session, error="Resource unavailable")
         assert bridge.tool("get_profile")["accountId"] == uid
@@ -1149,7 +1212,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert not (pathlib.Path(location) / "broker.sock").exists()
         unavailable = Bridge("Unavailable desktop")
         listed = unavailable.rpc("tools/list")
-        assert len(listed["result"]["tools"]) == 32, listed
+        assert len(listed["result"]["tools"]) == 34, listed
         assert unavailable.tool("get_connection_status")["state"] == "unavailable"
         assert not (pathlib.Path(location) / "broker.sock").exists()
         native({"action": "plugin-start"})
@@ -1164,7 +1227,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         with (home / "orka/workspace.lock").open("rb") as workspace_lock:
             fcntl.flock(workspace_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             busy = Bridge("Busy desktop")
-            assert len(busy.rpc("tools/list")["result"]["tools"]) == 32
+            assert len(busy.rpc("tools/list")["result"]["tools"]) == 34
             assert busy.tool("get_connection_status")["state"] == "busy"
         deadline = time.monotonic() + 8
         while not native({"action": "plugin-requests"})["value"]:

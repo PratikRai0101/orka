@@ -166,7 +166,7 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 	if !validUUID(user) {
 		return nil, false, bad("Invalid request")
 	}
-	if _, ok := inboxRouteID(path); ok {
+	if _, _, ok := inboxRouteID(path); ok {
 		return a.inboxRoute(w, r, path, user)
 	}
 	var parsed any

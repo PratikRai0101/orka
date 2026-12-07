@@ -27,6 +27,7 @@ assert.deepEqual(
     "027_source_merge.sql",
     "029_inbox.sql",
     "030_inbox_message_metadata.sql",
+    "031_inbox_replies.sql",
   ],
 );
 const forbidden = files.filter((path) => {

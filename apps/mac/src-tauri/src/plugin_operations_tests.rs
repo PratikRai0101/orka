@@ -325,7 +325,7 @@ fn plugin_dispatch_validates_tool_contracts_and_reaches_bound_operations() {
         f.project["id"]
     );
     let definitions = crate::plugin_mcp::tools();
-    assert_eq!(definitions.as_array().unwrap().len(), 32);
+    assert_eq!(definitions.as_array().unwrap().len(), 34);
     assert_eq!(
         runtime
             .block_on(crate::plugin_mcp::call(

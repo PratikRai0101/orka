@@ -12,7 +12,15 @@ import (
 	"testing"
 )
 
-func TestInboxHTTPVisibilityAndHandoffs(t *testing.T) {
+type inboxHTTPFixture struct {
+	owner, member, outsider, project string
+	exec                             func(string, ...any)
+	request                          func(string, string, string, any) *httptest.ResponseRecorder
+	call                             func(string, string, string, any, int) Object
+}
+
+func newInboxHTTPFixture(t *testing.T) inboxHTTPFixture {
+	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set TEST_DATABASE_URL for a disposable PostgreSQL database")
@@ -69,6 +77,13 @@ func TestInboxHTTPVisibilityAndHandoffs(t *testing.T) {
 		}
 		return object(value)
 	}
+	return inboxHTTPFixture{owner: owner, member: member, outsider: outsider, project: project, exec: exec, request: request, call: call}
+}
+
+func TestInboxHTTPVisibilityAndHandoffs(t *testing.T) {
+	fixture := newInboxHTTPFixture(t)
+	owner, member, outsider, project := fixture.owner, fixture.member, fixture.outsider, fixture.project
+	exec, call, request := fixture.exec, fixture.call, fixture.request
 	get, post := http.MethodGet, http.MethodPost
 	bridge := dashboardBridgePrefix + inboxPath
 	const details = "?details=1"
@@ -258,4 +273,115 @@ func TestInboxHTTPVisibilityAndHandoffs(t *testing.T) {
 	if tail := array(page["items"]); len(tail) != 1 || field(tail[0], "id") != privateID || page["nextCursor"] != nil {
 		t.Fatalf("cursor lost or duplicated a message: %v", page)
 	}
+}
+
+func TestInboxHTTPThreads(t *testing.T) {
+	fixture := newInboxHTTPFixture(t)
+	owner, member, outsider, project := fixture.owner, fixture.member, fixture.outsider, fixture.project
+	call := fixture.call
+	get, post := http.MethodGet, http.MethodPost
+	const threads = "?details=1&threads=1"
+
+	private := call(post, inboxPath+threads, owner, Object{"id": newID(), "title": "Private thread", "body": "Check the notes."}, 200)
+	team := call(post, inboxPath+threads, owner, Object{"id": newID(), "projectId": project, "title": "Team thread", "body": "Check the shared task."}, 200)
+	privatePath := inboxPath + "/" + text(private["id"])
+	teamPath := inboxPath + "/" + text(team["id"])
+	privateReplies, teamReplies := privatePath+"/replies", teamPath+"/replies"
+	teamDetails := call(get, teamPath+threads, member, nil, 200)
+	if number(private["replyCount"]) != 0 || private["lastActivityAt"] != private["createdAt"] ||
+		number(teamDetails["replyCount"]) != 0 || teamDetails["lastActivityAt"] != teamDetails["createdAt"] {
+		t.Fatalf("new threads must start at their original message: %v %v", private, teamDetails)
+	}
+	empty := call(get, teamReplies, member, nil, 200)
+	if replies, ok := empty["items"].([]any); !ok || len(replies) != 0 || empty["nextCursor"] != nil {
+		t.Fatalf("empty visible threads must return an empty array: %v", empty)
+	}
+	call(get, privateReplies, member, nil, 404)
+	call(get, teamReplies, outsider, nil, 404)
+	call(get, teamReplies+"?cursor=broken", member, nil, 400)
+	call(post, teamReplies, "", Object{"id": newID(), "body": "Sign in first."}, 401)
+	call(post, teamReplies, outsider, Object{"id": newID(), "body": "No membership."}, 404)
+	for _, input := range []Object{
+		{"id": "invalid", "body": "Valid body."},
+		{"id": newID(), "body": " \n "},
+		{"id": newID(), "body": "A\x00B"},
+		{"id": newID(), "body": strings.Repeat("é", 8001)},
+		{"id": newID(), "body": "Unknown field.", "messageId": team["id"]},
+	} {
+		call(post, teamReplies, owner, input, 400)
+	}
+	call(post, teamPath, member, Object{"action": "claim", "expectedRevision": 1}, 200)
+	call(post, teamPath, member, Object{"action": "complete", "expectedRevision": 2}, 200)
+	teamInput := Object{"id": newID(), "body": "  Verified.\nThe deployment is ready.\n"}
+	firstTeamReply := call(post, dashboardBridgePrefix+teamReplies, member, teamInput, 200)
+	if len(firstTeamReply) != 5 || firstTeamReply["id"] == teamInput["id"] || !validUUID(text(firstTeamReply["id"])) ||
+		firstTeamReply["authorName"] != "Jo" || firstTeamReply["messageId"] != team["id"] || firstTeamReply["body"] != teamInput["body"] {
+		t.Fatalf("reply lost its identity, author, or text: %v", firstTeamReply)
+	}
+	teamDetails = call(get, teamPath+threads, owner, nil, 200)
+	if teamDetails["status"] != "done" || number(teamDetails["revision"]) != 3 || number(teamDetails["replyCount"]) != 1 ||
+		teamDetails["lastActivityAt"] != firstTeamReply["createdAt"] {
+		t.Fatalf("reply changed handoff state or was missing from activity: %v", teamDetails)
+	}
+
+	privateInput := Object{"id": newID(), "body": "Here are the results."}
+	call(post, privateReplies, member, privateInput, 404)
+	start := make(chan struct{})
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() {
+			<-start
+			results <- fixture.request(post, privateReplies, owner, privateInput)
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first.Code != 200 || second.Code != 200 || first.Body.String() != second.Body.String() {
+		t.Fatalf("concurrent retries returned different replies: %d %s / %d %s", first.Code, first.Body, second.Code, second.Body)
+	}
+	call(post, privateReplies, owner, merge(privateInput, Object{"body": "Different content."}), 409)
+	call(post, teamReplies, owner, privateInput, 409)
+	privatePage := call(get, privateReplies, owner, nil, 200)
+	if len(array(privatePage["items"])) != 1 || privatePage["nextCursor"] != nil || field(array(privatePage["items"])[0], "authorName") != "Ava" {
+		t.Fatalf("private reply list duplicated a retry: %v", privatePage)
+	}
+
+	page := call(get, inboxPath+threads, owner, nil, 200)
+	rows := array(page["items"])
+	if !flag(page["threadsSupported"]) || len(rows) != 2 || field(rows[0], "id") != private["id"] ||
+		number(field(rows[0], "replyCount")) != 1 || field(rows[1], "id") != team["id"] {
+		t.Fatalf("thread list did not sort by latest activity: %v", page)
+	}
+	oldPage := call(get, inboxPath+"?details=1", owner, nil, 200)
+	oldFirst := object(array(oldPage["items"])[0])
+	if len(oldPage) != 5 || len(oldFirst) != 12 || oldFirst["id"] != team["id"] {
+		t.Fatalf("thread support changed the old list shape or sort: %v", oldPage)
+	}
+	if oldDetail := call(get, privatePath+"?details=1", owner, nil, 200); len(oldDetail) != 14 {
+		t.Fatalf("thread support changed the old detail shape: %v", oldDetail)
+	}
+
+	var latest Object
+	for range inboxPageSize {
+		latest = call(post, teamReplies, owner, Object{"id": newID(), "body": "A follow-up."}, 200)
+	}
+	page = call(get, dashboardBridgePrefix+teamReplies, member, nil, 200)
+	replies := array(page["items"])
+	if len(replies) != inboxPageSize || field(replies[0], "id") != latest["id"] || text(page["nextCursor"]) == "" {
+		t.Fatalf("expected a bounded first page of newest replies: %v", page)
+	}
+	tail := call(get, teamReplies+"?cursor="+text(page["nextCursor"]), member, nil, 200)
+	if len(array(tail["items"])) != 1 || field(array(tail["items"])[0], "id") != firstTeamReply["id"] || tail["nextCursor"] != nil {
+		t.Fatalf("loading older replies lost or duplicated a reply: %v", tail)
+	}
+	teamDetails = call(get, teamPath+threads, owner, nil, 200)
+	if number(teamDetails["replyCount"]) != inboxPageSize+1 || number(teamDetails["revision"]) != 3 {
+		t.Fatalf("thread summary diverged from its replies: %v", teamDetails)
+	}
+	fixture.exec("delete from orka.members where project_id=$1 and user_id=$2", project, member)
+	call(get, teamReplies, member, nil, 404)
+	call(post, teamReplies, member, teamInput, 404)
+	fixture.exec("update orka.projects set archived_at=now() where id=$1", project)
+	call(get, teamReplies, owner, nil, 404)
+	call(post, teamReplies, owner, Object{"id": newID(), "body": "Archived destination."}, 404)
 }

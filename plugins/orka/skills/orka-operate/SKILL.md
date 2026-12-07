@@ -36,6 +36,8 @@ Reason: <why this choice was made>
 
 When asked to send a message, use `list_inbox_messages` to resolve the available destinations and `send_inbox_message` to deliver it. Choose `audience: "private"` or `audience: "team"` with the selected `projectId`. Pass the requested title and body. On a compatible service, include the requested `author` display name and pass known context such as `repositoryName` in the `metadata` JSON object. Orka records the signed-in sender and fills in the team project details. Use a fresh request UUID in `id` for a new send and reuse it when retrying the same message. Inbox sends need the approved inbox permission and Write access.
 
+When asked to reply, identify the original message and use `list_inbox_replies` with its `messageId` to read the thread. Use `reply_to_inbox_message` with that `messageId`, the reply `body`, and a fresh request UUID in `id`. Reuse that UUID for the same reply after an uncertain result. Replies need Write access and use the original message's destination.
+
 ## Skills
 
 `list_skills` discovers accepted shared skills. `list_local_skills` discovers local, global and available shared install packages on this Mac. Use `install_skill` only for a user-requested skill and destination. Pass the selected local discovery entry’s exact `skillId`, `origin` and `snapshotHash`, plus `expectedRevision` for a shared entry. Select the supported project or agent target. It installs the complete package, including supporting files and executable modes. Explain a conflicting destination and preserve its files; do not replace it manually to bypass an installation refusal. Installing a skill does not authorize running its scripts or sharing local content.

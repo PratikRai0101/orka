@@ -71,6 +71,7 @@ assert.deepEqual(
     "packages/server-core/migrations/027_source_merge.sql",
     "packages/server-core/migrations/029_inbox.sql",
     "packages/server-core/migrations/030_inbox_message_metadata.sql",
+    "packages/server-core/migrations/031_inbox_replies.sql",
   ],
 );
 assert.equal(

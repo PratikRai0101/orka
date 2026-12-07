@@ -18,6 +18,7 @@ import (
 const inboxPath = "/v2/inbox"
 const inboxPageSize = 40
 const inboxAuthorLimit = 120
+const inboxBodyLimit = 8000
 const inboxMetadataLimit = 8192
 const inboxMetadataDepth = 64
 const inboxMetadataSafeInteger = 1<<53 - 1
@@ -29,6 +30,7 @@ type inboxAccess struct {
 	personal bool
 	projects []string
 	details  bool
+	threads  bool
 }
 
 type inboxMessageInput struct {
@@ -47,27 +49,31 @@ type inboxActionInput struct {
 	ExpectedRevision int64  `json:"expectedRevision"`
 }
 
-func inboxRouteID(path string) (string, bool) {
+func inboxRouteID(path string) (id string, replies, ok bool) {
 	if path == inboxPath {
-		return "", true
+		return "", false, true
 	}
 	id, found := strings.CutPrefix(path, inboxPath+"/")
-	return strings.ToLower(id), found && validUUID(id)
+	id, replies = strings.CutSuffix(id, "/replies")
+	return strings.ToLower(id), replies, found && validUUID(id)
 }
 
 func inboxDashboardRoute(method, path string) bool {
-	_, route := inboxRouteID(path)
+	_, _, route := inboxRouteID(path)
 	return route && (method == http.MethodGet || method == http.MethodPost)
 }
 
 func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user string) (any, bool, error) {
-	id, _ := inboxRouteID(path)
+	id, replies, _ := inboxRouteID(path)
 	query := r.URL.Query()
-	access := inboxAccess{user: user, personal: true, details: query.Get("details") == "1"}
+	access := inboxAccess{user: user, personal: true, details: query.Get("details") == "1", threads: query.Get("threads") == "1"}
 	ctx := r.Context()
 	switch r.Method {
 	case http.MethodGet:
 		result, err := a.Store.read(ctx, func(q *Queries) any {
+			if replies {
+				return access.replies(q, id, query.Get("cursor"))
+			}
 			if id != "" {
 				return access.message(q, id)
 			}
@@ -78,6 +84,14 @@ func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user stri
 		raw, err := readBytes(w, r, 65_536)
 		if err != nil {
 			return nil, false, err
+		}
+		if replies {
+			var input inboxReplyInput
+			if !decodeStrictJSON(raw, &input) {
+				return nil, false, bad("Invalid inbox reply")
+			}
+			result, err := a.replyToInboxMessage(ctx, access, id, input)
+			return result, false, err
 		}
 		if id == "" {
 			input, err := parseInboxMessage(raw, false)
@@ -106,7 +120,7 @@ func parseInboxMessage(raw []byte, tool bool) (inboxMessageInput, error) {
 	}
 	input.ID = strings.ToLower(input.ID)
 	input.Title = strings.TrimSpace(input.Title)
-	if !validInboxText(input.Title, 160) || !validInboxText(input.Body, 8000) {
+	if !validInboxText(input.Title, 160) || !validInboxText(input.Body, inboxBodyLimit) {
 		return input, bad("Enter a title up to 160 characters and a message up to 8,000 characters")
 	}
 	input.Author = strings.TrimSpace(input.Author)
@@ -227,40 +241,47 @@ const inboxColumns = `i.id,i.project_id as "projectId",project.name as "projectN
 	case when i.claimed_by is not null then coalesce(claimant.display_name,'Orka member') end as "claimedByName",
 	coalesce(i.claimed_by=$1,false) as "claimedByYou"`
 
+const inboxActivityAt = "coalesce(i.last_reply_at,i.created_at)"
+
 const inboxRows = ` from orka.inbox_messages i
 	left join orka.projects project on project.id=i.project_id
 	left join orka.profiles author on author.user_id=i.author_id
 	left join orka.profiles claimant on claimant.user_id=i.claimed_by`
 
 func (access inboxAccess) columns() string {
+	columns := inboxColumns
 	if access.details {
-		return inboxColumns + ",i.author_label as author"
+		columns += ",i.author_label as author"
 	}
-	return inboxColumns
+	if access.threads {
+		columns += `,i.reply_count as "replyCount",` + inboxActivityAt + ` as "lastActivityAt"`
+	}
+	return columns
 }
 
-func (access inboxAccess) list(q *Queries, status, cursor string) Object {
-	if !q.Require(status == "" || includes([]string{"open", "claimed", "done"}, status), 400, "Invalid inbox status") {
-		return nil
+func inboxCursor(q *Queries, cursor string) (*time.Time, *string) {
+	if cursor == "" {
+		return nil, nil
 	}
-	var at *time.Time
-	var id *string
-	if cursor != "" {
-		if !q.Require(len(cursor) <= 128, 400, "Invalid inbox cursor") {
-			return nil
-		}
-		decoded, err := base64.RawURLEncoding.DecodeString(cursor)
-		stamp, key, found := strings.Cut(string(decoded), " ")
-		parsed, timeErr := time.Parse(time.RFC3339Nano, stamp)
-		if !q.Require(err == nil && found && timeErr == nil && validUUID(key), 400, "Invalid inbox cursor") {
-			return nil
-		}
-		at, id = &parsed, &key
+	if !q.Require(len(cursor) <= 128, 400, "Invalid inbox cursor") {
+		return nil, nil
 	}
-	rows := q.Rows(`select `+access.columns()+`,to_char(i.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at`+inboxRows+`
-		where `+inboxVisibility+` and ($4='' or i.status=$4)
-		and ($5::timestamptz is null or (i.created_at,i.id)<($5,$6::uuid))
-		order by i.created_at desc,i.id desc limit $7`, access.user, access.projects, access.personal, status, at, id, inboxPageSize+1)
+	decoded, err := base64.RawURLEncoding.DecodeString(cursor)
+	stamp, key, found := strings.Cut(string(decoded), " ")
+	parsed, timeErr := time.Parse(time.RFC3339Nano, stamp)
+	if !q.Require(err == nil && found && timeErr == nil && validUUID(key), 400, "Invalid inbox cursor") {
+		return nil, nil
+	}
+	return &parsed, &key
+}
+
+// The cursor needs PostgreSQL's microseconds even though normal timestamps in
+// API responses are rounded to milliseconds.
+func inboxCursorColumn(column string) string {
+	return `,to_char(` + column + ` at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at`
+}
+
+func inboxPage(rows []Object) ([]Object, any) {
 	var next any
 	if len(rows) > inboxPageSize {
 		rows = rows[:inboxPageSize]
@@ -270,10 +291,29 @@ func (access inboxAccess) list(q *Queries, status, cursor string) Object {
 	for _, row := range rows {
 		delete(row, "cursor_at")
 	}
+	return rows, next
+}
+
+func (access inboxAccess) list(q *Queries, status, cursor string) Object {
+	if !q.Require(status == "" || includes([]string{"open", "claimed", "done"}, status), 400, "Invalid inbox status") {
+		return nil
+	}
+	at, id := inboxCursor(q, cursor)
+	order := "i.created_at"
+	if access.threads {
+		order = inboxActivityAt
+	}
+	rows, next := inboxPage(q.Rows(`select `+access.columns()+inboxCursorColumn(order)+inboxRows+`
+		where `+inboxVisibility+` and ($4='' or i.status=$4)
+		and ($5::timestamptz is null or (`+order+`,i.id)<($5,$6::uuid))
+		order by `+order+` desc,i.id desc limit $7`, access.user, access.projects, access.personal, status, at, id, inboxPageSize+1))
 	projects := q.Rows("select p.id,p.name"+inboxProjects+" order by p.name,p.id", access.user, access.projects)
 	result := Object{"items": rows, "nextCursor": next, "projects": projects, "privateAvailable": access.personal}
 	if access.details {
 		result["detailsSupported"] = true
+	}
+	if access.threads {
+		result["threadsSupported"] = true
 	}
 	return result
 }

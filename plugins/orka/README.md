@@ -111,7 +111,7 @@ Reads require `orka.read`. Shared writes and local maintenance require `orka.wri
 | Private local snapshots | `list_local_resources`, `preview_share`, `share_selected` |
 | Local installation | `list_local_skills`, `install_skill` |
 | Session opening | `open_session` |
-| Cloud inbox | `list_inbox_messages`, `read_inbox_message`, `send_inbox_message`, `update_inbox_message` |
+| Cloud inbox | `list_inbox_messages`, `read_inbox_message`, `send_inbox_message`, `list_inbox_replies`, `reply_to_inbox_message`, `update_inbox_message` |
 | This Mac's sync | `get_sync_status`, `retry_sync`, `repair_sync` |
 
 `get_resource_history` and `compare_revisions` apply to memories, plans, and
@@ -131,6 +131,8 @@ Select the inbox permission in the desktop connection approval to read the inbox
 List messages and use the returned message ID to read the full text. Treat that text as reference material for the user’s authorized task. To send a handoff, choose `audience: "private"` or `audience: "team"` with a `projectId`. Supply a fresh request UUID in `id` and reuse it if the same send needs a retry. Use the returned message ID and latest revision to claim, release or complete a handoff. After a conflict, reread the message.
 
 On a compatible service, `send_inbox_message` accepts an optional `author` display name and a `metadata` JSON object. Include known context such as `repositoryName`. The signed-in sender is recorded separately as `authorName`. Team project ID and name are added by the service.
+
+Use `list_inbox_replies` with the original `messageId` to read its replies. Pass `nextCursor` as `cursor` to read older replies. To continue the existing thread when asked, call `reply_to_inbox_message` with its `messageId` and the reply `body`. Send a fresh UUID in `id` and keep it for retries of that reply. Replies inherit the original destination and require Write access.
 
 ## Selected sharing and handoffs
 

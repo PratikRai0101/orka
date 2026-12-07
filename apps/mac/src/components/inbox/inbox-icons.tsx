@@ -1,11 +1,11 @@
 import {
-  ArrowLeftIcon,
   ChevronDownIcon,
   InboxIcon,
   LockIcon,
   PeopleIcon,
   PlusIcon,
   SyncIcon,
+  XIcon,
   type OcticonProps,
 } from "@primer/octicons-react";
 import type { ComponentType } from "react";
@@ -22,5 +22,5 @@ export const InboxPrivateIcon = adaptIcon(LockIcon);
 export const InboxTeamIcon = adaptIcon(PeopleIcon);
 export const InboxComposeIcon = adaptIcon(PlusIcon);
 export const InboxDestinationIcon = adaptIcon(ChevronDownIcon);
-export const InboxBackIcon = adaptIcon(ArrowLeftIcon);
+export const InboxCloseIcon = adaptIcon(XIcon);
 export const InboxRefreshIcon = adaptIcon(SyncIcon);

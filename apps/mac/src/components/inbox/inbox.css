@@ -7,7 +7,19 @@
 }
 
 .inbox-content {
-  @apply mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col items-stretch gap-4 overflow-auto px-6 py-5;
+  @apply mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-3 px-4 py-3 lg:gap-4 lg:px-6 lg:py-4;
+}
+
+.inbox-workspace {
+  @apply grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:gap-4;
+}
+
+.inbox-list-pane {
+  @apply flex min-h-0 min-w-0 flex-col gap-3 overflow-auto;
+}
+
+.inbox-list-pane:only-child {
+  @apply col-span-2;
 }
 
 .inbox-toolbar,
@@ -29,8 +41,12 @@
 }
 
 .inbox-list {
-  @apply relative rounded-lg border border-line;
+  @apply relative shrink-0;
   isolation: isolate;
+}
+
+.inbox-list > ul {
+  @apply grid gap-1;
 }
 
 .inbox-highlight {
@@ -38,57 +54,25 @@
   border-radius: var(--radius-detail);
 }
 
-.inbox-item + .inbox-item {
-  @apply border-t border-line;
+.inbox-row {
+  @apply relative z-10 grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-3 bg-transparent px-3 py-2 text-left;
+  border-radius: var(--radius-detail);
 }
 
-.inbox-row {
-  @apply relative z-10 grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-4 bg-transparent px-4 py-3 text-left;
+.inbox-row[aria-current="true"] {
+  @apply bg-selected;
 }
 
 .inbox-row:focus-visible {
   outline-offset: -2px;
 }
 
-.inbox-row-content,
-.inbox-row-meta {
-  @apply grid min-w-0 gap-1;
-}
-
 .inbox-row-content {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.inbox-row-meta {
-  @apply justify-items-end text-body-xs text-muted;
-}
-
-.inbox-row-title,
-.inbox-row-preview {
-  @apply truncate;
+  @apply grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1;
 }
 
 .inbox-row-title {
-  @apply text-label-md text-foreground;
-}
-
-.inbox-row-preview {
-  @apply text-body-sm text-secondary;
-}
-
-.inbox-row-source {
-  @apply flex min-w-0 items-center gap-3 text-body-xs text-muted;
-}
-
-.inbox-row-author,
-.inbox-row-sender {
-  @apply min-w-0 truncate;
-}
-
-.inbox-row-source .inbox-scope,
-.inbox-row-sender {
-  @apply shrink-0;
-  max-width: 40%;
+  @apply truncate text-label-sm text-foreground;
 }
 
 .inbox-scope,
@@ -117,29 +101,159 @@
   @apply text-foreground;
 }
 
+.inbox-reader-pane {
+  @apply relative flex min-h-0 min-w-0 flex-col overflow-hidden border-l border-line;
+}
+
+.inbox-reader-pane > .empty-state {
+  @apply flex-1;
+}
+
+.inbox-reader-scroll {
+  @apply min-h-0 min-w-0 flex-1 overflow-auto;
+}
+
+.inbox-reader-scroll:focus-visible {
+  outline-offset: -2px;
+}
+
+.inbox-reader-close {
+  @apply absolute right-3 top-3 z-10;
+}
+
 .inbox-reader {
-  @apply grid min-w-0 max-w-3xl grid-cols-[minmax(0,1fr)] gap-4 rounded-lg border border-line p-5;
+  @apply grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-3 p-3 lg:gap-4 lg:p-4;
+}
+
+.inbox-reader-header {
+  @apply grid min-w-0 items-start gap-2 p-0;
+}
+
+.inbox-reader-scope {
+  @apply pr-10;
+}
+
+.inbox-reader-subject {
+  @apply flex min-w-0 flex-wrap items-center justify-between gap-2;
 }
 
 .inbox-reader h2 {
-  @apply m-0 break-words text-heading-md;
+  @apply m-0 min-w-0 text-heading-xs;
+  overflow-wrap: anywhere;
 }
 
-.inbox-reader-facts,
+.inbox-post,
+.inbox-thread-reply {
+  @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2;
+}
+
+.inbox-avatar {
+  @apply grid h-8 w-8 shrink-0 select-none place-items-center overflow-hidden rounded-full bg-selected text-label-xs text-foreground;
+}
+
+.inbox-message-content {
+  @apply grid min-w-0 gap-1;
+}
+
 .inbox-reader-meta {
-  @apply flex min-w-0 flex-wrap items-center gap-3;
+  @apply m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-body-xs text-muted;
+  overflow-wrap: anywhere;
 }
 
-.inbox-reader-meta {
-  @apply m-0 break-words text-body-xs text-muted;
-}
-
-.inbox-reader-meta > span {
+.inbox-reader-meta > :is(span, strong) {
   @apply min-w-0;
 }
 
+.inbox-reader-meta strong {
+  @apply text-label-xs text-foreground;
+}
+
 .inbox-reader-body {
-  @apply m-0 whitespace-pre-wrap break-words text-body-md text-foreground;
+  @apply m-0 whitespace-pre-wrap text-body-sm text-foreground;
+  overflow-wrap: anywhere;
+}
+
+.inbox-thread {
+  @apply grid min-w-0 gap-2;
+}
+
+.inbox-thread-summary {
+  @apply flex min-w-0 flex-wrap items-center gap-2;
+}
+
+.inbox-thread h3 {
+  @apply m-0 text-label-sm;
+}
+
+.inbox-thread > .ui-button {
+  @apply justify-self-start;
+}
+
+.inbox-thread-people {
+  @apply flex pl-1;
+}
+
+.inbox-thread-people .inbox-avatar {
+  @apply -ml-1 h-6 w-6 border-2 border-panel bg-raised;
+}
+
+.inbox-thread-disclosure {
+  @apply ml-auto;
+}
+
+.inbox-thread-disclosure[aria-expanded="true"] .ui-icon {
+  @apply rotate-180;
+}
+
+.inbox-replies {
+  @apply m-0 grid min-w-0 list-none gap-2 pl-5;
+}
+
+.inbox-thread-entry {
+  @apply relative min-w-0;
+}
+
+.inbox-thread-entry::before,
+.inbox-thread-entry::after {
+  @apply pointer-events-none absolute -left-3 border-strong opacity-40;
+  content: "";
+}
+
+.inbox-thread-entry::before {
+  @apply -top-2 bottom-0 border-l;
+}
+
+.inbox-thread-entry:first-child::before {
+  @apply top-0;
+}
+
+.inbox-thread-entry:last-child::before {
+  @apply bottom-auto h-6;
+}
+
+.inbox-thread-entry:only-child::before {
+  @apply h-4;
+}
+
+.inbox-thread-entry::after {
+  @apply top-3 h-3 w-2 rounded-bl-md border-b border-l;
+}
+
+.inbox-thread-reply {
+  @apply rounded-lg bg-raised p-2;
+}
+
+.inbox-reply-body {
+  @apply m-0 whitespace-pre-wrap text-body-sm text-secondary;
+  overflow-wrap: anywhere;
+}
+
+.inbox-reply-form {
+  @apply grid min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2 border-t border-line p-3;
+}
+
+.inbox-reply-form .ui-field__textarea {
+  @apply max-h-32;
 }
 
 .inbox-action-error {

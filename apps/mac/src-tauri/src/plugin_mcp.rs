@@ -84,8 +84,10 @@ pub(crate) fn tool_annotations(name: &str) -> Value {
         "repair_sync" => ("Repair sync", false, true, false, true),
         "list_inbox_messages" => ("List inbox messages", true, false, true, false),
         "read_inbox_message" => ("Read inbox message", true, false, true, false),
+        "list_inbox_replies" => ("List inbox replies", true, false, true, false),
         "send_inbox_message" => ("Send inbox message", false, false, true, false),
         "update_inbox_message" => ("Update inbox message", false, false, false, false),
+        "reply_to_inbox_message" => ("Reply to inbox message", false, false, true, false),
         "get_profile" => ("Get profile", true, false, true, false),
         "list_projects" => ("List projects", true, false, true, false),
         "get_project_context" => ("Get project context", true, false, true, false),
@@ -192,7 +194,7 @@ pub(crate) async fn call_session(
     }
     if let Some((action, input)) = inbox_tools::request(name, arguments)? {
         let scope = plugin_connection::INBOX_SCOPE;
-        let scopes: &[&str] = if matches!(action, "send" | "update") {
+        let scopes: &[&str] = if matches!(action, "send" | "update" | "reply") {
             &[scope, "orka.write"]
         } else {
             &[scope]
