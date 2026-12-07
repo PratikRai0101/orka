@@ -3,6 +3,10 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { settled } from "./fixtures/design-measure.js";
 import { inboxFixture } from "./fixtures/inbox.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
+import {
+  failHomeSessionTitle,
+  metadataLoadingFixture,
+} from "./fixtures/metadata-loading.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
 import { duplicateSourceRows, settingsFixture } from "./fixtures/settings.js";
@@ -304,6 +308,42 @@ const states: Record<string, State> = {
         .getByRole("button", { name: /^Retry install for/ })
         .click({ trial: true });
       return surface;
+    },
+  },
+  "home: session titles unavailable": {
+    kind: "error",
+    open: async (page) => {
+      await metadataLoadingFixture(page);
+      await failHomeSessionTitle(page);
+      const updates = page.getByRole("region", { name: "Recent Updates" });
+      await expect(updates.getByRole("status")).toHaveText(
+        "Some session titles are unavailable.",
+      );
+      const status = updates.locator(".home-updates-status");
+      const list = updates.getByRole("list", {
+        name: "Recently updated resources",
+      });
+      await expect(status).toBeVisible();
+      await expect(list).toBeVisible();
+      await expect(status).not.toHaveCSS(
+        "background-color",
+        "rgba(0, 0, 0, 0)",
+      );
+      await expect(status).not.toHaveCSS(
+        "background-color",
+        await list.evaluate(
+          (element) => getComputedStyle(element).backgroundColor,
+        ),
+      );
+      const statusBox = await status.boundingBox();
+      const listBox = await list.boundingBox();
+      expect(
+        listBox!.y - statusBox!.y - statusBox!.height,
+      ).toBeGreaterThanOrEqual(12);
+      await status
+        .getByRole("button", { name: "Retry", exact: true })
+        .click({ trial: true });
+      return status;
     },
   },
   "memories: empty": {

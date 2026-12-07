@@ -95,6 +95,34 @@
   letter-spacing: var(--heading-xs-letter-spacing);
 }
 
+.home-updates > h2:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.home-updates-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-surface);
+  padding: 6px 12px 6px 16px;
+  background: var(--surface-tertiary);
+  color: var(--text-secondary);
+  font-size: var(--body-xs-font-size);
+  font-weight: var(--body-xs-font-weight);
+  line-height: var(--body-xs-line-height);
+  letter-spacing: var(--body-xs-letter-spacing);
+}
+
+.home-updates-status .ui-button[aria-disabled="true"] {
+  background: transparent;
+  color: var(--text-disabled);
+  cursor: wait;
+  transform: none;
+}
+
 .home-updates-list {
   margin: 0;
   overflow: hidden;

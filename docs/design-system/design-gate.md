@@ -35,6 +35,11 @@ Regressions hide in the states nobody opens by hand: a dialog at the smallest wi
 
 It starts with dialogs and confirmations and with empty, loading and error states. When you add or change a dialog or one of those states, add it to the list in the same change. The state gate covers the entries in that list.
 
+When an error offers a recovery action alongside usable content, give it a
+distinct surface and visible separation from that content. Exercise the failure
+in the state gate and check that the recovery action is reachable. Include the
+error state in the design captures at both window sizes.
+
 ## Updating a baseline
 
 Lowering a baseline is always welcome: after removing literals or fixing a small target, record it so the gain is kept.

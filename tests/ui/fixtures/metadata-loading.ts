@@ -145,3 +145,17 @@ export async function metadataLoadingFixture(page: Page) {
     page.getByRole("heading", { name: "Recent Updates", exact: true }),
   ).toBeVisible();
 }
+
+export async function failHomeSessionTitle(page: Page) {
+  await page.waitForFunction(() =>
+    Boolean(
+      (window as unknown as MetadataWindow).metadata.finishes["session-1"],
+    ),
+  );
+  await page.evaluate(() => {
+    const state = (window as unknown as MetadataWindow).metadata;
+    state.failIds.push("session-1");
+    state.held = false;
+    Object.values(state.finishes).forEach((finish) => finish());
+  });
+}
