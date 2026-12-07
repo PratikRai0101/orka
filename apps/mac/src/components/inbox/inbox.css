@@ -51,12 +51,12 @@
 
 .inbox-highlight {
   @apply absolute bg-hover;
-  border-radius: var(--radius-detail);
+  border-radius: var(--radius-control);
 }
 
 .inbox-row {
   @apply relative z-10 grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-3 bg-transparent px-3 py-2 text-left;
-  border-radius: var(--radius-detail);
+  border-radius: var(--radius-control);
 }
 
 .inbox-row[aria-current="true"] {
@@ -71,8 +71,16 @@
   @apply grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1;
 }
 
+.inbox-row-heading {
+  @apply flex min-w-0 items-center gap-1.5;
+}
+
 .inbox-row-title {
   @apply truncate text-label-sm text-foreground;
+}
+
+.inbox-source-mark {
+  @apply shrink-0;
 }
 
 .inbox-scope,
@@ -149,6 +157,10 @@
 
 .inbox-avatar {
   @apply grid h-8 w-8 shrink-0 select-none place-items-center overflow-hidden rounded-full bg-selected text-label-xs text-foreground;
+}
+
+.inbox-avatar .inbox-source-mark {
+  @apply h-5 w-5;
 }
 
 .inbox-message-content {
@@ -249,11 +261,36 @@
 }
 
 .inbox-reply-form {
-  @apply grid min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2 border-t border-line p-3;
+  @apply mx-3 mb-3 grid min-w-0 shrink-0 gap-2 border border-line bg-raised p-2 lg:mx-4 lg:mb-4;
+  border-radius: var(--radius-overlay);
 }
 
-.inbox-reply-form .ui-field__textarea {
+.inbox-reply-form:focus-within {
+  border-color: var(--border-focus);
+}
+
+.inbox-reply-form .ui-field .ui-field__control {
+  @apply bg-transparent px-1.5 py-1;
+}
+
+.inbox-reply-form
+  .ui-field:not([data-disabled]):not([data-readonly])
+  .ui-field__control:hover {
+  @apply shadow-none;
+}
+
+.inbox-reply-form
+  .ui-field:not([data-disabled])
+  .ui-field__control:focus-within {
+  @apply outline-none;
+}
+
+.inbox-reply-form .ui-field .ui-field__textarea {
   @apply max-h-32;
+}
+
+.inbox-reply-form > .ui-button {
+  @apply justify-self-end;
 }
 
 .inbox-action-error {

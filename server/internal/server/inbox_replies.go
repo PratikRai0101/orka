@@ -6,21 +6,29 @@ import (
 )
 
 type inboxReplyInput struct {
-	ID   string `json:"id"`
-	Body string `json:"body"`
+	ID          string `json:"id"`
+	Body        string `json:"body"`
+	sourceAgent string
 }
 
 const inboxReplyColumns = `r.id,r.message_id as "messageId",r.body,r.created_at as "createdAt",
 	coalesce(author.display_name,'Orka member') as "authorName"`
 const inboxReplyAuthor = " left join orka.profiles author on author.user_id=r.author_id"
 
+func (access inboxAccess) replyColumns() string {
+	if access.showSourceAgent {
+		return inboxReplyColumns + `,r.source_agent as "sourceAgent"`
+	}
+	return inboxReplyColumns
+}
+
 func (access inboxAccess) replies(q *Queries, messageID, cursor string) Object {
 	at, id := inboxCursor(q, cursor)
 	// The left join distinguishes a visible thread with no more replies from
 	// an unavailable thread. Authorization and paging use the same snapshot.
-	rows := q.Rows(`select `+inboxReplyColumns+inboxCursorColumn("r.created_at")+`
+	rows := q.Rows(`select `+access.replyColumns()+inboxCursorColumn("r.created_at")+`
 		from orka.inbox_messages i left join lateral (
-			select id,message_id,body,created_at,author_id from orka.inbox_replies
+			select id,message_id,body,created_at,author_id,source_agent from orka.inbox_replies
 			where message_id=i.id and ($5::timestamptz is null or (created_at,id)<($5,$6::uuid))
 			order by created_at desc,id desc limit $7
 		) r on true`+inboxReplyAuthor+`
@@ -62,16 +70,18 @@ func (access inboxAccess) reply(q *Queries, messageID string, input inboxReplyIn
 	}
 
 	saved := q.One(`with reply as (
-		insert into orka.inbox_replies (id,message_id,request_id,author_id,body)
-		values ($2,$1,$3,$4,$5) on conflict (author_id,request_id) do nothing returning id,created_at
+		insert into orka.inbox_replies (id,message_id,request_id,author_id,body,source_agent)
+		values ($2,$1,$3,$4,$5,nullif($6,'')) on conflict (author_id,request_id) do nothing returning id,created_at
 	)
 	update orka.inbox_messages i set reply_count=reply_count+1,
 		last_reply_at=greatest(i.last_reply_at,i.created_at,reply.created_at)
-	from reply where i.id=$1 returning reply.id`, messageID, newID(), input.ID, access.user, input.Body)
+	from reply where i.id=$1 returning reply.id`, messageID, newID(), input.ID, access.user, input.Body, input.sourceAgent)
 	if saved == nil && q.Err() == nil {
 		saved = q.One(`select id from orka.inbox_replies
 			where author_id=$1 and request_id=$2 and message_id=$3 and body=$4`, access.user, input.ID, messageID, input.Body)
 		q.Require(saved != nil, 409, "This inbox reply request ID was already used for a different reply")
 	}
-	return q.One("select "+inboxReplyColumns+" from orka.inbox_replies r"+inboxReplyAuthor+" where r.id=$1", text(saved["id"]))
+	reply := q.One("select "+access.replyColumns()+" from orka.inbox_replies r"+inboxReplyAuthor+" where r.id=$1", text(saved["id"]))
+	omitUnknownInboxSourceAgent(reply)
+	return reply
 }

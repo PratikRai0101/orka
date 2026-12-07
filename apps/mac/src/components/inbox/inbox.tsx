@@ -20,6 +20,7 @@ import { InboxComposer } from "./inbox-composer.js";
 import {
   InboxAvatar,
   InboxReplyComposer,
+  InboxSourceMark,
   InboxThread,
 } from "./inbox-thread.js";
 import {
@@ -109,8 +110,11 @@ function InboxMessageRow({
         onClick={() => onRead(message.id)}
       >
         <span className="inbox-row-content">
-          <span className="inbox-row-title" title={message.title}>
-            {message.title}
+          <span className="inbox-row-heading">
+            <InboxSourceMark sourceAgent={message.sourceAgent} />
+            <span className="inbox-row-title" title={message.title}>
+              {message.title}
+            </span>
           </span>
           <MessageScope message={message} compact />
         </span>
@@ -297,7 +301,10 @@ function MessageReader({
               )}
             </header>
             <div className="inbox-post">
-              <InboxAvatar name={message.author || message.authorName} />
+              <InboxAvatar
+                name={message.author || message.authorName}
+                sourceAgent={message.sourceAgent}
+              />
               <div className="inbox-message-content">
                 <p className="inbox-reader-meta">
                   {message.author ? (

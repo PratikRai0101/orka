@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { createRequestId } from "../../lib/request-id.js";
 import { CollectionSkeleton } from "../library/collection-skeleton.js";
 import { Button } from "../ui/button.js";
@@ -12,12 +19,41 @@ import {
   inboxAccessLost,
   useReplyToInboxMessage,
   type InboxAccount,
+  type InboxSourceAgent,
   type useInboxReplies,
 } from "./use-inbox.js";
 
 const REPLY_LIMIT = 8000;
 
-export function InboxAvatar({ name }: { name: string }) {
+export function InboxSourceMark({
+  sourceAgent,
+  fallback = null,
+}: {
+  sourceAgent?: InboxSourceAgent;
+  fallback?: ReactNode;
+}) {
+  if (sourceAgent !== "claude" && sourceAgent !== "codex") return fallback;
+  const provider = sourceAgent === "claude" ? "Claude" : "Codex";
+  return (
+    <img
+      className="inbox-source-mark"
+      src={`${import.meta.env.BASE_URL}source-icons/${sourceAgent}.svg`}
+      width={16}
+      height={16}
+      alt={provider}
+      title={provider}
+      draggable={false}
+    />
+  );
+}
+
+export function InboxAvatar({
+  name,
+  sourceAgent,
+}: {
+  name: string;
+  sourceAgent?: InboxSourceAgent;
+}) {
   const words = name.trim().split(/\s+/);
   const first = Array.from(words[0] ?? "")[0] ?? "?";
   const last =
@@ -25,8 +61,13 @@ export function InboxAvatar({ name }: { name: string }) {
       ? (Array.from(words[words.length - 1] ?? "")[0] ?? "")
       : "";
   return (
-    <span className="inbox-avatar" aria-hidden="true">
-      {(first + last).toLocaleUpperCase()}
+    <span className="inbox-avatar">
+      <InboxSourceMark
+        sourceAgent={sourceAgent}
+        fallback={
+          <span aria-hidden="true">{(first + last).toLocaleUpperCase()}</span>
+        }
+      />
     </span>
   );
 }
@@ -96,7 +137,7 @@ export function InboxReplyComposer({
         aria-label="Write a reply"
         placeholder="Write a reply…"
         value={draft}
-        rows={1}
+        rows={2}
         size="sm"
         readOnly={locked}
         error={validation ?? sendError}
@@ -250,7 +291,10 @@ export function InboxThread({
           {visible.map((reply) => (
             <li className="inbox-thread-entry" key={reply.id}>
               <div className="inbox-thread-reply">
-                <InboxAvatar name={reply.authorName} />
+                <InboxAvatar
+                  name={reply.authorName}
+                  sourceAgent={reply.sourceAgent}
+                />
                 <div className="inbox-message-content">
                   <p className="inbox-reader-meta">
                     <strong>

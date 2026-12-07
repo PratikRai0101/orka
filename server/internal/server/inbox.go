@@ -23,24 +23,32 @@ const inboxMetadataLimit = 8192
 const inboxMetadataDepth = 64
 const inboxMetadataSafeInteger = 1<<53 - 1
 
+const (
+	inboxAgentHeader = "X-Orka-Inbox-Agent"
+	inboxAgentClaude = "claude"
+	inboxAgentCodex  = "codex"
+)
+
 // A nil project slice means all active project memberships for a signed-in
 // account. Hosted MCP always passes a non-nil set of consented projects.
 type inboxAccess struct {
-	user     string
-	personal bool
-	projects []string
-	details  bool
-	threads  bool
+	user            string
+	personal        bool
+	projects        []string
+	details         bool
+	threads         bool
+	showSourceAgent bool
 }
 
 type inboxMessageInput struct {
-	ID        string          `json:"id"`
-	ProjectID *string         `json:"projectId"`
-	Title     string          `json:"title"`
-	Body      string          `json:"body"`
-	Audience  *string         `json:"audience"`
-	Author    string          `json:"author"`
-	Metadata  json.RawMessage `json:"metadata"`
+	ID          string          `json:"id"`
+	ProjectID   *string         `json:"projectId"`
+	Title       string          `json:"title"`
+	Body        string          `json:"body"`
+	Audience    *string         `json:"audience"`
+	Author      string          `json:"author"`
+	Metadata    json.RawMessage `json:"metadata"`
+	sourceAgent string
 }
 
 type inboxActionInput struct {
@@ -63,10 +71,25 @@ func inboxDashboardRoute(method, path string) bool {
 	return route && (method == http.MethodGet || method == http.MethodPost)
 }
 
+func validInboxSourceAgent(agent string) bool {
+	return agent == inboxAgentClaude || agent == inboxAgentCodex
+}
+
+func inboxRequestSourceAgent(r *http.Request) string {
+	values := r.Header.Values(inboxAgentHeader)
+	if !fromDashboard(r) && len(values) == 1 && validInboxSourceAgent(values[0]) {
+		return values[0]
+	}
+	return ""
+}
+
 func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user string) (any, bool, error) {
 	id, replies, _ := inboxRouteID(path)
 	query := r.URL.Query()
-	access := inboxAccess{user: user, personal: true, details: query.Get("details") == "1", threads: query.Get("threads") == "1"}
+	access := inboxAccess{
+		user: user, personal: true, details: query.Get("details") == "1", threads: query.Get("threads") == "1",
+		showSourceAgent: query.Get("agent") == "1",
+	}
 	ctx := r.Context()
 	switch r.Method {
 	case http.MethodGet:
@@ -90,6 +113,7 @@ func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user stri
 			if !decodeStrictJSON(raw, &input) {
 				return nil, false, bad("Invalid inbox reply")
 			}
+			input.sourceAgent = inboxRequestSourceAgent(r)
 			result, err := a.replyToInboxMessage(ctx, access, id, input)
 			return result, false, err
 		}
@@ -98,6 +122,7 @@ func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user stri
 			if err != nil {
 				return nil, false, err
 			}
+			input.sourceAgent = inboxRequestSourceAgent(r)
 			result, err := a.sendInboxMessage(ctx, access, input)
 			return result, false, err
 		}
@@ -256,7 +281,16 @@ func (access inboxAccess) columns() string {
 	if access.threads {
 		columns += `,i.reply_count as "replyCount",` + inboxActivityAt + ` as "lastActivityAt"`
 	}
+	if access.showSourceAgent {
+		columns += `,i.source_agent as "sourceAgent"`
+	}
 	return columns
+}
+
+func omitUnknownInboxSourceAgent(row Object) {
+	if row["sourceAgent"] == nil {
+		delete(row, "sourceAgent")
+	}
 }
 
 func inboxCursor(q *Queries, cursor string) (*time.Time, *string) {
@@ -290,6 +324,7 @@ func inboxPage(rows []Object) ([]Object, any) {
 	}
 	for _, row := range rows {
 		delete(row, "cursor_at")
+		omitUnknownInboxSourceAgent(row)
 	}
 	return rows, next
 }
@@ -324,6 +359,7 @@ func (access inboxAccess) message(q *Queries, id string) Object {
 		columns += ",i.metadata::text as metadata"
 	}
 	row := q.One("select "+columns+inboxRows+" where i.id=$4 and "+inboxVisibility, access.user, access.projects, access.personal, id)
+	omitUnknownInboxSourceAgent(row)
 	if !q.Require(row != nil, 404, "Inbox message unavailable") || !access.details {
 		return row
 	}
@@ -364,11 +400,11 @@ func (access inboxAccess) send(q *Queries, input inboxMessageInput) Object {
 	if !access.lockProject(q, input.ProjectID) {
 		return nil
 	}
-	row := q.One(`insert into orka.inbox_messages (id,request_id,author_id,project_id,title,body,author_label,metadata)
-		values ($1,$2,$3,$4,$5,$6,nullif($7,''),$8::json) on conflict (author_id,request_id) do nothing returning id`,
-		newID(), input.ID, access.user, input.ProjectID, input.Title, input.Body, input.Author, string(input.Metadata))
+	row := q.One(`insert into orka.inbox_messages (id,request_id,author_id,project_id,title,body,author_label,metadata,source_agent)
+		values ($1,$2,$3,$4,$5,$6,nullif($7,''),$8::json,nullif($9,'')) on conflict (author_id,request_id) do nothing returning id`,
+		newID(), input.ID, access.user, input.ProjectID, input.Title, input.Body, input.Author, string(input.Metadata), input.sourceAgent)
 	if row == nil && q.Err() == nil {
-		// A retry is keyed to the sender, including retries that race the first send.
+		// Retries keep the original provenance, even if the retry uses another transport.
 		row = q.One(`select id from orka.inbox_messages where author_id=$1 and request_id=$2
 			and project_id is not distinct from $3 and title=$4 and body=$5
 			and author_label is not distinct from nullif($6,'') and metadata::jsonb=$7::jsonb`,

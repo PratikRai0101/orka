@@ -102,6 +102,14 @@ for (const [width, height] of [
     expect(listBox).not.toBeNull();
     expect(readerBox).not.toBeNull();
     expect(listBox!.x + listBox!.width).toBeLessThan(readerBox!.x);
+    const draft = reader.getByRole("textbox", { name: "Write a reply" });
+    const send = reader.getByRole("button", { name: "Send reply" });
+    await expect(draft).toBeInViewport();
+    await expect(send).toBeInViewport();
+    const draftBox = (await draft.boundingBox())!;
+    const sendBox = (await send.boundingBox())!;
+    expect(sendBox.y).toBeGreaterThanOrEqual(draftBox.y + draftBox.height);
+    expect(sendBox.x).toBeGreaterThan(draftBox.x + draftBox.width / 2);
     await second.click();
     await expect(second).toHaveAttribute("aria-current", "true");
     await expect(first).not.toHaveAttribute("aria-current", "true");
@@ -112,6 +120,77 @@ for (const [width, height] of [
     await expect(second).not.toHaveAttribute("aria-current", "true");
     await expect(second).toBeFocused();
   });
+
+test("identifies source agents without hiding the author or sender", async ({
+  page,
+}) => {
+  await inboxFixture(page, { threadReplies: 4, replyPageSize: 4 });
+  await page.evaluate(() => {
+    const { items, replies } = (window as unknown as InboxFixture).inboxState;
+    Object.assign(items[0], {
+      sourceAgent: "claude",
+      author: "Release reviewer",
+    });
+    Object.assign(items[1], { sourceAgent: "codex" });
+    Object.assign(items[2], { sourceAgent: "future-agent" });
+    Object.assign(replies[0], { sourceAgent: "codex" });
+    Object.assign(replies[1], { sourceAgent: "claude" });
+    Object.assign(replies[2], { sourceAgent: "future-agent" });
+  });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  const list = page.getByRole("list", { name: "Inbox messages" });
+  const sourcedRow = list.getByRole("button", {
+    name: "Claude Review the onboarding copy Team · Studio Open",
+  });
+  await expect(sourcedRow.getByRole("img", { name: "Claude" })).toHaveAttribute(
+    "src",
+    /\/source-icons\/claude\.svg$/,
+  );
+  const privateRow = list.getByRole("button", {
+    name: "Codex Pick up the export investigation Private Cloud Open",
+  });
+  await expect(privateRow.getByRole("img", { name: "Codex" })).toHaveAttribute(
+    "src",
+    /\/source-icons\/codex\.svg$/,
+  );
+  const unknownRow = list.getByRole("button", {
+    name: "Collect notes from the sync pilot Team · Research Assigned",
+  });
+  await expect(unknownRow.getByRole("img")).toHaveCount(0);
+  await expect(
+    list
+      .getByRole("button", { name: /^Verify the empty project state/ })
+      .getByRole("img"),
+  ).toHaveCount(0);
+
+  await sourcedRow.click();
+  const reader = page.getByRole("region", { name: "Reading pane" });
+  const post = reader.locator(".inbox-post");
+  await expect(post.getByRole("img", { name: "Claude" })).toBeVisible();
+  await expect(post.getByText("By Release reviewer")).toBeVisible();
+  await expect(post.getByText("Sent by Avery Patel")).toBeVisible();
+  const replies = reader.getByRole("list", { name: "Replies" });
+  await expect(
+    replies
+      .getByRole("listitem")
+      .filter({ hasText: "Onboarding follow-up 4." })
+      .getByRole("img", { name: "Codex" }),
+  ).toBeVisible();
+  await expect(
+    replies
+      .getByRole("listitem")
+      .filter({ hasText: "Onboarding follow-up 3." })
+      .getByRole("img", { name: "Claude" }),
+  ).toBeVisible();
+  await reader.getByRole("button", { name: "Show 2 earlier replies" }).click();
+  await expect(replies.getByRole("listitem")).toHaveCount(4);
+  await expect(replies.getByRole("img")).toHaveCount(2);
+
+  await unknownRow.click();
+  await expect(post.getByText("Cameron Lee", { exact: true })).toBeVisible();
+  await expect(post.locator(".inbox-avatar")).toHaveText("CL");
+  await expect(post.getByRole("img")).toHaveCount(0);
+});
 
 test("retries an unconfirmed reply without duplicating it and moves the thread to the top", async ({
   page,

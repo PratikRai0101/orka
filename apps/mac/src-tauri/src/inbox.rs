@@ -7,7 +7,9 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 const PATH: &str = "/v2/inbox";
-const DETAILS_QUERY: &str = "details=1&threads=1";
+const DETAILS_QUERY: &str = "details=1&threads=1&agent=1";
+const AGENT_QUERY: &str = "agent=1";
+const AGENT_HEADER: &str = "X-Orka-Inbox-Agent";
 const SCOPE_CHANGED: &str = "Account or service changed. Reopen Inbox.";
 
 fn check_context(account_id: &str, service_origin: &str) -> Result<()> {
@@ -54,6 +56,7 @@ pub(crate) async fn run(
     account_id: &str,
     service_origin: &str,
     input: &Value,
+    source_agent: Option<&'static str>,
 ) -> Result<Value> {
     check_context(account_id, service_origin)?;
     let (method, path, body) = match action {
@@ -81,7 +84,7 @@ pub(crate) async fn run(
             "GET",
             list_path(
                 &format!("{PATH}/{}/replies", message_id(input, "messageId")?),
-                None,
+                Some(AGENT_QUERY),
                 input,
                 &["cursor"],
             )?,
@@ -89,12 +92,26 @@ pub(crate) async fn run(
         ),
         "reply" => (
             "POST",
-            format!("{PATH}/{}/replies", message_id(input, "messageId")?),
+            format!(
+                "{PATH}/{}/replies?{AGENT_QUERY}",
+                message_id(input, "messageId")?
+            ),
             Some(json!({"id":input["id"],"body":input["body"]})),
         ),
         _ => return Err("Unknown inbox action".into()),
     };
-    let response = sync::api_at(account_id, service_origin, method, &path, body.as_ref()).await;
+    let header = source_agent
+        .filter(|_| matches!(action, "send" | "reply"))
+        .map(|agent| (AGENT_HEADER, agent));
+    let response = sync::api_at_with_header(
+        account_id,
+        service_origin,
+        method,
+        &path,
+        body.as_ref(),
+        header,
+    )
+    .await;
     check_context(account_id, service_origin)?;
     response
 }
@@ -128,7 +145,7 @@ pub async fn inbox_command(
     service_origin: String,
     input: Value,
 ) -> std::result::Result<Value, InboxError> {
-    run(&action, &account_id, &service_origin, &input)
+    run(&action, &account_id, &service_origin, &input, None)
         .await
         .map_err(|error| InboxError {
             code: error_code(&action, &error),

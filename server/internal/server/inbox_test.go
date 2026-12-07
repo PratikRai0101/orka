@@ -15,8 +15,8 @@ import (
 type inboxHTTPFixture struct {
 	owner, member, outsider, project string
 	exec                             func(string, ...any)
-	request                          func(string, string, string, any) *httptest.ResponseRecorder
-	call                             func(string, string, string, any, int) Object
+	request                          func(string, string, string, any, ...string) *httptest.ResponseRecorder
+	call                             func(string, string, string, any, int, ...string) Object
 }
 
 func newInboxHTTPFixture(t *testing.T) inboxHTTPFixture {
@@ -50,7 +50,7 @@ func newInboxHTTPFixture(t *testing.T) inboxHTTPFixture {
 	})
 	api := NewAPI(store, AuthSettings{Mode: "cloud", DashboardURL: "https://dashboard.example.test", dashboardKey: "inbox-test-bridge"}, "")
 	api.Authenticate = func(_ context.Context, bearer string) (string, error) { return bearer, nil }
-	request := func(method, path, user string, payload any) *httptest.ResponseRecorder {
+	request := func(method, path, user string, payload any, agentHeaders ...string) *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(jsonBytes(payload)))
 		if user != "" {
 			r.Header.Set("Authorization", "Bearer "+user)
@@ -58,13 +58,16 @@ func newInboxHTTPFixture(t *testing.T) inboxHTTPFixture {
 		if strings.HasPrefix(path, dashboardBridgePrefix) {
 			r.Header.Set("X-Orka-Dashboard-Key", api.Settings.dashboardKey)
 		}
+		for _, header := range agentHeaders {
+			r.Header.Add(inboxAgentHeader, header)
+		}
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, r)
 		return rec
 	}
-	call := func(method, path, user string, payload any, want int) Object {
+	call := func(method, path, user string, payload any, want int, agentHeaders ...string) Object {
 		t.Helper()
-		rec := request(method, path, user, payload)
+		rec := request(method, path, user, payload, agentHeaders...)
 		if rec.Code != want {
 			t.Fatalf("%s %s -> %d want %d: %s", method, path, rec.Code, want, rec.Body)
 		}
@@ -78,6 +81,95 @@ func newInboxHTTPFixture(t *testing.T) inboxHTTPFixture {
 		return object(value)
 	}
 	return inboxHTTPFixture{owner: owner, member: member, outsider: outsider, project: project, exec: exec, request: request, call: call}
+}
+
+func TestInboxHTTPSourceAgent(t *testing.T) {
+	fixture := newInboxHTTPFixture(t)
+	call, owner, member := fixture.call, fixture.owner, fixture.member
+	get, post := http.MethodGet, http.MethodPost
+	const legacy = "?details=1&threads=1"
+	const optedIn = legacy + "&agent=1"
+	assertAgent := func(row Object, want string) {
+		t.Helper()
+		value, present := row["sourceAgent"]
+		if want == "" && present || want != "" && value != want {
+			t.Fatalf("sourceAgent=%v present=%v want=%q in %v", value, present, want, row)
+		}
+	}
+	newDraft := func() Object {
+		return Object{"id": newID(), "title": "Delivery context", "body": "Check the build."}
+	}
+
+	humanDraft := newDraft()
+	human := call(post, inboxPath+optedIn, owner, humanDraft, 200)
+	assertAgent(human, "")
+	humanRetry := call(post, inboxPath+optedIn, owner, humanDraft, 200, inboxAgentCodex)
+	if humanRetry["id"] != human["id"] {
+		t.Fatal("retry of an older write created another message")
+	}
+	assertAgent(humanRetry, "")
+
+	agentDraft := merge(newDraft(), Object{"projectId": fixture.project, "author": "Release helper"})
+	sent := call(post, inboxPath+legacy, owner, agentDraft, 200, inboxAgentCodex)
+	assertAgent(sent, "")
+	messageID := text(sent["id"])
+	threadPath := inboxPath + "/" + messageID
+	detail := call(get, threadPath+optedIn, member, nil, 200)
+	assertAgent(detail, inboxAgentCodex)
+	if detail["authorName"] != "Ava" || detail["author"] != "Release helper" {
+		t.Fatalf("agent provenance changed the sender or author label: %v", detail)
+	}
+	assertAgent(call(get, threadPath+legacy, member, nil, 200), "")
+	agentRetry := call(post, inboxPath+optedIn, owner, agentDraft, 200, inboxAgentClaude)
+	if agentRetry["id"] != messageID {
+		t.Fatal("retry from a different agent created another message")
+	}
+	assertAgent(agentRetry, inboxAgentCodex)
+	call(post, inboxPath+optedIn, owner, merge(agentDraft, Object{"body": "Different content"}), 409, inboxAgentClaude)
+	call(get, threadPath+optedIn, fixture.outsider, nil, 404)
+	for _, options := range []struct{ query, want string }{
+		{legacy, ""}, {optedIn, inboxAgentCodex},
+	} {
+		page := call(get, dashboardBridgePrefix+inboxPath+options.query, member, nil, 200)
+		items := array(page["items"])
+		if len(items) != 1 || object(items[0])["id"] != messageID {
+			t.Fatalf("did not find the team message: %v", page)
+		}
+		assertAgent(object(items[0]), options.want)
+	}
+
+	for _, headers := range [][]string{{"Codex"}, {"unknown"}, {inboxAgentCodex, inboxAgentClaude}} {
+		assertAgent(call(post, inboxPath+optedIn, owner, newDraft(), 200, headers...), "")
+	}
+	assertAgent(call(post, dashboardBridgePrefix+inboxPath+optedIn, owner, newDraft(), 200, inboxAgentCodex), "")
+	call(post, inboxPath+optedIn, owner, merge(newDraft(), Object{"sourceAgent": inboxAgentCodex}), 400)
+
+	replies := threadPath + "/replies"
+	agentReplyDraft := Object{"id": newID(), "body": "Build confirmed."}
+	reply := call(post, replies, member, agentReplyDraft, 200, inboxAgentClaude)
+	assertAgent(reply, "")
+	retry := call(post, replies+optedIn, member, agentReplyDraft, 200)
+	if retry["id"] != reply["id"] || retry["authorName"] != "Jo" {
+		t.Fatalf("reply retry changed identity or author: %v", retry)
+	}
+	assertAgent(retry, inboxAgentClaude)
+	call(post, replies+optedIn, member, merge(agentReplyDraft, Object{"body": "Different content"}), 409)
+	humanReplyDraft := Object{"id": newID(), "body": "Recorded by a human."}
+	humanReply := call(post, dashboardBridgePrefix+replies+optedIn, owner, humanReplyDraft, 200, inboxAgentClaude)
+	assertAgent(humanReply, "")
+	assertAgent(call(post, replies+optedIn, owner, humanReplyDraft, 200, inboxAgentCodex), "")
+	page := call(get, dashboardBridgePrefix+replies+optedIn, member, nil, 200)
+	items := array(page["items"])
+	if len(items) != 2 {
+		t.Fatalf("expected the two original replies: %v", page)
+	}
+	assertAgent(object(items[0]), "")
+	assertAgent(object(items[1]), inboxAgentClaude)
+	page = call(get, replies, member, nil, 200)
+	for _, item := range array(page["items"]) {
+		assertAgent(object(item), "")
+	}
+	call(post, replies+optedIn, member, merge(agentReplyDraft, Object{"sourceAgent": inboxAgentCodex}), 400)
 }
 
 func TestInboxHTTPVisibilityAndHandoffs(t *testing.T) {

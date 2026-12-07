@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/whysosaket/orka-api",
-  "commit": "4d99dc9459ad7bc6dd8752628733b83a90660eba",
+  "commit": "3a04fc0a91257a849c02b13a0de6e7ced10a7052",
   "candidate": false,
-  "sourceTreeSha256": "1545b0db55a315049dbafbac877272aba58060e6c538603c6245512d6aec2e31",
+  "sourceTreeSha256": "5420adf9482405dfe36c8f40c493f4f6ea551799f9f0803193fc1a3aa78a40c0",
   "files": [
     {
       "path": ".dockerignore",
@@ -356,17 +356,17 @@
     },
     {
       "path": "internal/server/inbox_replies.go",
-      "sha256": "6092459e43767c743ccb1763d318f72e704d5c3e5a0ad182e24b9b586e8f7fb8",
+      "sha256": "34a57097b874cab97f340a2a8eda4c5059e8dee6b5624addcaad9ac90f9412f2",
       "mode": 420
     },
     {
       "path": "internal/server/inbox_test.go",
-      "sha256": "b02d3d104e458f6ff0b8fb5016c01ccaefac67da1569d635e8d3caf70121918f",
+      "sha256": "3109480401f439f0efa5a9a5a9c6ff9789b42de611dcfa88802e201588a803de",
       "mode": 420
     },
     {
       "path": "internal/server/inbox.go",
-      "sha256": "649270e48d06538e83c5710204d12625f76304775fc7007e7ec037d2706bbcb6",
+      "sha256": "0eaa3c47bb5318cfec1fce036baf50aeda55abce676eb7aabf61973fdde4f580",
       "mode": 420
     },
     {
@@ -790,6 +790,11 @@
       "mode": 420
     },
     {
+      "path": "packages/server-core/migrations/032_inbox_source_agent.sql",
+      "sha256": "94bccf10cef71479f03e0846d67cf57b78e1ce5b2da58bec1d53141d7a15f090",
+      "mode": 420
+    },
+    {
       "path": "packages/server-core/migrations/assets.go",
       "sha256": "c251e8ed88aad92c47371cd7fa6f1ccc56bdb7f4660a9f41398b6e0876318127",
       "mode": 420
@@ -806,7 +811,7 @@
     },
     {
       "path": "scripts/check-repository.ts",
-      "sha256": "35473250747c5d1fc4421647d4df518c36f0c58415f51af22fba9faa632723e1",
+      "sha256": "1990dd92f057efa98caf9fab5b2b11c72af325f022d1c1607bbbf8f6f4e81702",
       "mode": 420
     },
     {
@@ -906,7 +911,7 @@
     },
     {
       "path": "tests/acceptance/self-hosted-e2e.ts",
-      "sha256": "2bf09cfad1fdffab32a2cccfae2f66b4148aee65e55c190f9435f7241d60f294",
+      "sha256": "9a8637279b444cc5f630ac65987e6f23253be5585e69f01180db01ba614f78df",
       "mode": 420
     },
     {
@@ -1071,7 +1076,7 @@
     },
     {
       "path": "tests/migrations.integration.ts",
-      "sha256": "8fdd482ec1abb12e9fd5d80a8ab01ee070885ea087bfc4d4b54d77824cba3b34",
+      "sha256": "5a9d47ca04dab5ffdcfe10db46ddb77754d70a6063d04cba74ed769cc75db82d",
       "mode": 420
     },
     {

@@ -36,6 +36,7 @@ const expectedMigrations = [
   "029_inbox.sql",
   "030_inbox_message_metadata.sql",
   "031_inbox_replies.sql",
+  "032_inbox_source_agent.sql",
 ].join("\n");
 const installation = join(temporary, "server");
 const recovery = join(temporary, "recovery");

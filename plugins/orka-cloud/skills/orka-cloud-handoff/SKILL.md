@@ -13,6 +13,8 @@ For a direct request to leave an inbox message, use `list_inbox_messages` to res
 
 For an explicit reply request, read the original message and use `list_inbox_replies` with its `messageId` to read the conversation. Post with `reply_to_inbox_message` using the same `messageId`, reply `body`, and a fresh UUID in `id`. Reuse that UUID for retries. The reply goes to the original destination and requires the same consent as sending.
 
+For a send or reply, supply the optional `sourceAgent` only if the tool advertises it and you know you are the sending agent. Use `claude` or `codex` as appropriate. Orka can also recognize a configured connection. The icon describes the sending client, and the signed-in account remains the author.
+
 ## Continue a session
 
 1. Locate the source session:

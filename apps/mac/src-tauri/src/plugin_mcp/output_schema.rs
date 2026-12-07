@@ -119,6 +119,7 @@ fn inbox_message(detail: bool) -> Value {
         "status":{"type":"string","enum":["open","claimed","done"]},
         "revision":{"type":"integer","minimum":1},
         "author":nullable("string"),"authorName":{"type":"string"},"claimedByName":nullable("string"),
+        "sourceAgent":{"type":"string","enum":["claude","codex"]},
         "claimedByYou":{"type":"boolean"}
     });
     let mut required = vec![
@@ -149,6 +150,7 @@ fn inbox_reply() -> Value {
             "messageId":{"type":"string","format":"uuid"},
             "body":{"type":"string"},
             "authorName":{"type":"string"},
+            "sourceAgent":{"type":"string","enum":["claude","codex"]},
             "createdAt":{"type":"string"}
         }),
         &["id", "messageId", "body", "authorName", "createdAt"],

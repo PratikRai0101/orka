@@ -176,6 +176,8 @@ pub(crate) struct Binding {
     pub(crate) generation: String,
     #[serde(default)]
     pub(crate) session_id: Option<String>,
+    #[serde(skip)]
+    pub(crate) inbox_source_agent: Option<&'static str>,
 }
 
 impl Binding {
@@ -193,6 +195,7 @@ impl Binding {
             device_id: db::device(&db)?,
             generation: generation()?,
             session_id: None,
+            inbox_source_agent: None,
         })
     }
 
@@ -480,6 +483,11 @@ pub(crate) fn authorize(id: &str, secret: &str, scopes: &[&str]) -> Result<Bindi
         return Err(RECONNECT.into());
     }
     binding.session_id = value["id"].as_str().map(String::from);
+    binding.inbox_source_agent = match value["assistantApp"].as_str() {
+        Some("codex") => Some("codex"),
+        Some("claude_code" | "claude_desktop") => Some("claude"),
+        _ => None,
+    };
     Ok(binding)
 }
 

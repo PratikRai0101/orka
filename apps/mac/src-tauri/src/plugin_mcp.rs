@@ -200,8 +200,14 @@ pub(crate) async fn call_session(
             &[scope]
         };
         let binding = plugin_connection::authorize(id, secret, scopes)?;
-        let result =
-            crate::inbox::run(action, &binding.account_id, &binding.service_origin, &input).await?;
+        let result = crate::inbox::run(
+            action,
+            &binding.account_id,
+            &binding.service_origin,
+            &input,
+            binding.inbox_source_agent,
+        )
+        .await?;
         binding.check_current()?;
         return structured(name, result);
     }

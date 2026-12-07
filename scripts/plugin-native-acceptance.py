@@ -194,7 +194,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.respond(blobs[digest], raw=True)
         elif self.path.split("?", 1)[0] == "/v2/inbox":
             query = parse_qs(self.path.partition("?")[2])
-            assert query["details"] == query["threads"] == ["1"]
+            assert query["details"] == query["threads"] == query["agent"] == ["1"]
+            assert self.headers.get("X-Orka-Inbox-Agent") is None
             if self.command == "POST":
                 fields = {"id", "projectId", "title", "body"}
                 if inbox_details_supported:
@@ -236,6 +237,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 })
         elif self.path.startswith("/v2/inbox/"):
             path, _, query = self.path.partition("?")
+            query = parse_qs(query)
+            assert query.pop("agent") == ["1"]
+            assert self.headers.get("X-Orka-Inbox-Agent") is None
             if path.endswith("/replies"):
                 if not inbox_threads_supported:
                     self.respond({"error": "Inbox replies unavailable"}, 404)
@@ -260,12 +264,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     items = list(reversed(replies.values()))
                     cursor = "older&more=1"
                     if query:
-                        assert parse_qs(query) == {"cursor": [cursor]}
+                        assert query == {"cursor": [cursor]}
                         self.respond({"items": items[1:], "nextCursor": None})
                     else:
                         self.respond({"items": items[:1], "nextCursor": cursor if len(items) > 1 else None})
                 return
-            assert parse_qs(query) == {"details": ["1"], "threads": ["1"]}
+            assert query == {"details": ["1"], "threads": ["1"]}
             message = inbox_messages[path.rsplit("/", 1)[1]]
             if self.command == "POST":
                 assert body == {"action": "claim", "expectedRevision": message["revision"]}

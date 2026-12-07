@@ -10,6 +10,7 @@ import { useWorkspaceScope } from "../platform/workspace-cache.js";
 export type InboxStatus = "open" | "claimed" | "done";
 export type InboxFilter = "all" | InboxStatus;
 export type InboxAction = "claim" | "release" | "complete";
+export type InboxSourceAgent = "claude" | "codex";
 
 export interface InboxAccount {
   accountId: string;
@@ -29,6 +30,7 @@ export interface InboxMessage {
   revision: number;
   author?: string | null;
   authorName: string;
+  sourceAgent?: InboxSourceAgent;
   claimedByName: string | null;
   claimedByYou: boolean;
 }
@@ -43,6 +45,7 @@ export interface InboxReply {
   messageId: string;
   body: string;
   authorName: string;
+  sourceAgent?: InboxSourceAgent;
   createdAt: string;
 }
 
