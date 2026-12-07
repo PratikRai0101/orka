@@ -24,6 +24,7 @@ const font = readFileSync(
 ).toString("base64");
 const h = React.createElement;
 const sizes: ControlSize[] = ["lg", "md", "sm"];
+const buttonHeights: Record<ControlSize, number> = { lg: 40, md: 36, sm: 32 };
 const variants = ["primary", "secondary", "tertiary"] as const;
 const states = ["Default", "Hover", "Pressed", "Focus", "Disabled"] as const;
 const stateRules: string[] = [];
@@ -89,9 +90,13 @@ const content = h(
         h(
           "select",
           { id: "state-size", defaultValue: "md" },
-          h("option", { value: "lg" }, "lg · 40px"),
-          h("option", { value: "md" }, "md · 36px"),
-          h("option", { value: "sm" }, "sm · 32px"),
+          ...sizes.map((size) =>
+            h(
+              "option",
+              { key: size, value: size },
+              `${size} · ${buttonHeights[size]}px`,
+            ),
+          ),
         ),
       ),
     ),
@@ -169,11 +174,7 @@ const content = h(
     h(
       "section",
       { key: size, "data-size": size },
-      h(
-        "h2",
-        null,
-        `${size} / ${size === "lg" ? 48 : size === "md" ? 40 : 32}px`,
-      ),
+      h("h2", null, `${size} / ${buttonHeights[size]}px`),
       h(
         "div",
         { className: "component-row", "aria-label": `${size} text buttons` },

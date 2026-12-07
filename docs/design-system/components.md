@@ -57,8 +57,8 @@ Both icon components are separate files. Standalone Icon variants select primary
 
 | Size | Button / icon-button height | Inline icon container | Icon glyph | Icon/text gap |
 | ---- | --------------------------- | --------------------- | ---------- | ------------- |
-| lg   | 48px                        | 24px                  | 20px       | 8px           |
-| md   | 40px                        | 20px                  | 16px       | 8px           |
+| lg   | 40px                        | 20px                  | 16px       | 8px           |
+| md   | 36px                        | 20px                  | 16px       | 8px           |
 | sm   | 32px                        | 18px                  | 14px       | 6px           |
 
 Icon-only controls are square. Inline containers match the label line height. Lucide glyphs are stroked with currentColor at a 1.75 stroke width on their 24px grid (`--icon-stroke`) and stay centered; the local filled glyphs use a currentColor fill. Within Button, the parent control's size determines the icon dimensions.
