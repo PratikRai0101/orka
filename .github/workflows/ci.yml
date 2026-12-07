@@ -1,6 +1,7 @@
 name: Checks
 on:
   pull_request:
+    types: [opened, reopened, synchronize, edited]
   push:
     branches: [main]
   workflow_dispatch:
@@ -42,6 +43,51 @@ jobs:
       - run: npm run test:images -- oss orka-test:oss compose.yml
       - run: npm run test:self-hosted
       - run: ORKA_TEST_OPERATOR_IMAGE=orka-test:oss npm run test:self-hosted
+  pull-request-description:
+    name: Pull request description
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require a design tier when the renderer changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          changed=$(git diff --name-only "$BASE"...HEAD -- apps/mac/src)
+          if [[ -z "$changed" ]]; then
+            exit 0
+          fi
+          if ! awk '
+            { sub(/\r$/, "") }
+            match($0, /^ *(~~~+|```+)/) && substr($0, 1, 4) != "    " {
+              marker = substr($0, 1, RLENGTH)
+              sub(/^ +/, "", marker)
+              if (fence == "") {
+                fence = substr(marker, 1, 1)
+                width = length(marker)
+                next
+              }
+              if (substr(marker, 1, 1) == fence && length(marker) >= width &&
+                  substr($0, RLENGTH + 1) ~ /^[[:space:]]*$/) {
+                fence = ""
+                next
+              }
+            }
+            fence == "" && /^Design tier:/ {
+              fields++
+              if (/^Design tier: [ABC]([[:space:]]+<!--.*-->)?[[:space:]]*$/)
+                valid++
+            }
+            END { exit !(fields == 1 && valid == 1) }
+          ' <<< "$BODY"; then
+            echo "::error::Renderer files changed. Set exactly one Design tier field to A, B, or C in the pull request description."
+            exit 1
+          fi
   frontend-quality:
     name: Frontend validation
     runs-on: ubuntu-24.04
@@ -115,6 +161,7 @@ jobs:
   frontend:
     # Require each shard directly because a matrix result can hide a runner cancellation.
     needs:
+      - pull-request-description
       - frontend-quality
       - frontend-ui-1
       - frontend-ui-2
@@ -126,11 +173,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Require frontend validation and every browser shard
+      - name: Require the design tier check, frontend validation, and every browser shard
         env:
-          RESULTS: ${{ toJSON(needs.*.result) }}
+          EVENT: ${{ github.event_name }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          jq -e 'length == 7 and all(.[]; . == "success")' <<< "$RESULTS"
+          jq -e --arg event "$EVENT" '
+            ."pull-request-description".result ==
+              (if $event == "pull_request" then "success" else "skipped" end)
+            and
+              (del(."pull-request-description") | length == 7 and all(.[]; .result == "success"))
+          ' <<< "$NEEDS"
   mac-recovery:
     name: macOS recovery (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}

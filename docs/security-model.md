@@ -54,7 +54,7 @@ Pulling a set creates a temporary draft. Applying values is a separate operation
 
 ## Development and reporting
 
-Tests must use generated identities and synthetic conversations. Do not copy native home directories, Keychain exports, real ENV values, live databases, or production backups into fixtures. Use the isolated test harnesses described in [CONTRIBUTING.md](../CONTRIBUTING.md).
+Tests must use generated identities and synthetic conversations. Do not copy native home directories, Keychain exports, real ENV values, live databases, or production backups into fixtures. Use the isolated test homes the existing fixtures create.
 
 See [SECURITY.md](../SECURITY.md) for private reporting and credential-exposure handling.
 

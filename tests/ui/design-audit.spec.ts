@@ -74,6 +74,6 @@ for (const [scene, open] of Object.entries(scenes))
       );
       expect(
         added,
-        "This screen now renders values that are not design-system tokens, glass, or new targets under 24px. Use a token or an existing component. See docs/design-system/design-gate.md.",
+        "This screen now renders values that are not design-system tokens, glass, or new targets under 24px. Use a token or an existing component.",
       ).toEqual([]);
     });

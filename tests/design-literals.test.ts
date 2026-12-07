@@ -113,6 +113,6 @@ await test("renderer styles add no literal values where a design token belongs",
   assert.deepEqual(
     added,
     [],
-    "A style file gained a literal value. Use a token from apps/mac/src/design-system.css. See docs/design-system/design-gate.md.",
+    "A style file gained a literal value. Use a token from apps/mac/src/design-system.css.",
   );
 });

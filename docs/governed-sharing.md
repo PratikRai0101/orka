@@ -157,7 +157,7 @@ The additive migration requires a coordinated database/blob backup. Do not roll
 back to a server without enforcement while governed projects exist. Packages are
 locally pinned by backend source commit and integrity; this is not a deployment.
 Physical two-Mac, signed-app trust and desktop sidebar acceptance remain release
-checks in [verification](verification.md).
+checks in the [release checklist](release-checklist.md).
 
 Regression tests cover HTTP/blob permissions, exact approvals, native learning,
 revocation, installation/removal, durable session provenance and independent native

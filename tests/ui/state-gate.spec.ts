@@ -574,6 +574,6 @@ for (const [name, state] of Object.entries(states))
       const known = readBaseline()[key] ?? [];
       expect(
         found.filter((entry) => !known.includes(entry)),
-        "This state regressed: it renders a value outside the design system or lost a behavior it had. See docs/design-system/design-gate.md.",
+        "This state regressed: it renders a value outside the design system or lost a behavior it had.",
       ).toEqual([]);
     });

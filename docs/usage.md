@@ -29,13 +29,13 @@ npm ci
 npm run dev:profile
 ```
 
-Double-click `Open Orka.command` in the repository root to start the worktree-aware development launcher. It selects a stable profile for the checkout and a free frontend port. Keep its Terminal window open while developing. The installed release app does not show frontend development changes. See [multiple profiles and worktrees](development.md#multiple-profiles-and-worktrees) for concurrent test clients.
+Double-click `Open Orka.command` in the repository root to start the worktree-aware development launcher. It selects a stable profile for the checkout and a free frontend port. Keep its Terminal window open while developing. The installed release app does not show frontend development changes.
 
 Choose Orka Cloud or Self-hosted, configure its HTTPS service URL, sign in with a supported method, create a project or join using an owner's invite, then choose this Mac's folder. Install the app in its permanent location before connecting folders: native hooks and the login agent refer to that executable. Enable the installed project hooks through each tool's native trust UI. Orka preserves other hook entries and makes a first-install backup.
 
 Storage starts fresh at `~/Library/Application Support/com.orka.v1/`. Older development caches and the old `workspace` database schema remain untouched. Accounts have separate SQLite caches; credentials live in macOS Keychain. Do not run the previous development sync agent alongside v1.
 
-Developer worktrees can use isolated local state through the CLI. This is not exposed in the app. See [development setup](development.md#multiple-profiles-and-worktrees).
+Developer worktrees can use isolated local state through the CLI. This is not exposed in the app.
 
 ## First-prompt context in T3 Code
 
@@ -234,7 +234,7 @@ Sessions never line-merge. Incoming updates/deletions stay staged while a sessio
 
 Use Orka Cloud or your own [Docker Compose server](../server/README.md). The public repository includes the server source and deployment tools; see [hosting and authentication](hosting-and-auth.md).
 
-Follow [CONTRIBUTING.md](../CONTRIBUTING.md) for desktop checks. The browser suite uses fixtures. Native service integration and two-Mac acceptance remain separate release checks.
+Desktop checks are `npm run lint`, `npm run typecheck`, `npm test` and `npm run test:ui`. The browser suite uses fixtures. Native service integration and two-Mac acceptance remain separate release checks.
 
 ### Project ENVs
 

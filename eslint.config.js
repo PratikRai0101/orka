@@ -173,8 +173,8 @@ export default defineConfig(
       "artifacts/**",
       ".runtime/**",
       "server/**",
-      ".agents/skills/fluid-functionalism/**",
-      ".claude/skills/fluid-functionalism/**",
+      ".agents/**",
+      ".claude/**",
     ],
   },
   {

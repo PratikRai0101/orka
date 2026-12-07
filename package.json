@@ -22,7 +22,7 @@
     "package:mac:test": "npm run mac -- --ci --config src-tauri/tauri.test.conf.json",
     "test:ui": "playwright test",
     "test:native-paginated": "cargo test --manifest-path apps/mac/src-tauri/Cargo.toml paginated_ -- --include-ignored",
-    "check:repository": "tsx scripts/check-repository.ts",
+    "check:repository": "tsx scripts/check-repository.ts && tsx --test scripts/agent-guidance.test.ts",
     "licenses": "tsx scripts/dependency-licenses.ts",
     "licenses:check": "tsx scripts/dependency-licenses.ts --check",
     "package:source": "node scripts/package-source.mjs",
