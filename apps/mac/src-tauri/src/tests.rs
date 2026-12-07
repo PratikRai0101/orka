@@ -588,6 +588,35 @@ fn project_setup_wait_signals_sync_and_stops_when_cancelled() {
 }
 
 #[test]
+fn remembering_a_project_ignores_older_selection_requests() {
+    let fixture = Fixture::new();
+    let origin = "https://workspace.example";
+    let account = uuid::Uuid::new_v4().to_string();
+    db::set(&fixture.db, "config", &json!({"apiUrl": origin})).unwrap();
+    db::profile(&account).unwrap();
+    let db = db::open().unwrap();
+    db::set(&db, "user", &json!(account)).unwrap();
+    for id in ["first", "last"] {
+        db::upsert(&db, "projects", id, "", &json!({"id": id, "name": id})).unwrap();
+    }
+    let snapshot = || crate::commands::snapshot().unwrap();
+    let epoch = snapshot()["projectSelectionEpoch"].as_u64().unwrap();
+    let remember = |id: &str, order| {
+        crate::commands::remember_project(id.into(), account.clone(), origin.into(), order)
+            .unwrap();
+    };
+
+    remember("last", [epoch, 2]);
+    remember("first", [epoch, 1]);
+    assert_eq!(snapshot()["lastProjectId"], "last");
+
+    let reopened = snapshot()["projectSelectionEpoch"].as_u64().unwrap();
+    remember("first", [reopened, 1]);
+    remember("last", [epoch, 3]);
+    assert_eq!(snapshot()["lastProjectId"], "first");
+}
+
+#[test]
 fn snapshot_handles_legacy_sync_without_review_requests() {
     let f = Fixture::new();
     let key = format!("requests:{}", f.project["id"].as_str().unwrap());

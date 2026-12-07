@@ -156,6 +156,10 @@ impl CacheScope {
         })
     }
 
+    pub(crate) fn matches_account(&self, account: &str, origin: &str) -> bool {
+        self.account != "guest" && self.account == account && self.origin == origin
+    }
+
     pub(crate) fn open(&self) -> Result<Connection> {
         let legacy = self.root.join("legacy-service.json");
         if !self.origin.is_empty() && !legacy.exists() {

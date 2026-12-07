@@ -255,6 +255,14 @@ fn main() {
             "sign-in"=>tokio::runtime::Runtime::new().expect("Test runtime").block_on(commands::sign_in(input["email"].as_str().unwrap_or("").into(),input["password"].as_str().unwrap_or("").into())),
             "sign-out"=>auth::sign_out().map(|_|json!({"ok":true})),
             "snapshot"=>commands::snapshot(),
+            "remember-project"=>(|| {
+                commands::remember_project(
+                    input["projectId"].as_str().unwrap_or("").into(),
+                    input["accountId"].as_str().unwrap_or("").into(),
+                    input["serviceOrigin"].as_str().unwrap_or("").into(),
+                    serde_json::from_value(input["selectionOrder"].clone()).map_err(|error| error.to_string())?,
+                ).map(|_|Value::Null)
+            })(),
             "resource-command"=>tokio::runtime::Runtime::new().expect("Test runtime").block_on(resource_commands::run_command(input["operation"].as_str().unwrap_or("").into(),input["input"].clone(),None)),
             "menu-bar-snapshot"=>menu_bar::menu_bar_snapshot(),
             "session-launch-options"=>session_launcher::options(input["id"].as_str().unwrap_or("")).and_then(|options|serde_json::to_value(options).map_err(|e|e.to_string())),
@@ -382,6 +390,7 @@ fn main() {
                 plugin_update::update_orka_plugins,
                 plugin_update::install_orka_plugin,
                 commands::snapshot,
+                commands::remember_project,
                 inbox::inbox_command,
                 desktop_usage::record_desktop_usage,
                 local_resources::local_resource_catalog,

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "../platform/product-command.js";
+import { WorkspaceCache } from "../platform/workspace-cache.js";
 import type {
   ProjectSharing,
   Snapshot,
@@ -34,7 +35,9 @@ export function useWorkspace() {
   } | null>(null);
   const queueGeneration = useRef(0);
   const [hasSnapshot, setHasSnapshot] = useState(false);
-  const [project, setProject] = useState("");
+  const [project, setProjectId] = useState("");
+  const projectSelectionEpoch = useRef(0);
+  const projectSelectionSequence = useRef(0);
   const [error, setError] = useState("");
   const [refreshError, setRefreshError] = useState("");
   const [errorFeedback, setErrorFeedback] = useState<
@@ -53,6 +56,11 @@ export function useWorkspace() {
   const generation = useRef(0);
   const pendingSnapshot = useRef(0);
   const locked = useRef(false);
+  const workspaceScope = WorkspaceCache.scope(state);
+  const snapshotScope = useRef(WorkspaceCache.scope(empty));
+  const profile = state.profile;
+  const user = state.user;
+  const apiUrl = state.config?.apiUrl;
   const scope = JSON.stringify([
     state.profile,
     state.user,
@@ -67,21 +75,47 @@ export function useWorkspace() {
     setActionNotice(null);
   }, [scope]);
 
+  const setProject = useCallback(
+    (id: string) => {
+      if (!active.current || workspaceScope !== snapshotScope.current) return;
+      setProjectId(id);
+      if (user && apiUrl && id) {
+        void invoke("remember_project", {
+          projectId: id,
+          accountId: user,
+          serviceOrigin: apiUrl,
+          selectionOrder: [
+            projectSelectionEpoch.current,
+            ++projectSelectionSequence.current,
+          ],
+        }).catch((error) => {
+          console.warn("Could not save the selected project", error);
+        });
+      }
+    },
+    [workspaceScope, user, apiUrl],
+  );
+
   const refreshSnapshot = useCallback(async () => {
     const current = ++generation.current;
     pendingSnapshot.current = current;
     try {
       const next = await invoke<Snapshot>("snapshot");
       if (!active.current || current !== generation.current) return;
+      const nextScope = WorkspaceCache.scope(next);
+      const restoringProject = nextScope !== snapshotScope.current;
+      snapshotScope.current = nextScope;
+      projectSelectionEpoch.current = next.projectSelectionEpoch ?? 0;
       setState(next);
       setHasSnapshot(true);
       setRefreshError("");
-      setProject((selected) =>
-        next.projects.some((item) => item.id === selected) ||
-        (next.inactive ?? []).some((item) => item.id === selected)
-          ? selected
-          : (next.projects[0]?.id ?? ""),
-      );
+      setProjectId((selected) => {
+        const id = (restoringProject ? next.lastProjectId : selected) ?? "";
+        return next.projects.some((item) => item.id === id) ||
+          next.inactive?.some((item) => item.id === id)
+          ? id
+          : (next.projects[0]?.id ?? "");
+      });
       return next;
     } catch (error) {
       if (active.current && current === generation.current) {
@@ -176,9 +210,6 @@ export function useWorkspace() {
     };
   }, [refresh]);
 
-  const profile = state.profile;
-  const user = state.user;
-  const apiUrl = state.config?.apiUrl;
   const running = state.daemon?.running;
   const queueScope = JSON.stringify([profile, user, apiUrl, running]);
   const queueScopeRef = useRef(queueScope);
