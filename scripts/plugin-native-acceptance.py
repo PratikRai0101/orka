@@ -14,6 +14,14 @@ parser.add_argument(
     "--pi", type=pathlib.Path,
     help="Also check an installed Pi CLI against the synthetic service.",
 )
+parser.add_argument(
+    "--opencode", type=pathlib.Path,
+    help="Also check that an installed OpenCode CLI registers the bridge in an isolated home.",
+)
+parser.add_argument(
+    "--agy", type=pathlib.Path,
+    help="Also check that an installed Antigravity CLI registers the bridge in an isolated home.",
+)
 options = parser.parse_args()
 if options.pi and options.service_fixture:
     parser.error("--pi requires the synthetic service; omit --service-fixture.")
@@ -568,6 +576,39 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             assert "get_connection_status" in compact(servers), servers
             assert "list_projects" in compact(servers), servers
             print("Pi installed the Orka package and discovered the native bridge tools")
+
+        # OpenCode and Antigravity list servers without starting them, so check the
+        # exact registered command. The bridge itself is exercised below.
+        bridge = [str(BINARY), "--orka-plugin"]
+        config = home / ".config"
+        cli_env = dict(
+            HOME=str(home), PATH=os.defpath, XDG_CONFIG_HOME=str(config),
+            XDG_DATA_HOME=str(home / ".local/share"),
+            XDG_STATE_HOME=str(home / ".local/state"),
+            XDG_CACHE_HOME=str(home / ".cache"),
+        )
+        if options.opencode:
+            result = subprocess.run(
+                [str(options.opencode.absolute()), "mcp", "add", "--global", "orka", "--", *bridge],
+                cwd=project, text=True, capture_output=True, timeout=60,
+                env=cli_env,
+            )
+            assert result.returncode == 0, (result.stdout, result.stderr)
+            registered = json.loads((config / "opencode/opencode.json").read_text())
+            entry = registered["mcp"]["servers"]["orka"]
+            assert entry == {"type": "local", "command": bridge}, registered
+            print("OpenCode registered the native bridge")
+        if options.agy:
+            result = subprocess.run(
+                [str(options.agy.absolute()), "mcp", "add", "orka", *bridge],
+                cwd=project, text=True, capture_output=True, timeout=60,
+                env=cli_env,
+            )
+            assert result.returncode == 0, (result.stdout, result.stderr)
+            registered = json.loads((home / ".gemini/config/mcp_config.json").read_text())
+            entry = registered["mcpServers"]["orka"]
+            assert [entry["command"], *entry["args"]] == bridge, registered
+            print("Antigravity registered the native bridge")
 
         def ipc(value=None, raw=None):
             with socket.socket(socket.AF_UNIX) as channel:
