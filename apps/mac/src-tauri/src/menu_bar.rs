@@ -189,7 +189,7 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
     });
     TrayIconBuilder::with_id("orka-menu-bar")
         .icon(tauri::include_image!("icons/menu-bar.png"))
-        .icon_as_template(false)
+        .icon_as_template(true)
         .tooltip("Orka · Sync and activity")
         .show_menu_on_left_click(false)
         .on_tray_icon_event(move |tray, event| {
