@@ -595,6 +595,59 @@ pub(crate) mod tests {
         )])
     }
 
+    /// Write an Antigravity summaries index the way the app, CLI and IDE do:
+    /// one row per conversation naming its workspace and owning data folder.
+    pub(crate) fn antigravity_index(
+        home: &Path,
+        data_dir: &str,
+        rows: &[(&str, &str, &Path, &str)],
+    ) {
+        let folder = home.join(".gemini").join(data_dir);
+        fs::create_dir_all(folder.join("conversations")).unwrap();
+        let path = folder.join("conversation_summaries.db");
+        let _ = fs::remove_file(&path);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY NOT NULL, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, app_data_dir TEXT, raw_summary BLOB NOT NULL)",
+        )
+        .unwrap();
+        for (id, title, cwd, owner) in rows {
+            let uri = reqwest::Url::from_file_path(cwd).unwrap().to_string();
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES(?,?,?,'',0,?,x'')",
+                rusqlite::params![id, title, json!([uri]).to_string(), owner],
+            )
+            .unwrap();
+        }
+    }
+
+    pub(crate) fn antigravity_steps(
+        home: &Path,
+        data_dir: &str,
+        id: &str,
+        steps: &[(i64, Vec<u8>)],
+    ) {
+        let path = home
+            .join(".gemini")
+            .join(data_dir)
+            .join("conversations")
+            .join(format!("{id}.db"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _ = fs::remove_file(&path);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, step_payload BLOB)",
+        )
+        .unwrap();
+        for (index, (kind, payload)) in steps.iter().enumerate() {
+            db.execute(
+                "INSERT INTO steps VALUES(?,?,?)",
+                rusqlite::params![index as i64, kind, payload],
+            )
+            .unwrap();
+        }
+    }
+
     #[test]
     fn steps_decode_inputs_replies_and_tool_calls() {
         assert_eq!(

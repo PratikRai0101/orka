@@ -143,9 +143,24 @@ conversation in Antigravity untouched.
 Share one conversation through the existing snapshot preview. The uploader
 checks for `antigravitySessions: 1`, and an older service leaves the snapshot
 queued on the Mac. As with OpenCode, upgrade recipient desktops before sharing:
-an older desktop's session sync can report `Unknown tool`. Antigravity
-snapshots can be read, exported and handed off, but not opened in Antigravity,
-which has no import. Automatic sharing is not included.
+an older desktop's session sync can report `Unknown tool`. Automatic sharing is
+not included.
+
+Antigravity has no way to import a conversation, so Orka never resumes or forks
+one. **Start in Antigravity** continues a conversation, yours or a teammate's,
+as a new Antigravity CLI conversation in Terminal, Warp or iTerm2. Orka writes
+the readable conversation to a private Markdown handoff in the checkout
+(`.orka/handoffs/`, mode 0600) and runs `agy --prompt-interactive` with a short
+prompt that points at that file. Continuing again with unchanged context reuses
+the same file. The handoff remains in the checkout after a launch request,
+a cancellation, or a launch error. You can remove it once the CLI has read it
+and you no longer need it. Orka reports the launch request. Check the terminal
+for CLI startup or errors. Orka finds `agy` in `~/.local/bin`, the usual install
+folders and `PATH`, and requires a version whose help lists
+`--prompt-interactive`. The
+Antigravity app has no documented way to start a conversation with a prompt, so
+the app isn't offered. Antigravity conversations continue only in Antigravity,
+and Codex or Claude sessions don't continue in Antigravity.
 
 ## Codex multi-agent rollout replacements
 

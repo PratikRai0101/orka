@@ -1505,53 +1505,11 @@ async fn opencode_session_discovery_mirrors_exports_and_queues_only_an_explicit_
     assert!(!mirror.exists());
 }
 
-/// Write an Antigravity summaries index the way the app, CLI and IDE do:
-/// one row per conversation naming its workspace and owning data folder.
-fn antigravity_index(home: &Path, data_dir: &str, rows: &[(&str, &str, &Path, &str)]) {
-    let folder = home.join(".gemini").join(data_dir);
-    fs::create_dir_all(folder.join("conversations")).unwrap();
-    let path = folder.join("conversation_summaries.db");
-    let _ = fs::remove_file(&path);
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(
-        "CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY NOT NULL, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, app_data_dir TEXT, raw_summary BLOB NOT NULL)",
-    )
-    .unwrap();
-    for (id, title, cwd, owner) in rows {
-        let uri = reqwest::Url::from_file_path(cwd).unwrap().to_string();
-        db.execute(
-            "INSERT INTO conversation_summaries VALUES(?,?,?,'',0,?,x'')",
-            rusqlite::params![id, title, json!([uri]).to_string(), owner],
-        )
-        .unwrap();
-    }
-}
-
-fn antigravity_steps(home: &Path, data_dir: &str, id: &str, steps: &[(i64, Vec<u8>)]) {
-    let path = home
-        .join(".gemini")
-        .join(data_dir)
-        .join("conversations")
-        .join(format!("{id}.db"));
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let _ = fs::remove_file(&path);
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(
-        "CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, step_payload BLOB)",
-    )
-    .unwrap();
-    for (index, (kind, payload)) in steps.iter().enumerate() {
-        db.execute(
-            "INSERT INTO steps VALUES(?,?,?)",
-            rusqlite::params![index as i64, kind, payload],
-        )
-        .unwrap();
-    }
-}
-
 #[tokio::test]
 async fn antigravity_conversations_are_decoded_read_only_and_queue_only_an_explicit_snapshot() {
-    use crate::antigravity_sessions::tests::{message, reply, tool, user};
+    use crate::antigravity_sessions::tests::{
+        antigravity_index, antigravity_steps, message, reply, tool, user,
+    };
     let mut f = Fixture::new();
     prepare(&mut f);
     f.db = db::open().unwrap();
@@ -1685,4 +1643,81 @@ async fn antigravity_conversations_are_decoded_read_only_and_queue_only_an_expli
     antigravity_index(&home, "antigravity", &[]);
     assert!(antigravity(&f).is_empty());
     assert!(!mirror.exists());
+}
+
+#[test]
+fn antigravity_snapshot_preview_keeps_governed_handoff_sources() {
+    use crate::antigravity_sessions::tests::{antigravity_index, antigravity_steps, user};
+
+    let mut f = Fixture::new();
+    f.project["governed"] = json!(true);
+    f.project["role"] = json!("owner");
+    prepare(&mut f);
+    let home = f._home.path();
+    let shared = uuid::Uuid::new_v4().to_string();
+    let private = uuid::Uuid::new_v4().to_string();
+    antigravity_index(
+        home,
+        "antigravity-cli",
+        &[
+            (&shared, "Shared parent", &f.root, "antigravity-cli"),
+            (&private, "Private parent", &f.root, "antigravity-cli"),
+        ],
+    );
+    let inherited = json!(uuid::Uuid::new_v4());
+    let decision = json!(uuid::Uuid::new_v4());
+    for (conversation, native_session) in [(&shared, false), (&private, true)] {
+        let parent = json!({
+            "resourceId": uuid::Uuid::new_v4(),
+            "projectId": f.project["id"],
+            "source": "antigravity",
+            "nativeSession": native_session,
+            "revision": u64::from(!native_session),
+            "contextSources": [&inherited]
+        });
+        let handoff = f.root.join(format!("{conversation}-handoff.md"));
+        fs::write(&handoff, "Project decision").unwrap();
+        native::record_handoff(
+            &f.db,
+            &f.project,
+            &parent,
+            &handoff,
+            std::slice::from_ref(&decision),
+        )
+        .unwrap();
+        crate::session_forks::handoff(&f.db, &parent, "antigravity", "terminal", &handoff).unwrap();
+        antigravity_steps(
+            home,
+            "antigravity-cli",
+            conversation,
+            &[(14, user(&format!("Continue from {}", handoff.display())))],
+        );
+
+        let local = indexer::discover(&f.db, &f.project, "session")
+            .unwrap()
+            .into_iter()
+            .find(|item| item["nativeId"].as_str() == Some(conversation.as_str()))
+            .unwrap();
+        let mut request = input(&f);
+        request["kind"] = json!("session");
+        request["resourceId"] = local["resource"]["resourceId"].clone();
+        let preview = selective_sharing::preview(&f.db, &f.project, &request).unwrap();
+        let prepared = db::get(
+            &f.db,
+            &format!(
+                "share-preview:{}",
+                preview["previewToken"].as_str().unwrap()
+            ),
+        )
+        .unwrap();
+        let mut expected = vec![inherited.clone()];
+        if !native_session {
+            expected.push(parent["resourceId"].clone());
+        }
+        expected.push(decision.clone());
+        assert_eq!(
+            prepared["change"]["resource"]["contextSources"],
+            json!(expected)
+        );
+    }
 }

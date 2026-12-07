@@ -23,17 +23,22 @@ pub fn binary(tool: &str) -> Result<PathBuf> {
 
 /// Every installed executable for `tool`, most preferred first.
 pub(crate) fn installed(tool: &str) -> Result<Vec<PathBuf>> {
-    if !["codex", "claude", "pi", "opencode"].contains(&tool) {
+    if !["codex", "claude", "pi", "opencode", "antigravity"].contains(&tool) {
         return Err("Unknown tool".into());
     }
+    let executable = if tool == "antigravity" { "agy" } else { tool };
     let home = db::home()?;
     let fixed = [
-        home.join(".local/bin").join(tool),
-        PathBuf::from("/opt/homebrew/bin").join(tool),
-        PathBuf::from("/usr/local/bin").join(tool),
+        home.join(".local/bin").join(executable),
+        PathBuf::from("/opt/homebrew/bin").join(executable),
+        PathBuf::from("/usr/local/bin").join(executable),
     ];
     let listed: Vec<_> = std::env::var_os("PATH")
-        .map(|path| std::env::split_paths(&path).map(|p| p.join(tool)).collect())
+        .map(|path| {
+            std::env::split_paths(&path)
+                .map(|p| p.join(executable))
+                .collect()
+        })
         .unwrap_or_default();
     let mut candidates = Vec::new();
     if tool == "opencode" {
@@ -55,7 +60,7 @@ pub(crate) fn installed(tool: &str) -> Result<Vec<PathBuf>> {
         ".asdf/shims",
         ".local/share/mise/shims",
     ] {
-        candidates.push(home.join(directory).join(tool));
+        candidates.push(home.join(directory).join(executable));
     }
     if tool == "claude" {
         candidates.push(home.join(".claude/local/claude"));
@@ -68,7 +73,11 @@ pub(crate) fn installed(tool: &str) -> Result<Vec<PathBuf>> {
         versions.sort_by_key(|path| {
             std::cmp::Reverse(fs::metadata(path).and_then(|meta| meta.modified()).ok())
         });
-        candidates.extend(versions.into_iter().map(|path| path.join("bin").join(tool)));
+        candidates.extend(
+            versions
+                .into_iter()
+                .map(|path| path.join("bin").join(executable)),
+        );
     }
     if tool == "codex" {
         candidates.extend(crate::session_launcher::bundled_cli());
@@ -240,7 +249,13 @@ pub fn record_handoff(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    for source in std::iter::once(&resource["resourceId"]).chain(decision_sources) {
+    // A private Antigravity original has no server resource for a recipient to
+    // access. Its inherited and decision sources still constrain the handoff.
+    let private_antigravity = resource["source"] == "antigravity"
+        && resource["nativeSession"] == true
+        && resource["revision"].as_u64().unwrap_or(0) == 0;
+    let parent = (!private_antigravity).then_some(&resource["resourceId"]);
+    for source in parent.into_iter().chain(decision_sources) {
         if !sources.contains(source) {
             sources.push(source.clone());
         }

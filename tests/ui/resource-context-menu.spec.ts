@@ -1862,3 +1862,98 @@ test("read-only shared skills retain copy and export but omit sharing and deleti
     menu.getByRole("menuitem", { name: "Export ZIP…", exact: true }),
   ).toBeVisible();
 });
+
+test("Antigravity launcher describes a new conversation when the CLI is missing", async ({
+  page,
+}) => {
+  await menuFixture(page, { antigravitySession: true });
+  await page.evaluate(() => {
+    const host = window as unknown as MenuWindow;
+    const invoke = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = (command, args) =>
+      command === "session_launch_options"
+        ? Promise.resolve([])
+        : invoke(command, args);
+  });
+  await collection(page, "Sessions");
+  await resourceMenu(page, "Fixture conversation", "Start in Antigravity…");
+  const dialog = page.getByRole("dialog", { name: "Start in Antigravity" });
+  await expect(
+    dialog.getByRole("button", { name: "Start in Antigravity", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    dialog.getByRole("button", { name: /fork|resume/i }),
+  ).toHaveCount(0);
+});
+
+test("Antigravity manual launch is a new conversation", async ({ page }) => {
+  await menuFixture(page, { antigravitySession: true });
+  await page.evaluate(() => {
+    const host = window as unknown as MenuWindow;
+    const invoke = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = async (command, args = {}) => {
+      if (command === "session_launch_options")
+        return [
+          {
+            tool: "antigravity",
+            destination: "warp",
+            label: "Warp",
+            available: true,
+            reason: null,
+            isDefault: true,
+            mode: "handoff",
+          } satisfies SessionLaunchOption,
+        ];
+      if (command === "resume_session") {
+        host.library.calls.push({ command, args });
+        return {
+          opened: false,
+          manualCommand: "agy --prompt-interactive 'Read the fixture'",
+          destinationLabel: "Warp",
+        };
+      }
+      return invoke(command, args);
+    };
+  });
+  await collection(page, "Sessions");
+  await resourceMenu(page, "Fixture conversation", "Start in Antigravity…");
+  const launcher = page.getByRole("dialog", { name: "Start in Antigravity" });
+  await launcher
+    .getByRole("button", { name: "Start in Antigravity", exact: true })
+    .click();
+  const manual = page.getByRole("dialog", {
+    name: "Start Antigravity in Warp",
+  });
+  await expect(
+    manual.getByRole("textbox", { name: "Start command" }),
+  ).toHaveValue("agy --prompt-interactive 'Read the fixture'");
+  await expect(manual).toContainText("start a new conversation");
+  const calls = await page.evaluate(() =>
+    (window as unknown as MenuWindow).library.calls.filter(
+      (call) => call.command === "resume_session",
+    ),
+  );
+  expect(calls.map((call) => call.args)).toEqual([
+    { id: "session-agy", tool: "antigravity", destination: "warp" },
+  ]);
+  await manual.getByRole("button", { name: "Close start command" }).click();
+  await expect(manual).toBeHidden();
+});
+
+test("shared Antigravity detail describes the current snapshot handoff", async ({
+  page,
+}) => {
+  await menuFixture(page, { antigravitySession: true });
+  await collection(page, "Sessions");
+  await page
+    .getByRole("button", { name: "Shared fixture conversation", exact: true })
+    .click();
+  await expect(
+    page.getByText(
+      "Starting in Antigravity uses the current snapshot as context for a new conversation.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Resuming saves your continuation as a copy."),
+  ).toHaveCount(0);
+});

@@ -146,9 +146,11 @@ export function SessionLauncher({
         ? "Pi"
         : option.tool === "opencode"
           ? "OpenCode"
-          : option.tool === "claude"
-            ? "Claude Code CLI"
-            : "Codex CLI";
+          : option.tool === "antigravity"
+            ? "Antigravity"
+            : option.tool === "claude"
+              ? "Claude Code CLI"
+              : "Codex CLI";
   const label = primary
     ? targetLabel(primary)
     : tool === "claude"
@@ -166,16 +168,18 @@ export function SessionLauncher({
     (option) => option.tool === tool && option.mode === "resume",
   );
   const actionLabel =
-    resource.source === "pi"
-      ? "Open in Pi"
-      : primary?.mode === "handoff"
-        ? primary.destination === "desktop"
-          ? `Continue in ${label}…`
-          : `Start in ${label}`
-        : primary?.mode === "fork" ||
-            (!primary && !resource.fork && !resource.localForkId)
-          ? `Fork and open in ${label}`
-          : `Open in ${label}`;
+    tool === "antigravity"
+      ? "Start in Antigravity"
+      : resource.source === "pi"
+        ? "Open in Pi"
+        : primary?.mode === "handoff"
+          ? primary.destination === "desktop"
+            ? `Continue in ${label}…`
+            : `Start in ${label}`
+          : primary?.mode === "fork" ||
+              (!primary && !resource.fork && !resource.localForkId)
+            ? `Fork and open in ${label}`
+            : `Open in ${label}`;
   useEffect(() => {
     if (!tool) return;
     let cancelled = false;
@@ -199,19 +203,26 @@ export function SessionLauncher({
     };
   }, [key, resource.resourceId, refresh, tool]);
 
+  const antigravityHint = (destination: SessionDestination) =>
+    destination === "iterm2"
+      ? "Review the start command in iTerm2"
+      : "Requests a new Antigravity conversation with this session’s context";
   const hintId = (name: string) => `${hints}-${name}`;
   const renderOption = (option: SessionLaunchOption) => {
-    const handoff = option.tool !== tool;
+    // Antigravity continues its own conversations as new ones too.
+    const handoff = option.mode === "handoff";
     const name = `${option.tool}:${option.destination}`;
     const hint =
       option.reason ??
-      (handoff
-        ? option.destination === "desktop"
-          ? "Starts a new conversation with this session’s context"
-          : `Starts a new conversation in ${option.label} with this session’s context`
-        : option.destination !== "desktop"
-          ? `${option.mode === "fork" ? "New fork" : "Existing session"} in ${option.label}`
-          : undefined);
+      (option.tool === "antigravity"
+        ? antigravityHint(option.destination)
+        : handoff
+          ? option.destination === "desktop"
+            ? "Starts a new conversation with this session’s context"
+            : `Starts a new conversation in ${option.label} with this session’s context`
+          : option.destination !== "desktop"
+            ? `${option.mode === "fork" ? "New fork" : "Existing session"} in ${option.label}`
+            : undefined);
     return (
       <React.Fragment key={name}>
         <Button
@@ -225,11 +236,13 @@ export function SessionLauncher({
         >
           <AppIcon option={option} tool={option.tool} />
           <span className="session-launcher-option-text">
-            {handoff
-              ? `Continue in ${targetLabel(option)}…`
-              : option.mode === "fork"
-                ? `Fork in ${targetLabel(option)}`
-                : `Open in ${targetLabel(option)}`}
+            {option.tool === "antigravity"
+              ? "Start in Antigravity"
+              : handoff
+                ? `Continue in ${targetLabel(option)}…`
+                : option.mode === "fork"
+                  ? `Fork in ${targetLabel(option)}`
+                  : `Open in ${targetLabel(option)}`}
           </span>
           {option === primary && option.available && (
             <span className="session-launcher-default">Default</span>
@@ -257,9 +270,12 @@ export function SessionLauncher({
           (current?.error
             ? "Open the menu to retry checking apps"
             : primary
-              ? primary.mode === "handoff" && primary.destination !== "desktop"
-                ? `Starts a new conversation immediately in ${label}`
-                : actionLabel
+              ? primary.tool === "antigravity"
+                ? antigravityHint(primary.destination)
+                : primary.mode === "handoff" &&
+                    primary.destination !== "desktop"
+                  ? `Starts a new conversation immediately in ${label}`
+                  : actionLabel
               : current
                 ? "No compatible app available"
                 : "Checking apps…")
@@ -451,9 +467,17 @@ export function SessionLauncher({
       </ActionPopover>
       {actions.manualCommand && (
         <Modal
-          title={`Continue in ${actions.manualDestination}`}
+          title={
+            tool === "antigravity"
+              ? `Start Antigravity in ${actions.manualDestination}`
+              : `Continue in ${actions.manualDestination}`
+          }
           size="wide"
-          closeLabel="Close resume command"
+          closeLabel={
+            tool === "antigravity"
+              ? "Close start command"
+              : "Close resume command"
+          }
           onClose={actions.dismissManualCommand}
           dismissOnBackdrop
           footer={
@@ -470,13 +494,13 @@ export function SessionLauncher({
           }
         >
           <p>
-            {actions.manualDestination} hasn’t confirmed startup. If the session
-            isn’t already open, copy this command and run it there to continue.
-            A cross-app continuation starts a new conversation when the command
-            runs.
+            {actions.manualDestination} hasn’t confirmed startup.{" "}
+            {tool === "antigravity"
+              ? "If Antigravity is still closed, copy and run this command to start a new conversation."
+              : "If the session isn’t already open, copy this command and run it there to continue. A cross-app continuation starts a new conversation when the command runs."}
           </p>
           <Textarea
-            label="Resume command"
+            label={tool === "antigravity" ? "Start command" : "Resume command"}
             readOnly
             value={actions.manualCommand}
             rows={5}

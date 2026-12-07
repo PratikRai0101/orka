@@ -662,7 +662,10 @@ function ResourceMenuTarget({
       items.push({
         id: "launch",
         icon: GitForkIcon,
-        label: "Continue or fork in…",
+        label:
+          resource.source === "antigravity"
+            ? "Start in Antigravity…"
+            : "Continue or fork in…",
         disabled: context.busy,
         onSelect: () =>
           context.request("launch", resource, { sessionSelection }),
@@ -1032,7 +1035,10 @@ function SessionLaunchDialog({
   context: ResourceMenuContextValue;
   onClose: () => void;
 }) {
-  const title = "Continue or fork session";
+  const title =
+    resource.source === "antigravity"
+      ? "Start in Antigravity"
+      : "Continue or fork session";
   const project = context.state.projects.find(
     (item) => item.id === resource.projectId,
   );

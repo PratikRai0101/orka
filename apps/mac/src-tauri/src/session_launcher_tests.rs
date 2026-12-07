@@ -2616,6 +2616,34 @@ fn cross_provider_cli_receives_one_literal_prompt_without_a_resume_id() {
         );
         assert!(!path.exists());
     }
+    // Antigravity takes the prompt as the value of --prompt-interactive and
+    // keeps its own data folders, so no home is exported.
+    fs::write(
+        &binary,
+        "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$1\" \"$2\" \"${CODEX_HOME:-unset}\"\n",
+    )
+    .unwrap();
+    let path = temp.path().join("start.command");
+    let script = session_launcher::terminal_script(
+        &binary,
+        Tool::Antigravity,
+        LaunchIntent::Handoff(prompt),
+        temp.path(),
+        None,
+        &[],
+        None,
+    );
+    fs::write(&path, script).unwrap();
+    let result = Command::new("/bin/sh")
+        .arg(&path)
+        .env_remove("CODEX_HOME")
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap(),
+        format!("2\n--prompt-interactive\n{prompt}\nunset\n")
+    );
 }
 
 #[test]
@@ -3394,4 +3422,128 @@ fn own_opencode_session_resumes_in_its_folder_and_forks_import_a_new_copy() {
     assert_eq!(reopened["forked"], false);
     assert_eq!(reopened["nativeId"], json!(new_id));
     assert!(!fixtures.join("import-1.json").exists());
+}
+
+#[test]
+fn antigravity_conversations_continue_in_a_new_cli_conversation_from_a_markdown_handoff() {
+    use crate::antigravity_sessions::tests::{antigravity_index, antigravity_steps, reply, user};
+    let f = Fixture::new();
+    let home = f._home.path();
+    let root = f.root.canonicalize().unwrap();
+    let id = "0b6f6a43-0f5c-4d9f-9d3c-7d7b2c4e1a01";
+    antigravity_index(
+        home,
+        "antigravity-cli",
+        &[(id, "Fix login", &root, "antigravity-cli")],
+    );
+    antigravity_steps(
+        home,
+        "antigravity-cli",
+        id,
+        &[
+            (14, user("Fix the login form")),
+            (15, reply("Fixed it", "Reasoning")),
+        ],
+    );
+    let row = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry["resource"]["source"] == "antigravity")
+        .unwrap();
+    let resource_id = row["resource"]["resourceId"].as_str().unwrap();
+
+    // Only terminal continuations in Antigravity are offered; nothing resumes
+    // or forks, because Orka can't write a conversation into Antigravity.
+    let host = FakeHost::default();
+    let options = json!(session_launcher::options_with(resource_id, &host).unwrap());
+    let options = options.as_array().unwrap();
+    assert!(!options.is_empty());
+    assert!(options.iter().all(|option| option["tool"] == "antigravity"
+        && option["destination"] != "desktop"
+        && option["mode"] == "handoff"
+        && option["forkAvailable"] == false));
+    assert_eq!(options[0]["available"], true);
+    for (tool, destination) in [
+        (Tool::Codex, Destination::Terminal),
+        (Tool::Antigravity, Destination::Desktop),
+    ] {
+        assert!(
+            session_launcher::resume_with(resource_id, tool, destination, &host)
+                .unwrap_err()
+                .contains("Antigravity sessions can only be opened in Antigravity")
+        );
+    }
+    // Without the Antigravity CLI there is nothing to continue in.
+    let missing = FakeHost {
+        missing_cli: Some(Tool::Antigravity),
+        ..FakeHost::default()
+    };
+    assert!(session_launcher::options_with(resource_id, &missing)
+        .unwrap()
+        .is_empty());
+
+    let opened =
+        session_launcher::resume_with(resource_id, Tool::Antigravity, Destination::Terminal, &host)
+            .unwrap();
+    assert_eq!(opened["opened"], false);
+    assert_eq!(opened["launchRequested"], true);
+    let handoff = PathBuf::from(opened["handoff"].as_str().unwrap());
+    assert!(handoff.starts_with(root.join(".orka/handoffs")));
+    let context = fs::read_to_string(&handoff).unwrap();
+    assert!(context.contains("Fix the login form") && context.contains("Fixed it"));
+    assert_eq!(
+        fs::metadata(&handoff).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let call = host.calls.borrow()[0].clone();
+    assert_eq!(call["tool"], "antigravity");
+    assert_eq!(call["root"], json!(root));
+    assert!(call["prompt"]
+        .as_str()
+        .unwrap()
+        .contains(&handoff.display().to_string()));
+    assert!(host.forks.borrow().is_empty());
+
+    let failed = FakeHost {
+        fail: true,
+        ..FakeHost::default()
+    };
+    assert_eq!(
+        session_launcher::resume_with(
+            resource_id,
+            Tool::Antigravity,
+            Destination::Terminal,
+            &failed
+        )
+        .unwrap_err(),
+        "Launch failed"
+    );
+    let manual = FakeHost {
+        manual: true,
+        ..FakeHost::default()
+    };
+    let pending =
+        session_launcher::resume_with(resource_id, Tool::Antigravity, Destination::Warp, &manual)
+            .unwrap();
+    assert_eq!(pending["opened"], false);
+    assert_eq!(pending["launchRequested"], false);
+    assert!(pending["manualCommand"].is_string());
+    assert_eq!(pending["handoff"], opened["handoff"]);
+    assert_eq!(fs::read_to_string(&handoff).unwrap(), context);
+
+    let awaiting_confirmation =
+        session_launcher::resume_with(resource_id, Tool::Antigravity, Destination::Iterm2, &host)
+            .unwrap();
+    assert_eq!(awaiting_confirmation["opened"], false);
+    assert_eq!(awaiting_confirmation["launchRequested"], false);
+    assert!(awaiting_confirmation["instruction"]
+        .as_str()
+        .unwrap()
+        .contains("Review the command in iTerm2"));
+
+    // Continuing again reuses the same handoff file for unchanged context.
+    let again =
+        session_launcher::resume_with(resource_id, Tool::Antigravity, Destination::Terminal, &host)
+            .unwrap();
+    assert_eq!(again["handoff"], opened["handoff"]);
 }

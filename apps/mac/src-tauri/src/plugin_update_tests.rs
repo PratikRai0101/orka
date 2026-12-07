@@ -45,7 +45,7 @@ fn cli(directory: &Path, root: &Path, tool: Tool, enabled: bool, bundled: &Versi
                 "id": PLUGIN_ID, "version": version.to_string(), "enabled": enabled,
                 "scope": "user", "readFromFolder": source
             }]),
-            Tool::Pi | Tool::OpenCode => unreachable!(),
+            Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
         };
         put(&directory.join(file), output);
     }
@@ -57,7 +57,7 @@ fn cli(directory: &Path, root: &Path, tool: Tool, enabled: bool, bundled: &Versi
         Tool::Claude => json!([{
             "name": MARKETPLACE, "source": "directory", "path": root, "installLocation": root
         }]),
-        Tool::Pi | Tool::OpenCode => unreachable!(),
+        Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
     };
     put(&directory.join("marketplace"), marketplace);
     fs::copy(
@@ -71,7 +71,7 @@ fn cli(directory: &Path, root: &Path, tool: Tool, enabled: bool, bundled: &Versi
         Tool::Claude => {
             r#""plugin install orka@orka-production --scope user --json"|"plugin update orka@orka-production --scope user --json""#
         }
-        Tool::Pi | Tool::OpenCode => unreachable!(),
+        Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
     };
     let script = format!(
         r#"#!/bin/sh

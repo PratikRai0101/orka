@@ -869,12 +869,14 @@ fn collect_with_session(
         } else {
             None
         };
-        resource["contextSources"] =
-            if crate::agent_sessions::snapshot_source(source) || oversized.is_some() {
-                json!([])
-            } else {
-                scanned_sources(db, project, logical, native_id)?
-            };
+        resource["contextSources"] = if (crate::agent_sessions::snapshot_source(source)
+            && source != "antigravity")
+            || oversized.is_some()
+        {
+            json!([])
+        } else {
+            scanned_sources(db, project, logical, native_id)?
+        };
         let previous = db::rows(db, "SELECT value FROM local_resources WHERE id=?", &[&id])?
             .into_iter()
             .next()
@@ -2503,15 +2505,17 @@ fn scan_source(
             crate::worktrees::SessionScope::new(db, project, &root, &sources, &home)?;
         let topology = session_scope.cache_scope()?;
         let governed_sync = project["governed"] == true && project["catalogOnly"] != true;
-        let (handoff_scope, _) = session_handoff_scope(db, project_id, governed_sync)?;
+        let include_snapshots =
+            project["catalogOnly"] == true && crate::projects::sharing_allowed(project, "session");
+        let governed_snapshot_handoffs = include_snapshots && project["governed"] == true;
+        let (handoff_scope, _) =
+            session_handoff_scope(db, project_id, governed_sync || governed_snapshot_handoffs)?;
         let share_plans = crate::projects::sharing_allowed(project, "plan");
         let needs_session_blobs =
             project["catalogOnly"] != true && crate::projects::sharing_allowed(project, "session");
         let codex_index = history::CodexSegmentIndex::new(&codex);
         let mut plan_dirs: HashMap<(PathBuf, &'static str), Result<PathBuf>> = HashMap::new();
         let mut last_history_progress = None;
-        let include_snapshots =
-            project["catalogOnly"] == true && crate::projects::sharing_allowed(project, "session");
         if include_snapshots {
             let relevant = |cwd: &Path| session_scope.checkout_scope(cwd).is_some();
             if let Err(err) = crate::opencode_sessions::refresh(db, &root, &relevant) {
@@ -2882,6 +2886,9 @@ fn scan_source(
                 }
                 session_scope.pin(&checkout, tool, &id)?;
                 let handoff = crate::session_forks::handoff_origin(db, project, tool, &records)?;
+                if governed_snapshot_handoffs && tool == "antigravity" && handoff.is_some() {
+                    native::bind_handoff(db, project_id, &id, &records)?;
+                }
                 let logical = if let Some(origin) = &handoff {
                     format!(
                         "{tool}/forks/{}/{}/{id}",

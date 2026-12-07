@@ -102,7 +102,11 @@ export function SessionDetail({
     !oversized &&
       resource.localChanges &&
       "Local changes are only on this Mac. Shared links open the last shared snapshot.",
-    resource.owner !== user && "Resuming saves your continuation as a copy.",
+    resource.owner !== user &&
+      (resource.source === "antigravity"
+        ? !transcriptOnly &&
+          "Starting in Antigravity uses the current snapshot as context for a new conversation."
+        : "Resuming saves your continuation as a copy."),
   ].filter((note): note is string => Boolean(note));
 
   return (
