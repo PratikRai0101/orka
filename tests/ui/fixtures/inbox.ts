@@ -22,7 +22,12 @@ export interface InboxFixture {
 
 export async function inboxFixture(
   page: Page,
-  options: { scene?: Scene; failSendOnce?: boolean; conflict?: boolean } = {},
+  options: {
+    scene?: Scene;
+    failSendOnce?: boolean;
+    conflict?: boolean;
+    legacyDetails?: boolean;
+  } = {},
 ) {
   await page.addInitScript(
     ({ options, firstTeam, secondTeam }) => {
@@ -77,6 +82,9 @@ export async function inboxFixture(
         claimedByName: status === "open" ? null : "Avery",
         claimedByYou: false,
         revision: 1,
+        ...(!options.legacyDetails && {
+          metadata: projectId ? { projectId, projectName } : {},
+        }),
       });
       const projects = state.projects.map(({ id, name }) => ({ id, name }));
       const inboxState: InboxFixture["inboxState"] = {
@@ -147,14 +155,19 @@ export async function inboxFixture(
               if (options.scene === "error") throw { code: "request_failed" };
               if (options.scene === "unsupported")
                 throw { code: "unsupported" };
-              const items = inboxState.items.filter(
-                (item) => !input.status || item.status === input.status,
-              );
+              const items = inboxState.items
+                .filter((item) => !input.status || item.status === input.status)
+                .map((item) => ({
+                  ...item,
+                  body: undefined,
+                  metadata: undefined,
+                }));
               return {
                 items,
                 projects,
                 nextCursor: null,
                 privateAvailable: true,
+                ...(!options.legacyDetails && { detailsSupported: true }),
               };
             }
             const found = inboxState.items.find((item) => item.id === input.id);
@@ -171,7 +184,17 @@ export async function inboxFixture(
                   "You",
                   "2026-11-20T10:30:00Z",
                 );
-              if (!found) inboxState.items.unshift(item);
+              if (!found) {
+                if (typeof input.author === "string")
+                  item.author = input.author;
+                if (input.metadata) {
+                  item.metadata = {
+                    ...(input.metadata as Record<string, unknown>),
+                    ...item.metadata,
+                  };
+                }
+                inboxState.items.unshift(item);
+              }
               if (sendResponseLost) {
                 sendResponseLost = false;
                 throw { code: "request_failed" };

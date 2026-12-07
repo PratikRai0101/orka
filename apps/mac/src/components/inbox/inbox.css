@@ -76,6 +76,21 @@
   @apply text-body-sm text-secondary;
 }
 
+.inbox-row-source {
+  @apply flex min-w-0 items-center gap-3 text-body-xs text-muted;
+}
+
+.inbox-row-author,
+.inbox-row-sender {
+  @apply min-w-0 truncate;
+}
+
+.inbox-row-source .inbox-scope,
+.inbox-row-sender {
+  @apply shrink-0;
+  max-width: 40%;
+}
+
 .inbox-scope,
 .inbox-row-status {
   @apply inline-flex min-w-0 items-center gap-1 text-body-xs text-secondary;
@@ -133,6 +148,25 @@
 
 .inbox-compose {
   @apply grid gap-4;
+}
+
+.inbox-details > summary {
+  @apply w-fit cursor-pointer py-1 text-label-sm text-secondary;
+}
+
+.inbox-optional-fields {
+  @apply grid gap-3 pt-2;
+}
+
+.inbox-metadata-input textarea,
+.inbox-metadata-json {
+  font-family: var(--font-mono);
+}
+
+.inbox-metadata-json {
+  @apply m-0 mt-2 whitespace-pre-wrap bg-raised p-3 text-body-sm text-secondary;
+  border-radius: var(--radius-detail);
+  overflow-wrap: anywhere;
 }
 
 .inbox-compose .ui-field .inbox-destination {

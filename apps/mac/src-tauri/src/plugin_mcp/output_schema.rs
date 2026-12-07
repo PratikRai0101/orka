@@ -116,7 +116,7 @@ fn inbox_message(detail: bool) -> Value {
         "createdAt":{"type":"string"},
         "status":{"type":"string","enum":["open","claimed","done"]},
         "revision":{"type":"integer","minimum":1},
-        "authorName":{"type":"string"},"claimedByName":nullable("string"),
+        "author":nullable("string"),"authorName":{"type":"string"},"claimedByName":nullable("string"),
         "claimedByYou":{"type":"boolean"}
     });
     let mut required = vec![
@@ -134,6 +134,7 @@ fn inbox_message(detail: bool) -> Value {
     ];
     if detail {
         properties["body"] = json!({"type":"string"});
+        properties["metadata"] = json!({"type":"object"});
         required.push("body");
     }
     closed(properties, &required)
@@ -287,7 +288,8 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
                     json!({"id":{"type":"string","format":"uuid"},"name":{"type":"string"}}),
                     &["id","name"]
                 )},
-                "privateAvailable":{"type":"boolean"}
+                "privateAvailable":{"type":"boolean"},
+                "detailsSupported":{"type":"boolean"}
             }),
             &["items", "nextCursor", "projects", "privateAvailable"],
         ),

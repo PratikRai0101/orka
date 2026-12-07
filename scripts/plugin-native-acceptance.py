@@ -50,6 +50,7 @@ if service_fixture:
 active_user = uid
 scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session", "orka.inbox"]
 inbox_messages = {}
+inbox_details_supported = False
 
 def compact(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -189,8 +190,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 self.respond(blobs[digest], raw=True)
         elif self.path.split("?", 1)[0] == "/v2/inbox":
+            assert "details=1" in self.path.partition("?")[2].split("&")
             if self.command == "POST":
-                assert set(body).issubset({"id", "projectId", "title", "body"})
+                fields = {"id", "projectId", "title", "body"}
+                if inbox_details_supported:
+                    fields.update(("author", "metadata"))
+                assert set(body).issubset(fields)
                 ident = str(uuid.uuid4())
                 project = body.get("projectId")
                 assert project is None or project == pid
@@ -201,19 +206,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "createdAt": "2026-01-01T00:00:00Z", "status": "open", "revision": 1,
                     "authorName": "Fixture member", "claimedByName": None, "claimedByYou": False,
                 }
+                if inbox_details_supported:
+                    metadata = dict(body.get("metadata", {}))
+                    if project:
+                        metadata.update(projectId=project, projectName="Native fixture")
+                    message.update(author=body.get("author"), metadata=metadata)
                 inbox_messages[ident] = message
                 self.respond(message)
             else:
                 self.respond({
                     "items": [
-                        {key: value for key, value in item.items() if key != "body"}
+                        {key: value for key, value in item.items() if key not in {"body", "metadata"}}
                         for item in inbox_messages.values()
                     ],
                     "nextCursor": None, "privateAvailable": True,
                     "projects": [{"id": pid, "name": "Native fixture"}],
+                    **({"detailsSupported": True} if inbox_details_supported else {}),
                 })
         elif self.path.startswith("/v2/inbox/"):
-            message = inbox_messages[self.path.rsplit("/", 1)[1]]
+            path, _, query = self.path.partition("?")
+            assert query == "details=1"
+            message = inbox_messages[path.rsplit("/", 1)[1]]
             if self.command == "POST":
                 assert body == {"action": "claim", "expectedRevision": message["revision"]}
                 message.update(status="claimed", revision=2, claimedByName="Fixture member", claimedByYou=True)
@@ -791,17 +804,30 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         draft = {"id": str(uuid.uuid4()), "title": "Review build", "body": "Check the fixture."}
         inbox_reader = Bridge("Inbox reader")
         approve(inbox_reader, ["orka.read", "orka.inbox"])
-        assert inbox_reader.tool("list_inbox_messages")["items"] == []
+        old_list = inbox_reader.tool("list_inbox_messages")
+        assert old_list["items"] == [] and "detailsSupported" not in old_list
         before = len(requests)
         inbox_reader.tool("send_inbox_message", dict(draft, audience="private"), error="orka.write")
         assert len(requests) == before
         private = bridge.tool("send_inbox_message", dict(draft, audience="private"))
-        team = bridge.tool("send_inbox_message", dict(draft, id=str(uuid.uuid4()), audience="team", projectId=pid))
+        assert "author" not in private and "metadata" not in private
+        inbox_details_supported = True
+        authored = dict(draft, id=str(uuid.uuid4()), audience="team", projectId=pid, author="Release assistant")
+        before = len(requests)
+        bridge.tool("send_inbox_message", dict(authored, metadata=[]), error="Invalid tool argument: metadata")
+        assert len(requests) == before
+        metadata = {"repositoryName": "sample", "review": {"files": ["README.md"], "draft": True}}
+        team = bridge.tool("send_inbox_message", dict(authored, metadata=metadata))
         assert private["projectId"] is None and team["projectId"] == pid
+        assert team["author"] == "Release assistant" and team["authorName"] == "Fixture member"
+        assert team["metadata"] == dict(metadata, projectId=pid, projectName="Native fixture")
         messages = inbox_reader.tool("list_inbox_messages", {"status": "open"})
+        assert messages["detailsSupported"] is True
         assert [item["id"] for item in messages["items"]] == [private["id"], team["id"]]
-        assert all("body" not in item for item in messages["items"])
-        assert inbox_reader.tool("read_inbox_message", {"id": team["id"]})["body"] == draft["body"]
+        assert all("body" not in item and "metadata" not in item for item in messages["items"])
+        assert messages["items"][1]["author"] == "Release assistant"
+        read = inbox_reader.tool("read_inbox_message", {"id": team["id"]})
+        assert read["body"] == draft["body"] and read["metadata"] == team["metadata"]
         claimed = bridge.tool("update_inbox_message", {
             "id": team["id"], "action": "claim", "expectedRevision": team["revision"],
         })

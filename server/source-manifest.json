@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/whysosaket/orka-api",
-  "commit": "cd6ebfe285252454ad363ecdd7b4fb7254fca754",
+  "commit": "5a731cf50430b149de6be1fecd91e02188795874",
   "candidate": false,
-  "sourceTreeSha256": "6e9e5e6b7052eff2e77903fd8d72a01f45b6da04739da2669ab577b4bb1207bb",
+  "sourceTreeSha256": "e41246330bd52084a7c81aca176d00a9b26ad232bf66be7dca4bd717117674e4",
   "files": [
     {
       "path": ".dockerignore",
@@ -356,12 +356,12 @@
     },
     {
       "path": "internal/server/inbox_test.go",
-      "sha256": "9d7a5ff706b04668c0f32bd0843c492b28145c3e9a85a4990a5de14206ae0aef",
+      "sha256": "f5f9da262b03935d1d546591d28b94f067db651fabe55809f821027ce0340a59",
       "mode": 420
     },
     {
       "path": "internal/server/inbox.go",
-      "sha256": "fccce111223f5ff5f4e3fa2080d91b4c7e7d762f66733d099d3c3f725f72a1df",
+      "sha256": "a7975d42108596d1d63a361369bc8e09304542e0c47c3c2e5ad419ea72aa3ffe",
       "mode": 420
     },
     {
@@ -775,6 +775,11 @@
       "mode": 420
     },
     {
+      "path": "packages/server-core/migrations/030_inbox_message_metadata.sql",
+      "sha256": "f5a7a8a4c21b372132035906d6dff0bf9b8be17b3fde880d14197593ee6b8c76",
+      "mode": 420
+    },
+    {
       "path": "packages/server-core/migrations/assets.go",
       "sha256": "c251e8ed88aad92c47371cd7fa6f1ccc56bdb7f4660a9f41398b6e0876318127",
       "mode": 420
@@ -791,7 +796,7 @@
     },
     {
       "path": "scripts/check-repository.ts",
-      "sha256": "82fa3f1c04d135c4b0b836aebcf253752dd61a3d0671d52b054db58ea3a9d531",
+      "sha256": "d5f86e4b99fd8a84701241d201088c408e48a75df633b4da5617a01d9d71b77c",
       "mode": 420
     },
     {
@@ -891,7 +896,7 @@
     },
     {
       "path": "tests/acceptance/self-hosted-e2e.ts",
-      "sha256": "1c1ba838b3a124152b2dabb7ba993b2526e2a70a2c80dcd2fba2549004d2c4f6",
+      "sha256": "2c054ad2ccecbd3edf3f594eb0c1880ced21fbc7b2d05a4cd0dccbcf926f24a1",
       "mode": 420
     },
     {
@@ -1056,7 +1061,7 @@
     },
     {
       "path": "tests/migrations.integration.ts",
-      "sha256": "70ffe3c0d25939d38b29e1c64a0823e5070c3a8b6d89837232493cad3967757c",
+      "sha256": "7ff50f58051a7d1efd04a8fb05a8fab739ff9aebd17ccf4f4772c445e60f2131",
       "mode": 420
     },
     {

@@ -1,15 +1,26 @@
 package server
 
 import (
+	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"math"
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const inboxPath = "/v2/inbox"
 const inboxPageSize = 40
+const inboxAuthorLimit = 120
+const inboxMetadataLimit = 8192
+const inboxMetadataDepth = 64
+const inboxMetadataSafeInteger = 1<<53 - 1
 
 // A nil project slice means all active project memberships for a signed-in
 // account. Hosted MCP always passes a non-nil set of consented projects.
@@ -17,14 +28,17 @@ type inboxAccess struct {
 	user     string
 	personal bool
 	projects []string
+	details  bool
 }
 
 type inboxMessageInput struct {
-	ID        string  `json:"id"`
-	ProjectID *string `json:"projectId"`
-	Title     string  `json:"title"`
-	Body      string  `json:"body"`
-	Audience  *string `json:"audience"`
+	ID        string          `json:"id"`
+	ProjectID *string         `json:"projectId"`
+	Title     string          `json:"title"`
+	Body      string          `json:"body"`
+	Audience  *string         `json:"audience"`
+	Author    string          `json:"author"`
+	Metadata  json.RawMessage `json:"metadata"`
 }
 
 type inboxActionInput struct {
@@ -48,7 +62,8 @@ func inboxDashboardRoute(method, path string) bool {
 
 func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user string) (any, bool, error) {
 	id, _ := inboxRouteID(path)
-	access := inboxAccess{user: user, personal: true}
+	query := r.URL.Query()
+	access := inboxAccess{user: user, personal: true, details: query.Get("details") == "1"}
 	ctx := r.Context()
 	switch r.Method {
 	case http.MethodGet:
@@ -56,7 +71,6 @@ func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user stri
 			if id != "" {
 				return access.message(q, id)
 			}
-			query := r.URL.Query()
 			return access.list(q, query.Get("status"), query.Get("cursor"))
 		})
 		return result, false, err
@@ -70,7 +84,7 @@ func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user stri
 			if err != nil {
 				return nil, false, err
 			}
-			result, err := a.Store.transaction(ctx, func(q *Queries) any { return access.send(q, input) })
+			result, err := a.sendInboxMessage(ctx, access, input)
 			return result, false, err
 		}
 		input, err := parseInboxAction(raw, id)
@@ -95,6 +109,31 @@ func parseInboxMessage(raw []byte, tool bool) (inboxMessageInput, error) {
 	if !validInboxText(input.Title, 160) || !validInboxText(input.Body, 8000) {
 		return input, bad("Enter a title up to 160 characters and a message up to 8,000 characters")
 	}
+	input.Author = strings.TrimSpace(input.Author)
+	if utf8.RuneCountInString(input.Author) > inboxAuthorLimit || strings.ContainsFunc(input.Author, unicode.IsControl) {
+		return input, bad("Enter an author name up to 120 characters on one line")
+	}
+	if len(input.Metadata) == 0 {
+		input.Metadata = json.RawMessage("{}")
+	} else {
+		decoded, err := decode(input.Metadata)
+		metadata := object(decoded)
+		if err != nil || metadata == nil {
+			return input, bad("Metadata must be a JSON object")
+		}
+		for _, key := range []string{"projectId", "projectName"} {
+			if _, exists := metadata[key]; exists {
+				return input, bad("Orka sets projectId and projectName from the destination")
+			}
+		}
+		if err := validateInboxMetadataValue(metadata, 1); err != nil {
+			return input, err
+		}
+		input.Metadata = jsonBytes(metadata)
+		if len(input.Metadata) > inboxMetadataLimit {
+			return input, bad("Metadata must be at most 8192 bytes as compact JSON")
+		}
+	}
 	if input.ProjectID != nil {
 		project := strings.ToLower(*input.ProjectID)
 		if !validUUID(project) {
@@ -114,6 +153,44 @@ func parseInboxMessage(raw []byte, tool bool) (inboxMessageInput, error) {
 		return input, bad("Use projectId to choose a team destination")
 	}
 	return input, nil
+}
+
+// Keep metadata readable in clients that decode with double precision and a
+// bounded recursion depth. PostgreSQL accepts a wider range of JSON values.
+func validateInboxMetadataValue(value any, depth int) error {
+	switch value := value.(type) {
+	case json.Number:
+		number, err := value.Float64()
+		if err != nil || math.Trunc(number) == number && math.Abs(number) > inboxMetadataSafeInteger {
+			return bad("Use finite metadata numbers and write large integers as JSON strings")
+		}
+	case string:
+		if strings.ContainsRune(value, 0) {
+			return bad("Remove null characters from metadata")
+		}
+	case Object:
+		if depth > inboxMetadataDepth {
+			return bad("Keep metadata within 64 nested levels")
+		}
+		for key, item := range value {
+			if strings.ContainsRune(key, 0) {
+				return bad("Remove null characters from metadata")
+			}
+			if err := validateInboxMetadataValue(item, depth+1); err != nil {
+				return err
+			}
+		}
+	case []any:
+		if depth > inboxMetadataDepth {
+			return bad("Keep metadata within 64 nested levels")
+		}
+		for _, item := range value {
+			if err := validateInboxMetadataValue(item, depth+1); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func validInboxText(s string, maxLength int) bool {
@@ -155,6 +232,13 @@ const inboxRows = ` from orka.inbox_messages i
 	left join orka.profiles author on author.user_id=i.author_id
 	left join orka.profiles claimant on claimant.user_id=i.claimed_by`
 
+func (access inboxAccess) columns() string {
+	if access.details {
+		return inboxColumns + ",i.author_label as author"
+	}
+	return inboxColumns
+}
+
 func (access inboxAccess) list(q *Queries, status, cursor string) Object {
 	if !q.Require(status == "" || includes([]string{"open", "claimed", "done"}, status), 400, "Invalid inbox status") {
 		return nil
@@ -173,7 +257,7 @@ func (access inboxAccess) list(q *Queries, status, cursor string) Object {
 		}
 		at, id = &parsed, &key
 	}
-	rows := q.Rows(`select `+inboxColumns+`,to_char(i.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at`+inboxRows+`
+	rows := q.Rows(`select `+access.columns()+`,to_char(i.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at`+inboxRows+`
 		where `+inboxVisibility+` and ($4='' or i.status=$4)
 		and ($5::timestamptz is null or (i.created_at,i.id)<($5,$6::uuid))
 		order by i.created_at desc,i.id desc limit $7`, access.user, access.projects, access.personal, status, at, id, inboxPageSize+1)
@@ -187,12 +271,32 @@ func (access inboxAccess) list(q *Queries, status, cursor string) Object {
 		delete(row, "cursor_at")
 	}
 	projects := q.Rows("select p.id,p.name"+inboxProjects+" order by p.name,p.id", access.user, access.projects)
-	return Object{"items": rows, "nextCursor": next, "projects": projects, "privateAvailable": access.personal}
+	result := Object{"items": rows, "nextCursor": next, "projects": projects, "privateAvailable": access.personal}
+	if access.details {
+		result["detailsSupported"] = true
+	}
+	return result
 }
 
 func (access inboxAccess) message(q *Queries, id string) Object {
-	row := q.One("select "+inboxColumns+",i.body"+inboxRows+" where i.id=$4 and "+inboxVisibility, access.user, access.projects, access.personal, id)
-	q.Require(row != nil, 404, "Inbox message unavailable")
+	columns := access.columns() + ",i.body"
+	if access.details {
+		columns += ",i.metadata::text as metadata"
+	}
+	row := q.One("select "+columns+inboxRows+" where i.id=$4 and "+inboxVisibility, access.user, access.projects, access.personal, id)
+	if !q.Require(row != nil, 404, "Inbox message unavailable") || !access.details {
+		return row
+	}
+	decoded, err := decode([]byte(text(row["metadata"])))
+	if !q.Check(err) {
+		return nil
+	}
+	metadata := object(decoded)
+	if row["projectId"] != nil {
+		metadata["projectId"] = row["projectId"]
+		metadata["projectName"] = row["projectName"]
+	}
+	row["metadata"] = metadata
 	return row
 }
 
@@ -204,18 +308,31 @@ func (access inboxAccess) lockProject(q *Queries, project *string) bool {
 	return q.Require(row != nil, 404, "Inbox destination unavailable")
 }
 
+func (a *API) sendInboxMessage(ctx context.Context, access inboxAccess, input inboxMessageInput) (any, error) {
+	result, err := a.Store.transaction(ctx, func(q *Queries) any { return access.send(q, input) })
+	var pgError *pgconn.PgError
+	if errors.As(err, &pgError) {
+		switch pgError.Code {
+		case "22003", "22P05", "54001": // JSONB numeric range, unsupported Unicode escape, stack depth.
+			return nil, bad("Metadata contains a JSON value this service cannot store")
+		}
+	}
+	return result, err
+}
+
 func (access inboxAccess) send(q *Queries, input inboxMessageInput) Object {
 	if !access.lockProject(q, input.ProjectID) {
 		return nil
 	}
-	row := q.One(`insert into orka.inbox_messages (id,request_id,author_id,project_id,title,body)
-		values ($1,$2,$3,$4,$5,$6) on conflict (author_id,request_id) do nothing returning id`,
-		newID(), input.ID, access.user, input.ProjectID, input.Title, input.Body)
+	row := q.One(`insert into orka.inbox_messages (id,request_id,author_id,project_id,title,body,author_label,metadata)
+		values ($1,$2,$3,$4,$5,$6,nullif($7,''),$8::json) on conflict (author_id,request_id) do nothing returning id`,
+		newID(), input.ID, access.user, input.ProjectID, input.Title, input.Body, input.Author, string(input.Metadata))
 	if row == nil && q.Err() == nil {
 		// A retry is keyed to the sender, including retries that race the first send.
 		row = q.One(`select id from orka.inbox_messages where author_id=$1 and request_id=$2
-			and project_id is not distinct from $3 and title=$4 and body=$5`,
-			access.user, input.ID, input.ProjectID, input.Title, input.Body)
+			and project_id is not distinct from $3 and title=$4 and body=$5
+			and author_label is not distinct from nullif($6,'') and metadata::jsonb=$7::jsonb`,
+			access.user, input.ID, input.ProjectID, input.Title, input.Body, input.Author, string(input.Metadata))
 		q.Require(row != nil, 409, "This inbox request ID was already used for a different message")
 	}
 	return access.message(q, text(row["id"]))

@@ -25,6 +25,7 @@ export interface InboxMessage {
   createdAt: string;
   status: InboxStatus;
   revision: number;
+  author?: string | null;
   authorName: string;
   claimedByName: string | null;
   claimedByYou: boolean;
@@ -32,6 +33,7 @@ export interface InboxMessage {
 
 export interface InboxDetail extends InboxMessage {
   body: string;
+  metadata?: Record<string, unknown>;
 }
 
 interface InboxPage {
@@ -39,11 +41,12 @@ interface InboxPage {
   nextCursor: string | null;
   projects: { id: string; name: string }[];
   privateAvailable: boolean;
+  detailsSupported?: boolean;
 }
 
 export type InboxDestinations = Pick<
   InboxPage,
-  "projects" | "privateAvailable"
+  "projects" | "privateAvailable" | "detailsSupported"
 >;
 
 interface SendMessage {
@@ -51,6 +54,8 @@ interface SendMessage {
   projectId?: string;
   title: string;
   body: string;
+  author?: string;
+  metadata?: Record<string, unknown>;
 }
 
 type InboxFailure =

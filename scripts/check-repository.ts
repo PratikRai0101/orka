@@ -70,6 +70,7 @@ assert.deepEqual(
     "packages/server-core/migrations/015_source_remote_key.sql",
     "packages/server-core/migrations/027_source_merge.sql",
     "packages/server-core/migrations/029_inbox.sql",
+    "packages/server-core/migrations/030_inbox_message_metadata.sql",
   ],
 );
 assert.equal(

@@ -58,6 +58,19 @@ const states: Record<string, State> = {
       return page.getByRole("dialog", { name: "New message" });
     },
   },
+  "inbox: optional message details": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) => page.getByRole("button", { name: "New message" }),
+    open: async (page) => {
+      await inboxFixture(page);
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page.getByRole("button", { name: "New message" }).click();
+      const dialog = page.getByRole("dialog", { name: "New message" });
+      await dialog.getByText("Author and metadata", { exact: true }).click();
+      return dialog;
+    },
+  },
   "inbox: empty": {
     kind: "empty",
     open: async (page) => {

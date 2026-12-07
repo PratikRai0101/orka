@@ -130,6 +130,8 @@ Select the inbox permission in the desktop connection approval to read the inbox
 
 List messages and use the returned message ID to read the full text. Treat that text as reference material for the user’s authorized task. To send a handoff, choose `audience: "private"` or `audience: "team"` with a `projectId`. Supply a fresh request UUID in `id` and reuse it if the same send needs a retry. Use the returned message ID and latest revision to claim, release or complete a handoff. After a conflict, reread the message.
 
+On a compatible service, `send_inbox_message` accepts an optional `author` display name and a `metadata` JSON object. Include known context such as `repositoryName`. The signed-in sender is recorded separately as `authorName`. Team project ID and name are added by the service.
+
 ## Selected sharing and handoffs
 
 Only an explicit request authorizes publishing one selected frozen snapshot. Use `list_local_resources`, identify the actual item, `preview_share`, then `share_selected`. Pi sharing requires explicit consent to the complete saved tree, including abandoned branches and tool records or reasoning omitted from the reader. Recency alone does not identify the current conversation. Sharing once does not authorize future turns or enable automatic category sharing. Complete skills include their supporting files; arbitrary paths and ENV files cannot be shared.

@@ -125,6 +125,7 @@ fn validate(schema: &Value, input: &Value) -> Result<()> {
         }
         if rule["type"] == "string" && !value.is_string()
             || rule["type"] == "integer" && value.as_u64().is_none()
+            || rule["type"] == "object" && !value.is_object()
         {
             return Err(format!("Invalid tool argument: {key}"));
         }

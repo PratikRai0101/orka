@@ -22,13 +22,15 @@ pub(super) fn definitions() -> Vec<Value> {
         ),
         (
             "send_inbox_message",
-            "Leave a handoff in Private Cloud or an explicitly chosen team project. Use a new request UUID and reuse it only to retry the same send.",
+            "Leave a handoff in Private Cloud or an explicitly chosen team project. Check detailsSupported from list_inbox_messages before supplying author or metadata. Use a new request UUID and reuse it only to retry the same send.",
             json!({
                 "id":uuid,
                 "audience":{"type":"string","enum":["private","team"]},
                 "projectId":uuid,
                 "title":{"type":"string","maxLength":160},
-                "body":{"type":"string","maxLength":8000}
+                "body":{"type":"string","maxLength":8000},
+                "author":{"type":"string","maxLength":120,"description":"Display name shown alongside the signed-in sender."},
+                "metadata":{"type":"object","description":"JSON object up to 8192 bytes. Orka fills in projectId and projectName for a team destination."}
             }),
             json!(["id","audience","title","body"]),
         ),

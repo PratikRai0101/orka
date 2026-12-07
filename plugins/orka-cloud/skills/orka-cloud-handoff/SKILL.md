@@ -1,11 +1,17 @@
 ---
 name: orka-cloud-handoff
-description: Continue work from a shared Orka team session or Private Cloud session asynchronously in a cloud agent (such as Grok Bot) without requiring the original Mac to be online.
+description: Continue work from a shared Orka team or Private Cloud session, or send an explicitly requested inbox handoff through Hosted MCP.
 ---
 
-# Continue an IDE session from Orka Cloud
+# Hand off work through Orka Cloud
 
 Use Orka Hosted MCP tools directly. Do not assume access to the user's local filesystem or desktop-only Orka tools.
+
+## Send an inbox message
+
+For a direct request to leave an inbox message, use `list_inbox_messages` to resolve the permitted destination. Use `send_inbox_message` with `audience: "private"` or `audience: "team"` and the selected `projectId`. Include the requested title and body. Pass an optional `author` label and a `metadata` JSON object with known context such as `repositoryName` on a compatible service. Orka records the account sending the message and fills in the team project ID and name. Reuse the same request UUID to retry the same send. The Hosted MCP connection needs Inbox messages and Send messages and manage handoffs consent.
+
+## Continue a session
 
 1. Locate the source session:
    - For a shared team session: call `list_projects`, then `list_sessions` with the relevant `projectId`, `sourceId`, `query`, or `since` filter. Confirm the exact session by title, owner, and `updatedAt` rather than guessing from recency alone.

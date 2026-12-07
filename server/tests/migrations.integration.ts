@@ -57,6 +57,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "015_source_remote_key.sql",
       "027_source_merge.sql",
       "029_inbox.sql",
+      "030_inbox_message_metadata.sql",
     ],
   );
   await database(async (pool) => {
@@ -75,6 +76,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "015_source_remote_key.sql",
       "027_source_merge.sql",
       "029_inbox.sql",
+      "030_inbox_message_metadata.sql",
     ]);
     assert.equal(
       (
@@ -113,6 +115,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "015_source_remote_key.sql",
       "027_source_merge.sql",
       "029_inbox.sql",
+      "030_inbox_message_metadata.sql",
     ]);
   });
 });
@@ -200,6 +203,7 @@ await test("an existing baseline upgrades GitHub tables without replacing projec
       "015_source_remote_key.sql",
       "027_source_merge.sql",
       "029_inbox.sql",
+      "030_inbox_message_metadata.sql",
     ]);
     assert.equal(
       (
@@ -301,6 +305,7 @@ await test("baseline failure rolls back its DDL and ledger without touching pre-
       "015_source_remote_key.sql",
       "027_source_merge.sql",
       "029_inbox.sql",
+      "030_inbox_message_metadata.sql",
     ]);
   });
 });
@@ -341,6 +346,7 @@ await test("resetting a completed historical ledger is explicit and preserves ap
       "015_source_remote_key.sql",
       "027_source_merge.sql",
       "029_inbox.sql",
+      "030_inbox_message_metadata.sql",
     ]);
     assert.equal(
       (

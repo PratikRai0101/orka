@@ -85,6 +85,8 @@ function InboxMessageRow({
 }) {
   const label = useId();
   const destination = useId();
+  const authorId = useId();
+  const senderId = useId();
   const ref = useRef<HTMLButtonElement>(null);
   useRegisterFluidHoverItem(register, index, ref);
   return (
@@ -94,7 +96,14 @@ function InboxMessageRow({
         id={`inbox-message-${message.id}`}
         type="button"
         className="inbox-row"
-        aria-labelledby={`${label} ${destination}`}
+        aria-labelledby={[
+          label,
+          destination,
+          message.author ? authorId : null,
+          senderId,
+        ]
+          .filter(Boolean)
+          .join(" ")}
         onClick={() => onRead(message.id)}
       >
         <span className="inbox-row-content">
@@ -102,7 +111,25 @@ function InboxMessageRow({
             {message.title}
           </span>
           <span className="inbox-row-preview">{message.preview}</span>
-          <MessageScope message={message} id={destination} />
+          <span className="inbox-row-source">
+            <MessageScope message={message} id={destination} />
+            {message.author && (
+              <span
+                id={authorId}
+                className="inbox-row-author"
+                title={message.author}
+              >
+                By <bdi>{message.author}</bdi>
+              </span>
+            )}
+            <span
+              id={senderId}
+              className="inbox-row-sender"
+              title={message.authorName}
+            >
+              Sent by <bdi>{message.authorName}</bdi>
+            </span>
+          </span>
         </span>
         <span className="inbox-row-meta">
           <span className="inbox-row-status" data-status={message.status}>
@@ -230,7 +257,14 @@ function MessageReader({
           </div>
           <h2>{message.title}</h2>
           <p className="inbox-reader-meta">
-            <span>{message.authorName}</span>
+            {message.author && (
+              <span>
+                By <bdi>{message.author}</bdi>
+              </span>
+            )}
+            <span>
+              Sent by <bdi>{message.authorName}</bdi>
+            </span>
             <UpdatedTime
               value={message.createdAt}
               now={new Date()}
@@ -282,6 +316,14 @@ function MessageReader({
                 ? "This message changed. The latest status is shown above."
                 : "Couldn’t update the message. Try again."}
             </p>
+          )}
+          {message.metadata && Object.keys(message.metadata).length > 0 && (
+            <details className="inbox-details">
+              <summary>Metadata</summary>
+              <pre className="inbox-metadata-json">
+                {JSON.stringify(message.metadata, null, 2)}
+              </pre>
+            </details>
           )}
         </article>
       )}
