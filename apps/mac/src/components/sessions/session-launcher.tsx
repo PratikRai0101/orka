@@ -45,9 +45,12 @@ function AppIcon({
   const [failed, setFailed] = useState<string | null>(null);
   const icon = option?.icon;
   const localIcon = icon && icon !== failed ? icon : undefined;
+  // Only Codex and Claude ship a source icon; terminal agents use the
+  // terminal icon.
   if (
     !localIcon &&
-    (tool === "pi" || (option && option.destination !== "desktop"))
+    ((tool !== "codex" && tool !== "claude") ||
+      (option && option.destination !== "desktop"))
   )
     return <Icon icon={SquareTerminalIcon} />;
   return (
@@ -141,9 +144,11 @@ export function SessionLauncher({
       ? option.label
       : option.tool === "pi"
         ? "Pi"
-        : option.tool === "claude"
-          ? "Claude Code CLI"
-          : "Codex CLI";
+        : option.tool === "opencode"
+          ? "OpenCode"
+          : option.tool === "claude"
+            ? "Claude Code CLI"
+            : "Codex CLI";
   const label = primary
     ? targetLabel(primary)
     : tool === "claude"

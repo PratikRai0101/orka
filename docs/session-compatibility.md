@@ -96,6 +96,21 @@ conversation through its connector, but its session sync can report
 export and handoffs without installing them into OpenCode. Automatic sharing is
 not included.
 
+**Open in OpenCode** opens a session in an installed Terminal, Warp, or iTerm2
+with `opencode --session <id>`, using the `XDG_DATA_HOME` Orka reads from. Your
+own session resumes in OpenCode from the folder it started in. A teammate's
+session, or **Fork and open in OpenCode**, imports a new copy with
+`opencode session import --directory <checkout>`. OpenCode keeps imported IDs
+and rejects duplicates, so each copy gets a new session ID and new message IDs.
+Message order and content stay the same, and the copy starts in the connected
+checkout. Reopening reuses that copy. A fork of your own session copies your
+latest local export, and other forks use the stored, redacted snapshot. Orka
+doesn't start a model turn or change the original session. OpenCode lets several
+clients share one session, so Orka doesn't block a second launch. OpenCode
+sessions open only in OpenCode, and Codex or Claude sessions don't open in
+OpenCode. A compact OpenCode snapshot can start a new Codex or Claude
+conversation from its transcript.
+
 ## Codex multi-agent rollout replacements
 
 Codex can enter multi-agent v2 by writing a replacement rollout with the same

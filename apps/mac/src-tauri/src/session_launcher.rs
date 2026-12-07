@@ -29,6 +29,7 @@ pub enum Tool {
     Codex,
     Claude,
     Pi,
+    OpenCode,
 }
 
 impl Tool {
@@ -37,6 +38,7 @@ impl Tool {
             "codex" => Ok(Self::Codex),
             "claude" => Ok(Self::Claude),
             "pi" => Ok(Self::Pi),
+            "opencode" => Ok(Self::OpenCode),
             _ => Err("Unsupported session tool".into()),
         }
     }
@@ -45,6 +47,7 @@ impl Tool {
             Self::Codex => "codex",
             Self::Claude => "claude",
             Self::Pi => "pi",
+            Self::OpenCode => "opencode",
         }
     }
     fn label(self) -> &'static str {
@@ -52,6 +55,7 @@ impl Tool {
             Self::Codex => "Codex",
             Self::Claude => "Claude Desktop",
             Self::Pi => "Pi",
+            Self::OpenCode => "OpenCode",
         }
     }
     fn cli_label(self) -> &'static str {
@@ -59,13 +63,14 @@ impl Tool {
             Self::Codex => "Codex CLI",
             Self::Claude => "Claude Code CLI",
             Self::Pi => "Pi",
+            Self::OpenCode => "OpenCode",
         }
     }
     fn other(self) -> Option<Self> {
         match self {
             Self::Codex => Some(Self::Claude),
             Self::Claude => Some(Self::Codex),
-            Self::Pi => None,
+            Self::Pi | Self::OpenCode => None,
         }
     }
     fn home(self) -> Result<(&'static str, PathBuf)> {
@@ -76,8 +81,14 @@ impl Tool {
                 "PI_CODING_AGENT_DIR",
                 crate::pi_sessions::agent_directory()?,
             ),
+            Self::OpenCode => ("XDG_DATA_HOME", crate::opencode_sessions::data_home()?),
         })
     }
+    /// Agents that open only their own sessions, and only in a terminal.
+    fn terminal_only(self) -> bool {
+        matches!(self, Self::Pi | Self::OpenCode)
+    }
+
     /// The native home a launched CLI needs explicitly. Without one it uses its
     /// own default, which matters for Claude Code: setting CLAUDE_CONFIG_DIR,
     /// even to ~/.claude, moves its global settings, MCP servers and sign-in.
@@ -88,6 +99,7 @@ impl Tool {
                 Self::Codex => ".codex",
                 Self::Claude => ".claude",
                 Self::Pi => ".pi/agent",
+                Self::OpenCode => ".local/share",
             })
         });
         let configured = std::env::var_os(key).is_some_and(|value| !value.is_empty());
@@ -125,10 +137,10 @@ impl LaunchIntent<'_> {
             Self::Start => String::new(),
             Self::Resume(id) => format!(
                 "{} {}",
-                if tool == Tool::Codex {
-                    "resume"
-                } else {
-                    "--resume"
+                match tool {
+                    Tool::Codex => "resume",
+                    Tool::OpenCode => "--session",
+                    _ => "--resume",
                 },
                 shell_quote(id)
             ),
@@ -141,7 +153,7 @@ impl LaunchIntent<'_> {
 }
 
 pub(crate) fn original_desktop(tool: Tool, records: &[Value]) -> bool {
-    if tool == Tool::Pi {
+    if tool.terminal_only() {
         return false;
     }
     if tool == Tool::Codex {
@@ -418,8 +430,16 @@ fn revalidate(db: &Connection, scope: &Value, original: &Session) -> Result<()> 
     Ok(())
 }
 
-fn cli(tool: Tool, desktop: bool) -> Result<PathBuf> {
-    let binary = native::binary(tool.name())?;
+pub(crate) fn cli(tool: Tool, desktop: bool) -> Result<PathBuf> {
+    // An older OpenCode found first must not hide a supported one.
+    let supported = match tool {
+        Tool::OpenCode => crate::opencode_sessions::binary(),
+        _ => None,
+    };
+    let binary = match supported {
+        Some(binary) => binary,
+        None => native::binary(tool.name())?,
+    };
     if fs::metadata(&binary)
         .map_err(|e| e.to_string())?
         .permissions()
@@ -441,6 +461,18 @@ fn cli(tool: Tool, desktop: bool) -> Result<PathBuf> {
         )?;
         if !help.status.success() || !String::from_utf8_lossy(&help.stdout).contains("--session ") {
             return Err("Install a Pi CLI that supports opening a session file.".into());
+        }
+    }
+    if tool == Tool::OpenCode {
+        let help = output(
+            Command::new(&binary)
+                .env("PATH", native::cli_path(&binary))
+                .arg("--help"),
+            Duration::from_secs(10),
+        )?;
+        let help = String::from_utf8_lossy(&help.stdout);
+        if !help.contains("--session") || !help.contains("--standalone") {
+            return Err("Install OpenCode 2.4 or later to open sessions.".into());
         }
     }
     Ok(binary)
@@ -515,6 +547,8 @@ impl Host for MacHost {
     fn fork(&self, db: &Connection, project: &Value, resource: &Value) -> Result<Value> {
         if resource["source"] == "pi" {
             crate::pi_sessions::fork(db, project, resource)
+        } else if resource["source"] == "opencode" {
+            crate::opencode_sessions::fork(db, project, resource)
         } else {
             native::fork_session(db, project, resource)
         }
@@ -564,6 +598,9 @@ impl Host for MacHost {
         {
             return true;
         }
+        // OpenCode's server accepts several clients on one session, and its
+        // database is not a transcript file another process holds open.
+        let paths = if tool == Tool::OpenCode { &[] } else { paths };
         native::active_for_resume(db, id, tool.name(), paths)
     }
     fn open_url(&self, tool: Tool, url: &str) -> Result<()> {
@@ -697,10 +734,12 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
     } else {
         [false, true]
     };
-    let providers = if compact && session.tool == Tool::Pi {
+    let providers = if compact && matches!(session.tool, Tool::Pi | Tool::OpenCode) {
         let mut providers = vec![Tool::Codex, Tool::Claude];
         if existing.is_some() {
-            providers.insert(0, Tool::Pi);
+            providers.insert(0, session.tool);
+        } else if session.tool == Tool::OpenCode {
+            providers.push(Tool::OpenCode);
         }
         providers
     } else {
@@ -712,7 +751,7 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
         .into_iter()
         .flat_map(|tool| surfaces.map(|is_desktop| (tool, is_desktop)))
     {
-        if tool == Tool::Pi && is_desktop {
+        if tool.terminal_only() && is_desktop {
             continue;
         }
         if !is_desktop && !host.cli_installed(tool) {
@@ -731,6 +770,10 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
             if !installed {
                 continue;
             }
+            let compact_copy_reason = (tool == Tool::OpenCode && compact).then(|| {
+                "Copy the conversation to start a new OpenCode session with this context."
+                    .to_owned()
+            });
             let base_reason = folder
                 .as_ref()
                 .err()
@@ -741,17 +784,22 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
                         .then(|| host.desktop_home(tool).err())
                         .flatten()
                 });
-            let snapshot_error = if tool == Tool::Pi {
+            let snapshot_error = if tool.terminal_only() {
                 records.as_ref().err()
             } else {
                 handoff_error.as_ref()
             };
-            let fork_reason = base_reason.clone().or_else(|| snapshot_error.cloned());
+            let fork_reason = compact_copy_reason
+                .clone()
+                .or_else(|| base_reason.clone())
+                .or_else(|| snapshot_error.cloned());
             let reason = base_reason.or_else(|| {
                 if tool == session.tool && existing.is_some() {
                     resume_error.clone()
                 } else {
-                    snapshot_error.cloned()
+                    compact_copy_reason
+                        .clone()
+                        .or_else(|| snapshot_error.cloned())
                 }
             });
             options.push(LaunchOption {
@@ -921,6 +969,7 @@ pub(crate) fn terminal_script(
         Tool::Codex => "CODEX_HOME",
         Tool::Claude => "CLAUDE_CONFIG_DIR",
         Tool::Pi => "PI_CODING_AGENT_DIR",
+        Tool::OpenCode => "XDG_DATA_HOME",
     };
     let cleanup: String = cleanup
         .iter()
@@ -1339,10 +1388,19 @@ fn launch_checked(
         authorize(&session.resource)
     };
     let compact = crate::team_compact_session::compact(&session.resource);
-    if (!compact && session.tool == Tool::Pi || tool == Tool::Pi)
+    if (!compact && session.tool.terminal_only() || tool.terminal_only())
         && (session.tool != tool || destination == Destination::Desktop)
     {
-        return Err("Pi sessions can only be opened in Pi in a terminal.".into());
+        let only = if session.tool.terminal_only() {
+            session.tool
+        } else {
+            tool
+        };
+        return Err(format!(
+            "{} sessions can only be opened in {} in a terminal.",
+            only.label(),
+            only.label()
+        ));
     }
     let _lock = projects::launch_lock()?;
     if !host.installed(destination, tool) {
@@ -1362,8 +1420,11 @@ fn launch_checked(
         .ok_or("Connect this session's repository on this Mac")?;
     let continue_from_context =
         compact && (force_fork || session_forks::resumable(&db, &session.resource)?.is_none());
-    if tool == Tool::Pi && continue_from_context {
-        return Err("Copy the conversation to start a new Pi session with this context.".into());
+    if tool.terminal_only() && continue_from_context {
+        return Err(format!(
+            "Copy the conversation to start a new {} session with this context.",
+            tool.label()
+        ));
     }
     if tool != session.tool || continue_from_context {
         let directory = root.join(".orka/handoffs");
@@ -1483,7 +1544,7 @@ fn launch_checked(
     let forked = existing.is_none();
     let binding = if let Some(resource) = &existing {
         session_forks::binding(&db, resource)?
-    } else if tool == Tool::Pi {
+    } else if tool.terminal_only() {
         let local = session_forks::resumable(&db, &session.resource)?;
         host.fork(
             &db,
@@ -1499,7 +1560,13 @@ fn launch_checked(
         .as_str()
         .ok_or("The local session fork did not return an ID")?
         .to_owned();
-    Uuid::parse_str(&native_id).map_err(|_| "Invalid native session ID")?;
+    if tool == Tool::OpenCode {
+        if !crate::session_translation::opencode_session_id(&native_id) {
+            return Err("Invalid native session ID".into());
+        }
+    } else {
+        Uuid::parse_str(&native_id).map_err(|_| "Invalid native session ID")?;
+    }
     let target = if let Some(resource) = existing {
         resource
     } else {
@@ -1553,6 +1620,20 @@ fn launch_checked(
     // Codex Desktop opens the thread by ID and keeps its own folder.
     let folder = if destination == Destination::Desktop && tool == Tool::Codex {
         root.clone()
+    } else if tool == Tool::OpenCode {
+        // OpenCode reopens a session from the folder it was started in, which
+        // can be a subfolder or worktree of the connected checkout.
+        crate::local_resources::launch_folder(&db, &target, None)
+            .ok()
+            .flatten()
+            .map(|folder| folder.path)
+            .or_else(|| {
+                session_forks::binding(&db, &target).ok()?["paths"][0]
+                    .as_str()
+                    .and_then(|path| crate::opencode_sessions::mirrored_cwd(Path::new(path)))
+                    .filter(|cwd| cwd.is_dir())
+            })
+            .unwrap_or_else(|| root.clone())
     } else {
         launch_folder(&db, &target, &root)
     };

@@ -282,7 +282,13 @@ pub fn binding(db: &Connection, resource: &Value) -> Result<Value> {
     let native_id = binding["nativeId"].as_str().ok_or(
         "This fork has no native session on this Mac. Choose Fork and open to create another copy.",
     )?.to_owned();
-    uuid::Uuid::parse_str(&native_id).map_err(|_| "Invalid native fork ID")?;
+    if resource["source"] == "opencode" {
+        if !crate::session_translation::opencode_session_id(&native_id) {
+            return Err("Invalid native fork ID".into());
+        }
+    } else {
+        uuid::Uuid::parse_str(&native_id).map_err(|_| "Invalid native fork ID")?;
+    }
     if info(db, id)?["nativeId"] != native_id {
         return Err("The fork's native identity changed. Open the session again.".into());
     }
@@ -307,6 +313,8 @@ pub fn binding(db: &Connection, resource: &Value) -> Result<Value> {
         crate::native::codex_home()?
     } else if resource["source"] == "pi" {
         crate::pi_sessions::copy_directory()?
+    } else if resource["source"] == "opencode" {
+        crate::opencode_sessions::directory()?
     } else {
         crate::native::claude_home()?
     };

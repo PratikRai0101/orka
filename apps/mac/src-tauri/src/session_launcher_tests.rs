@@ -46,6 +46,9 @@ impl Host for FakeHost {
         if resource["source"] == "pi" {
             return crate::pi_sessions::fork(db, project, resource);
         }
+        if resource["source"] == "opencode" {
+            return crate::opencode_sessions::fork(db, project, resource);
+        }
         let native_id = uuid::Uuid::new_v4().to_string();
         let home = if resource["source"] == "codex" {
             native::codex_home()?
@@ -213,6 +216,41 @@ fn session(f: &Fixture, source: &str, teammate: bool) -> Value {
     .unwrap();
     db::upsert(&f.db,"bindings",id,f.project["id"].as_str().unwrap(),&json!({"nativeId":native_id,"base":resource,"paths":[f.root.join("original.jsonl")],"copyRequest":"existing-request"})).unwrap();
     resource
+}
+
+#[test]
+fn compact_opencode_snapshot_can_continue_in_codex_and_claude() {
+    let f = Fixture::new();
+    let mut resource = session(&f, "opencode", true);
+    let records = crate::opencode_sessions::records(&json!({
+        "info": {"id":"ses_compact1","location":{"directory":f.root}},
+        "messages": [{"id":"msg_1","type":"user","text":"Continue this task"}]
+    }))
+    .unwrap();
+    crate::team_compact_session::prepare(&mut resource, &records, false).unwrap();
+    let id = resource["resourceId"].as_str().unwrap();
+    db::upsert(
+        &f.db,
+        "resources",
+        id,
+        f.project["id"].as_str().unwrap(),
+        &resource,
+    )
+    .unwrap();
+    let host = FakeHost::default();
+    let options = json!(session_launcher::options_with(id, &host).unwrap());
+    let options = options.as_array().unwrap();
+    for provider in ["codex", "claude"] {
+        assert!(options.iter().any(|option| {
+            option["tool"] == provider
+                && option["destination"] == "terminal"
+                && option["mode"] == "handoff"
+                && option["available"] == true
+        }));
+    }
+    assert!(options
+        .iter()
+        .any(|option| option["tool"] == "opencode" && option["available"] == false));
 }
 
 #[test]
@@ -3185,4 +3223,175 @@ fn cli_homes_are_passed_only_when_configured_or_not_the_default() {
         String::from_utf8(result.stdout).unwrap(),
         format!("{}\nunset\n", temp.path().display())
     );
+}
+
+struct OpenCodeOverride;
+impl Drop for OpenCodeOverride {
+    fn drop(&mut self) {
+        std::env::remove_var("ORKA_TEST_OPENCODE");
+    }
+}
+
+/// A stand-in `opencode` that lists and exports fixture sessions and records
+/// each import, so launch tests never touch the developer's OpenCode data.
+fn fake_opencode(home: &Path) -> (PathBuf, OpenCodeOverride) {
+    let fixtures = home.join("opencode-fixtures");
+    fs::create_dir_all(&fixtures).unwrap();
+    let script = fixtures.join("opencode");
+    fs::write(
+        &script,
+        format!(
+            r#"#!/bin/sh
+set -e
+cd '{0}'
+case "$2" in
+  list) cat list.json ;;
+  export) cat "$4.json" ;;
+  import)
+    cp "$6" "import-$(ls | grep -c '^import-').json"
+    echo "$5" > import-directory
+    id=$(sed -n 's/.*"info":{{"id":"\(ses_[A-Za-z0-9]*\)".*/\1/p' "$6")
+    echo "Imported session: $id" ;;
+esac
+"#,
+            fixtures.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    std::env::set_var("ORKA_TEST_OPENCODE", &script);
+    let database = home.join(".local/share/opencode/opencode.db");
+    fs::create_dir_all(database.parent().unwrap()).unwrap();
+    fs::write(&database, "1").unwrap();
+    (fixtures, OpenCodeOverride)
+}
+
+#[test]
+fn opening_an_opencode_session_skips_an_older_copy_found_first() {
+    let f = Fixture::new();
+    let older = f._home.path().join(".opencode/bin/opencode");
+    fs::create_dir_all(older.parent().unwrap()).unwrap();
+    fs::write(&older, "#!/bin/sh\nprintf '%s\\n' '-s, --session'\n").unwrap();
+    fs::set_permissions(&older, fs::Permissions::from_mode(0o755)).unwrap();
+    let error = session_launcher::cli(Tool::OpenCode, false).unwrap_err();
+    assert_eq!(error, "Install OpenCode 2.4 or later to open sessions.");
+
+    let (fixtures, _restore) = fake_opencode(f._home.path());
+    let current = fixtures.join("opencode");
+    let mut script = fs::read_to_string(&current).unwrap();
+    script = script.replacen(
+        "set -e\n",
+        "set -e\n[ \"$1\" = --help ] && exec echo '--session --standalone'\n",
+        1,
+    );
+    fs::write(&current, script).unwrap();
+    assert_eq!(
+        session_launcher::cli(Tool::OpenCode, false).unwrap(),
+        current
+    );
+}
+
+#[test]
+fn own_opencode_session_resumes_in_its_folder_and_forks_import_a_new_copy() {
+    let f = Fixture::new();
+    let (fixtures, _restore) = fake_opencode(f._home.path());
+    let root = f.root.canonicalize().unwrap();
+    let folder = root.join("web");
+    fs::create_dir_all(&folder).unwrap();
+    let secret = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    fs::write(
+        fixtures.join("list.json"),
+        json!([{"id":"ses_own1","title":"Own","updated":1,"directory":folder}]).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        fixtures.join("ses_own1.json"),
+        json!({
+            "info": {"id":"ses_own1","title":"Fix login","projectID":"p","location":{"directory":folder},"time":{"updated":1}},
+            "messages": [
+                {"id":"msg_a","type":"user","text":format!("Use {secret}")},
+                {"id":"msg_b","type":"assistant","content":[{"type":"text","text":"Done"}]}
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let row = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry["resource"]["source"] == "opencode")
+        .unwrap();
+    let id = row["resource"]["resourceId"].as_str().unwrap();
+    let host = FakeHost::default();
+    let options = json!(session_launcher::options_with(id, &host).unwrap());
+    assert!(options
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|option| option["tool"] == "opencode" && option["destination"] != "desktop"));
+    assert_eq!(options[0]["mode"], "resume");
+    assert_eq!(options[0]["available"], true);
+    assert!(
+        session_launcher::resume_with(id, Tool::Codex, Destination::Terminal, &host)
+            .unwrap_err()
+            .contains("OpenCode sessions can only be opened in OpenCode")
+    );
+
+    let opened =
+        session_launcher::resume_with(id, Tool::OpenCode, Destination::Terminal, &host).unwrap();
+    assert_eq!(opened["forked"], false);
+    assert_eq!(opened["nativeId"], "ses_own1");
+    let call = host.calls.borrow()[0].clone();
+    assert_eq!(call["id"], "ses_own1");
+    assert_eq!(call["root"], json!(folder));
+    assert!(host.forks.borrow().is_empty());
+
+    let fork =
+        session_launcher::launch_with(id, Tool::OpenCode, Destination::Terminal, true, &host)
+            .unwrap();
+    assert_eq!(fork["forked"], true);
+    let new_id = fork["nativeId"].as_str().unwrap();
+    assert!(crate::session_translation::opencode_session_id(new_id));
+    assert_ne!(new_id, "ses_own1");
+    let imported: Value =
+        serde_json::from_slice(&fs::read(fixtures.join("import-0.json")).unwrap()).unwrap();
+    assert_eq!(imported["info"]["id"], new_id);
+    assert_eq!(imported["info"]["location"]["directory"], json!(root));
+    assert_eq!(imported["info"]["projectID"], "p");
+    assert_eq!(
+        fs::read_to_string(fixtures.join("import-directory"))
+            .unwrap()
+            .trim(),
+        root.to_string_lossy()
+    );
+    let ids: Vec<_> = imported["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(ids
+        .iter()
+        .all(|id| id.starts_with("msg_") && id != "msg_a" && id != "msg_b"));
+    assert!(ids[0] < ids[1]);
+    // The copy in OpenCode keeps the person's own raw turns; Orka's stored
+    // snapshot of it is redacted.
+    assert!(imported.to_string().contains(secret));
+    let stored =
+        crate::local_resources::resource(&f.db, fork["resourceId"].as_str().unwrap()).unwrap();
+    assert!(!json!(crate::history::resource_records(&stored).unwrap())
+        .to_string()
+        .contains(secret));
+    let call = host.calls.borrow()[1].clone();
+    assert_eq!(call["id"], json!(new_id));
+    assert_eq!(call["root"], json!(root));
+
+    // Reopening the fork resumes the imported copy instead of importing again.
+    let fork_id = fork["resourceId"].as_str().unwrap();
+    let reopened =
+        session_launcher::resume_with(fork_id, Tool::OpenCode, Destination::Terminal, &host)
+            .unwrap();
+    assert_eq!(reopened["forked"], false);
+    assert_eq!(reopened["nativeId"], json!(new_id));
+    assert!(!fixtures.join("import-1.json").exists());
 }

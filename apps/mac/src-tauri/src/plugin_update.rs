@@ -123,7 +123,7 @@ impl Assistant {
                 "pluginId",
             ),
             Tool::Claude => (&["list", "--json"], "id"),
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode => unreachable!(),
         };
         let Ok(list) = self.command(args) else {
             return result;
@@ -131,7 +131,7 @@ impl Assistant {
         let entries = match self.tool {
             Tool::Codex => list["installed"].as_array(),
             Tool::Claude => list.as_array(),
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode => unreachable!(),
         };
         let Some(entries) = entries else {
             return result;
@@ -140,7 +140,7 @@ impl Assistant {
         let entry = match self.tool {
             Tool::Codex => matching.next(),
             Tool::Claude => matching.find(|entry| entry["scope"] == "user"),
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode => unreachable!(),
         };
         let Some(entry) = entry else {
             result.status = if lists_orka(entries, id_key) {
@@ -231,7 +231,7 @@ impl Assistant {
                     return Ok(Status::HostUpdateRequired);
                 }
             }
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode => unreachable!(),
         }
         Ok(blocked.unwrap_or(Status::NotInstalled))
     }
@@ -241,7 +241,7 @@ impl Assistant {
         let markets = match self.tool {
             Tool::Codex => list["marketplaces"].as_array(),
             Tool::Claude => list.as_array(),
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode => unreachable!(),
         }
         .ok_or("Couldn’t read configured marketplaces.")?;
         let mut matching = markets
@@ -261,7 +261,7 @@ impl Assistant {
                     && same_path(&market["path"], root)
                     && same_path(&market["installLocation"], root)
             }
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode => unreachable!(),
         };
         Ok(if local && matching.next().is_none() {
             Marketplace::Local
@@ -277,7 +277,7 @@ impl Assistant {
                 entry["source"]["source"] == "local" && same_path(&entry["source"]["path"], &source)
             }
             Tool::Claude => same_path(&entry["readFromFolder"], &source),
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode => unreachable!(),
         };
         Ok(uses_source && self.marketplace(root)? == Marketplace::Local)
     }
@@ -291,7 +291,7 @@ impl Assistant {
             (Tool::Claude, PluginAction::Update) => {
                 &["update", PLUGIN_ID, "--scope", "user", "--json"]
             }
-            (Tool::Pi, _) => unreachable!(),
+            (Tool::Pi | Tool::OpenCode, _) => unreachable!(),
         };
         let _result = self.command(args);
         let mut status = self.inspect(root, version, local_source_version(root).as_ref());
@@ -840,7 +840,9 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
     let binary = match host {
         Tool::Codex => "codex",
         Tool::Claude => "claude",
-        Tool::Pi => return Err("This assistant does not support plugin installation here.".into()),
+        Tool::Pi | Tool::OpenCode => {
+            return Err("This assistant does not support plugin installation here.".into())
+        }
     };
     tauri::async_runtime::spawn_blocking(move || {
         let assistant = Assistant {

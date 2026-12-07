@@ -20,7 +20,7 @@ export type Run = (
 ) => Promise<void>;
 export type SessionActionName = "copy" | "delete" | "keep" | "override";
 export type SessionVersion = "current" | "candidate";
-export type SessionTool = "claude" | "codex" | "pi";
+export type SessionTool = "claude" | "codex" | "pi" | "opencode";
 export type SessionDestination = "desktop" | "terminal" | "warp" | "iterm2";
 export interface SessionLaunchOption {
   tool: SessionTool;
@@ -38,7 +38,10 @@ export interface SessionLaunchOption {
 export const sessionTool = (
   source: Resource["source"],
 ): SessionTool | undefined =>
-  source === "claude" || source === "codex" || source === "pi"
+  source === "claude" ||
+  source === "codex" ||
+  source === "pi" ||
+  source === "opencode"
     ? source
     : undefined;
 export type ResourceActionHandlers = ReturnType<typeof useResourceActions>;

@@ -23,12 +23,19 @@ pub(crate) fn directory() -> Result<PathBuf> {
     Ok(db::root()?.join("opencode-sessions"))
 }
 
+/// The data home OpenCode uses from Orka's environment. Launches pass it on
+/// so a terminal shell opens the same database that Orka imported into.
+pub(crate) fn data_home() -> Result<PathBuf> {
+    Ok(
+        match std::env::var_os("XDG_DATA_HOME").filter(|p| !p.is_empty()) {
+            Some(path) if Path::new(&path).is_absolute() => PathBuf::from(path),
+            _ => db::home()?.join(".local/share"),
+        },
+    )
+}
+
 fn data_files() -> Result<Vec<PathBuf>> {
-    let data = match std::env::var_os("XDG_DATA_HOME").filter(|p| !p.is_empty()) {
-        Some(path) if Path::new(&path).is_absolute() => PathBuf::from(path),
-        _ => db::home()?.join(".local/share"),
-    };
-    let database = data.join("opencode/opencode.db");
+    let database = data_home()?.join("opencode/opencode.db");
     Ok(vec![database.with_extension("db-wal"), database])
 }
 
@@ -118,6 +125,7 @@ fn only_unsupported() -> bool {
 fn run(binary: &Path, cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let mut child = Command::new(binary)
         .args(args)
+        .env("XDG_DATA_HOME", data_home()?)
         .current_dir(cwd)
         .env("PATH", crate::native::cli_path(binary))
         .stdin(Stdio::null())
@@ -192,12 +200,13 @@ fn mirrored_update(path: &Path) -> Option<Value> {
     (header["type"] == "opencode.session").then(|| header["info"]["time"]["updated"].clone())
 }
 
-fn mirrored_cwd(path: &Path) -> Option<PathBuf> {
+/// The working directory a mirrored session records, once it validates.
+pub(crate) fn mirrored_cwd(path: &Path) -> Option<PathBuf> {
     let file = fs::File::open(path).ok()?;
     let mut line = String::new();
     std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut line).ok()?;
     let header: Value = serde_json::from_str(&line).ok()?;
-    header["cwd"].as_str().map(PathBuf::from)
+    crate::native::session_cwd("opencode", std::slice::from_ref(&header)).ok()
 }
 
 pub(crate) fn mirror(directory: &Path, records: &[Value]) -> Result<PathBuf> {
@@ -326,6 +335,150 @@ pub(crate) fn refresh(
         }
     }
     db::set(db, &key, &json!({"source": source, "sessions": listed}))
+}
+
+/// OpenCode identifiers: a prefix, six bytes of millisecond time and a
+/// counter (inverted for sessions, which sort newest first), then 14 random
+/// base62 characters. Imports keep IDs, so every copy needs fresh ones.
+fn new_id(prefix: &str, descending: bool, counter: u64) -> String {
+    const BASE62: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as u64);
+    let mut value = millis.wrapping_mul(0x1000).wrapping_add(counter);
+    if descending {
+        value = !value;
+    }
+    let random: String = uuid::Uuid::new_v4().as_bytes()[..14]
+        .iter()
+        .map(|byte| BASE62[usize::from(*byte) % BASE62.len()] as char)
+        .collect();
+    format!("{prefix}_{:012x}{random}", value & 0xffff_ffff_ffff)
+}
+
+/// An `opencode session export` document for a new copy of `records` that
+/// starts in `root`. Message order and content are kept; identities are new.
+pub(crate) fn copy_export(records: &[Value], root: &Path) -> Result<Value> {
+    let mut info = records
+        .first()
+        .filter(|header| header["type"] == "opencode.session")
+        .map(|header| header["info"].clone())
+        .ok_or("Missing OpenCode session header")?;
+    let id = new_id("ses", true, 0);
+    info["id"] = json!(id);
+    info["location"] = json!({"directory": root});
+    if let Some(info) = info.as_object_mut() {
+        // OpenCode requires projectID in the export and replaces it on import
+        // using the destination directory. Native lineage stays with the original.
+        for key in ["share", "parentID", "fork", "revert", "subpath"] {
+            info.remove(key);
+        }
+    }
+    let messages = records[1..]
+        .iter()
+        .enumerate()
+        .map(|(index, record)| {
+            let mut message = record["message"].clone();
+            message["id"] = json!(new_id("msg", false, index as u64));
+            message
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"info": info, "messages": messages}))
+}
+
+/// Records to copy: the person's own mirrored export when it still matches,
+/// so the copy keeps every turn, otherwise the stored redacted snapshot.
+fn fork_records(db: &rusqlite::Connection, resource: &Value) -> Result<Vec<Value>> {
+    if let Ok(Some(binding)) = crate::local_resources::native_binding(db, resource) {
+        let own = binding["paths"][0]
+            .as_str()
+            .map(PathBuf::from)
+            .filter(|path| {
+                directory()
+                    .and_then(|home| home.canonicalize().map_err(|e| e.to_string()))
+                    .is_ok_and(|home| path.canonicalize().is_ok_and(|path| path.starts_with(home)))
+            })
+            .and_then(|path| crate::history::read_session(&path).ok())
+            .and_then(|bytes| crate::native::complete_records(&bytes).ok())
+            .filter(|records| {
+                crate::native::session_info("opencode", records)
+                    .is_ok_and(|(id, _, _)| binding["nativeId"] == id)
+            });
+        if let Some(records) = own {
+            return Ok(records);
+        }
+    }
+    let mut records = crate::history::resource_records(resource)?;
+    records
+        .iter_mut()
+        .for_each(crate::session_redaction::SessionRedactor::redact);
+    Ok(records)
+}
+
+/// Import a new copy of an OpenCode session into OpenCode for the connected
+/// checkout, mirror it, and return the fork binding.
+pub(crate) fn fork(db: &rusqlite::Connection, project: &Value, resource: &Value) -> Result<Value> {
+    let root = Path::new(project["path"].as_str().ok_or("Connect a folder first")?);
+    let binary = binary().ok_or("Install OpenCode to open this session")?;
+    let export = copy_export(&fork_records(db, resource)?, root)?;
+    let mut records = records(&export)?;
+    let id = records[0]["id"]
+        .as_str()
+        .ok_or("Missing OpenCode session ID")?
+        .to_owned();
+    let staging = db::root()?.join("opencode-imports");
+    ensure_directory(&staging)?;
+    let file = tempfile::Builder::new()
+        .suffix(".json")
+        .tempfile_in(&staging)
+        .map_err(|e| e.to_string())?;
+    fs::write(file.path(), export.to_string()).map_err(|e| e.to_string())?;
+    let directory_arg = root.to_string_lossy();
+    let file_arg = file.path().to_string_lossy();
+    let output = run(
+        &binary,
+        root,
+        &[
+            "session",
+            "import",
+            "--standalone",
+            "--directory",
+            &directory_arg,
+            &file_arg,
+        ],
+    )?;
+    if !String::from_utf8_lossy(&output)
+        .lines()
+        .any(|line| line.trim() == format!("Imported session: {id}"))
+    {
+        return Err("OpenCode did not import the session copy".into());
+    }
+    let directory = directory()?;
+    ensure_directory(&directory)?;
+    let path = mirror(&directory, &records)?;
+    // The stored snapshot, like every other cached session, is redacted.
+    records
+        .iter_mut()
+        .for_each(crate::session_redaction::SessionRedactor::redact);
+    let bytes = crate::native::encode(&records);
+    let mut base = resource.clone();
+    let fields = base
+        .as_object_mut()
+        .ok_or("Invalid OpenCode session resource")?;
+    for key in [
+        "paths",
+        "nativeId",
+        "local",
+        "localChanges",
+        "sharedRevision",
+        "localForkId",
+        "nativeForkParentId",
+    ] {
+        fields.remove(key);
+    }
+    base["resourceId"] = json!(uuid::Uuid::new_v4());
+    base["files"] = json!([{"path":"session.jsonl","hash":db::blob(&bytes)?,"size":bytes.len(),"executable":false}]);
+    Ok(json!({"base":base,"nativeId":id,"paths":[path]}))
 }
 
 #[cfg(test)]
