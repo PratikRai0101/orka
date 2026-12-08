@@ -106,7 +106,7 @@ pub(crate) async fn api_at_with_header(
     method: &str,
     path: &str,
     body: Option<&Value>,
-    header: Option<(&'static str, &'static str)>,
+    header: Option<(&'static str, &str)>,
 ) -> Result<Value> {
     let mut request = request_at(owner, origin, method, path).await?;
     if let Some((name, value)) = header {

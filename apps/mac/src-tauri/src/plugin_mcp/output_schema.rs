@@ -6,6 +6,7 @@
 //! desktop. Shared connector tools get their contracts from the service catalog
 //! (`connector-tools.json`) and are intentionally absent here.
 
+use super::inbox_tools::source_agent_schema;
 use crate::db::Result;
 use serde_json::{json, Value};
 
@@ -119,7 +120,8 @@ fn inbox_message(detail: bool) -> Value {
         "status":{"type":"string","enum":["open","claimed","done"]},
         "revision":{"type":"integer","minimum":1},
         "author":nullable("string"),"authorName":{"type":"string"},"claimedByName":nullable("string"),
-        "sourceAgent":{"type":"string","enum":["claude","codex"]},
+        "sourceAgent":source_agent_schema(),
+        "sourceAgentFromConnection":{"type":"boolean","enum":[true]},
         "claimedByYou":{"type":"boolean"}
     });
     let mut required = vec![
@@ -150,7 +152,8 @@ fn inbox_reply() -> Value {
             "messageId":{"type":"string","format":"uuid"},
             "body":{"type":"string"},
             "authorName":{"type":"string"},
-            "sourceAgent":{"type":"string","enum":["claude","codex"]},
+            "sourceAgent":source_agent_schema(),
+            "sourceAgentFromConnection":{"type":"boolean","enum":[true]},
             "createdAt":{"type":"string"}
         }),
         &["id", "messageId", "body", "authorName", "createdAt"],

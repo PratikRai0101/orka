@@ -192,7 +192,8 @@ pub(crate) async fn call_session(
         return plugin_connection::session_status(id, secret)
             .and_then(|status| structured(name, status));
     }
-    if let Some((action, input)) = inbox_tools::request(name, arguments)? {
+    if let Some(request) = inbox_tools::request(name, arguments)? {
+        let action = request.action;
         let scope = plugin_connection::INBOX_SCOPE;
         let scopes: &[&str] = if matches!(action, "send" | "update" | "reply") {
             &[scope, "orka.write"]
@@ -204,8 +205,10 @@ pub(crate) async fn call_session(
             action,
             &binding.account_id,
             &binding.service_origin,
-            &input,
-            binding.inbox_source_agent,
+            &request.input,
+            binding
+                .inbox_source_agent
+                .or(request.declared_agent.as_deref()),
         )
         .await?;
         binding.check_current()?;

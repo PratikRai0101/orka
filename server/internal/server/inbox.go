@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -24,31 +25,50 @@ const inboxMetadataDepth = 64
 const inboxMetadataSafeInteger = 1<<53 - 1
 
 const (
-	inboxAgentHeader = "X-Orka-Inbox-Agent"
-	inboxAgentClaude = "claude"
-	inboxAgentCodex  = "codex"
+	inboxAgentHeader  = "X-Orka-Inbox-Agent"
+	inboxAgentClaude  = "claude"
+	inboxAgentCodex   = "codex"
+	inboxAgentCursor  = "cursor"
+	inboxAgentGrok    = "grok"
+	inboxAgentPattern = `^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$`
 )
+
+var inboxAgentID = regexp.MustCompile(inboxAgentPattern)
+
+type inboxAgentAttribution struct {
+	source         string
+	fromConnection bool
+}
+
+// Keep the existing column readable by binaries from before the migration.
+func (agent inboxAgentAttribution) columns() (legacy, extended string) {
+	if agent.source == inboxAgentClaude || agent.source == inboxAgentCodex {
+		return agent.source, ""
+	}
+	return "", agent.source
+}
 
 // A nil project slice means all active project memberships for a signed-in
 // account. Hosted MCP always passes a non-nil set of consented projects.
 type inboxAccess struct {
-	user            string
-	personal        bool
-	projects        []string
-	details         bool
-	threads         bool
-	showSourceAgent bool
+	user                  string
+	personal              bool
+	projects              []string
+	details               bool
+	threads               bool
+	showSourceAgent       bool
+	extendedAgentIdentity bool
 }
 
 type inboxMessageInput struct {
-	ID          string          `json:"id"`
-	ProjectID   *string         `json:"projectId"`
-	Title       string          `json:"title"`
-	Body        string          `json:"body"`
-	Audience    *string         `json:"audience"`
-	Author      string          `json:"author"`
-	Metadata    json.RawMessage `json:"metadata"`
-	sourceAgent string
+	ID        string          `json:"id"`
+	ProjectID *string         `json:"projectId"`
+	Title     string          `json:"title"`
+	Body      string          `json:"body"`
+	Audience  *string         `json:"audience"`
+	Author    string          `json:"author"`
+	Metadata  json.RawMessage `json:"metadata"`
+	agent     inboxAgentAttribution
 }
 
 type inboxActionInput struct {
@@ -72,15 +92,15 @@ func inboxDashboardRoute(method, path string) bool {
 }
 
 func validInboxSourceAgent(agent string) bool {
-	return agent == inboxAgentClaude || agent == inboxAgentCodex
+	return inboxAgentID.MatchString(agent)
 }
 
-func inboxRequestSourceAgent(r *http.Request) string {
+func inboxRequestSourceAgent(r *http.Request) inboxAgentAttribution {
 	values := r.Header.Values(inboxAgentHeader)
 	if !fromDashboard(r) && len(values) == 1 && validInboxSourceAgent(values[0]) {
-		return values[0]
+		return inboxAgentAttribution{source: values[0]}
 	}
-	return ""
+	return inboxAgentAttribution{}
 }
 
 func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user string) (any, bool, error) {
@@ -88,7 +108,8 @@ func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user stri
 	query := r.URL.Query()
 	access := inboxAccess{
 		user: user, personal: true, details: query.Get("details") == "1", threads: query.Get("threads") == "1",
-		showSourceAgent: query.Get("agent") == "1",
+		showSourceAgent:       query.Get("agent") == "1",
+		extendedAgentIdentity: query.Get("agentIdentity") == "1",
 	}
 	ctx := r.Context()
 	switch r.Method {
@@ -113,7 +134,7 @@ func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user stri
 			if !decodeStrictJSON(raw, &input) {
 				return nil, false, bad("Invalid inbox reply")
 			}
-			input.sourceAgent = inboxRequestSourceAgent(r)
+			input.agent = inboxRequestSourceAgent(r)
 			result, err := a.replyToInboxMessage(ctx, access, id, input)
 			return result, false, err
 		}
@@ -122,7 +143,7 @@ func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user stri
 			if err != nil {
 				return nil, false, err
 			}
-			input.sourceAgent = inboxRequestSourceAgent(r)
+			input.agent = inboxRequestSourceAgent(r)
 			result, err := a.sendInboxMessage(ctx, access, input)
 			return result, false, err
 		}
@@ -281,15 +302,25 @@ func (access inboxAccess) columns() string {
 	if access.threads {
 		columns += `,i.reply_count as "replyCount",` + inboxActivityAt + ` as "lastActivityAt"`
 	}
-	if access.showSourceAgent {
-		columns += `,i.source_agent as "sourceAgent"`
+	return columns + access.agentColumns("i")
+}
+
+func (access inboxAccess) agentColumns(alias string) string {
+	if !access.showSourceAgent {
+		return ""
 	}
-	return columns
+	if access.extendedAgentIdentity {
+		return `,coalesce(` + alias + `.source_agent_identity,` + alias + `.source_agent) as "sourceAgent",nullif(` + alias + `.source_agent_from_connection,false) as "sourceAgentFromConnection"`
+	}
+	return `,` + alias + `.source_agent as "sourceAgent"`
 }
 
 func omitUnknownInboxSourceAgent(row Object) {
 	if row["sourceAgent"] == nil {
 		delete(row, "sourceAgent")
+	}
+	if row["sourceAgentFromConnection"] == nil {
+		delete(row, "sourceAgentFromConnection")
 	}
 }
 
@@ -400,9 +431,10 @@ func (access inboxAccess) send(q *Queries, input inboxMessageInput) Object {
 	if !access.lockProject(q, input.ProjectID) {
 		return nil
 	}
-	row := q.One(`insert into orka.inbox_messages (id,request_id,author_id,project_id,title,body,author_label,metadata,source_agent)
-		values ($1,$2,$3,$4,$5,$6,nullif($7,''),$8::json,nullif($9,'')) on conflict (author_id,request_id) do nothing returning id`,
-		newID(), input.ID, access.user, input.ProjectID, input.Title, input.Body, input.Author, string(input.Metadata), input.sourceAgent)
+	legacyAgent, extendedAgent := input.agent.columns()
+	row := q.One(`insert into orka.inbox_messages (id,request_id,author_id,project_id,title,body,author_label,metadata,source_agent,source_agent_identity,source_agent_from_connection)
+		values ($1,$2,$3,$4,$5,$6,nullif($7,''),$8::json,nullif($9,''),nullif($10,''),$11) on conflict (author_id,request_id) do nothing returning id`,
+		newID(), input.ID, access.user, input.ProjectID, input.Title, input.Body, input.Author, string(input.Metadata), legacyAgent, extendedAgent, input.agent.fromConnection)
 	if row == nil && q.Err() == nil {
 		// Retries keep the original provenance, even if the retry uses another transport.
 		row = q.One(`select id from orka.inbox_messages where author_id=$1 and request_id=$2

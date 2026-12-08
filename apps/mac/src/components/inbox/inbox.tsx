@@ -20,6 +20,7 @@ import { InboxComposer } from "./inbox-composer.js";
 import {
   InboxAvatar,
   InboxReplyComposer,
+  InboxSender,
   InboxSourceMark,
   InboxThread,
 } from "./inbox-thread.js";
@@ -307,20 +308,14 @@ function MessageReader({
               />
               <div className="inbox-message-content">
                 <p className="inbox-reader-meta">
-                  {message.author ? (
-                    <>
-                      <strong>
-                        By <bdi>{message.author}</bdi>
-                      </strong>
-                      <span>
-                        Sent by <bdi>{message.authorName}</bdi>
-                      </span>
-                    </>
-                  ) : (
-                    <strong>
-                      <bdi>{message.authorName}</bdi>
-                    </strong>
-                  )}
+                  <InboxSender
+                    name={message.authorName}
+                    author={message.author}
+                    sourceAgent={message.sourceAgent}
+                    sourceAgentFromConnection={
+                      message.sourceAgentFromConnection
+                    }
+                  />
                   <UpdatedTime
                     value={message.createdAt}
                     now={new Date()}

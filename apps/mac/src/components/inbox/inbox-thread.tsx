@@ -14,34 +14,60 @@ import { LoadingRegion } from "../ui/loading-region.js";
 import { Textarea } from "../ui/textarea.js";
 import { useToasts } from "../ui/toasts.js";
 import { UpdatedTime } from "../ui/updated-time.js";
-import { InboxDestinationIcon } from "./inbox-icons.js";
+import { InboxAgentIcon, InboxDestinationIcon } from "./inbox-icons.js";
 import {
   inboxAccessLost,
   useReplyToInboxMessage,
   type InboxAccount,
-  type InboxSourceAgent,
   type useInboxReplies,
 } from "./use-inbox.js";
 
 const REPLY_LIMIT = 8000;
 
+function inboxAgentBrand(source: string) {
+  switch (source) {
+    case "claude":
+      return { name: "Claude", icon: "claude.svg" };
+    case "codex":
+      return { name: "Codex", icon: "codex.svg" };
+    case "cursor":
+      return { name: "Cursor", icon: "cursor.svg" };
+    case "grok":
+      return { name: "Grok Bot", icon: "grok.jpg" };
+    default:
+      return undefined;
+  }
+}
+
 export function InboxSourceMark({
   sourceAgent,
   fallback = null,
 }: {
-  sourceAgent?: InboxSourceAgent;
+  sourceAgent?: string;
   fallback?: ReactNode;
 }) {
-  if (sourceAgent !== "claude" && sourceAgent !== "codex") return fallback;
-  const provider = sourceAgent === "claude" ? "Claude" : "Codex";
+  if (!sourceAgent) return fallback;
+  const brand = inboxAgentBrand(sourceAgent);
+  if (!brand) {
+    return (
+      <span
+        className="inbox-source-mark"
+        role="img"
+        aria-label={sourceAgent}
+        title={sourceAgent}
+      >
+        <Icon icon={InboxAgentIcon} size="sm" />
+      </span>
+    );
+  }
   return (
     <img
       className="inbox-source-mark"
-      src={`${import.meta.env.BASE_URL}source-icons/${sourceAgent}.svg`}
+      src={`${import.meta.env.BASE_URL}source-icons/${brand.icon}`}
       width={16}
       height={16}
-      alt={provider}
-      title={provider}
+      alt={brand.name}
+      title={brand.name}
       draggable={false}
     />
   );
@@ -52,7 +78,7 @@ export function InboxAvatar({
   sourceAgent,
 }: {
   name: string;
-  sourceAgent?: InboxSourceAgent;
+  sourceAgent?: string;
 }) {
   const words = name.trim().split(/\s+/);
   const first = Array.from(words[0] ?? "")[0] ?? "?";
@@ -69,6 +95,49 @@ export function InboxAvatar({
         }
       />
     </span>
+  );
+}
+
+export function InboxSender({
+  name,
+  author,
+  sourceAgent,
+  sourceAgentFromConnection,
+}: {
+  name: string;
+  author?: string | null;
+  sourceAgent?: string;
+  sourceAgentFromConnection?: boolean;
+}) {
+  if (sourceAgent) {
+    return (
+      <>
+        <strong>
+          <bdi>{inboxAgentBrand(sourceAgent)?.name ?? sourceAgent}</bdi>
+        </strong>
+        <span>
+          {sourceAgentFromConnection ? "Via" : "Reported via"} <bdi>{name}</bdi>
+        </span>
+        {author && (
+          <span>
+            By <bdi>{author}</bdi>
+          </span>
+        )}
+      </>
+    );
+  }
+  return (
+    <>
+      <strong>
+        {author && "By "}
+        <bdi>{author || name}</bdi>
+      </strong>
+      {author && (
+        <span>
+          Sent by <bdi>{name}</bdi>
+        </span>
+      )}
+    </>
   );
 }
 
@@ -186,7 +255,14 @@ export function InboxThread({
   ).reverse();
   const count = Math.max(replyCount, entries.length);
   const participants = [
-    ...new Set(entries.map(({ authorName }) => authorName).reverse()),
+    ...new Map(
+      [...entries]
+        .reverse()
+        .map((reply) => [
+          JSON.stringify([reply.authorName, reply.sourceAgent]),
+          reply,
+        ]),
+    ),
   ].slice(0, 3);
   const hiddenCount = Math.max(count - 2, 0);
   const incompleteCount = replies.hasNextPage && replyCount <= entries.length;
@@ -201,8 +277,12 @@ export function InboxThread({
       <div className="inbox-thread-summary">
         {participants.length > 0 && (
           <div className="inbox-thread-people" aria-hidden="true">
-            {participants.map((name) => (
-              <InboxAvatar name={name} key={name} />
+            {participants.map(([key, reply]) => (
+              <InboxAvatar
+                name={reply.authorName}
+                sourceAgent={reply.sourceAgent}
+                key={key}
+              />
             ))}
           </div>
         )}
@@ -297,9 +377,13 @@ export function InboxThread({
                 />
                 <div className="inbox-message-content">
                   <p className="inbox-reader-meta">
-                    <strong>
-                      <bdi>{reply.authorName}</bdi>
-                    </strong>
+                    <InboxSender
+                      name={reply.authorName}
+                      sourceAgent={reply.sourceAgent}
+                      sourceAgentFromConnection={
+                        reply.sourceAgentFromConnection
+                      }
+                    />
                     <UpdatedTime
                       value={reply.createdAt}
                       now={now}

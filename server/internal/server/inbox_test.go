@@ -89,6 +89,7 @@ func TestInboxHTTPSourceAgent(t *testing.T) {
 	get, post := http.MethodGet, http.MethodPost
 	const legacy = "?details=1&threads=1"
 	const optedIn = legacy + "&agent=1"
+	const extended = optedIn + "&agentIdentity=1"
 	assertAgent := func(row Object, want string) {
 		t.Helper()
 		value, present := row["sourceAgent"]
@@ -128,7 +129,7 @@ func TestInboxHTTPSourceAgent(t *testing.T) {
 	call(post, inboxPath+optedIn, owner, merge(agentDraft, Object{"body": "Different content"}), 409, inboxAgentClaude)
 	call(get, threadPath+optedIn, fixture.outsider, nil, 404)
 	for _, options := range []struct{ query, want string }{
-		{legacy, ""}, {optedIn, inboxAgentCodex},
+		{legacy, ""}, {optedIn, inboxAgentCodex}, {extended, inboxAgentCodex},
 	} {
 		page := call(get, dashboardBridgePrefix+inboxPath+options.query, member, nil, 200)
 		items := array(page["items"])
@@ -138,10 +139,10 @@ func TestInboxHTTPSourceAgent(t *testing.T) {
 		assertAgent(object(items[0]), options.want)
 	}
 
-	for _, headers := range [][]string{{"Codex"}, {"unknown"}, {inboxAgentCodex, inboxAgentClaude}} {
-		assertAgent(call(post, inboxPath+optedIn, owner, newDraft(), 200, headers...), "")
+	for _, headers := range [][]string{{"Codex"}, {"name with spaces"}, {inboxAgentCodex, inboxAgentClaude}} {
+		assertAgent(call(post, inboxPath+extended, owner, newDraft(), 200, headers...), "")
 	}
-	assertAgent(call(post, dashboardBridgePrefix+inboxPath+optedIn, owner, newDraft(), 200, inboxAgentCodex), "")
+	assertAgent(call(post, dashboardBridgePrefix+inboxPath+extended, owner, newDraft(), 200, inboxAgentCodex), "")
 	call(post, inboxPath+optedIn, owner, merge(newDraft(), Object{"sourceAgent": inboxAgentCodex}), 400)
 
 	replies := threadPath + "/replies"
@@ -170,6 +171,25 @@ func TestInboxHTTPSourceAgent(t *testing.T) {
 		assertAgent(object(item), "")
 	}
 	call(post, replies+optedIn, member, merge(agentReplyDraft, Object{"sourceAgent": inboxAgentCodex}), 400)
+
+	customDraft := newDraft()
+	custom := call(post, inboxPath+extended, owner, customDraft, 200, "release-bot")
+	assertAgent(custom, "release-bot")
+	if custom["sourceAgentFromConnection"] != nil || custom["authorName"] != "Ava" {
+		t.Fatalf("an authenticated HTTP header should only declare the agent: %v", custom)
+	}
+	customPath := inboxPath + "/" + text(custom["id"])
+	assertAgent(call(get, customPath+optedIn, owner, nil, 200), "")
+	assertAgent(call(get, customPath+legacy+"&agentIdentity=1", owner, nil, 200), "")
+	assertAgent(call(get, customPath+extended, owner, nil, 200), "release-bot")
+	customReplyPath := customPath + "/replies"
+	customReply := call(post, customReplyPath+extended, owner,
+		Object{"id": newID(), "body": "Release checked."}, 200, "release-bot")
+	assertAgent(customReply, "release-bot")
+	for _, options := range []struct{ query, want string }{{optedIn, ""}, {extended, "release-bot"}} {
+		items := array(call(get, customReplyPath+options.query, owner, nil, 200)["items"])
+		assertAgent(object(items[0]), options.want)
+	}
 }
 
 func TestInboxHTTPVisibilityAndHandoffs(t *testing.T) {

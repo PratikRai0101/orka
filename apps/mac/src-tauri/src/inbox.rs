@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 const PATH: &str = "/v2/inbox";
-const DETAILS_QUERY: &str = "details=1&threads=1&agent=1";
-const AGENT_QUERY: &str = "agent=1";
+const DETAILS_QUERY: &str = "details=1&threads=1&agent=1&agentIdentity=1";
+const AGENT_QUERY: &str = "agent=1&agentIdentity=1";
 const AGENT_HEADER: &str = "X-Orka-Inbox-Agent";
 const SCOPE_CHANGED: &str = "Account or service changed. Reopen Inbox.";
 
@@ -56,7 +56,7 @@ pub(crate) async fn run(
     account_id: &str,
     service_origin: &str,
     input: &Value,
-    source_agent: Option<&'static str>,
+    source_agent: Option<&str>,
 ) -> Result<Value> {
     check_context(account_id, service_origin)?;
     let (method, path, body) = match action {

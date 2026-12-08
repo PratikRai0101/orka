@@ -194,8 +194,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.respond(blobs[digest], raw=True)
         elif self.path.split("?", 1)[0] == "/v2/inbox":
             query = parse_qs(self.path.partition("?")[2])
-            assert query["details"] == query["threads"] == query["agent"] == ["1"]
-            assert self.headers.get("X-Orka-Inbox-Agent") is None
+            assert query["details"] == query["threads"] == query["agent"] == query["agentIdentity"] == ["1"]
+            source_agent = self.headers.get("X-Orka-Inbox-Agent")
             if self.command == "POST":
                 fields = {"id", "projectId", "title", "body"}
                 if inbox_details_supported:
@@ -211,6 +211,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "createdAt": "2026-01-01T00:00:00Z", "status": "open", "revision": 1,
                     "authorName": "Fixture member", "claimedByName": None, "claimedByYou": False,
                 }
+                if source_agent:
+                    message["sourceAgent"] = source_agent
                 if inbox_details_supported:
                     metadata = dict(body.get("metadata", {}))
                     if project:
@@ -221,6 +223,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 inbox_messages[ident] = message
                 self.respond(message)
             else:
+                assert source_agent is None
                 self.respond({
                     "items": [
                         {key: value for key, value in item.items() if key not in {"body", "metadata"}}
@@ -239,7 +242,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             path, _, query = self.path.partition("?")
             query = parse_qs(query)
             assert query.pop("agent") == ["1"]
-            assert self.headers.get("X-Orka-Inbox-Agent") is None
+            assert query.pop("agentIdentity") == ["1"]
+            source_agent = self.headers.get("X-Orka-Inbox-Agent")
             if path.endswith("/replies"):
                 if not inbox_threads_supported:
                     self.respond({"error": "Inbox replies unavailable"}, 404)
@@ -257,10 +261,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             "body": body["body"], "authorName": "Fixture member",
                             "createdAt": f"2026-01-01T00:00:0{len(replies) + 1}Z",
                         }
+                        if source_agent:
+                            reply["sourceAgent"] = source_agent
                         replies[request_id] = reply
                         message.update(replyCount=len(replies), lastActivityAt=reply["createdAt"])
                     self.respond(replies[request_id])
                 else:
+                    assert source_agent is None
                     items = list(reversed(replies.values()))
                     cursor = "older&more=1"
                     if query:
@@ -269,6 +276,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     else:
                         self.respond({"items": items[:1], "nextCursor": cursor if len(items) > 1 else None})
                 return
+            assert source_agent is None
             assert query == {"details": ["1"], "threads": ["1"]}
             message = inbox_messages[path.rsplit("/", 1)[1]]
             if self.command == "POST":
@@ -854,7 +862,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         inbox_reader.tool("send_inbox_message", dict(draft, audience="private"), error="orka.write")
         assert len(requests) == before
         private = bridge.tool("send_inbox_message", dict(draft, audience="private"))
-        assert "author" not in private and "metadata" not in private
+        assert {"author", "metadata", "sourceAgent"}.isdisjoint(private)
         inbox_reader.tool("list_inbox_replies", {"messageId": private["id"]}, error="404")
         inbox_details_supported = True
         inbox_threads_supported = True
@@ -864,9 +872,10 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         bridge.tool("send_inbox_message", dict(authored, metadata=[]), error="Invalid tool argument: metadata")
         assert len(requests) == before
         metadata = {"repositoryName": "sample", "review": {"files": ["README.md"], "draft": True}}
-        team = bridge.tool("send_inbox_message", dict(authored, metadata=metadata))
+        team = bridge.tool("send_inbox_message", dict(authored, metadata=metadata, sourceAgent="release-bot"))
         assert private["projectId"] is None and team["projectId"] == pid
         assert team["author"] == "Release assistant" and team["authorName"] == "Fixture member"
+        assert team["sourceAgent"] == "release-bot"
         assert team["metadata"] == dict(metadata, projectId=pid, projectName="Native fixture")
         messages = inbox_reader.tool("list_inbox_messages", {"status": "open"})
         assert messages["detailsSupported"] is True and messages["threadsSupported"] is True
@@ -875,12 +884,13 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert messages["items"][1]["author"] == "Release assistant"
         read = inbox_reader.tool("read_inbox_message", {"id": team["id"]})
         assert read["body"] == draft["body"] and read["metadata"] == team["metadata"]
+        assert read["sourceAgent"] == team["sourceAgent"]
         claimed = bridge.tool("update_inbox_message", {
             "id": team["id"], "action": "claim", "expectedRevision": team["revision"],
         })
         assert claimed["status"] == "claimed" and claimed["revision"] == 2
         thread = {"messageId": team["id"]}
-        draft_reply = dict(thread, id=str(uuid.uuid4()), body="The build is ready.")
+        draft_reply = dict(thread, id=str(uuid.uuid4()), body="The build is ready.", sourceAgent="release-bot")
         before = len(requests)
         readonly.tool("list_inbox_replies", thread, error="orka.inbox")
         inbox_reader.tool("reply_to_inbox_message", draft_reply, error="orka.write")
@@ -888,6 +898,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert inbox_reader.tool("list_inbox_replies", thread) == {"items": [], "nextCursor": None}
         first_reply = bridge.tool("reply_to_inbox_message", draft_reply)
         assert first_reply["messageId"] == team["id"] and first_reply["authorName"] == "Fixture member"
+        assert first_reply["sourceAgent"] == "release-bot"
         assert bridge.tool("reply_to_inbox_message", draft_reply) == first_reply
         second_reply = bridge.tool(
             "reply_to_inbox_message", dict(draft_reply, id=str(uuid.uuid4()), body="Checks passed.")

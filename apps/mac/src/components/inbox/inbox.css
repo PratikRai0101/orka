@@ -80,7 +80,7 @@
 }
 
 .inbox-source-mark {
-  @apply shrink-0;
+  @apply inline-grid shrink-0 place-items-center rounded-sm object-contain;
 }
 
 .inbox-scope,

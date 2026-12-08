@@ -128,7 +128,8 @@ test("identifies source agents without hiding the author or sender", async ({
   await page.evaluate(() => {
     const { items, replies } = (window as unknown as InboxFixture).inboxState;
     Object.assign(items[0], {
-      sourceAgent: "claude",
+      sourceAgent: "grok",
+      sourceAgentFromConnection: true,
       author: "Release reviewer",
     });
     Object.assign(items[1], { sourceAgent: "codex" });
@@ -140,12 +141,11 @@ test("identifies source agents without hiding the author or sender", async ({
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
   const list = page.getByRole("list", { name: "Inbox messages" });
   const sourcedRow = list.getByRole("button", {
-    name: "Claude Review the onboarding copy Team · Studio Open",
+    name: "Grok Bot Review the onboarding copy Team · Studio Open",
   });
-  await expect(sourcedRow.getByRole("img", { name: "Claude" })).toHaveAttribute(
-    "src",
-    /\/source-icons\/claude\.svg$/,
-  );
+  await expect(
+    sourcedRow.getByRole("img", { name: "Grok Bot" }),
+  ).toHaveAttribute("src", /\/source-icons\/grok\.jpg$/);
   const privateRow = list.getByRole("button", {
     name: "Codex Pick up the export investigation Private Cloud Open",
   });
@@ -154,9 +154,11 @@ test("identifies source agents without hiding the author or sender", async ({
     /\/source-icons\/codex\.svg$/,
   );
   const unknownRow = list.getByRole("button", {
-    name: "Collect notes from the sync pilot Team · Research Assigned",
+    name: "future-agent Collect notes from the sync pilot Team · Research Assigned",
   });
-  await expect(unknownRow.getByRole("img")).toHaveCount(0);
+  await expect(
+    unknownRow.getByRole("img", { name: "future-agent" }),
+  ).toBeVisible();
   await expect(
     list
       .getByRole("button", { name: /^Verify the empty project state/ })
@@ -166,9 +168,10 @@ test("identifies source agents without hiding the author or sender", async ({
   await sourcedRow.click();
   const reader = page.getByRole("region", { name: "Reading pane" });
   const post = reader.locator(".inbox-post");
-  await expect(post.getByRole("img", { name: "Claude" })).toBeVisible();
+  await expect(post.getByRole("img", { name: "Grok Bot" })).toBeVisible();
+  await expect(post.locator("strong")).toHaveText("Grok Bot");
   await expect(post.getByText("By Release reviewer")).toBeVisible();
-  await expect(post.getByText("Sent by Avery Patel")).toBeVisible();
+  await expect(post.getByText("Via Avery Patel")).toBeVisible();
   const replies = reader.getByRole("list", { name: "Replies" });
   await expect(
     replies
@@ -184,12 +187,15 @@ test("identifies source agents without hiding the author or sender", async ({
   ).toBeVisible();
   await reader.getByRole("button", { name: "Show 2 earlier replies" }).click();
   await expect(replies.getByRole("listitem")).toHaveCount(4);
-  await expect(replies.getByRole("img")).toHaveCount(2);
+  await expect(
+    replies.getByRole("img", { name: "future-agent" }),
+  ).toBeVisible();
+  await expect(replies.getByRole("img")).toHaveCount(3);
 
   await unknownRow.click();
-  await expect(post.getByText("Cameron Lee", { exact: true })).toBeVisible();
-  await expect(post.locator(".inbox-avatar")).toHaveText("CL");
-  await expect(post.getByRole("img")).toHaveCount(0);
+  await expect(post.locator("strong")).toHaveText("future-agent");
+  await expect(post.getByText("Reported via Cameron Lee")).toBeVisible();
+  await expect(post.getByRole("img", { name: "future-agent" })).toBeVisible();
 });
 
 test("retries an unconfirmed reply without duplicating it and moves the thread to the top", async ({
