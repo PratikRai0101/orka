@@ -3,7 +3,7 @@ import test from "node:test";
 import { lintRuleIds } from "./lint-sandbox.js";
 
 await test("renderer lint keeps Tauri invoke on the typed bridge", async () => {
-  const filePath = "apps/mac/src/components/workspace/use-workspace.ts";
+  const filePath = "apps/mac/src/components/workspace/zz-lint-sample.ts";
   const cases = [
     [
       'import { invoke as raw } from "@tauri-apps/api/core"; void raw("snapshott");',
@@ -42,15 +42,18 @@ await test("renderer lint keeps Tauri invoke on the typed bridge", async () => {
     ["void import(`@tauri-apps/api/event`);", null],
   ] as const;
 
-  for (const [source, restrictedBy] of cases) {
+  const results = await Promise.all(
+    cases.map(([source]) => lintRuleIds(source, filePath)),
+  );
+  cases.forEach(([source, restrictedBy], index) =>
     assert.deepEqual(
-      (await lintRuleIds(source, filePath))
+      results[index]
         .filter((rule) =>
           /^eslint\(no-restricted-(imports|syntax)\)$/.test(rule),
         )
         .map((rule) => rule.slice(7, -1)),
       restrictedBy ? [restrictedBy] : [],
       source,
-    );
-  }
+    ),
+  );
 });

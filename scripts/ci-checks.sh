@@ -6,7 +6,7 @@ checks=(
   "lint|bun lint"
   "format|bun fmt --check"
   "types|bun check"
-  "unit tests|bun test --isolate=modules"
+  "unit tests|bun test --isolate=modules --parallel --timings=tests/timings.json"
   "build|bun run build"
 )
 logs=$(mktemp -d)
