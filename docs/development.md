@@ -2,11 +2,11 @@
 
 ## Start the desktop app
 
-Use the [desktop quickstart](../README.md#develop). Run `npm run dev:profile` from the worktree root for a native window. `npm run dev` provides a browser-only renderer at `/onboarding-preview.html`.
+Use the [desktop quickstart](../README.md#develop). Run `bun run dev:profile` from the worktree root for a native window. `bun run dev` provides a browser-only renderer at `/onboarding-preview.html`.
 
 ## Multiple profiles and worktrees
 
-The native launcher uses an isolated worktree profile, frontend port, and target directory. Use `npm run dev:profile -- --dry-run` to see the selected values or `npm run dev:profile -- --profile alice` to choose a named test profile. The `default` profile keeps its existing storage, Keychain and background-service identity.
+The native launcher uses an isolated worktree profile, frontend port, and target directory. Use `bun run dev:profile -- --dry-run` to see the selected values or `bun run dev:profile -- --profile alice` to choose a named test profile. The `default` profile keeps its existing storage, Keychain and background-service identity.
 
 Profiles isolate local app state. For account, native session, filesystem, or remote service tests, also use disposable accounts, tool homes, and distinct physical project folders. Disable a worktree profile's background sync before removing the worktree.
 
@@ -16,11 +16,11 @@ Use the applicable [contributor checks](../CONTRIBUTING.md) and [verification la
 
 ## Updating the shared protocol
 
-Maintainers with backend release artifacts run `npm run backend:update -- vX.Y.Z [release-directory]`. The updater verifies the artifact and imports only `@portable/protocol` into the desktop. `vendor/manifest.json` records provenance. For server code, follow the independent [canonical source import](../server/README.md#source-updates).
+Maintainers with backend release artifacts run `bun run backend:update -- vX.Y.Z [release-directory]`. The updater verifies the artifact and imports only `@portable/protocol` into the desktop. `vendor/manifest.json` records provenance. For server code, follow the independent [canonical source import](../server/README.md#source-updates).
 
 ## Plugin native acceptance
 
-Build the debug executable and run `npm run test:plugin-native`. The runner uses an isolated broker, a synthetic service, a test Keychain, and disposable agent homes. Use `python3 -B scripts/plugin-native-acceptance.py --binary <path>` to select another debug executable. See the [plugin guide](../plugins/orka/README.md).
+Build the debug executable and run `bun run test:plugin-native`. The runner uses an isolated broker, a synthetic service, a test Keychain, and disposable agent homes. Use `python3 -B scripts/plugin-native-acceptance.py --binary <path>` to select another debug executable. See the [plugin guide](../plugins/orka/README.md).
 
 ## Native session storage benchmark
 

@@ -6,7 +6,7 @@ Run checks against the exact source revision being evaluated. Historical private
 
 The public checks cover repository boundaries and protocol checksums, TypeScript, lint and formatting, client unit tests, the production frontend build, browser UI flows, Rust formatting/tests/Clippy, and a native debug app build. Browser fixtures simulate the service and Tauri bridge; they do not establish live sign-in or sync behavior.
 
-`npm run test:profiles` exercises isolated desktop profiles, callback routing, local settings, and background-agent state. `npm run test:native-smoke` uses an isolated Codex home without running a model turn and requires an installed compatible Codex executable.
+`bun run test:profiles` exercises isolated desktop profiles, callback routing, local settings, and background-agent state. `bun run test:native-smoke` uses an isolated Codex home without running a model turn and requires an installed compatible Codex executable.
 
 The public `server/` workspace has separate build, type, lint, unit, PostgreSQL integration and final-image checks. Its CI builds the OSS image from source and exercises the public Compose configuration with real GoTrue, captured mail, membership isolation, blobs and backup/restore. Desktop checks remain independent. These checks do not establish public DNS/TLS, real provider delivery, external OAuth consent or signed-app handoff; record those separately for an actual deployment.
 

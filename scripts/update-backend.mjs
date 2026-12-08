@@ -18,7 +18,7 @@ const [tag, source] = process.argv.slice(2);
 assert.match(
   tag ?? "",
   /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/,
-  "Usage: npm run backend:update -- vX.Y.Z [release-directory]",
+  "Usage: bun run backend:update -- vX.Y.Z [release-directory]",
 );
 assert.ok(
   source || !tag.includes("-"),
@@ -98,11 +98,10 @@ try {
   );
   writeFileSync("package.json", JSON.stringify(config, null, 2) + "\n");
   execFileSync(
-    "npm",
+    "bun",
     [
-      "install",
+      "add",
       "--ignore-scripts",
-      "--save",
       `./vendor/portable-protocol-${tag.slice(1)}.tgz`,
     ],
     { stdio: "inherit" },

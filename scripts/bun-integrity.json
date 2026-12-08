@@ -1,0 +1,9 @@
+{
+  "version": "1.4.5-canary.20261207.1",
+  "bun": {
+    "linux-x64": "sha512-j6noSISDSDGH21YeEwwxjMqWeYPK1PBYGqRXckU+UDqgRe26/d2xM2pIjBfHhnfW2Tu7Cf6ToZbDVMGkGQ36/A==",
+    "linux-aarch64": "sha512-SFPkZ39OHmlHfT3Ny2d6xmXlR6qTucl/ipkoklZPl3+Alz/5Ctr+9TZbFhiGcM+c9iZms+SSXRiv5M2Kxu5zvQ==",
+    "darwin-aarch64": "sha512-leBEJaSYWWS3ss4XWYtqW+tPWhzBye+ZKuvpxt4lmMTB8IyxpvqPoYBUUjLFqJoZf9I7jhjEpXRyioVLHldXyQ==",
+    "darwin-x64": "sha512-B/QBgfyFOA5YVedcOnJGH6VdnVrRviy8lUIyXkGJ+gezvg5ZhJuePGLCesUS4WdGOLWlu7vzhG2msVF7/m43Bw=="
+  }
+}

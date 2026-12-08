@@ -99,13 +99,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: npm
-      - run: npm ci
-      - run: npm run check:repository
-      - run: npm run lint && npm run format:check
-      - run: npm run typecheck && npm test && npm run build
-      - run: npx playwright install --with-deps webkit
-      - run: npx playwright test --config playwright.production.config.ts --project=webkit tests/ui/webkit-baseline.spec.ts
+      - uses: ./.github/actions/setup
+      - run: bun run check:repository
+      - run: bun run lint && bun run format:check
+      - run: bun run typecheck && bun run test && bun run build
+      - run: bunx playwright install --with-deps webkit
+      - run: bunx playwright test --config playwright.production.config.ts --project=webkit tests/ui/webkit-baseline.spec.ts
   frontend-ui-1:
     name: Frontend Chromium (1/6)
     runs-on: ubuntu-24.04
@@ -119,14 +118,13 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: npm
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - uses: ./.github/actions/setup
+      - run: bunx playwright install --with-deps chromium
       - name: Run Chromium tests
         id: chromium
         run: |
           ORKA_UI_DIAGNOSTICS="$RUNNER_TEMP/chromium-summary.json" \
-            npm run test:ui -- --shard="$SHARD" --reporter=dot,./scripts/ci-ui-diagnostics.mjs
+            bun run test:ui --shard="$SHARD" --reporter=dot,./scripts/ci-ui-diagnostics.mjs
       - name: Stage sanitized Chromium diagnostics
         id: diagnostics
         if: ${{ failure() && steps.chromium.outcome == 'failure' }}
@@ -229,7 +227,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: npm
+      - uses: ./.github/actions/setup
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         id: rust
         with:
@@ -245,8 +243,7 @@ jobs:
       - run: scripts/test-macos-recovery.sh
         env:
           DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-      - run: npm ci
-      - run: npm run licenses:check
+      - run: bun run licenses:check
       # Native fixtures share process-wide environment variables and file locks.
       - run: cargo fmt --check && cargo test --locked -- --test-threads=1 && cargo clippy --locked --all-targets -- -D warnings
         working-directory: apps/mac/src-tauri
@@ -261,7 +258,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: npm
+      - uses: ./.github/actions/setup
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         id: rust
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -272,16 +269,15 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             apps/mac/src-tauri/target/
-      - run: npm ci
       - name: Test the plugin package and macOS resolver
-        run: npm exec -- tsx --test tests/plugin-package.test.ts tests/plugin-resolver.test.ts
-      - run: npm run package:local
+        run: bunx tsx --test tests/plugin-package.test.ts tests/plugin-resolver.test.ts
+      - run: bun run package:local
       - run: scripts/test-installer.sh artifacts/Portable-Workspace-local.dmg
-      - run: npm run test:plugin-native
+      - run: bun run test:plugin-native
       - name: Test profiles with the packaged debug binary
-        run: npm exec -- tsx scripts/profile-e2e.ts
-      - run: npm run test:repository-access
-      - run: npm run test:source-pin
+        run: bun scripts/profile-e2e.ts
+      - run: bun run test:repository-access
+      - run: bun run test:source-pin
   mac:
     name: macOS desktop
     needs: [mac-rust, mac-app]

@@ -24,7 +24,7 @@ export default defineConfig({
   ],
   webServer: {
     command:
-      "npm run build && npm exec -w @portable/mac -- vite preview --host 127.0.0.1 --port 5179 --strictPort",
+      "bun run build && bun run --cwd apps/mac vite preview --host 127.0.0.1 --port 5179 --strictPort",
     url: "http://127.0.0.1:5179",
     reuseExistingServer: false,
   },

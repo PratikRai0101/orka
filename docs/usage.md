@@ -25,8 +25,8 @@ closing or quitting.
 Requires macOS 12+, Node 24+, Rust, and Apple's Command Line Tools.
 
 ```sh
-npm ci
-npm run dev:profile
+bun install
+bun run dev:profile
 ```
 
 Double-click `Open Orka.command` in the repository root to start the worktree-aware development launcher. It selects a stable profile for the checkout and a free frontend port. Keep its Terminal window open while developing. The installed release app does not show frontend development changes.
@@ -234,7 +234,7 @@ Sessions never line-merge. Incoming updates/deletions stay staged while a sessio
 
 Use Orka Cloud or your own [Docker Compose server](../server/README.md). The public repository includes the server source and deployment tools; see [hosting and authentication](hosting-and-auth.md).
 
-Desktop checks are `npm run lint`, `npm run typecheck`, `npm test` and `npm run test:ui`. The browser suite uses fixtures. Native service integration and two-Mac acceptance remain separate release checks.
+Desktop checks are `bun run lint`, `bun run typecheck`, `bun run test` and `bun run test:ui`. The browser suite uses fixtures. Native service integration and two-Mac acceptance remain separate release checks.
 
 ### Project ENVs
 

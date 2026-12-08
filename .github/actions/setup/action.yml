@@ -1,0 +1,33 @@
+name: Set up bun and dependencies
+description: Install the pinned bun build and restore node_modules from main's cache.
+inputs:
+  install:
+    description: Install dependencies
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Install pinned bun
+      shell: bash
+      run: scripts/install-bun.sh "$RUNNER_TEMP/bun"
+    - name: Restore node_modules
+      if: inputs.install == 'true'
+      id: modules
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        key: modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'apps/mac/package.json', 'vendor/*.tgz') }}
+        path: |
+          node_modules
+          apps/mac/node_modules
+    - name: Install dependencies
+      if: inputs.install == 'true' && steps.modules.outputs.cache-hit != 'true'
+      shell: bash
+      run: bun install --frozen-lockfile
+    - name: Seed the node_modules cache from main
+      if: inputs.install == 'true' && steps.modules.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        key: ${{ steps.modules.outputs.cache-primary-key }}
+        path: |
+          node_modules
+          apps/mac/node_modules

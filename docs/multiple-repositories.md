@@ -96,8 +96,8 @@ verify a restore using the existing operator procedure. The scripts migrate
 data; they do not deploy either application or stop a running daemon.
 
 1. Build the matching API and run its normal schema migration, then run
-   `npm run migrate:sources` for a data dry run and
-   `npm run migrate:sources -- --apply` to convert existing server projects.
+   `bun run migrate:sources` for a data dry run and
+   `bun run migrate:sources -- --apply` to convert existing server projects.
 2. On **every Mac**, run
    `python3 scripts/migrate-project-sources.py --database /path/to/account.sqlite`
    to inspect a cache, then repeat with `--apply`. Run this separately for each
@@ -120,9 +120,9 @@ OSS and managed servers use the same schema, migration, and source validation.
 ## Local backend candidates
 
 The desktop still consumes checksum-pinned backend tarballs. For local development
-with uncommitted backend work, run `npm run build` and
+with uncommitted backend work, run `bun run build` and
 `node scripts/package-release.mjs --candidate` in the API, then
-`npm run backend:update -- v0.5.0 /path/to/release-artifacts` in the desktop (maintainer access required; only the client protocol is imported).
+`bun run backend:update -- v0.5.0 /path/to/release-artifacts` in the desktop (maintainer access required; only the client protocol is imported).
 Candidate manifests record the base commit and a source-tree SHA-256, explicitly
 identifying uncommitted source. They are accepted only from an explicit local
 release directory. Release packaging without `--candidate` still requires a clean,

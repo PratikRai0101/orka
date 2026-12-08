@@ -300,10 +300,10 @@ An opt-in smoke script uses isolated synthetic resources and fake CLIs, so it ca
 
 ```sh
 cargo build --manifest-path apps/mac/src-tauri/Cargo.toml
-npx tsx scripts/session-launcher-smoke.ts discover
-npx tsx scripts/session-launcher-smoke.ts terminal
-npx tsx scripts/session-launcher-smoke.ts terminal --handoff
-npx tsx scripts/session-launcher-smoke.ts warp
+bun scripts/session-launcher-smoke.ts discover
+bun scripts/session-launcher-smoke.ts terminal
+bun scripts/session-launcher-smoke.ts terminal --handoff
+bun scripts/session-launcher-smoke.ts warp
 ```
 
 The destination commands open the named real terminal. Their JSON reports under ignored `artifacts/` distinguish automatic startup from a verified manual fallback command. For iTerm2, use `iterm2` as the argument and approve its command-review dialog; it must already be installed. The script requires the repository's Node 24+ runtime.
@@ -367,7 +367,7 @@ The app-server transport follows the [official protocol reference](https://learn
 - An attempted real `0.90.0` test could not start its downloaded executable on this Mac; it stalled before CLI entry. Do not count the older-server fixture as verification of that native release.
 - Claude native-copy tests cover mixed producer versions, graph/tool preservation, identity reuse, source immutability, and protection of local edits. They do not claim native Desktop sidebar verification.
 
-Run the standard native suite with `npm run native:test`. To include native integrations with an installed Codex, run:
+Run the standard native suite with `bun run native:test`. To include native integrations with an installed Codex, run:
 
 ```sh
 cargo test --manifest-path apps/mac/src-tauri/Cargo.toml -- --include-ignored

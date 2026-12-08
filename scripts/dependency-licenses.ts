@@ -1,27 +1,86 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-type NpmPackage = { version?: string; license?: string; link?: boolean };
 type CargoPackage = {
   name: string;
   version: string;
   license: string | null;
   source: string | null;
 };
-const lock = JSON.parse(readFileSync("package-lock.json", "utf8")) as {
-  packages: Record<string, NpmPackage>;
+type Manifest = { name: string; version: string; license?: string };
+
+const lock = Bun.JSONC.parse(readFileSync("bun.lock", "utf8")) as {
+  packages: Record<string, [string, ...unknown[]]>;
 };
-const javascript = Object.entries(lock.packages)
-  .filter(([path, pkg]) => path.includes("node_modules/") && !pkg.link)
-  .map(([path, pkg]) => ({
-    name: path.split("node_modules/").at(-1)!,
-    version: pkg.version!,
-    license: pkg.license ?? "UNDECLARED",
-  }))
-  .sort(
-    (a, b) =>
-      a.name.localeCompare(b.name) || a.version.localeCompare(b.version),
-  );
+const registryManifest = (spec: string) =>
+  JSON.parse(
+    execFileSync("bun", ["info", spec, "--json"], { encoding: "utf8" }),
+  ) as Manifest;
+const installRoot = mkdtempSync(join(tmpdir(), "orka-licenses-"));
+const javascript = (() => {
+  try {
+    for (const file of ["package.json", "bun.lock", "apps/mac/package.json"])
+      cpSync(file, join(installRoot, file));
+    cpSync("vendor", join(installRoot, "vendor"), { recursive: true });
+    execFileSync(
+      "bun",
+      [
+        "install",
+        "--frozen-lockfile",
+        "--ignore-scripts",
+        "--os=*",
+        "--cpu=*",
+        "--silent",
+      ],
+      { cwd: installRoot, stdio: "inherit" },
+    );
+    const segments = (key: string) =>
+      key
+        .split("/")
+        .reduce<string[]>(
+          (names, part, index, parts) =>
+            part.startsWith("@") ||
+            (index > 0 && parts[index - 1]!.startsWith("@"))
+              ? part.startsWith("@")
+                ? [...names, part]
+                : [...names.slice(0, -1), `${names.at(-1)}/${part}`]
+              : [...names, part],
+          [],
+        );
+    return Object.entries(lock.packages)
+      .filter(([, [spec]]) => !spec.includes("@workspace:"))
+      .map(([key]) => {
+        const directory = join(
+          installRoot,
+          ...segments(key).flatMap((name) => ["node_modules", name]),
+        );
+        const manifest = join(directory, "package.json");
+        const pkg = existsSync(manifest)
+          ? (JSON.parse(readFileSync(manifest, "utf8")) as Manifest)
+          : registryManifest(lock.packages[key]![0]);
+        return {
+          name: pkg.name,
+          version: pkg.version,
+          license: pkg.license ?? "UNDECLARED",
+        };
+      })
+      .sort(
+        (a, b) =>
+          a.name.localeCompare(b.name) || a.version.localeCompare(b.version),
+      );
+  } finally {
+    rmSync(installRoot, { recursive: true, force: true });
+  }
+})();
 const metadata = JSON.parse(
   execFileSync(
     "cargo",
@@ -52,7 +111,7 @@ const row = (
 const output = [
   "# Dependency license inventory",
   "",
-  "Generated from the locked npm and Cargo graphs with `npm run licenses`. Includes development, optional, and platform-specific dependencies; it is not a list of everything shipped in a particular binary.",
+  "Generated from the locked bun and Cargo graphs with `bun run licenses`. Includes development, optional, and platform-specific dependencies; it is not a list of everything shipped in a particular binary.",
   "",
   "Declared licenses are upstream metadata. Preserve the actual license notices and any applicable source obligations when distributing dependencies. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).",
   "",
@@ -86,7 +145,7 @@ const output = [
 const path = "docs/dependency-licenses.md";
 if (process.argv.includes("--check")) {
   if (readFileSync(path, "utf8") !== output)
-    throw new Error("Dependency inventory is stale; run npm run licenses.");
+    throw new Error("Dependency inventory is stale; run bun run licenses.");
 } else writeFileSync(path, output);
 console.log(
   `License inventory: ${javascript.length} npm packages and ${rust.length} crates.`,

@@ -408,7 +408,7 @@ const states: Record<string, State> = {
       await page.goto("/");
       const surface = page.getByRole("main");
       await expect(surface.getByRole("alert")).toContainText(
-        "On macOS, run npm run dev:profile",
+        "On macOS, run bun run dev:profile",
       );
       await expect(
         surface.getByRole("button", { name: "Try again" }),

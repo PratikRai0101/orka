@@ -86,7 +86,7 @@ Memories, Sessions, Plans, and Skills share one index page (`apps/mac/src/compon
 
 ## Preview and validation
 
-`components.html` is generated from the real React components and production CSS. From the repository root, run `npm run design:preview` to rebuild it. This does not open or mutate project data.
+`components.html` is generated from the real React components and production CSS. From the repository root, run `bun run design:preview` to rebuild it. This does not open or mutate project data.
 
 The button-state matrix compares default, hover, pressed, keyboard focus, and disabled appearances for text and icon buttons across all three variants. Its size selector switches between lg, md, and sm. Hover, pressed, and focus samples are pinned using rules derived from the production stylesheet; disabled samples use the native disabled attribute. The controls below the matrix remain interactive for trying mouse and keyboard states.
 

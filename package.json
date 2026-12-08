@@ -7,36 +7,37 @@
     "apps/mac"
   ],
   "scripts": {
-    "dev": "npm run dev -w @portable/mac",
-    "dev:profile": "tsx scripts/dev-profile.ts",
-    "build": "npm run build -w @portable/mac",
+    "dev": "bun run --cwd apps/mac dev",
+    "dev:profile": "bun scripts/dev-profile.ts",
+    "build": "bun run --cwd apps/mac build",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts && npm test -w @portable/mac",
+    "test": "tsx --test tests/*.test.ts && bun run --cwd apps/mac test",
     "format": "prettier --write \"*.{js,json,ts}\" .github/workflows apps/mac/src tests scripts",
     "native:test": "cargo test --manifest-path apps/mac/src-tauri/Cargo.toml -- --test-threads=1",
-    "package:local": "npm run mac -- --debug --bundles app --config src-tauri/tauri.test.conf.json && mkdir -p artifacts && scripts/make-installer.sh apps/mac/src-tauri/target/debug/bundle/macos/Orka.app artifacts/Portable-Workspace-local.dmg",
-    "mac": "npm run tauri -w @portable/mac -- build",
-    "test:native-smoke": "tsx scripts/native-smoke.ts",
-    "test:profiles": "cargo build --manifest-path apps/mac/src-tauri/Cargo.toml && tsx scripts/profile-e2e.ts",
-    "design:preview": "npm run build && tsx scripts/design-system-preview.ts",
-    "package:mac:test": "npm run mac -- --ci --config src-tauri/tauri.test.conf.json",
+    "package:local": "bun run mac -- --debug --bundles app --config src-tauri/tauri.test.conf.json && mkdir -p artifacts && scripts/make-installer.sh apps/mac/src-tauri/target/debug/bundle/macos/Orka.app artifacts/Portable-Workspace-local.dmg",
+    "mac": "bun run --cwd apps/mac tauri build",
+    "test:native-smoke": "bun scripts/native-smoke.ts",
+    "test:profiles": "cargo build --manifest-path apps/mac/src-tauri/Cargo.toml && bun scripts/profile-e2e.ts",
+    "design:preview": "bun run build && bun scripts/design-system-preview.ts",
+    "package:mac:test": "bun run mac -- --ci --config src-tauri/tauri.test.conf.json",
     "test:ui": "playwright test",
     "test:native-paginated": "cargo test --manifest-path apps/mac/src-tauri/Cargo.toml paginated_ -- --include-ignored",
-    "check:repository": "tsx scripts/check-repository.ts && tsx --test scripts/agent-guidance.test.ts",
-    "licenses": "tsx scripts/dependency-licenses.ts",
-    "licenses:check": "tsx scripts/dependency-licenses.ts --check",
+    "check:repository": "bun scripts/check-repository.ts && tsx --test scripts/agent-guidance.test.ts",
+    "licenses": "bun scripts/dependency-licenses.ts",
+    "licenses:check": "bun scripts/dependency-licenses.ts --check",
     "package:source": "node scripts/package-source.mjs",
     "format:check": "prettier --check \"*.{js,json,ts}\" .github/workflows apps/mac/src tests scripts",
     "lint": "eslint . --max-warnings 0",
     "backend:update": "node scripts/update-backend.mjs",
-    "test:repository-access": "tsx scripts/repository-access-e2e.ts",
-    "test:source-pin": "tsx scripts/source-pin-e2e.ts",
+    "test:repository-access": "bun scripts/repository-access-e2e.ts",
+    "test:source-pin": "bun scripts/source-pin-e2e.ts",
     "test:plugin-native": "python3 -B scripts/plugin-native-acceptance.py"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.64.1",
+    "@types/bun": "^1.4.5",
     "@types/node": "^24.10.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
@@ -64,5 +65,6 @@
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.8"
     }
-  }
+  },
+  "packageManager": "bun@1.4.5-canary.20261207.1"
 }

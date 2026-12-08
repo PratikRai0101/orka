@@ -30,7 +30,7 @@ Selected sharing uses the existing v2 change wire schema and encrypted ENV forma
 
 ## Verification and rollout
 
-`npm run test:plugin-native` runs separate native broker and thin stdio bridge processes with a synthetic service, in-memory test Keychain and isolated agent homes. It covers native consent and scope failures, lifecycle invalidation, stale sessions, same-account app restart, exact queued retries and complete skill installation. Backend tests retain sharing categories, both hosting modes, membership removal, review policy, conflicts, forbidden ENV files and retry identity. UI checks cover consent, revocation, Settings, compact layouts, keyboard and accessibility. These fixtures do not establish signed installed-app distribution.
+`bun run test:plugin-native` runs separate native broker and thin stdio bridge processes with a synthetic service, in-memory test Keychain and isolated agent homes. It covers native consent and scope failures, lifecycle invalidation, stale sessions, same-account app restart, exact queued retries and complete skill installation. Backend tests retain sharing categories, both hosting modes, membership removal, review policy, conflicts, forbidden ENV files and retry identity. UI checks cover consent, revocation, Settings, compact layouts, keyboard and accessibility. These fixtures do not establish signed installed-app distribution.
 
 Codex accepts the desktop archive and loads both MCP servers; Claude Code validates it and inventories the workflow skills and two servers. These host checks do not claim a production publication. Packaging accepts an explicit executable path for a development build and defaults to the installed app path.
 

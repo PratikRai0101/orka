@@ -35,7 +35,7 @@ assert.equal(
   protocol.integrity,
 );
 assert.ok(
-  !readFileSync("package-lock.json", "utf8").includes("@portable/server-core"),
+  !readFileSync("bun.lock", "utf8").includes("@portable/server-core"),
   "Keep server dependencies in the separate server workspace, outside the desktop dependency graph.",
 );
 const server = JSON.parse(

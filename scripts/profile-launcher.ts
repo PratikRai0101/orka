@@ -41,7 +41,7 @@ export function devConfig(port: number) {
   return {
     build: {
       devUrl: `http://127.0.0.1:${port}`,
-      beforeDevCommand: `npm run dev -- --port ${port} --strictPort`,
+      beforeDevCommand: `bun run dev -- --port ${port} --strictPort`,
     },
   };
 }

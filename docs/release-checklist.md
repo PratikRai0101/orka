@@ -5,8 +5,8 @@
 - [ ] Confirm project code and artwork ownership, the selected license, and third-party asset permissions.
 - [ ] Review the exact source commit/archive, all included Git history and refs, and any GitHub content that would become public.
 - [ ] Resolve credential findings and rotate exposed credentials before publishing. Review internal metadata separately from secret scanning.
-- [ ] Run `npm run check:repository`, the secret scan, dependency audits, and contributor checks.
-- [ ] Refresh `npm run licenses` and review the dependency and asset inventory.
+- [ ] Run `bun run check:repository`, the secret scan, dependency audits, and contributor checks.
+- [ ] Refresh `bun run licenses` and review the dependency and asset inventory.
 - [ ] Enable private vulnerability reporting and protect the public default branch after creating the public repository.
 - [ ] Label the release alpha and document known limits. Publish only the reviewed candidate.
 

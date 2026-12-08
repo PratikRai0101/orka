@@ -61,16 +61,16 @@ void test("repository paths named in contributor guidance exist", () => {
   assert.deepEqual(missing, []);
 });
 
-void test("npm scripts named in docs exist", () => {
+void test("package scripts named in docs exist", () => {
   const scripts = new Set(
     tracked
       .filter((path) => path.endsWith("package.json"))
       .flatMap((path) => Object.keys(JSON.parse(read(path)).scripts ?? {})),
   );
   const missing = docs.flatMap((doc) =>
-    [...read(doc).matchAll(/npm run ([a-z][\w:-]*)/g)]
+    [...read(doc).matchAll(/\b(?:npm|bun) run ([a-z][\w:-]*)/g)]
       .filter(([, name]) => !scripts.has(name))
-      .map(([, name]) => `${doc}: npm run ${name}`),
+      .map(([command]) => `${doc}: ${command}`),
   );
   assert.deepEqual(missing, []);
 });

@@ -215,7 +215,7 @@ export function App() {
                     {" "}
                     On macOS, run{" "}
                     <code className="whitespace-nowrap">
-                      npm run dev:profile
+                      bun run dev:profile
                     </code>{" "}
                     from this repository.
                   </>

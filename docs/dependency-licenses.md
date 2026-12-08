@@ -1,6 +1,6 @@
 # Dependency license inventory
 
-Generated from the locked npm and Cargo graphs with `npm run licenses`. Includes development, optional, and platform-specific dependencies; it is not a list of everything shipped in a particular binary.
+Generated from the locked bun and Cargo graphs with `bun run licenses`. Includes development, optional, and platform-specific dependencies; it is not a list of everything shipped in a particular binary.
 
 Declared licenses are upstream metadata. Preserve the actual license notices and any applicable source obligations when distributing dependencies. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
@@ -195,6 +195,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [@testing-library/dom](https://www.npmjs.com/package/@testing-library/dom/v/10.4.2) | 10.4.2 | MIT |
 | [@testing-library/react](https://www.npmjs.com/package/@testing-library/react/v/16.3.3) | 16.3.3 | MIT |
 | [@types/aria-query](https://www.npmjs.com/package/@types/aria-query/v/5.0.4) | 5.0.4 | MIT |
+| [@types/bun](https://www.npmjs.com/package/@types/bun/v/1.4.5) | 1.4.5 | MIT |
 | [@types/chai](https://www.npmjs.com/package/@types/chai/v/5.2.3) | 5.2.3 | MIT |
 | [@types/d3](https://www.npmjs.com/package/@types/d3/v/7.4.3) | 7.4.3 | MIT |
 | [@types/d3-array](https://www.npmjs.com/package/@types/d3-array/v/3.2.2) | 3.2.2 | MIT |
@@ -261,7 +262,6 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [@vitest/runner](https://www.npmjs.com/package/@vitest/runner/v/4.1.12) | 4.1.12 | MIT |
 | [@vitest/snapshot](https://www.npmjs.com/package/@vitest/snapshot/v/4.1.12) | 4.1.12 | MIT |
 | [@vitest/spy](https://www.npmjs.com/package/@vitest/spy/v/4.1.12) | 4.1.12 | MIT |
-| [@vitest/spy](https://www.npmjs.com/package/@vitest/spy/v/4.1.12) | 4.1.12 | MIT |
 | [@vitest/utils](https://www.npmjs.com/package/@vitest/utils/v/4.1.12) | 4.1.12 | MIT |
 | [acorn](https://www.npmjs.com/package/acorn/v/8.19.0) | 8.19.0 | MIT |
 | [acorn-jsx](https://www.npmjs.com/package/acorn-jsx/v/5.3.2) | 5.3.2 | MIT |
@@ -285,6 +285,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [brace-expansion](https://www.npmjs.com/package/brace-expansion/v/5.0.13) | 5.0.13 | MIT |
 | [braces](https://www.npmjs.com/package/braces/v/3.0.3) | 3.0.3 | MIT |
 | [browserslist](https://www.npmjs.com/package/browserslist/v/4.29.3) | 4.29.3 | MIT |
+| [bun-types](https://www.npmjs.com/package/bun-types/v/1.4.5) | 1.4.5 | MIT |
 | [cacheable](https://www.npmjs.com/package/cacheable/v/2.5.0) | 2.5.0 | MIT |
 | [camelcase-css](https://www.npmjs.com/package/camelcase-css/v/2.0.1) | 2.0.1 | MIT |
 | [caniuse-lite](https://www.npmjs.com/package/caniuse-lite/v/1.0.30001814) | 1.0.30001814 | CC-BY-4.0 |
@@ -476,7 +477,6 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [lru-cache](https://www.npmjs.com/package/lru-cache/v/5.1.1) | 5.1.1 | ISC |
 | [lucide-react](https://www.npmjs.com/package/lucide-react/v/1.74.0) | 1.74.0 | ISC |
 | [lz-string](https://www.npmjs.com/package/lz-string/v/1.5.0) | 1.5.0 | MIT |
-| [magic-string](https://www.npmjs.com/package/magic-string/v/0.30.21) | 0.30.21 | MIT |
 | [magic-string](https://www.npmjs.com/package/magic-string/v/0.30.21) | 0.30.21 | MIT |
 | [markdown-table](https://www.npmjs.com/package/markdown-table/v/3.0.4) | 3.0.4 | MIT |
 | [marked](https://www.npmjs.com/package/marked/v/16.4.2) | 16.4.2 | MIT |

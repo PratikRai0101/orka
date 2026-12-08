@@ -25,7 +25,7 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === "--dry-run") dryRun = true;
   else
     throw new Error(
-      "Usage: npm run dev:profile -- [--profile alice] [--port 5200] [--dry-run]",
+      "Usage: bun run dev:profile -- [--profile alice] [--port 5200] [--dry-run]",
     );
 }
 validateProfile(profile);
@@ -43,13 +43,12 @@ console.log(
 if (dryRun) console.log(JSON.stringify(config));
 else {
   const child = spawn(
-    "npm",
+    "bun",
     [
       "run",
+      "--cwd",
+      "apps/mac",
       "tauri",
-      "-w",
-      "@portable/mac",
-      "--",
       "dev",
       "--config",
       JSON.stringify(config),
