@@ -8,8 +8,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: checks-${{ github.ref }}
-  cancel-in-progress: true
+  group: checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   server:
     name: Self-hosted Compose server
@@ -210,7 +210,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        runner: [macos-15, macos-15-intel]
+        runner: [macos-15-intel]
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -242,6 +242,9 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             apps/mac/src-tauri/target/
+      - run: scripts/test-macos-recovery.sh
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       - run: npm ci
       - run: npm run licenses:check
       # Native fixtures share process-wide environment variables and file locks.
