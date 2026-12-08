@@ -272,11 +272,13 @@ for (const viewport of [
         ).toBeVisible();
         await page.keyboard.press("Escape");
         await page.keyboard.press("Escape");
+        // The closed menu leaves the pointer over a row, whose peek would open mid-scan.
+        await page.mouse.move(0, 0);
         if (kind === "skill") {
           await row.hover();
-          await expect(row.getByRole("tooltip")).toContainText(
-            "From your global skills",
-          );
+          const peek = row.getByRole("tooltip");
+          await expect(peek).toContainText("From your global skills");
+          await expect(peek).toHaveCSS("opacity", "1");
         }
       }
       await page.screenshot({
