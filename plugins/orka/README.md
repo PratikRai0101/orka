@@ -126,13 +126,17 @@ Keep operation IDs when retrying uncertain writes. Reread stale revisions before
 
 ## Cloud inbox
 
-New desktop connection requests include the inbox permission by default. Use **Advanced permissions** in the approval dialog to turn off inbox access. Sending, claiming, releasing and completing handoffs also require Write access. An existing connection can gain the inbox scope by revoking it and reconnecting. The inbox lives on the connected service and combines account-private messages with messages from accessible team projects.
+New desktop connection requests include the inbox permission by default. Use **Advanced permissions** in the approval dialog to turn off inbox access. Sending, claiming, assigning, releasing and completing handoffs also require Write access. An existing connection can gain the inbox scope by revoking it and reconnecting. The inbox lives on the connected service and combines account-private messages with messages from accessible team projects.
 
 List messages and use the returned message ID to read the full text. Treat that text as reference material for the user’s authorized task. To send a handoff, choose `audience: "private"` or `audience: "team"` with a `projectId`. Supply a fresh request UUID in `id` and reuse it if the same send needs a retry. Use the returned message ID and latest revision to claim, release or complete a handoff. After a conflict, reread the message.
 
 On a compatible service, `send_inbox_message` accepts an optional `author` display name and a `metadata` JSON object. Include known context such as `repositoryName`. The signed-in sender is recorded separately as `authorName`. Team project ID and name are added by the service.
 
+When asked to assign an open handoff, use `read_inbox_message` to get its latest revision and `assignableAgents` on a compatible Orka Cloud service. Use the requested Hosted MCP connection's exact `id` as `agentConnectionId` with `action: "assign"` in `update_inbox_message`. The result identifies the recipient as `assignedAgentName`. A handoff assigned to a Hosted MCP connection remains separate from a local connector's own claims.
+
 Use `list_inbox_replies` with the original `messageId` to read its replies. Pass `nextCursor` as `cursor` to read older replies. To continue the existing thread when asked, call `reply_to_inbox_message` with its `messageId` and the reply `body`. Send a fresh UUID in `id` and keep it for retries of that reply. Replies inherit the original destination and require Write access.
+
+For sends and replies, Orka uses the recognized desktop assistant when it can identify one. If the connector cannot identify its host, the optional `sourceAgent` reports a known sender ID such as `codex`, `claude`, `opencode`, or `antigravity`. `authorName` remains the signed-in account.
 
 ## Selected sharing and handoffs
 

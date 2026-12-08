@@ -201,19 +201,16 @@ pub(crate) async fn call_session(
             &[scope]
         };
         let binding = plugin_connection::authorize(id, secret, scopes)?;
-        let result = crate::inbox::run(
+        let mut result = crate::inbox::run(
             action,
             &binding.account_id,
             &binding.service_origin,
             &request.input,
-            crate::inbox::InboxClient::Connector(
-                binding
-                    .inbox_source_agent
-                    .or(request.declared_agent.as_deref()),
-            ),
+            crate::inbox::InboxClient::Connector(request.source_agent(binding.inbox_source_agent)),
         )
         .await?;
         binding.check_current()?;
+        inbox_tools::limit_assignment_access(action, binding.inbox_write_allowed, &mut result);
         return structured(name, result);
     }
     let shared: Vec<Value> = serde_json::from_str(include_str!("connector-tools.json"))

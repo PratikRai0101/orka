@@ -122,6 +122,7 @@ fn inbox_message(detail: bool) -> Value {
         "author":nullable("string"),"authorName":{"type":"string"},"claimedByName":nullable("string"),
         "sourceAgent":source_agent_schema(),
         "sourceAgentFromConnection":{"type":"boolean","enum":[true]},
+        "assignedAgentName":{"type":"string"},
         "claimedByYou":{"type":"boolean"}
     });
     let mut required = vec![
@@ -140,6 +141,10 @@ fn inbox_message(detail: bool) -> Value {
     if detail {
         properties["body"] = json!({"type":"string"});
         properties["metadata"] = json!({"type":"object"});
+        properties["assignableAgents"] = json!({"type":"array","items":closed(
+            json!({"id":{"type":"string","format":"uuid"},"name":{"type":"string"},"createdAt":{"type":"string"}}),
+            &["id", "name", "createdAt"]
+        )});
         required.push("body");
     }
     closed(properties, &required)

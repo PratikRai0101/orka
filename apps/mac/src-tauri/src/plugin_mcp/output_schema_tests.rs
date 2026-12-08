@@ -156,6 +156,34 @@ fn every_share_receipt_variant_conforms() {
 }
 
 #[test]
+fn inbox_accepts_assignment_fields_without_opening_the_result_schema() {
+    let row = json!({"id":"10000000-0000-4000-8000-000000000001","projectId":null,
+        "projectName":null,"title":"Review deployment","preview":"Review the changes.",
+        "createdAt":"2026-11-20T10:30:00Z","status":"open","revision":1,
+        "authorName":"Avery Patel","sourceAgent":"codex","claimedByName":null,"claimedByYou":false});
+    let mut detail = row.clone();
+    detail["body"] = json!("Review the changes.");
+    check_output("read_inbox_message", &detail).unwrap();
+    detail["assignableAgents"] = json!([{"id":"10000000-0000-4000-8000-000000000002",
+        "name":"Claude","createdAt":"2026-11-20T10:00:00Z"}]);
+    check_output("read_inbox_message", &detail).unwrap();
+    detail["assignableAgents"][0]["secret"] = json!("unexpected");
+    assert!(check_output("read_inbox_message", &detail).is_err());
+
+    let mut assigned = row;
+    assigned["status"] = json!("claimed");
+    assigned["assignedAgentName"] = json!("Claude");
+    check_output(
+        "list_inbox_messages",
+        &json!({"items":[assigned],"nextCursor":null,
+        "projects":[],"privateAvailable":true}),
+    )
+    .unwrap();
+    assigned["body"] = json!("Review the changes.");
+    check_output("update_inbox_message", &assigned).unwrap();
+}
+
+#[test]
 fn shared_tools_and_non_objects_are_handled() {
     check_output("list_projects", &json!({"anything":true})).unwrap();
     assert!(check_output("get_sync_status", &json!([])).is_err());

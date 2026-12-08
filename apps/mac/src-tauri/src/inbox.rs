@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 const PATH: &str = "/v2/inbox";
 const DETAILS_QUERY: &str = "details=1&threads=1&agent=1&agentIdentity=1";
-const DESKTOP_DETAILS_QUERY: &str = "details=1&threads=1&agent=1&agentIdentity=1&agentAssignment=1";
+const ASSIGNMENT_DETAILS_QUERY: &str =
+    "details=1&threads=1&agent=1&agentIdentity=1&agentAssignment=1";
 const AGENT_QUERY: &str = "agent=1&agentIdentity=1";
 const AGENT_HEADER: &str = "X-Orka-Inbox-Agent";
 const SCOPE_CHANGED: &str = "Account or service changed. Reopen Inbox.";
@@ -57,6 +58,21 @@ pub(crate) enum InboxClient<'a> {
     Connector(Option<&'a str>),
 }
 
+impl InboxClient<'_> {
+    fn details_query(&self, action: &str, input: &Value) -> &'static str {
+        // Assignment-aware writes can manage another connection's assignment on behalf
+        // of the account. For the local connector, opt in only to creating assignments.
+        if matches!(self, Self::Desktop)
+            || matches!(action, "list" | "read")
+            || action == "update" && input["action"] == "assign"
+        {
+            ASSIGNMENT_DETAILS_QUERY
+        } else {
+            DETAILS_QUERY
+        }
+    }
+}
+
 pub(crate) async fn run(
     action: &str,
     account_id: &str,
@@ -65,9 +81,10 @@ pub(crate) async fn run(
     client: InboxClient<'_>,
 ) -> Result<Value> {
     check_context(account_id, service_origin)?;
-    let (details_query, source_agent) = match client {
-        InboxClient::Desktop => (DESKTOP_DETAILS_QUERY, None),
-        InboxClient::Connector(source_agent) => (DETAILS_QUERY, source_agent),
+    let details_query = client.details_query(action, input);
+    let source_agent = match client {
+        InboxClient::Desktop => None,
+        InboxClient::Connector(source_agent) => source_agent,
     };
     let (method, path, body) = match action {
         "list" => (
@@ -88,8 +105,9 @@ pub(crate) async fn run(
         "update" => {
             let mut body =
                 json!({"action":input["action"],"expectedRevision":input["expectedRevision"]});
-            if matches!(client, InboxClient::Desktop) && input["action"] == "assign" {
-                body["agentConnectionId"] = json!(message_id(input, "agentConnectionId")?);
+            if input["action"] == "assign" {
+                body["agentConnectionId"] =
+                    json!(message_id(input, "agentConnectionId")?.to_string());
             }
             (
                 "POST",
@@ -173,6 +191,30 @@ pub async fn inbox_command(
     .map_err(|error| InboxError {
         code: error_code(&action, &error),
     })
+}
+
+#[cfg(test)]
+#[test]
+fn connector_assignment_opt_in_does_not_extend_legacy_writes() {
+    let connector = InboxClient::Connector(Some("codex"));
+    for action in ["list", "read"] {
+        assert_eq!(
+            connector.details_query(action, &json!({})),
+            ASSIGNMENT_DETAILS_QUERY
+        );
+    }
+    assert_eq!(
+        connector.details_query("update", &json!({"action":"assign"})),
+        ASSIGNMENT_DETAILS_QUERY
+    );
+    for action in ["claim", "release", "complete"] {
+        let input = json!({"action":action});
+        assert_eq!(connector.details_query("update", &input), DETAILS_QUERY);
+        assert_eq!(
+            InboxClient::Desktop.details_query("update", &input),
+            ASSIGNMENT_DETAILS_QUERY
+        );
+    }
 }
 
 #[cfg(test)]

@@ -504,6 +504,19 @@ fn existing_verified_grants_keep_reconnects_quiet_after_upgrade() {
     let attention = plugin_connection::plugin_connection_attention(true, None).unwrap();
     assert_eq!(attention["reconnect"]["name"], "Claude");
     assert!(attention["reconnect"]["id"].is_string());
+
+    for (app, source) in [
+        (AssistantApp::OpenCode, "opencode"),
+        (AssistantApp::Antigravity, "antigravity"),
+    ] {
+        let id = approve(app);
+        assert_eq!(
+            plugin_connection::authorize(&id, secret, &["orka.read"])
+                .unwrap()
+                .inbox_source_agent,
+            Some(source)
+        );
+    }
 }
 
 fn sign_in_connector_fixture(f: &Fixture) {

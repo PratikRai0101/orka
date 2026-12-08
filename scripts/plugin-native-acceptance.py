@@ -53,6 +53,8 @@ scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session", "orka.i
 inbox_messages = {}
 inbox_details_supported = False
 inbox_threads_supported = False
+inbox_assignment_supported = False
+inbox_target = {"id": str(uuid.uuid4()), "name": "Claude", "createdAt": "2026-01-01T00:00:00Z"}
 inbox_replies = {}
 
 def compact(value):
@@ -197,6 +199,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             assert query["details"] == query["threads"] == query["agent"] == query["agentIdentity"] == ["1"]
             source_agent = self.headers.get("X-Orka-Inbox-Agent")
             if self.command == "POST":
+                assert "agentAssignment" not in query
                 fields = {"id", "projectId", "title", "body"}
                 if inbox_details_supported:
                     fields.update(("author", "metadata"))
@@ -224,6 +227,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.respond(message)
             else:
                 assert source_agent is None
+                assert query["agentAssignment"] == ["1"]
+                status = query.get("status", [None])[0]
                 self.respond({
                     "items": [
                         {key: value for key, value in item.items() if key not in {"body", "metadata"}}
@@ -232,6 +237,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             key=lambda item: item.get("lastActivityAt", item["createdAt"]),
                             reverse=True,
                         )
+                        if status is None or item["status"] == status
                     ],
                     "nextCursor": None, "privateAvailable": True,
                     "projects": [{"id": pid, "name": "Native fixture"}],
@@ -277,12 +283,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         self.respond({"items": items[:1], "nextCursor": cursor if len(items) > 1 else None})
                 return
             assert source_agent is None
+            assignment = self.command == "POST" and body["action"] == "assign"
+            if self.command == "GET" or assignment:
+                assert query.pop("agentAssignment") == ["1"]
             assert query == {"details": ["1"], "threads": ["1"]}
             message = inbox_messages[path.rsplit("/", 1)[1]]
             if self.command == "POST":
-                assert body == {"action": "claim", "expectedRevision": message["revision"]}
+                if assignment:
+                    assert inbox_assignment_supported and set(body) == {"action", "expectedRevision", "agentConnectionId"}
+                    if body["expectedRevision"] != message["revision"] or message["status"] != "open":
+                        self.respond({"error": "The handoff changed"}, 409)
+                        return
+                    if body["agentConnectionId"] != inbox_target["id"]:
+                        self.respond({"error": "Agent no longer available"}, 404)
+                        return
+                    message["assignedAgentName"] = inbox_target["name"]
+                elif "assignedAgentName" in message:
+                    self.respond({"error": "The handoff belongs to its assigned connection"}, 409)
+                    return
+                else:
+                    assert body == {"action": "claim", "expectedRevision": message["revision"]}
                 message.update(status="claimed", revision=2, claimedByName="Fixture member", claimedByYou=True)
-            self.respond(message)
+            if inbox_assignment_supported and self.command == "GET" and message["status"] == "open":
+                self.respond(dict(message, assignableAgents=[inbox_target]))
+            else:
+                self.respond(message)
         elif self.path == "/v2/instance":
             self.respond({"desktopConnector": desktop_connector_capability, "inbox": 1})
         elif self.path == "/v2/projects/capabilities":
@@ -863,6 +888,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert len(requests) == before
         private = bridge.tool("send_inbox_message", dict(draft, audience="private"))
         assert {"author", "metadata", "sourceAgent"}.isdisjoint(private)
+        assert "assignableAgents" not in inbox_reader.tool("read_inbox_message", {"id": private["id"]})
         inbox_reader.tool("list_inbox_replies", {"messageId": private["id"]}, error="404")
         inbox_details_supported = True
         inbox_threads_supported = True
@@ -876,6 +902,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert private["projectId"] is None and team["projectId"] == pid
         assert team["author"] == "Release assistant" and team["authorName"] == "Fixture member"
         assert team["sourceAgent"] == "release-bot"
+        assert "sourceAgentFromConnection" not in team
         assert team["metadata"] == dict(metadata, projectId=pid, projectName="Native fixture")
         messages = inbox_reader.tool("list_inbox_messages", {"status": "open"})
         assert messages["detailsSupported"] is True and messages["threadsSupported"] is True
@@ -889,6 +916,30 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             "id": team["id"], "action": "claim", "expectedRevision": team["revision"],
         })
         assert claimed["status"] == "claimed" and claimed["revision"] == 2
+        inbox_assignment_supported = True
+        handoff = bridge.tool("read_inbox_message", {"id": private["id"]})
+        assert handoff["assignableAgents"] == [inbox_target]
+        assert "assignableAgents" not in inbox_reader.tool("read_inbox_message", {"id": private["id"]})
+        selection = {"id": handoff["id"], "action": "assign", "expectedRevision": handoff["revision"]}
+        before = len(requests)
+        bridge.tool("update_inbox_message", selection, error="agentConnectionId")
+        bridge.tool("update_inbox_message", dict(selection, agentConnectionId="not-a-uuid"), error="agentConnectionId")
+        selected = dict(selection, agentConnectionId=inbox_target["id"])
+        inbox_reader.tool("update_inbox_message", selected, error="orka.write")
+        assert len(requests) == before
+        bridge.tool("update_inbox_message", dict(selected, agentConnectionId=str(uuid.uuid4())), error="404")
+        assigned = bridge.tool("update_inbox_message", selected)
+        assert assigned["status"] == "claimed" and assigned["revision"] == 2
+        assert assigned["assignedAgentName"] == "Claude" and assigned["claimedByYou"] is False
+        assert assigned["authorName"] == private["authorName"]
+        assert bridge.tool("read_inbox_message", {"id": assigned["id"]}) == assigned
+        assigned_rows = inbox_reader.tool("list_inbox_messages", {"status": "claimed"})["items"]
+        by_id = {row["id"]: row for row in assigned_rows}
+        assert by_id[assigned["id"]]["assignedAgentName"] == "Claude"
+        assert by_id[assigned["id"]]["claimedByYou"] is False
+        assert by_id[claimed["id"]]["claimedByYou"] is True
+        for action in ["claim", "release", "complete"]:
+            bridge.tool("update_inbox_message", {"id": assigned["id"], "action": action, "expectedRevision": assigned["revision"]}, error="409")
         thread = {"messageId": team["id"]}
         draft_reply = dict(thread, id=str(uuid.uuid4()), body="The build is ready.", sourceAgent="release-bot")
         before = len(requests)

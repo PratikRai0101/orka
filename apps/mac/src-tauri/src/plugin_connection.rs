@@ -178,6 +178,8 @@ pub(crate) struct Binding {
     pub(crate) session_id: Option<String>,
     #[serde(skip)]
     pub(crate) inbox_source_agent: Option<&'static str>,
+    #[serde(skip)]
+    pub(crate) inbox_write_allowed: bool,
 }
 
 impl Binding {
@@ -196,6 +198,7 @@ impl Binding {
             generation: generation()?,
             session_id: None,
             inbox_source_agent: None,
+            inbox_write_allowed: false,
         })
     }
 
@@ -472,20 +475,24 @@ pub(crate) fn authorize(id: &str, secret: &str, scopes: &[&str]) -> Result<Bindi
     let mut binding: Binding =
         serde_json::from_value(value["binding"].clone()).map_err(|_| RECONNECT)?;
     binding.check_current()?;
-    if let Some(scope) = scopes.iter().find(|scope| {
-        !value["scopes"]
+    let has_scope = |scope: &str| {
+        value["scopes"]
             .as_array()
-            .is_some_and(|granted| granted.iter().any(|item| item == **scope))
-    }) {
+            .is_some_and(|granted| granted.iter().any(|item| item == scope))
+    };
+    if let Some(scope) = scopes.iter().find(|scope| !has_scope(scope)) {
         return Err(format!("This connector session lacks {scope}. In Orka Settings → Connections, revoke its access, then reconnect in your assistant and approve the required access."));
     }
     if account(&db::open()?)?["id"] != binding.account_id {
         return Err(RECONNECT.into());
     }
     binding.session_id = value["id"].as_str().map(String::from);
+    binding.inbox_write_allowed = has_scope(INBOX_SCOPE) && has_scope("orka.write");
     binding.inbox_source_agent = match value["assistantApp"].as_str() {
         Some("codex") => Some("codex"),
         Some("claude_code" | "claude_desktop") => Some("claude"),
+        Some("opencode") => Some("opencode"),
+        Some("antigravity") => Some("antigravity"),
         _ => None,
     };
     Ok(binding)

@@ -1,6 +1,6 @@
 ---
 name: orka-cloud-handoff
-description: Continue work from a shared Orka team or Private Cloud session, or send an explicitly requested inbox handoff through Hosted MCP.
+description: Continue work from a shared Orka team or Private Cloud session, or send or assign an explicitly requested inbox handoff through Hosted MCP.
 ---
 
 # Hand off work through Orka Cloud
@@ -13,7 +13,11 @@ For a direct request to leave an inbox message, use `list_inbox_messages` to res
 
 For an explicit reply request, read the original message and use `list_inbox_replies` with its `messageId` to read the conversation. Post with `reply_to_inbox_message` using the same `messageId`, reply `body`, and a fresh UUID in `id`. Reuse that UUID for retries. The reply goes to the original destination and requires the same consent as sending.
 
-For a send or reply, supply the optional `sourceAgent` only if the tool advertises it and you know you are the sending agent. Use `claude` or `codex` as appropriate. Orka can also recognize a configured connection. The icon describes the sending client, and the signed-in account remains the author.
+For a send or reply, Orka uses the verified Hosted MCP connection's agent when it recognizes one. If the tool advertises the optional `sourceAgent` and you know the sending client's identity, you can supply an ID such as `grok`, `claude`, or `codex`. Orka records the sending client in `sourceAgent` and the signed-in sender in `authorName`.
+
+## Assign an inbox handoff
+
+For an explicit assignment request, identify the handoff and call `read_inbox_message` for its latest `revision` and `assignableAgents`. If the requested connected agent is eligible, call `update_inbox_message` with the message `id`, `action: "assign"`, `expectedRevision`, and the exact `agentConnectionId` listed for that connection. This requires Inbox messages and Send messages and manage handoffs consent. If the recipient is missing or ambiguous, report the available choices. Reread after a conflict. Confirm the result using `assignedAgentName` and preserve the handoff's recorded sender.
 
 ## Continue a session
 

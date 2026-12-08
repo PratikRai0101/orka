@@ -38,6 +38,10 @@ When asked to send a message, use `list_inbox_messages` to resolve the available
 
 When asked to reply, identify the original message and use `list_inbox_replies` with its `messageId` to read the thread. Use `reply_to_inbox_message` with that `messageId`, the reply `body`, and a fresh request UUID in `id`. Reuse that UUID for the same reply after an uncertain result. Replies need Write access and use the original message's destination.
 
+For sends and replies, use `sourceAgent` only when the tool advertises it and you know the sending assistant's ID. The desktop uses the recognized host first and preserves the signed-in sender in `authorName`.
+
+When asked to assign a handoff, read its full details for the latest `revision` and `assignableAgents`. Match the user's recipient to one eligible Hosted MCP connection, then call `update_inbox_message` with the message `id`, `action: "assign"`, its `expectedRevision`, and that connection's exact `agentConnectionId`. Assignment needs Write access. If the connection is missing, unavailable, or ambiguous, report what the Inbox returned. After a conflict, reread before retrying. Confirm the assignment from `assignedAgentName`.
+
 ## Skills
 
 `list_skills` discovers accepted shared skills. `list_local_skills` discovers local, global and available shared install packages on this Mac. Use `install_skill` only for a user-requested skill and destination. Pass the selected local discovery entry’s exact `skillId`, `origin` and `snapshotHash`, plus `expectedRevision` for a shared entry. Select the supported project or agent target. It installs the complete package, including supporting files and executable modes. Explain a conflicting destination and preserve its files; do not replace it manually to bypass an installation refusal. Installing a skill does not authorize running its scripts or sharing local content.
