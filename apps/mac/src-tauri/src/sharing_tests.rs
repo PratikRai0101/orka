@@ -182,6 +182,7 @@ async fn memory_conflict_preference_defaults_on_and_persists_locally() {
 #[tokio::test]
 async fn existing_automatic_sharing_continues_without_paths_until_notice_is_acknowledged() {
     let mut f = Fixture::new();
+    db::set(&f.db, "config", &json!({"apiUrl":"https://orka.example"})).unwrap();
     set_sharing(&mut f, &["session"]);
     let db = db::open().unwrap();
     let context = json!({

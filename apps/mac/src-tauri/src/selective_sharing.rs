@@ -76,11 +76,13 @@ pub(crate) async fn configure_team_preview(input: &mut Value) {
         return;
     }
     input["sessionFiles"] = json!(false);
-    let (Some(owner), Some(origin)) =
-        (input["accountId"].as_str(), input["serviceOrigin"].as_str())
-    else {
+    let (Some(owner), Some(origin)) = (
+        input["accountId"].as_str().map(str::to_owned),
+        input["serviceOrigin"].as_str().map(str::to_owned),
+    ) else {
         return;
     };
+    let (owner, origin) = (owner.as_str(), origin.as_str());
     let Ok(caps) = sync::api_at(owner, origin, "GET", "/v2/projects/capabilities", None).await
     else {
         return; // An offline preview cannot bypass the later capability check.
