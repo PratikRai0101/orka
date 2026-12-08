@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { Profiler, useState } from "react";
 import {
   act,

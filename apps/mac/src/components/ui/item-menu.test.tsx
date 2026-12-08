@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { BookOpenIcon, CopyIcon, TrashIcon } from "lucide-react";
 import {
   act,

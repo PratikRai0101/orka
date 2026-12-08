@@ -1,3 +1,12 @@
 [lint]
 typeAware = true
 maxWarnings = 0
+
+[test]
+randomize = true
+pathIgnorePatterns = [
+  "tests/ui/**",
+  "tests/e2e/**",
+  "server/**",
+  "**/node_modules/**",
+]

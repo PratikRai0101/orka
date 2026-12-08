@@ -190,27 +190,31 @@ function lintCopies(files: string[], edit: (config: LintConfig) => void) {
   }
 }
 
-void test("lint allowlists only hold files that still need them", () => {
-  const exempt = rendererFiles.flatMap((file) =>
-    allowlists
-      .filter((rule) => ruleFor(file, rule) === "off")
-      .map((rule) => ({ file, rule })),
-  );
-  const reported = new Set(
-    lintCopies([...new Set(exempt.map(({ file }) => file))], (config) => {
-      for (const override of config.overrides)
-        for (const rule of allowlists)
-          if (override.rules[rule] === "off") override.rules[rule] = "error";
-    }).map(({ code, filename }) => `${filename}: orka/${code.slice(5, -1)}`),
-  );
-  assert.deepEqual(
-    exempt
-      .map(({ file, rule }) => `${file}: ${rule}`)
-      .filter((entry) => !reported.has(entry)),
-    [],
-    "Remove these files from the rule's allowlist in .oxlintrc.json.",
-  );
-});
+void test(
+  "lint allowlists only hold files that still need them",
+  { timeout: 15_000 },
+  () => {
+    const exempt = rendererFiles.flatMap((file) =>
+      allowlists
+        .filter((rule) => ruleFor(file, rule) === "off")
+        .map((rule) => ({ file, rule })),
+    );
+    const reported = new Set(
+      lintCopies([...new Set(exempt.map(({ file }) => file))], (config) => {
+        for (const override of config.overrides)
+          for (const rule of allowlists)
+            if (override.rules[rule] === "off") override.rules[rule] = "error";
+      }).map(({ code, filename }) => `${filename}: orka/${code.slice(5, -1)}`),
+    );
+    assert.deepEqual(
+      exempt
+        .map(({ file, rule }) => `${file}: ${rule}`)
+        .filter((entry) => !reported.has(entry)),
+      [],
+      "Remove these files from the rule's allowlist in .oxlintrc.json.",
+    );
+  },
+);
 
 void test("lint suppressions stay at their reviewed baseline", () => {
   const suppressions = tracked
@@ -293,34 +297,38 @@ function scriptComments(files: string[]) {
   return counts;
 }
 
-void test("renderer code adds no explanatory comments", () => {
-  const baseline = JSON.parse(
-    read("tests/renderer-comments.baseline.json"),
-  ) as Record<string, number>;
-  const renderer = tracked.filter(
-    (path) =>
-      /^apps\/mac\/src\/.*\.(?:tsx?|css)$/.test(path) &&
-      !/\.test\.tsx?$/.test(path),
-  );
-  const scripts = scriptComments(
-    renderer.filter((path) => !path.endsWith(".css")),
-  );
-  const counts = Object.fromEntries(
-    renderer
-      .map((path) => [
-        path,
-        path.endsWith(".css")
-          ? cssComments(read(path)).length
-          : (scripts.get(path) ?? 0),
-      ])
-      .filter(([, count]) => count),
-  );
-  assert.deepEqual(
-    counts,
-    baseline,
-    "Put the reason in a name, a test or the pull request. Comments are kept only for license or provenance notes, invariants a reader could break, and tool directives. Lower the baseline when you remove one.",
-  );
-});
+void test(
+  "renderer code adds no explanatory comments",
+  { timeout: 15_000 },
+  () => {
+    const baseline = JSON.parse(
+      read("tests/renderer-comments.baseline.json"),
+    ) as Record<string, number>;
+    const renderer = tracked.filter(
+      (path) =>
+        /^apps\/mac\/src\/.*\.(?:tsx?|css)$/.test(path) &&
+        !/\.test\.tsx?$/.test(path),
+    );
+    const scripts = scriptComments(
+      renderer.filter((path) => !path.endsWith(".css")),
+    );
+    const counts = Object.fromEntries(
+      renderer
+        .map((path) => [
+          path,
+          path.endsWith(".css")
+            ? cssComments(read(path)).length
+            : (scripts.get(path) ?? 0),
+        ])
+        .filter(([, count]) => count),
+    );
+    assert.deepEqual(
+      counts,
+      baseline,
+      "Put the reason in a name, a test or the pull request. Comments are kept only for license or provenance notes, invariants a reader could break, and tool directives. Lower the baseline when you remove one.",
+    );
+  },
+);
 
 void test("lint skips locally installed agent skills", () => {
   for (const [path, linted] of [

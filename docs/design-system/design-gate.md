@@ -10,7 +10,7 @@ Decide before designing. Use the highest tier that applies and state it with the
 
 ## The checks
 
-Run `bun lint`, `bun run test` and `bun run test:ui`. The [literal check](../../tests/design-literals.test.ts) covers values that should come from tokens. The [rendered audit](../../tests/ui/design-audit.spec.ts) and [state gate](../../tests/ui/state-gate.spec.ts) cover the listed fixtures at normal and minimum window sizes.
+Run `bun lint`, `bun test` and `bun run test:ui`. The [literal check](../../tests/design-literals.test.ts) covers values that should come from tokens. The [rendered audit](../../tests/ui/design-audit.spec.ts) and [state gate](../../tests/ui/state-gate.spec.ts) cover the listed fixtures at normal and minimum window sizes.
 
 ## The state list
 
@@ -26,7 +26,7 @@ error state in the design captures at both window sizes.
 Lower a baseline when removing an exception. Move static baseline entries when their source file moves. Raising a baseline is Tier C and needs a reason in the PR.
 
 ```sh
-ORKA_DESIGN_BASELINE=write bunx tsx --test tests/design-literals.test.ts
+ORKA_DESIGN_BASELINE=write bun test tests/design-literals.test.ts
 ORKA_DESIGN_BASELINE=write bunx playwright test tests/ui/design-audit.spec.ts tests/ui/state-gate.spec.ts --workers=1
 ```
 

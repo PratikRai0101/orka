@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { shareStatus, type ShareFacts } from "./share-status.js";
 

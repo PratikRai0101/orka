@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { Resource, ReviewRequest } from "@portable/protocol";
 import { describe, expect, test } from "vitest";
 import type { Snapshot, SyncQueueEntry } from "../../types.js";
