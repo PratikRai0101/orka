@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { settingsFixture, settingsCalls } from "./fixtures/settings.js";
 
 test("Settings lists active and disabled projects and can add a project back to this Mac", async ({

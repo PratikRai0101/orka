@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { settingsFixture, settingsCalls } from "./fixtures/settings.js";
 
 test("a member sees Leave project and can confirm it without typing", async ({

@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { settled, type Audit } from "./fixtures/design-measure.js";
 import { listsIndexFixture } from "./fixtures/lists-index.js";
 import { settingsFixture } from "./fixtures/settings.js";

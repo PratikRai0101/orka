@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 
 const inviteToken = "ab".repeat(24);
 const expiredOrUsed =

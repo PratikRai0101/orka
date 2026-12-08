@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
 
 const rows = (page: Page) => page.locator(".index-table tbody tr");

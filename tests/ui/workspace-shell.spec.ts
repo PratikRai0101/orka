@@ -1,5 +1,5 @@
 import { ENV_ENABLED } from "../../apps/mac/src/lib/features.js";
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
 test.beforeEach(async ({ page }) => {

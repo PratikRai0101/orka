@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { ENV_ENABLED } from "../../apps/mac/src/lib/features.js";
 
 async function expectRemovedFeatures(page: Page) {

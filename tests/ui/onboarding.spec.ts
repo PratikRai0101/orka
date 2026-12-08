@@ -1,5 +1,5 @@
 import { setSharingMode } from "./fixtures/sharing-mode.js";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
 test.describe("Retina artwork", () => {

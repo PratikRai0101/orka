@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page } from "../support/test.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { defaultProjectRules } from "@portable/protocol";
 

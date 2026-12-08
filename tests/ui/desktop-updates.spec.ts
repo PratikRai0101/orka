@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
 

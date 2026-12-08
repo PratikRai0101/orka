@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test.js";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
 
 test("private bulk save requires confirmation and can pause MCP reads", async ({

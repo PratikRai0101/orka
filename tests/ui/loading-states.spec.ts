@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import {
   resourceLibraryFixture,

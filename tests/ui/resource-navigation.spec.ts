@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 
 async function resourceFixture(
   page: import("@playwright/test").Page,

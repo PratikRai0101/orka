@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page } from "../support/test.js";
 import type { InstallPreview } from "../../../apps/mac/src/components/access/project-permissions.js";
 
 export type SkillFixtureOptions = {

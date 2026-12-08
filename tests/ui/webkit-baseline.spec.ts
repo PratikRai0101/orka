@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { detailGalleryFixture } from "./fixtures/detail-gallery.js";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
 import { startupFixture } from "./fixtures/startup.js";

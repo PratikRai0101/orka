@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page } from "../support/test.js";
 import type { PluginAccount } from "../../../apps/mac/src/components/connectors/plugin-authorization.js";
 import type { PluginUpdateStatus } from "../../../apps/mac/src/components/settings/settings-plugin-updates.js";
 import type { Project, ProjectSharing } from "../../../apps/mac/src/types.js";

@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { settingsFixture } from "./fixtures/settings.js";
 
 for (const [width, height] of [

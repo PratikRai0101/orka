@@ -1,4 +1,4 @@
-import type { Locator } from "@playwright/test";
+import type { Locator } from "../support/test.js";
 
 export async function setSharingMode(control: Locator, automatic: boolean) {
   await control.click();

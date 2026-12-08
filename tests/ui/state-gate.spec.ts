@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "./support/test.js";
 import { settled } from "./fixtures/design-measure.js";
 import {
   inboxAgents,

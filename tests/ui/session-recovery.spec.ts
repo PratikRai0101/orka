@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { syncAttentionFixture } from "./fixtures/sync-attention.js";
 
 test.beforeEach(async ({ page }) => {

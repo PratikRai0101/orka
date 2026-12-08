@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page } from "../support/test.js";
 import type {
   ProjectResource,
   SnapshotSource,

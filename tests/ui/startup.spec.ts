@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { startupFixture, type StartupWindow } from "./fixtures/startup.js";
 
 for (const viewport of [

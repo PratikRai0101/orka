@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "./support/test.js";
 import { detailGalleryFixture } from "./fixtures/detail-gallery.js";
 
 async function expectSkeletonLines(area: Locator) {

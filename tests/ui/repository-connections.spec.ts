@@ -4,7 +4,7 @@ import {
   type Page,
   type TestInfo,
   type Locator,
-} from "@playwright/test";
+} from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
 import {

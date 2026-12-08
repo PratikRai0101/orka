@@ -1,5 +1,5 @@
 import { ENV_ENABLED } from "../../apps/mac/src/lib/features.js";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
 async function fixture(page: Page, names = ["desktop", "backend"]) {

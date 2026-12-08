@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page } from "../support/test.js";
 
 export const galleryRoot = ".scratch/detail-layout/screenshots";
 

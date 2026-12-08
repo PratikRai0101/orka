@@ -987,6 +987,29 @@
       "rules": {
         "typescript/no-explicit-any": "off"
       }
+    },
+    {
+      "files": ["tests/ui/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@playwright/test",
+                "importNames": ["test"],
+                "message": "Import test from tests/ui/support/test.js so CI records which code each test runs and can select tests for a pull request."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["tests/ui/support/**"],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
     }
   ],
   "globals": {

@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "./support/test.js";
 
 async function fixture(page: Page) {
   await page.route("**/switch-fixture", (route) =>

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
 
 for (const [role, width, height] of [

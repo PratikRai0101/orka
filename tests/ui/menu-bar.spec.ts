@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { MenuBarSnapshot } from "../../apps/mac/src/components/menu-bar/menu-bar.js";
 

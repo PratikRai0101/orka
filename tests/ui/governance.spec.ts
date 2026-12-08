@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "./support/test.js";
 import type { FileManifestEntry } from "../../apps/mac/src/components/reader/diff-model.js";
 import {
   defaultProjectRules,
