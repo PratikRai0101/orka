@@ -16,11 +16,13 @@ import {
 } from "../ui/segmented-control.js";
 import { useToasts } from "../ui/toasts.js";
 import { UpdatedTime } from "../ui/updated-time.js";
+import { InboxAgentMenu } from "./inbox-agent-menu.js";
 import { InboxComposer } from "./inbox-composer.js";
 import {
   InboxAvatar,
   InboxReplyComposer,
   InboxSender,
+  inboxSenderName,
   InboxSourceMark,
   InboxThread,
 } from "./inbox-thread.js";
@@ -100,6 +102,7 @@ function InboxMessageRow({
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   useRegisterFluidHoverItem(register, index, ref);
+  const sender = inboxSenderName(message.authorName, message.sourceAgent);
   return (
     <li>
       <button
@@ -122,6 +125,16 @@ function InboxMessageRow({
         <span className="inbox-row-status" data-status={message.status}>
           {statusLabel[message.status]}
         </span>
+        {message.assignedAgentName && (
+          <span className="inbox-row-attribution">
+            <span>
+              Sent by <bdi>{sender}</bdi>
+            </span>
+            <span>
+              Assigned to <bdi>{message.assignedAgentName}</bdi>
+            </span>
+          </span>
+        )}
       </button>
     </li>
   );
@@ -204,13 +217,18 @@ function MessageReader({
     if (document.activeElement !== document.body) return;
     (actions.current?.querySelector("button") ?? status.current)?.focus();
   }, [mutation.isPending]);
-  const change = (action: InboxAction) => {
+  const change = (input: InboxAction) => {
     if (!message || mutation.isPending) return;
+    if (input.action === "assign") status.current?.focus();
     restoreActionFocus.current = Boolean(
       actions.current?.contains(document.activeElement),
     );
-    mutation.mutate({ action, expectedRevision: message.revision });
+    mutation.mutate({ ...input, expectedRevision: message.revision });
   };
+  const assignableAgents = message?.assignableAgents ?? [];
+  const agentUnavailable =
+    mutation.variables?.action === "assign" &&
+    inboxFailure(mutation.error, "unavailable");
   return (
     <section className="inbox-reader-pane" aria-label="Reading pane">
       <IconButton
@@ -268,24 +286,33 @@ function MessageReader({
                     <Button
                       size="sm"
                       disabled={mutation.isPending}
-                      onClick={() => change("claim")}
+                      onClick={() => change({ action: "claim" })}
                     >
                       Assign to me
                     </Button>
+                  )}
+                  {message.status === "open" && assignableAgents.length > 0 && (
+                    <InboxAgentMenu
+                      agents={assignableAgents}
+                      disabled={mutation.isPending}
+                      onAssign={(agentConnectionId) =>
+                        change({ action: "assign", agentConnectionId })
+                      }
+                    />
                   )}
                   {message.status === "claimed" && message.claimedByYou && (
                     <>
                       <Button
                         size="sm"
                         disabled={mutation.isPending}
-                        onClick={() => change("release")}
+                        onClick={() => change({ action: "release" })}
                       >
                         Unassign
                       </Button>
                       <Button
                         size="sm"
                         disabled={mutation.isPending}
-                        onClick={() => change("complete")}
+                        onClick={() => change({ action: "complete" })}
                       >
                         Mark complete
                       </Button>
@@ -297,7 +324,9 @@ function MessageReader({
                 <p className="inbox-action-error" role="alert">
                   {inboxFailure(mutation.error, "conflict")
                     ? "This message changed. The latest status is shown above."
-                    : "Couldn’t update the message. Try again."}
+                    : agentUnavailable
+                      ? "That agent is no longer available."
+                      : "Couldn’t update the message. Try again."}
                 </p>
               )}
             </header>
@@ -321,12 +350,18 @@ function MessageReader({
                     now={new Date()}
                     label="Sent"
                   />
-                  {message.status === "claimed" && (
+                  {message.assignedAgentName ? (
                     <span>
-                      {message.claimedByYou
-                        ? "Assigned to you"
-                        : `Assigned to ${message.claimedByName ?? "a team member"}`}
+                      Assigned to <bdi>{message.assignedAgentName}</bdi>
                     </span>
+                  ) : (
+                    message.status === "claimed" && (
+                      <span>
+                        {message.claimedByYou
+                          ? "Assigned to you"
+                          : `Assigned to ${message.claimedByName ?? "a team member"}`}
+                      </span>
+                    )
                   )}
                 </p>
                 <p className="inbox-reader-body">{message.body}</p>

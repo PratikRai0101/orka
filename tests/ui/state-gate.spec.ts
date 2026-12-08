@@ -1,7 +1,11 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { settled } from "./fixtures/design-measure.js";
-import { inboxFixture } from "./fixtures/inbox.js";
+import {
+  inboxAgents,
+  inboxFixture,
+  type InboxFixture,
+} from "./fixtures/inbox.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
 import {
   failHomeSessionTitle,
@@ -16,7 +20,7 @@ import {
 } from "./fixtures/skills-index.js";
 import { syncAttentionFixture } from "./fixtures/sync-attention.js";
 
-type Kind = "dialog" | "empty" | "error" | "loading";
+type Kind = "dialog" | "empty" | "error" | "loading" | "menu";
 type State = {
   kind: Kind;
   open: (page: Page) => Promise<Locator>;
@@ -113,6 +117,45 @@ const states: Record<string, State> = {
       const dialog = page.getByRole("dialog", { name: "New message" });
       await dialog.getByText("Author and metadata", { exact: true }).click();
       return dialog;
+    },
+  },
+  "inbox: assign to agent": {
+    kind: "menu",
+    opener: (page) => page.getByRole("button", { name: "Assign to agent" }),
+    open: async (page) => {
+      await inboxFixture(page, { assignableAgents: inboxAgents });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page
+        .getByRole("button", { name: /^Review the onboarding copy/ })
+        .click();
+      const picker = page.getByRole("button", { name: "Assign to agent" });
+      await picker.focus();
+      await picker.press("Enter");
+      return page.getByRole("menu", { name: "Assign to agent" });
+    },
+  },
+  "inbox: agent disconnected during assignment": {
+    kind: "error",
+    open: async (page) => {
+      await inboxFixture(page, { assignableAgents: inboxAgents });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page
+        .getByRole("button", { name: /^Review the onboarding copy/ })
+        .click();
+      const picker = page.getByRole("button", { name: "Assign to agent" });
+      await picker.click();
+      await page.evaluate(() => {
+        (
+          window as unknown as InboxFixture
+        ).inboxState.assignableAgents?.shift();
+      });
+      await page.getByRole("menuitem", { name: inboxAgents[0].name }).click();
+      const error = page
+        .getByRole("alert")
+        .filter({ hasText: "That agent is no longer available." });
+      await expect(error).toBeVisible();
+      await picker.click({ trial: true });
+      return error;
     },
   },
   "inbox: empty": {
@@ -504,7 +547,8 @@ async function behavior(page: Page, state: State, surface: Locator) {
       .getByRole("button", { name: "Try again", exact: true })
       .click({ trial: true });
   }
-  if (state.kind === "dialog") {
+  if (state.kind === "dialog" || state.kind === "menu") {
+    const kind = state.kind;
     await expect(surface).toHaveAccessibleName(/\S/);
     const box = await surface.boundingBox();
     if (
@@ -514,10 +558,10 @@ async function behavior(page: Page, state: State, surface: Locator) {
       box.x + box.width > viewport.width + 1 ||
       box.y + box.height > viewport.height + 1
     )
-      found.push("dialog does not fit inside the window");
+      found.push(`${kind} does not fit inside the window`);
     const hasFocus = () =>
       surface.evaluate((node) => node.contains(document.activeElement));
-    if (!(await hasFocus())) found.push("focus is not inside the dialog");
+    if (!(await hasFocus())) found.push(`focus is not inside the ${kind}`);
     if (state.trapFocus) {
       const tabs = surface.locator(
         ':is(button, a[href], input, select, textarea, [tabindex]):not(:disabled, [tabindex="-1"]):visible',
@@ -534,7 +578,7 @@ async function behavior(page: Page, state: State, surface: Locator) {
       .waitFor({ state: "hidden", timeout: 2000 })
       .then(() => true)
       .catch(() => false);
-    if (!closed) found.push("Escape does not close the dialog");
+    if (!closed) found.push(`Escape does not close the ${kind}`);
     else if (state.opener) {
       const opener = state.opener(page);
       const returned = await expect
@@ -549,7 +593,7 @@ async function behavior(page: Page, state: State, surface: Locator) {
         .then(() => true)
         .catch(() => false);
       if (!returned)
-        found.push("focus does not return to what opened the dialog");
+        found.push(`focus does not return to what opened the ${kind}`);
     }
   }
   if (state.kind === "empty" || state.kind === "error") {

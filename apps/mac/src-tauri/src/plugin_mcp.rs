@@ -206,9 +206,11 @@ pub(crate) async fn call_session(
             &binding.account_id,
             &binding.service_origin,
             &request.input,
-            binding
-                .inbox_source_agent
-                .or(request.declared_agent.as_deref()),
+            crate::inbox::InboxClient::Connector(
+                binding
+                    .inbox_source_agent
+                    .or(request.declared_agent.as_deref()),
+            ),
         )
         .await?;
         binding.check_current()?;

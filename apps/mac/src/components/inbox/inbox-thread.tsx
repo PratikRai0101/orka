@@ -39,6 +39,12 @@ function inboxAgentBrand(source: string) {
   }
 }
 
+export function inboxSenderName(account: string, sourceAgent?: string) {
+  return sourceAgent
+    ? (inboxAgentBrand(sourceAgent)?.name ?? sourceAgent)
+    : account;
+}
+
 export function InboxSourceMark({
   sourceAgent,
   fallback = null,
@@ -113,7 +119,7 @@ export function InboxSender({
     return (
       <>
         <strong>
-          <bdi>{inboxAgentBrand(sourceAgent)?.name ?? sourceAgent}</bdi>
+          <bdi>{inboxSenderName(name, sourceAgent)}</bdi>
         </strong>
         <span>
           {sourceAgentFromConnection ? "Via" : "Reported via"} <bdi>{name}</bdi>

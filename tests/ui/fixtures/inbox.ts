@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import type {
+  InboxAssignableAgent,
   InboxDetail,
   InboxReply,
   InboxStatus,
@@ -9,6 +10,23 @@ import type { Snapshot } from "../../../apps/mac/src/types.js";
 type Scene = "populated" | "empty" | "error" | "loading" | "unsupported";
 export const firstTeam = "a0000000-0000-4000-8000-000000000000";
 export const secondTeam = "b0000000-0000-4000-8000-000000000000";
+export const inboxAgents: InboxAssignableAgent[] = [
+  {
+    id: "a1000000-0000-4000-8000-000000000001",
+    name: "Codex · a10000000000",
+    createdAt: "2026-11-20T10:10:00Z",
+  },
+  {
+    id: "a2000000-0000-4000-8000-000000000002",
+    name: "Codex · a20000000000",
+    createdAt: "2026-11-20T10:10:00Z",
+  },
+  {
+    id: "a3000000-0000-4000-8000-000000000003",
+    name: "Claude",
+    createdAt: "2026-11-20T10:08:00Z",
+  },
+];
 export interface InboxFixture {
   inboxState: {
     calls: {
@@ -19,6 +37,7 @@ export interface InboxFixture {
     }[];
     items: InboxDetail[];
     replies: InboxReply[];
+    assignableAgents?: InboxAssignableAgent[];
     readFailures: Partial<
       Record<"read" | "replies", "unavailable" | "request_failed">
     >;
@@ -38,6 +57,7 @@ export async function inboxFixture(
     replyPageSize?: number;
     replyRead?: "error" | "loading";
     failReplyOnce?: boolean;
+    assignableAgents?: InboxAssignableAgent[];
   } = {},
 ) {
   await page.addInitScript(
@@ -105,6 +125,7 @@ export async function inboxFixture(
       const inboxState: InboxFixture["inboxState"] = {
         calls: [],
         replies: [],
+        assignableAgents: options.assignableAgents,
         readFailures: {},
         items:
           options.scene === "empty"
@@ -256,7 +277,14 @@ export async function inboxFixture(
               const failure = inboxState.readFailures[action];
               if (failure) throw { code: failure };
             }
-            if (action === "read") return { ...found };
+            if (action === "read")
+              return {
+                ...found,
+                ...(found.status === "open" &&
+                  inboxState.assignableAgents && {
+                    assignableAgents: inboxState.assignableAgents,
+                  }),
+              };
             if (action === "replies") {
               if (options.legacyThreads) throw { code: "unavailable" };
               if (options.replyRead === "loading") return new Promise(() => {});
@@ -320,14 +348,24 @@ export async function inboxFixture(
               }
               if (input.expectedRevision !== found.revision)
                 throw { code: "conflict" };
+              const agent =
+                input.action === "assign"
+                  ? inboxState.assignableAgents?.find(
+                      ({ id }) => id === input.agentConnectionId,
+                    )
+                  : undefined;
+              if (input.action === "assign" && !agent)
+                throw { code: "unavailable" };
               found.status =
-                input.action === "claim"
+                input.action === "claim" || agent
                   ? "claimed"
                   : input.action === "release"
                     ? "open"
                     : "done";
               found.claimedByYou = found.status !== "open";
               found.claimedByName = found.claimedByYou ? "You" : null;
+              if (agent) found.assignedAgentName = agent.name;
+              if (input.action === "release") delete found.assignedAgentName;
               found.revision += 1;
               return { ...found };
             }

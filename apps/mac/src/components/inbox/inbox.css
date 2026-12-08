@@ -55,7 +55,7 @@
 }
 
 .inbox-row {
-  @apply relative z-10 grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-3 bg-transparent px-3 py-2 text-left;
+  @apply relative z-10 grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 bg-transparent px-3 py-2 text-left;
   border-radius: var(--radius-control);
 }
 
@@ -77,6 +77,20 @@
 
 .inbox-row-title {
   @apply truncate text-label-sm text-foreground;
+}
+
+.inbox-row-attribution {
+  @apply col-span-2 grid min-w-0 gap-1 text-body-xs text-secondary;
+  overflow-wrap: anywhere;
+}
+
+.item-menu-content.inbox-agent-menu {
+  @apply text-body-sm;
+}
+
+.inbox-agent-menu .item-menu-label {
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
 }
 
 .inbox-source-mark {

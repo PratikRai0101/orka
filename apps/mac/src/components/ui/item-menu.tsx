@@ -2,6 +2,7 @@ import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
 import React, { useRef, useState } from "react";
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { Button } from "./button.js";
 import { IconButton } from "./icon-button.js";
 import type { IconGlyph } from "./icons.js";
 import { hasNativeTextMenu } from "../../hooks/use-web-view-menu-policy.js";
@@ -229,6 +230,8 @@ export function ItemContextMenu({
 export function ItemMenuButton({
   actions,
   label,
+  children,
+  contentClassName,
   disabled,
   size = "sm",
   triggerRef,
@@ -236,6 +239,8 @@ export function ItemMenuButton({
 }: {
   actions: ItemMenuAction[];
   label: string;
+  children?: React.ReactNode;
+  contentClassName?: string;
   disabled?: boolean;
   size?: "sm" | "md" | "lg";
   triggerRef?: React.Ref<HTMLButtonElement>;
@@ -250,21 +255,33 @@ export function ItemMenuButton({
         onOpenChange?.(open);
       }}
     >
-      <DropdownMenu.Trigger asChild>
-        <IconButton
-          ref={triggerRef}
-          icon={EllipsisIcon}
-          variant="tertiary"
-          size={size}
-          aria-label={label}
-          disabled={disabled || !actions.length}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => event.stopPropagation()}
-        />
+      <DropdownMenu.Trigger
+        asChild
+        ref={triggerRef}
+        disabled={disabled || !actions.length}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
+      >
+        {children ? (
+          <Button size={size} aria-label={label}>
+            {children}
+          </Button>
+        ) : (
+          <IconButton
+            icon={EllipsisIcon}
+            variant="tertiary"
+            size={size}
+            aria-label={label}
+          />
+        )}
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className="item-menu-content"
+          className={
+            contentClassName
+              ? `item-menu-content ${contentClassName}`
+              : "item-menu-content"
+          }
           aria-label={label}
           align="end"
           sideOffset={5}

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   firstTeam,
+  inboxAgents,
   inboxFixture,
   type InboxFixture,
 } from "./fixtures/inbox.js";
@@ -196,6 +197,125 @@ test("identifies source agents without hiding the author or sender", async ({
   await expect(post.locator("strong")).toHaveText("future-agent");
   await expect(post.getByText("Reported via Cameron Lee")).toBeVisible();
   await expect(post.getByRole("img", { name: "future-agent" })).toBeVisible();
+});
+
+test("assigns a specific agent and shows both parties in All and Assigned", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await inboxFixture(page, { assignableAgents: inboxAgents });
+  await page.evaluate(() => {
+    const [message] = (window as unknown as InboxFixture).inboxState.items;
+    Object.assign(message, {
+      sourceAgent: "grok",
+      sourceAgentFromConnection: true,
+    });
+  });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  const list = page.getByRole("list", { name: "Inbox messages" });
+  const row = list.getByRole("button", { name: /Review the onboarding copy/ });
+  await row.click();
+  const reader = page.getByRole("region", { name: "Reading pane" });
+  const picker = reader.getByRole("button", { name: "Assign to agent" });
+  await picker.focus();
+  await picker.press("Enter");
+  const menu = page.getByRole("menu", { name: "Assign to agent" });
+  await expect(menu.getByRole("menuitem")).toHaveCount(3);
+  await expect(
+    menu.getByRole("menuitem", { name: inboxAgents[0].name, exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(picker).toBeFocused();
+  await picker.press("Enter");
+  const agent = inboxAgents[1];
+  const target = menu.getByRole("menuitem", { name: agent.name, exact: true });
+  await target.focus();
+  await target.press("Enter");
+  await expect(reader.getByText(`Assigned to ${agent.name}`)).toBeVisible();
+  await expect(reader.getByText("Via Avery Patel")).toBeVisible();
+  await expect(reader.getByRole("status", { name: "" })).toBeFocused();
+  await expect(row.getByText("Sent by Grok Bot")).toBeVisible();
+  await expect(row.getByText(`Assigned to ${agent.name}`)).toBeVisible();
+  await page.getByRole("button", { name: "Assigned", exact: true }).click();
+  await expect(row.getByText("Sent by Grok Bot")).toBeVisible();
+  await expect(row.getByText(`Assigned to ${agent.name}`)).toBeVisible();
+  for (const label of ["Sent by Grok Bot", `Assigned to ${agent.name}`]) {
+    expect(
+      await row
+        .getByText(label)
+        .evaluate((text) => text.scrollWidth <= text.clientWidth),
+    ).toBe(true);
+  }
+  const updates = await page.evaluate(() =>
+    (window as unknown as InboxFixture).inboxState.calls.filter(
+      ({ action }) => action === "update",
+    ),
+  );
+  expect(updates).toEqual([
+    {
+      action: "update",
+      accountId: "account",
+      serviceOrigin: "https://inbox.example.test",
+      input: {
+        id: "f0000000-0000-4000-8000-000000000001",
+        action: "assign",
+        expectedRevision: 1,
+        agentConnectionId: agent.id,
+      },
+    },
+  ]);
+
+  await row.click();
+  await reader.getByRole("button", { name: "Unassign" }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await row.click();
+  await expect(picker).toBeVisible();
+  await expect(row.getByText(`Assigned to ${agent.name}`)).toHaveCount(0);
+});
+
+test("refreshes the agent picker when a selected connection is revoked", async ({
+  page,
+}) => {
+  await inboxFixture(page, {
+    assignableAgents: [{ ...inboxAgents[0], name: "Codex" }, inboxAgents[2]],
+  });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  const row = page.getByRole("button", { name: /Review the onboarding copy/ });
+  await row.click();
+  const picker = page.getByRole("button", { name: "Assign to agent" });
+  await picker.click();
+  await page.evaluate(() => {
+    (window as unknown as InboxFixture).inboxState.assignableAgents?.shift();
+  });
+  await page.getByRole("menuitem", { name: "Codex", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "That agent is no longer available.",
+  );
+  await picker.click();
+  await expect(
+    page.getByRole("menuitem", { name: "Codex", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Claude", exact: true }).click();
+  await expect(row.getByText("Sent by Avery Patel")).toBeVisible();
+  await expect(row.getByText("Assigned to Claude")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("keeps human assignment available with no connected agents", async ({
+  page,
+}) => {
+  await inboxFixture(page, { assignableAgents: [] });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: /Review the onboarding copy/ })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Assign to agent" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Assign to me" }).click();
+  await expect(page.getByText("Assigned to you")).toBeVisible();
 });
 
 test("retries an unconfirmed reply without duplicating it and moves the thread to the top", async ({
@@ -785,6 +905,9 @@ test("sends and reads a message when the service has the original Inbox fields",
   ).toBeVisible();
   await expect(reader.getByText("You", { exact: true })).toBeVisible();
   await expect(reader.getByText("Metadata", { exact: true })).toHaveCount(0);
+  await expect(
+    reader.getByRole("button", { name: "Assign to agent" }),
+  ).toHaveCount(0);
 });
 
 test("explains Inbox availability on older services", async ({ page }) => {

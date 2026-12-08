@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 const PATH: &str = "/v2/inbox";
 const DETAILS_QUERY: &str = "details=1&threads=1&agent=1&agentIdentity=1";
+const DESKTOP_DETAILS_QUERY: &str = "details=1&threads=1&agent=1&agentIdentity=1&agentAssignment=1";
 const AGENT_QUERY: &str = "agent=1&agentIdentity=1";
 const AGENT_HEADER: &str = "X-Orka-Inbox-Agent";
 const SCOPE_CHANGED: &str = "Account or service changed. Reopen Inbox.";
@@ -51,23 +52,32 @@ fn list_path(path: &str, query: Option<&str>, input: &Value, filters: &[&str]) -
     })
 }
 
+pub(crate) enum InboxClient<'a> {
+    Desktop,
+    Connector(Option<&'a str>),
+}
+
 pub(crate) async fn run(
     action: &str,
     account_id: &str,
     service_origin: &str,
     input: &Value,
-    source_agent: Option<&str>,
+    client: InboxClient<'_>,
 ) -> Result<Value> {
     check_context(account_id, service_origin)?;
+    let (details_query, source_agent) = match client {
+        InboxClient::Desktop => (DESKTOP_DETAILS_QUERY, None),
+        InboxClient::Connector(source_agent) => (DETAILS_QUERY, source_agent),
+    };
     let (method, path, body) = match action {
         "list" => (
             "GET",
-            list_path(PATH, Some(DETAILS_QUERY), input, &["status", "cursor"])?,
+            list_path(PATH, Some(details_query), input, &["status", "cursor"])?,
             None,
         ),
         "read" => (
             "GET",
-            format!("{PATH}/{}?{DETAILS_QUERY}", message_id(input, "id")?),
+            format!("{PATH}/{}?{details_query}", message_id(input, "id")?),
             None,
         ),
         "send" => (
@@ -75,11 +85,18 @@ pub(crate) async fn run(
             format!("{PATH}?{DETAILS_QUERY}"),
             Some(input.clone()),
         ),
-        "update" => (
-            "POST",
-            format!("{PATH}/{}?{DETAILS_QUERY}", message_id(input, "id")?),
-            Some(json!({"action":input["action"],"expectedRevision":input["expectedRevision"]})),
-        ),
+        "update" => {
+            let mut body =
+                json!({"action":input["action"],"expectedRevision":input["expectedRevision"]});
+            if matches!(client, InboxClient::Desktop) && input["action"] == "assign" {
+                body["agentConnectionId"] = json!(message_id(input, "agentConnectionId")?);
+            }
+            (
+                "POST",
+                format!("{PATH}/{}?{details_query}", message_id(input, "id")?),
+                Some(body),
+            )
+        }
         "replies" => (
             "GET",
             list_path(
@@ -145,11 +162,17 @@ pub async fn inbox_command(
     service_origin: String,
     input: Value,
 ) -> std::result::Result<Value, InboxError> {
-    run(&action, &account_id, &service_origin, &input, None)
-        .await
-        .map_err(|error| InboxError {
-            code: error_code(&action, &error),
-        })
+    run(
+        &action,
+        &account_id,
+        &service_origin,
+        &input,
+        InboxClient::Desktop,
+    )
+    .await
+    .map_err(|error| InboxError {
+        code: error_code(&action, &error),
+    })
 }
 
 #[cfg(test)]
