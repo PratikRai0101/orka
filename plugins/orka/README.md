@@ -102,17 +102,17 @@ OpenCode and Antigravity can fetch shared memories, skills and sessions, and bot
 
 Reads require `orka.read`. Shared writes and local maintenance require `orka.write`. Permission changes and request decisions require `orka.manage`. Opening a session requires the separate `orka.open_session` permission. Existing connections keep their granted scopes. To add session opening, revoke the connection and reconnect to review the updated access in Orka. ENV content is excluded.
 
-| Area | Tools |
-| --- | --- |
-| Connection | `get_connection_status` |
-| Shared context | `get_profile`, `list_projects`, `get_project_context`, `list_team_members`, `list_sessions`, `fetch_resource`, `prepare_claude_handoff`, `search_resources` |
-| History and shared skills | `get_resource_history`, `compare_revisions`, `list_skills` |
-| Shared writes and reviews | `create_memory`, `update_plan`, `resolve_conflict`, `get_permissions`, `update_permissions`, `list_requests`, `review_request` |
-| Private local snapshots | `list_local_resources`, `preview_share`, `share_selected` |
-| Local installation | `list_local_skills`, `install_skill` |
-| Session opening | `open_session` |
-| Cloud inbox | `list_inbox_messages`, `read_inbox_message`, `send_inbox_message`, `list_inbox_replies`, `reply_to_inbox_message`, `update_inbox_message` |
-| This Mac's sync | `get_sync_status`, `retry_sync`, `repair_sync` |
+| Area                      | Tools                                                                                                                                                       |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Connection                | `get_connection_status`                                                                                                                                     |
+| Shared context            | `get_profile`, `list_projects`, `get_project_context`, `list_team_members`, `list_sessions`, `fetch_resource`, `prepare_claude_handoff`, `search_resources` |
+| History and shared skills | `get_resource_history`, `compare_revisions`, `list_skills`                                                                                                  |
+| Shared writes and reviews | `create_memory`, `update_plan`, `resolve_conflict`, `get_permissions`, `update_permissions`, `list_requests`, `review_request`                              |
+| Private local snapshots   | `list_local_resources`, `preview_share`, `share_selected`                                                                                                   |
+| Local installation        | `list_local_skills`, `install_skill`                                                                                                                        |
+| Session opening           | `open_session`                                                                                                                                              |
+| Cloud inbox               | `list_inbox_messages`, `read_inbox_message`, `send_inbox_message`, `list_inbox_replies`, `reply_to_inbox_message`, `update_inbox_message`                   |
+| This Mac's sync           | `get_sync_status`, `retry_sync`, `repair_sync`                                                                                                              |
 
 `get_resource_history` and `compare_revisions` apply to memories, plans, and
 skills. Sessions expose only their latest complete shared snapshot, including

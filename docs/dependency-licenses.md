@@ -572,7 +572,6 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [postcss-selector-parser](https://www.npmjs.com/package/postcss-selector-parser/v/6.1.5) | 6.1.5 | MIT |
 | [postcss-value-parser](https://www.npmjs.com/package/postcss-value-parser/v/4.2.0) | 4.2.0 | MIT |
 | [prelude-ls](https://www.npmjs.com/package/prelude-ls/v/1.2.1) | 1.2.1 | MIT |
-| [prettier](https://www.npmjs.com/package/prettier/v/3.9.10) | 3.9.10 | MIT |
 | [pretty-format](https://www.npmjs.com/package/pretty-format/v/27.5.1) | 27.5.1 | MIT |
 | [property-information](https://www.npmjs.com/package/property-information/v/7.2.0) | 7.2.0 | MIT |
 | [punycode](https://www.npmjs.com/package/punycode/v/2.3.1) | 2.3.1 | MIT |

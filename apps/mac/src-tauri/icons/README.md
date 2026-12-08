@@ -2,12 +2,12 @@
 
 These PNGs are the supplied Orka app-icon source assets. The macOS packaging step applies the Dock-specific padding described below.
 
-| Supplied file | Repository file | Pixels |
-| --- | --- | --- |
-| `32.png` | `32x32.png` | 32 × 32 |
-| `128.png` | `128x128.png` | 128 × 128 |
-| `256.png` | `128x128@2x.png` | 256 × 256 |
-| `512.png` | `icon.png` | 512 × 512 |
+| Supplied file | Repository file  | Pixels    |
+| ------------- | ---------------- | --------- |
+| `32.png`      | `32x32.png`      | 32 × 32   |
+| `128.png`     | `128x128.png`    | 128 × 128 |
+| `256.png`     | `128x128@2x.png` | 256 × 256 |
+| `512.png`     | `icon.png`       | 512 × 512 |
 
 The four PNGs are the source assets. The earlier green-arrow `apps/mac/icon.svg` was retired; there is no vector source for this textured artwork in the supplied set.
 

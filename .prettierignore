@@ -1,4 +1,13 @@
-# Protocol fixtures may be consumed as exact bytes by interoperability tests.
+# Read by bun fmt. Protocol fixtures may be consumed as exact bytes by interoperability tests.
 tests/fixtures/
 tests/ui/design-audit.baseline.json
 tests/ui/state-gate.baseline.json
+# Pinned backend snapshot: formatted in orka-api.
+server/
+# Generated files.
+docs/dependency-licenses.md
+apps/mac/src-tauri/src/connector-tools.json
+# Hand-written design mockups.
+docs/design-system/*.html
+docs/design-system/*.css
+apps/mac/src-tauri/Cargo.toml

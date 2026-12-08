@@ -12,7 +12,6 @@
     "build": "bun run --cwd apps/mac build",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts && bun run --cwd apps/mac test",
-    "format": "prettier --write \"*.{js,json,ts}\" .github/workflows apps/mac/src tests scripts",
     "native:test": "cargo test --manifest-path apps/mac/src-tauri/Cargo.toml -- --test-threads=1",
     "package:local": "bun run mac -- --debug --bundles app --config src-tauri/tauri.test.conf.json && mkdir -p artifacts && scripts/make-installer.sh apps/mac/src-tauri/target/debug/bundle/macos/Orka.app artifacts/Portable-Workspace-local.dmg",
     "mac": "bun run --cwd apps/mac tauri build",
@@ -26,7 +25,6 @@
     "licenses": "bun scripts/dependency-licenses.ts",
     "licenses:check": "bun scripts/dependency-licenses.ts --check",
     "package:source": "node scripts/package-source.mjs",
-    "format:check": "prettier --check \"*.{js,json,ts}\" .github/workflows apps/mac/src tests scripts",
     "lint": "eslint . --max-warnings 0",
     "backend:update": "node scripts/update-backend.mjs",
     "test:repository-access": "bun scripts/repository-access-e2e.ts",
@@ -44,7 +42,6 @@
     "eslint": "^10.15.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.13.0",
-    "prettier": "^3.9.10",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.71.2"
