@@ -100,9 +100,8 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: ./.github/actions/setup
-      - run: bun run check:repository
-      - run: bun lint && bun fmt --check
-      - run: bun check && bun test --isolate=modules && bun run build
+      - name: Repository, lint, format, types, unit tests and build
+        run: scripts/ci-checks.sh
       - run: bunx playwright install --with-deps webkit
       - run: bunx playwright test --config playwright.production.config.ts --project=webkit tests/ui/webkit-baseline.spec.ts
   frontend-ui-1:
