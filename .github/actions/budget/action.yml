@@ -1,0 +1,26 @@
+name: Job budget
+description: Fails the job when it has run longer than its budget, counted from when a runner picked it up.
+inputs:
+  seconds:
+    description: The most seconds the job may run. Lower it as the job gets faster, never raise it.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BUDGET: ${{ inputs.seconds }}
+      run: |
+        started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+          --jq ".jobs[] | select(.runner_name == \"$RUNNER_NAME\" and .status == \"in_progress\") | .started_at | fromdateiso8601")
+        if [ -z "$started" ]; then
+          echo "::error title=Job budget::Could not find this job's start time"
+          exit 1
+        fi
+        elapsed=$(( $(date +%s) - started ))
+        if [ "$elapsed" -gt "$BUDGET" ]; then
+          echo "::error title=Over budget::This job ran ${elapsed} s; its budget is ${BUDGET} s"
+          exit 1
+        fi
+        echo "Ran ${elapsed} s of a ${BUDGET} s budget"

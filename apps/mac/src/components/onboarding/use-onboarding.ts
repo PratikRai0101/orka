@@ -521,7 +521,7 @@ export function useOnboarding(
       } else await checkpoint({ step: "retrying" });
       const connected = recordConnected
         ? new Channel<boolean>((confirmed) => {
-            if (confirmed === true) recordConnected();
+            if (confirmed) recordConnected();
           })
         : undefined;
       const record = productAction();

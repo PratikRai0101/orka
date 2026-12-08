@@ -1,6 +1,9 @@
 import { defineConfig } from "@playwright/test";
 import base from "./playwright.config.js";
 
+const preview =
+  "bun run --cwd apps/mac vite preview --host 127.0.0.1 --port 5179 --strictPort";
+
 export default defineConfig({
   ...base,
   testMatch: [
@@ -24,7 +27,9 @@ export default defineConfig({
   ],
   webServer: {
     command:
-      "bun run build && bun run --cwd apps/mac vite preview --host 127.0.0.1 --port 5179 --strictPort",
+      process.env.ORKA_UI_REUSE_BUILD === "1"
+        ? preview
+        : `bun run build && ${preview}`,
     url: "http://127.0.0.1:5179",
     reuseExistingServer: false,
   },

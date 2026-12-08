@@ -404,7 +404,7 @@ export function useRepositories(
   ) => {
     const recordConnected = startFeature("feature:source_connected");
     const connected = new Channel<boolean>((confirmed) => {
-      if (confirmed === true) recordConnected();
+      if (confirmed) recordConnected();
     });
     const job = await call<CloneJob>(
       "clone",

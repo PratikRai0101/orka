@@ -111,7 +111,7 @@ export function SkillReviewOverlay({
   onNotice,
   onCloseAutoFocus,
 }: SkillReviewOverlayProps) {
-  const removal = mode === "incoming" && resource.deleted === true;
+  const removal = mode === "incoming" && resource.deleted;
   const title =
     mode === "outgoing"
       ? "Review local edits"

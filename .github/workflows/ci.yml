@@ -6,6 +6,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
+  actions: read
   contents: read
 concurrency:
   group: checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -44,6 +45,9 @@ jobs:
       - run: npm run test:images -- oss orka-test:oss compose.yml
       - run: npm run test:self-hosted
       - run: ORKA_TEST_OPERATOR_IMAGE=orka-test:oss npm run test:self-hosted
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 720
   pull-request-description:
     name: Pull request description
     if: ${{ github.event_name == 'pull_request' }}
@@ -52,6 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          filter: blob:none
           persist-credentials: false
           fetch-depth: 0
       - name: Require a design tier when the renderer changes
@@ -89,6 +94,9 @@ jobs:
             echo "::error::Renderer files changed. Set exactly one Design tier field to A, B, or C in the pull request description."
             exit 1
           fi
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 60
   frontend-quality:
     name: Frontend validation
     runs-on: ubuntu-24.04
@@ -102,12 +110,17 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: ./.github/actions/setup
-      - name: Repository, lint, format, types, unit tests and build
-        run: scripts/ci-checks.sh
       - uses: ./.github/actions/playwright
         with:
           browser: webkit
-      - run: bunx playwright test --config playwright.production.config.ts --project=webkit tests/ui/webkit-baseline.spec.ts
+          run-frontend-checks: "true"
+      - name: Run the WebKit compatibility tests against the validated build
+        env:
+          ORKA_UI_REUSE_BUILD: "1"
+        run: bunx playwright test --config playwright.production.config.ts --project=webkit tests/ui/webkit-baseline.spec.ts
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 120
   frontend-ui-1:
     name: Frontend Chromium (1/6)
     runs-on: ubuntu-24.04
@@ -148,6 +161,9 @@ jobs:
           path: ${{ steps.diagnostics.outputs.path }}
           retention-days: 14
           if-no-files-found: error
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 720
   frontend-ui-2:
     name: Frontend Chromium (2/6)
     runs-on: ubuntu-24.04
@@ -223,6 +239,9 @@ jobs:
           filter: blob:none
           persist-credentials: false
       - run: scripts/test-macos-recovery.sh
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 180
   mac-rust:
     name: macOS Rust checks
     runs-on: macos-15
@@ -268,6 +287,9 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             apps/mac/src-tauri/target/
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 600
   mac-app:
     name: macOS packaging and app checks
     runs-on: macos-15
@@ -313,6 +335,9 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             apps/mac/src-tauri/target/
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 360
   mac:
     name: macOS desktop
     needs: [mac-rust, mac-app]

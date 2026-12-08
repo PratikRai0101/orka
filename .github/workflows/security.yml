@@ -5,6 +5,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
+  actions: read
   contents: read
 concurrency:
   group: security-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -29,6 +30,9 @@ jobs:
         run: '"$RUNNER_TEMP/gitleaks" git . --log-opts="--all" --redact --no-banner --max-archive-depth=2'
       - name: Check the scan still reports new credentials
         run: scripts/check-secret-scan.sh "$RUNNER_TEMP/gitleaks"
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 60
   dependencies:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -43,6 +47,9 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
       - name: Audit shipped JavaScript dependencies
         run: bun audit --omit=dev --audit-level=high
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 60
   rust-dependencies:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -60,3 +67,6 @@ jobs:
       # age's P256/tagged-recipient path is unused, and curve25519-dalek's AVX-512
       # backend needs nightly; see docs/dependency-security.md.
       - run: cargo-audit audit --file apps/mac/src-tauri/Cargo.lock --ignore RUSTSEC-2026-0387 --ignore RUSTSEC-2026-0620
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 120

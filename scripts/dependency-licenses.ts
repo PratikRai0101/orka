@@ -49,7 +49,7 @@ const javascript = (() => {
         .reduce<string[]>(
           (names, part, index, parts) =>
             part.startsWith("@") ||
-            (index > 0 && parts[index - 1]!.startsWith("@"))
+            (index > 0 && parts[index - 1].startsWith("@"))
               ? part.startsWith("@")
                 ? [...names, part]
                 : [...names.slice(0, -1), `${names.at(-1)}/${part}`]
@@ -66,7 +66,7 @@ const javascript = (() => {
         const manifest = join(directory, "package.json");
         const pkg = existsSync(manifest)
           ? (JSON.parse(readFileSync(manifest, "utf8")) as Manifest)
-          : registryManifest(lock.packages[key]![0]);
+          : registryManifest(lock.packages[key][0]);
         return {
           name: pkg.name,
           version: pkg.version,

@@ -1,0 +1,49 @@
+amends "hk:/Config.pkl"
+
+min_hk_version = "2.15.0"
+
+local format = new Step {
+  glob = List("**/*.{ts,tsx,js,mjs,cjs,json,jsonc,md,css,html,yml,yaml}")
+  check = "bun fmt --check {{files}}"
+  fix = "bun fmt {{files}}"
+}
+
+local lint = new Step {
+  glob = List("**/*.{ts,tsx,js,mjs,cjs}")
+  depends = "format"
+  check = "bun lint {{files}}"
+  fix = "bun lint --fix {{files}}"
+}
+
+local everything = new Step {
+  check = "scripts/ci-checks.sh --correctness-only"
+}
+
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "git"
+    steps {
+      ["format"] = format
+      ["lint"] = lint
+    }
+  }
+  ["pre-push"] {
+    steps {
+      ["ci"] = everything
+    }
+  }
+  ["check"] {
+    steps {
+      ["format"] = format
+      ["lint"] = lint
+    }
+  }
+  ["fix"] {
+    fix = true
+    steps {
+      ["format"] = format
+      ["lint"] = lint
+    }
+  }
+}

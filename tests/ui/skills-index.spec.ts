@@ -87,11 +87,11 @@ for (const viewport of [regular, compact]) {
         longTruncated:
           Array.from(
             table.querySelectorAll<HTMLElement>(".index-table-open"),
-          ).find((element) => element.textContent!.includes("followup"))!
+          ).find((element) => element.textContent.includes("followup"))!
             .scrollWidth >
           Array.from(
             table.querySelectorAll<HTMLElement>(".index-table-open"),
-          ).find((element) => element.textContent!.includes("followup"))!
+          ).find((element) => element.textContent.includes("followup"))!
             .clientWidth,
         toolbarRight: Math.max(...toolbar.map((element) => box(element).right)),
       };

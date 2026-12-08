@@ -293,7 +293,7 @@ export function RepositoryConnections({
               disabled={busy || !reason.trim()}
               onClick={() =>
                 void run(async () => {
-                  const sourceId = dialog.source!.id;
+                  const sourceId = dialog.source.id;
                   await call("request-access", {
                     projectId: project.id,
                     sourceId,

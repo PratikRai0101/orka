@@ -39,7 +39,7 @@ export function ProjectInviteDialog({
     })
       .then((capabilities) => {
         if (!active) return;
-        setEmailAvailable(capabilities.email === true);
+        setEmailAvailable(capabilities.email);
         if (!capabilities.email) setMode("link");
       })
       .catch(() => {
@@ -97,7 +97,7 @@ export function ProjectInviteDialog({
       }
     } catch (cause) {
       if (mode === "email") record("invite_email_failed");
-      if (mode === "email" && /^503:/.test(String(cause)))
+      if (mode === "email" && String(cause).startsWith("503:"))
         onDelivery?.(email.trim().toLowerCase(), false);
       setError(String(cause).replace(/^Error:\s*/, ""));
     } finally {

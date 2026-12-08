@@ -175,7 +175,7 @@ export function ShareDialog({
       context: { user: accountId, service: serviceOrigin },
     }).then(
       (value) => {
-        if (current) setToolChoice(value.includeToolCalls === true);
+        if (current) setToolChoice(value.includeToolCalls);
       },
       () => {
         if (current) setToolChoice(false);

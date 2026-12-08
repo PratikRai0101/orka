@@ -431,10 +431,10 @@ test("failed creation retains selections for retry", async ({ page }) => {
     (call) => call.command === "cloud_action",
   );
   expect(attempts).toHaveLength(2);
-  expect(attempts[0]!.args.input).toMatchObject({
+  expect(attempts[0].args.input).toMatchObject({
     requestId: expect.any(String),
   });
-  expect(attempts[1]!.args.input).toEqual(attempts[0]!.args.input);
+  expect(attempts[1].args.input).toEqual(attempts[0].args.input);
 });
 
 test("join carries explicit sharing choices before connecting a folder", async ({

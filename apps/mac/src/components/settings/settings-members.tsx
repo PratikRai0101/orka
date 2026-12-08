@@ -369,7 +369,8 @@ export function SettingsMembers({
           });
           markDeliveryUnconfirmed(email, false);
         } catch (error) {
-          if (/^503:/.test(String(error))) markDeliveryUnconfirmed(email, true);
+          if (String(error).startsWith("503:"))
+            markDeliveryUnconfirmed(email, true);
           throw error;
         }
       },
@@ -386,7 +387,7 @@ export function SettingsMembers({
           });
           markDeliveryUnconfirmed(email, false);
         } catch (error) {
-          if (!/^404:/.test(String(error))) throw error;
+          if (!String(error).startsWith("404:")) throw error;
           setRevokeUnsupported(true);
           setRevoking("");
           throw new Error(

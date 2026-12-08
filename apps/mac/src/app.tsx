@@ -1606,7 +1606,7 @@ function WorkspaceApp({
                     }
                     key={`${state.user}:${project}:${envSet}`}
                     project={selectedProject}
-                    user={state.user!}
+                    user={state.user}
                     initialSet={envSet}
                     repository={repository}
                   />

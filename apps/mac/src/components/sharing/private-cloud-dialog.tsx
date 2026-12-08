@@ -56,7 +56,7 @@ export function PrivateCloudDialog({
       context: { user: accountId, service: serviceOrigin },
     })
       .then((saved) => {
-        if (current) setIncludeTools(saved.includeToolCalls === true);
+        if (current) setIncludeTools(saved.includeToolCalls);
       })
       .catch((failure: unknown) => {
         if (current) setError(String(failure));

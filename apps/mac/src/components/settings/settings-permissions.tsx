@@ -964,8 +964,7 @@ export const SettingsPermissions = forwardRef<
                               ...conflict,
                               choices: {
                                 ...conflict.choices,
-                                [`${cell.role}:${cell.category}`]: value as
-                                  "draft" | "latest",
+                                [`${cell.role}:${cell.category}`]: value,
                               },
                             })
                           }

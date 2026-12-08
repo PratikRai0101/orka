@@ -93,7 +93,7 @@ async function handoffFixture(
           version: `version-${index}`,
           slug: `extra-memory-${index}`,
           title: `Extra project memory ${index + 1}`,
-          scope: (index % 2 === 0 ? "shared" : "local") as "shared" | "local",
+          scope: index % 2 === 0 ? ("shared" as const) : ("local" as const),
           preselected: false,
           byteSize: 1024 * (index + 1),
           redactionCount: 0,

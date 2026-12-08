@@ -20,7 +20,7 @@ const jsxLiterals =
 function declarationUsesLiteral(property: string, value: string) {
   if (
     /border(?:-[a-z]+)*-radius$/.test(property) ||
-    /font-size$/.test(property)
+    property.endsWith("font-size")
   )
     return lengths.test(value);
   if (/^(font-family|box-shadow)$/.test(property))

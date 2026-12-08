@@ -109,7 +109,7 @@ export function EnvDetail({
                         size="sm"
                         variant="primary"
                         disabled={disabled}
-                        onClick={() => void c.pull(set.setId)}
+                        onClick={() => c.pull(set.setId)}
                       >
                         Pull latest
                       </Button>
@@ -220,7 +220,7 @@ export function EnvDetail({
                             size="sm"
                             variant="tertiary"
                             disabled={disabled}
-                            onClick={() => void c.pull(set.setId)}
+                            onClick={() => c.pull(set.setId)}
                           >
                             Pull latest
                           </Button>

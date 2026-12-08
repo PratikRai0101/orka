@@ -39,7 +39,7 @@ export function useConnectProject() {
         paths,
         sourceId,
       });
-      if (connected === true) recordConnected();
+      if (connected) recordConnected();
       return true;
     },
     [startFeature],
@@ -136,7 +136,7 @@ export function useProjectSetup(
         id,
         paths: selection.folders,
       });
-      if (connected === true) recordConnected();
+      if (connected) recordConnected();
     } catch (error) {
       setFolderConnection({ ...connection, error: String(error) });
       return;

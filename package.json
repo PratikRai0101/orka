@@ -26,7 +26,8 @@
     "backend:update": "node scripts/update-backend.mjs",
     "test:repository-access": "bun scripts/repository-access-e2e.ts",
     "test:source-pin": "bun scripts/source-pin-e2e.ts",
-    "test:plugin-native": "python3 -B scripts/plugin-native-acceptance.py"
+    "test:plugin-native": "python3 -B scripts/plugin-native-acceptance.py",
+    "prepare": "scripts/install-hooks.sh"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",

@@ -249,7 +249,7 @@ test("copies consecutive transcript blocks exactly and rejects an incomplete sel
       };
     };
     const acrossBlocks = document.createRange();
-    acrossBlocks.setStart(first.firstChild!, first.textContent!.length - 13);
+    acrossBlocks.setStart(first.firstChild!, first.textContent.length - 13);
     acrossBlocks.setEnd(second.firstChild!, 12);
     const exact = copy(acrossBlocks);
     const incomplete = document.createRange();
@@ -259,8 +259,7 @@ test("copies consecutive transcript blocks exactly and rejects an incomplete sel
     return {
       exact,
       rejected,
-      expected:
-        first.textContent!.slice(-13) + second.textContent!.slice(0, 12),
+      expected: first.textContent.slice(-13) + second.textContent.slice(0, 12),
     };
   });
   expect(result.exact).toEqual({ stopped: true, text: result.expected });
