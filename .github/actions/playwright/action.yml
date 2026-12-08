@@ -1,0 +1,33 @@
+name: Set up a Playwright browser
+description: Restore the browser from main's cache and install its system packages.
+inputs:
+  browser:
+    description: chromium or webkit
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Read the Playwright version
+      id: version
+      shell: bash
+      run: echo "version=$(jq -r .version node_modules/playwright-core/package.json)" >> "$GITHUB_OUTPUT"
+    - name: Restore the browser
+      id: browser
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ inputs.browser }}-${{ steps.version.outputs.version }}
+        path: ~/.cache/ms-playwright
+    - name: Install the browser and its system packages
+      if: steps.browser.outputs.cache-hit != 'true'
+      shell: bash
+      run: bunx playwright install --with-deps ${{ inputs.browser }}
+    - name: Install the browser's system packages
+      if: steps.browser.outputs.cache-hit == 'true'
+      shell: bash
+      run: bunx playwright install-deps ${{ inputs.browser }}
+    - name: Seed the browser cache from main
+      if: steps.browser.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        key: ${{ steps.browser.outputs.cache-primary-key }}
+        path: ~/.cache/ms-playwright

@@ -35,6 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          filter: blob:none
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
@@ -48,9 +49,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          filter: blob:none
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
-      - run: cargo install cargo-audit --version 0.22.2 --locked
+      - name: Install checksum-verified cargo-audit
+        run: |
+          curl -fsSL "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.22.2/cargo-audit-x86_64-unknown-linux-gnu-v0.22.2.tgz" -o "$RUNNER_TEMP/cargo-audit.tgz"
+          echo "ab28a1bdb54db4d5d8ad5981cf1f959410370b3d28250dbd35f6a44248620e39  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP" --strip-components=1 cargo-audit-x86_64-unknown-linux-gnu-v0.22.2/cargo-audit
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       # age's P256/tagged-recipient path is unused, and curve25519-dalek's AVX-512
       # backend needs nightly; see docs/dependency-security.md.
-      - run: cargo audit --file apps/mac/src-tauri/Cargo.lock --ignore RUSTSEC-2026-0387 --ignore RUSTSEC-2026-0620
+      - run: cargo-audit audit --file apps/mac/src-tauri/Cargo.lock --ignore RUSTSEC-2026-0387 --ignore RUSTSEC-2026-0620
