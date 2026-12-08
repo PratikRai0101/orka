@@ -96,8 +96,8 @@ verify a restore using the existing operator procedure. The scripts migrate
 data; they do not deploy either application or stop a running daemon.
 
 1. Build the matching API and run its normal schema migration, then run
-   `bun run migrate:sources` for a data dry run and
-   `bun run migrate:sources -- --apply` to convert existing server projects.
+   `npm run migrate:sources` for a data dry run and
+   `npm run migrate:sources -- --apply` to convert existing server projects.
 2. On **every Mac**, run
    `python3 scripts/migrate-project-sources.py --database /path/to/account.sqlite`
    to inspect a cache, then repeat with `--apply`. Run this separately for each

@@ -102,7 +102,7 @@ jobs:
       - uses: ./.github/actions/setup
       - run: bun run check:repository
       - run: bun lint && bun fmt --check
-      - run: bun run typecheck && bun run test && bun run build
+      - run: bun check && bun run test && bun run build
       - run: bunx playwright install --with-deps webkit
       - run: bunx playwright test --config playwright.production.config.ts --project=webkit tests/ui/webkit-baseline.spec.ts
   frontend-ui-1:

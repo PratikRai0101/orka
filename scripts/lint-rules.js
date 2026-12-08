@@ -456,6 +456,34 @@ const webkitBaseline = {
   },
 };
 
+const explanatoryComment = {
+  meta: {
+    type: "suggestion",
+    docs: {
+      description:
+        "Reports comments that explain code, for the renderer comment baseline in scripts/agent-guidance.test.ts.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const provenance =
+      /^(?:\/\/\/?|\/\*)\s*(?:eslint-|oxlint-|@ts-|prettier-ignore|global\s|<reference)|@license|SPDX-License|Copyright|\badapted\b/i;
+    const sourceLink = /^(?:\/\/|\/\*)\s*https?:\/\/\S+\s*(?:\*\/)?$/;
+    return {
+      Program() {
+        for (const comment of context.sourceCode.getAllComments()) {
+          const text =
+            comment.type === "Line"
+              ? `//${comment.value}`
+              : `/*${comment.value}*/`;
+          if (provenance.test(text) || sourceLink.test(text.trim())) continue;
+          context.report({ node: comment, message: text });
+        }
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "orka" },
   rules: {
@@ -465,5 +493,6 @@ export default {
     "no-color-literal": noColorLiteral,
     "feature-boundaries": featureBoundaries,
     "webkit-baseline": webkitBaseline,
+    "explanatory-comment": explanatoryComment,
   },
 };

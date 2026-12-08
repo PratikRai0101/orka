@@ -234,7 +234,7 @@ Sessions never line-merge. Incoming updates/deletions stay staged while a sessio
 
 Use Orka Cloud or your own [Docker Compose server](../server/README.md). The public repository includes the server source and deployment tools; see [hosting and authentication](hosting-and-auth.md).
 
-Desktop checks are `bun run lint`, `bun run typecheck`, `bun run test` and `bun run test:ui`. The browser suite uses fixtures. Native service integration and two-Mac acceptance remain separate release checks.
+Desktop checks are `bun lint`, `bun check`, `bun run test` and `bun run test:ui`. The browser suite uses fixtures. Native service integration and two-Mac acceptance remain separate release checks.
 
 ### Project ENVs
 

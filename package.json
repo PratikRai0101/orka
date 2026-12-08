@@ -10,7 +10,6 @@
     "dev": "bun run --cwd apps/mac dev",
     "dev:profile": "bun scripts/dev-profile.ts",
     "build": "bun run --cwd apps/mac build",
-    "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts && bun run --cwd apps/mac test",
     "native:test": "cargo test --manifest-path apps/mac/src-tauri/Cargo.toml -- --test-threads=1",
     "package:local": "bun run mac -- --debug --bundles app --config src-tauri/tauri.test.conf.json && mkdir -p artifacts && scripts/make-installer.sh apps/mac/src-tauri/target/debug/bundle/macos/Orka.app artifacts/Portable-Workspace-local.dmg",
@@ -38,7 +37,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "tsx": "^4.20.6",
-    "typescript": "^5.9.3"
+    "typescript": "7.0.2"
   },
   "description": "Share project context across Macs with Orka Cloud or your own self-hosted service.",
   "engines": {
