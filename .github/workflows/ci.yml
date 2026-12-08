@@ -122,7 +122,28 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:ui -- --shard="$SHARD"
+      - name: Run Chromium tests
+        id: chromium
+        run: |
+          ORKA_UI_DIAGNOSTICS="$RUNNER_TEMP/chromium-summary.json" \
+            npm run test:ui -- --shard="$SHARD" --reporter=dot,./scripts/ci-ui-diagnostics.mjs
+      - name: Stage sanitized Chromium diagnostics
+        id: diagnostics
+        if: ${{ failure() && steps.chromium.outcome == 'failure' }}
+        run: |
+          output="$(mktemp -d "$RUNNER_TEMP/ui-diagnostics.XXXXXX")/summary.json"
+          if node scripts/ci-ui-diagnostics.mjs "$RUNNER_TEMP/chromium-summary.json" "$output"; then
+            printf 'path=%s\n' "$output" >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::Chromium failure diagnostics were unavailable or invalid.'
+          fi
+      - if: ${{ failure() && steps.diagnostics.outputs.path != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-diagnostics-${{ github.job }}-attempt-${{ github.run_attempt }}
+          path: ${{ steps.diagnostics.outputs.path }}
+          retention-days: 14
+          if-no-files-found: error
   frontend-ui-2:
     name: Frontend Chromium (2/6)
     runs-on: ubuntu-24.04
