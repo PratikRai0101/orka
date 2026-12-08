@@ -6,7 +6,7 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
-    # Preserve macOS 12 WebView, Node 24 and typed ESLint support until explicit migrations.
+    # Preserve macOS 12 WebView, Node 24 and typed lint support until explicit migrations.
     ignore:
       - dependency-name: tailwindcss
         update-types: ["version-update:semver-major"]

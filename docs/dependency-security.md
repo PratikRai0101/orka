@@ -10,12 +10,10 @@ Tailwind remains on 3.4 to preserve the macOS 12 WebView baseline. The desktop s
 
 ## JavaScript alert remediation: 16 November 2026
 
-Both npm workspaces use ESLint 10.15.0 and minimatch 11.0.8 to address
-[GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
-ESLint and its configuration array support minimatch 11 directly. TypeScript
-ESTree still requests minimatch 10, so each workspace has a narrowly scoped
-`@typescript-eslint/typescript-estree` override. Remove the override when an
-upstream TypeScript ESLint release supports the patched minimatch range.
+The server workspace uses ESLint 10.15.0 and minimatch 11.0.8 to address
+[GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249),
+with a narrowly scoped `@typescript-eslint/typescript-estree` override. The
+desktop workspace lints with `bun lint` and no longer installs ESLint.
 
 The independent `server/` workspace also locks Hono 4.13.19 and
 `@hono/node-server` 2.1.8, covering the

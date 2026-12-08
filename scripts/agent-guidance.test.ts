@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, normalize } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, matchesGlob, normalize } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { ESLint } from "eslint";
 import ts from "typescript";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -75,22 +84,38 @@ void test("package scripts named in docs exist", () => {
   assert.deepEqual(missing, []);
 });
 
-const eslint = new ESLint({ cwd: root });
+type LintConfig = {
+  rules: Record<string, unknown>;
+  overrides: { files: string[]; rules: Record<string, unknown> }[];
+};
+const lintConfig = JSON.parse(read(".oxlintrc.json")) as LintConfig;
+
+/** A rule's setting for one file, applying overrides in order as bun lint does. */
+function ruleFor(file: string, rule: string) {
+  let setting = lintConfig.rules[rule];
+  for (const override of lintConfig.overrides)
+    if (
+      override.files.some((glob) => matchesGlob(file, glob)) &&
+      rule in override.rules
+    )
+      setting = override.rules[rule];
+  return setting;
+}
+
 const rendererFiles = tracked.filter(
   (path) =>
     /^apps\/mac\/src\/.*\.tsx?$/.test(path) && !/\.test\.tsx?$/.test(path),
 );
-const restrictedPaths = (config: { rules?: Record<string, unknown> }) =>
+const restrictedPaths = (setting: unknown) =>
   (
-    ((config.rules?.["no-restricted-imports"] as unknown[]) ?? [])[1] as
+    (Array.isArray(setting) ? setting[1] : undefined) as
       { paths?: { name: string }[] } | undefined
   )?.paths?.map((entry) => entry.name) ?? [];
 
-void test("every renderer file keeps the dialog and native bridge import limits", async () => {
+void test("every renderer file keeps the dialog and native bridge import limits", () => {
   const lost: string[] = [];
   for (const file of rendererFiles) {
-    const config = await eslint.calculateConfigForFile(file);
-    const paths = restrictedPaths(config);
+    const paths = restrictedPaths(ruleFor(file, "no-restricted-imports"));
     const dialogOwner =
       file === "apps/mac/src/components/ui/modal.tsx" ||
       file.startsWith("apps/mac/src/components/onboarding/");
@@ -106,7 +131,7 @@ void test("every renderer file keeps the dialog and native bridge import limits"
   assert.deepEqual(
     lost,
     [],
-    "A later config block replaced these files' no-restricted-imports options. Merge the paths into one block.",
+    "A later override replaced these files' no-restricted-imports options. Merge the paths into one override.",
   );
 });
 
@@ -117,34 +142,59 @@ const allowlists = [
   "orka/no-color-literal",
 ];
 
-void test("lint allowlists only hold files that still need them", async () => {
-  const strict = new ESLint({
-    cwd: root,
-    overrideConfig: [
-      {
-        files: ["apps/mac/src/**/*.{ts,tsx}"],
-        rules: Object.fromEntries(allowlists.map((rule) => [rule, "error"])),
-      },
-    ],
-    ruleFilter: ({ ruleId }) => allowlists.includes(ruleId),
-  });
-  const stale: string[] = [];
-  for (const file of rendererFiles) {
-    const config = await eslint.calculateConfigForFile(file);
-    const exempt = allowlists.filter((rule) => {
-      const setting = config.rules?.[rule] as unknown;
-      return (Array.isArray(setting) ? setting[0] : setting) === 0;
-    });
-    if (!exempt.length) continue;
-    const [result] = await strict.lintFiles([file]);
-    const reported = new Set(result.messages.map((m) => m.ruleId));
-    for (const rule of exempt)
-      if (!reported.has(rule)) stale.push(`${file}: ${rule}`);
+/** Lints copies of files in a sandbox whose config turns every allowlisted rule back on. */
+function lintWithoutAllowlists(files: string[]) {
+  const sandbox = mkdtempSync(join(tmpdir(), "orka-allowlists-"));
+  try {
+    for (const entry of [
+      "scripts",
+      "node_modules",
+      "tsconfig.json",
+      "package.json",
+    ])
+      symlinkSync(join(root, entry), join(sandbox, entry));
+    const strict = structuredClone(lintConfig);
+    for (const override of strict.overrides)
+      for (const rule of allowlists)
+        if (override.rules[rule] === "off") override.rules[rule] = "error";
+    writeFileSync(join(sandbox, ".oxlintrc.json"), JSON.stringify(strict));
+    for (const file of files) {
+      mkdirSync(dirname(join(sandbox, file)), { recursive: true });
+      cpSync(join(root, file), join(sandbox, file));
+    }
+    const result = spawnSync(
+      "bun",
+      ["lint", "--no-script", "--no-type-aware", "--format", "json", ...files],
+      { cwd: sandbox, encoding: "utf8" },
+    );
+    assert.ok(result.stdout.startsWith("{"), result.stdout + result.stderr);
+    return (
+      JSON.parse(result.stdout) as {
+        diagnostics: { code: string; filename: string }[];
+      }
+    ).diagnostics;
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
   }
+}
+
+void test("lint allowlists only hold files that still need them", () => {
+  const exempt = rendererFiles.flatMap((file) =>
+    allowlists
+      .filter((rule) => ruleFor(file, rule) === "off")
+      .map((rule) => ({ file, rule })),
+  );
+  const reported = new Set(
+    lintWithoutAllowlists([...new Set(exempt.map(({ file }) => file))]).map(
+      ({ code, filename }) => `${filename}: orka/${code.slice(5, -1)}`,
+    ),
+  );
   assert.deepEqual(
-    stale,
+    exempt
+      .map(({ file, rule }) => `${file}: ${rule}`)
+      .filter((entry) => !reported.has(entry)),
     [],
-    "Remove these files from the rule's allowlist in eslint.config.js.",
+    "Remove these files from the rule's allowlist in .oxlintrc.json.",
   );
 });
 
@@ -157,7 +207,9 @@ void test("lint suppressions stay at their reviewed baseline", () => {
         path !== "scripts/agent-guidance.test.ts",
     )
     .flatMap((path) =>
-      [...read(path).matchAll(/eslint-disable[\w-]*/g)].map(() => path),
+      [...read(path).matchAll(/(?:eslint|oxlint)-disable[\w-]*/g)].map(
+        () => path,
+      ),
     );
   assert.deepEqual(
     suppressions,
@@ -255,10 +307,35 @@ void test("renderer code adds no explanatory comments", () => {
   );
 });
 
-void test("lint skips locally installed agent skills", async () => {
-  for (const path of [
-    ".claude/skills/example/scripts/tool.ts",
-    ".agents/skills/example/scripts/tool.js",
-  ])
-    assert.ok(await eslint.isPathIgnored(path), path);
+void test("lint skips locally installed agent skills", () => {
+  for (const [path, linted] of [
+    [".claude/skills/example/scripts/tool.ts", 0],
+    [".agents/skills/example/scripts/tool.js", 0],
+    ["tests/zz-skills-control.ts", 1],
+  ] as const) {
+    const sandbox = mkdtempSync(join(tmpdir(), "orka-skills-lint-"));
+    try {
+      for (const entry of [
+        ".oxlintrc.json",
+        "scripts",
+        "node_modules",
+        "tsconfig.json",
+        "package.json",
+      ])
+        symlinkSync(join(root, entry), join(sandbox, entry));
+      mkdirSync(dirname(join(sandbox, path)), { recursive: true });
+      writeFileSync(join(sandbox, path), "export const a = 1;\n");
+      const { stdout } = spawnSync(
+        "bun",
+        ["lint", "--no-script", "--no-type-aware", "--format", "json", path],
+        { cwd: sandbox, encoding: "utf8" },
+      );
+      const report = JSON.parse(stdout.slice(stdout.indexOf("{"))) as {
+        number_of_files: number;
+      };
+      assert.equal(report.number_of_files, linted, path);
+    } finally {
+      rmSync(sandbox, { recursive: true, force: true });
+    }
+  }
 });

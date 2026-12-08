@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 
 const schemaVersion = 1;
-const failureStatuses = ["failed", "timedout", "interrupted"];
+const failureStatuses = new Set(["failed", "timedout", "interrupted"]);
 const outcomes = ["expected", "unexpected", "flaky", "skipped"];
 
 export default class ChromiumDiagnosticsReporter {
@@ -18,7 +18,7 @@ export default class ChromiumDiagnosticsReporter {
 
   onEnd({ status }) {
     const path = process.env.ORKA_UI_DIAGNOSTICS;
-    if (!path || !failureStatuses.includes(status)) return;
+    if (!path || !failureStatuses.has(status)) return;
 
     const counts = { expected: 0, unexpected: 0, flaky: 0, skipped: 0 };
     for (const test of this.suite?.allTests() ?? []) counts[test.outcome()]++;
@@ -57,7 +57,7 @@ function stageSummary(input, output) {
   if (
     Object.keys(extra).length !== 0 ||
     version !== schemaVersion ||
-    !failureStatuses.includes(status) ||
+    !failureStatuses.has(status) ||
     !counts ||
     Object.keys(counts).length !== outcomes.length ||
     !outcomes.every((outcome) => {

@@ -133,7 +133,7 @@ function ConsentPermissions({
           </div>
           <ul className="plugin-permissions" aria-label="Requested permissions">
             {preview.permissionDescriptions.map((description, index) => {
-              const requested = preview.scopes[index]!;
+              const requested = preview.scopes[index];
               return (
                 <li key={requested}>
                   <label className="connector-permission">

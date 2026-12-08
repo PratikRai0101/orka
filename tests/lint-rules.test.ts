@@ -1,34 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { ESLint } from "eslint";
-
-const eslint = new ESLint({
-  cwd: fileURLToPath(new URL("..", import.meta.url)),
-  overrideConfig: [
-    {
-      files: ["apps/mac/src/**/*.{ts,tsx}"],
-      languageOptions: { parserOptions: { projectService: false } },
-      rules: {
-        "@typescript-eslint/no-floating-promises": "off",
-        "@typescript-eslint/no-misused-promises": "off",
-      },
-    },
-  ],
-});
+import { lintRuleIds } from "./lint-sandbox.js";
 
 async function rules(code: string, file = "ui/zz-lint-sample.tsx") {
   return rendererRules(code, `components/${file}`);
 }
 
 async function rendererRules(code: string, file: string) {
-  const [result] = await eslint.lintText(code, {
-    filePath: `apps/mac/src/${file}`,
-  });
-  assert.equal(result.fatalErrorCount, 0, JSON.stringify(result.messages));
-  return result.messages
-    .map((message) => message.ruleId)
-    .filter((rule) => rule?.startsWith("orka/"));
+  return (await lintRuleIds(code, `apps/mac/src/${file}`))
+    .filter((rule) => rule.startsWith("orka("))
+    .map((rule) => `orka/${rule.slice(5, -1)}`);
+}
+
+async function restrictedRules(code: string, file: string) {
+  return (await lintRuleIds(code, `apps/mac/src/components/${file}`))
+    .filter((rule) => /^eslint\(no-restricted-(imports|syntax)\)$/.test(rule))
+    .map((rule) => rule.slice(7, -1));
 }
 
 await test("error wording is classified, not matched on screen", async () => {
@@ -311,4 +298,63 @@ await test("renderer code runs on the macOS 12.0 WebKit", async () => {
     "export const a = (l: number[]) => [...l].sort();",
   ])
     assert.deepEqual(await rules(code), [], code);
+});
+
+await test("dialogs and native commands go through their owners", async () => {
+  const dialog =
+    'import * as D from "@radix-ui/react-dialog";\nexport default D;';
+  const invoke =
+    'import { invoke } from "@tauri-apps/api/core";\nexport default invoke;';
+  const dynamic = "export const load = (m: string) => import(m);";
+  for (const code of [
+    dialog,
+    invoke,
+    'import { core } from "@tauri-apps/api";\nexport default core;',
+  ])
+    assert.deepEqual(
+      await restrictedRules(code, "ui/zz-lint-sample.tsx"),
+      ["no-restricted-imports"],
+      code,
+    );
+  for (const code of [
+    dynamic,
+    'export const load = () => import("@tauri-apps/api/core");',
+    "export const load = () => import(`@tauri-apps/api/core`);",
+  ])
+    assert.deepEqual(
+      await restrictedRules(code, "ui/zz-lint-sample.tsx"),
+      ["no-restricted-syntax"],
+      code,
+    );
+  assert.deepEqual(await restrictedRules(dialog, "ui/modal.tsx"), []);
+  assert.deepEqual(await restrictedRules(invoke, "ui/modal.tsx"), [
+    "no-restricted-imports",
+  ]);
+  assert.deepEqual(
+    await restrictedRules(invoke, "platform/product-command.ts"),
+    [],
+  );
+  assert.deepEqual(
+    await restrictedRules(dynamic, "platform/product-command.ts"),
+    [],
+  );
+  assert.deepEqual(
+    await restrictedRules(dialog, "platform/product-command.ts"),
+    ["no-restricted-imports"],
+  );
+  assert.deepEqual(
+    await restrictedRules(dialog, "onboarding/zz-lint-sample.tsx"),
+    [],
+  );
+  assert.deepEqual(
+    await restrictedRules(invoke, "onboarding/zz-lint-sample.tsx"),
+    ["no-restricted-imports"],
+  );
+  assert.deepEqual(
+    await restrictedRules(
+      `${dialog}\n${invoke.replace("export default invoke;", "export { invoke };")}`,
+      "onboarding/zz-lint-sample.test.tsx",
+    ),
+    [],
+  );
 });

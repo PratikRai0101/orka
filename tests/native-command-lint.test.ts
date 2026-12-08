@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ESLint } from "eslint";
+import { lintRuleIds } from "./lint-sandbox.js";
 
 await test("renderer lint keeps Tauri invoke on the typed bridge", async () => {
-  const eslint = new ESLint();
   const filePath = "apps/mac/src/components/workspace/use-workspace.ts";
   const cases = [
     [
@@ -44,9 +43,12 @@ await test("renderer lint keeps Tauri invoke on the typed bridge", async () => {
   ] as const;
 
   for (const [source, restrictedBy] of cases) {
-    const [result] = await eslint.lintText(source, { filePath });
     assert.deepEqual(
-      result.messages.map(({ ruleId }) => ruleId),
+      (await lintRuleIds(source, filePath))
+        .filter((rule) =>
+          /^eslint\(no-restricted-(imports|syntax)\)$/.test(rule),
+        )
+        .map((rule) => rule.slice(7, -1)),
       restrictedBy ? [restrictedBy] : [],
       source,
     );

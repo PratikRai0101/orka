@@ -312,9 +312,9 @@ const featureBoundaries = {
     schema: [allowlist, allowlist, allowlist],
     messages: {
       boundary:
-        "{{from}} may not import from {{to}}. Move the shared piece down into ui, platform or lib, or add the dependency to featureDependencies in eslint.config.js with a reason.",
+        "{{from}} may not import from {{to}}. Move the shared piece down into ui, platform or lib, or add the dependency to the orka/feature-boundaries options in .oxlintrc.config.js with a reason.",
       unconfigured:
-        "{{file}} must live in a renderer folder listed in featureDependencies in eslint.config.js.",
+        "{{file}} must live in a renderer folder listed in the orka/feature-boundaries options in .oxlintrc.config.js.",
     },
   },
   create(context) {
@@ -457,6 +457,7 @@ const webkitBaseline = {
 };
 
 export default {
+  meta: { name: "orka" },
   rules: {
     "no-error-text-match": noErrorTextMatch,
     "no-direct-web-link": noDirectWebLink,

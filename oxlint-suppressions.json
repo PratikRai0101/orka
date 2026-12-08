@@ -1,0 +1,646 @@
+{
+  "apps/mac/src/app.tsx": {
+    "typescript/no-unnecessary-type-assertion": {
+      "count": 1
+    },
+    "typescript/no-unnecessary-type-conversion": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/access/governance-dialog.tsx": {
+    "react/memo-dependencies": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/access/member-names.tsx": {
+    "react/jsx-no-constructed-context-values": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/access/request-access.tsx": {
+    "jsx-a11y/label-has-associated-control": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/connectors/plugin-authorization.tsx": {
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/dev/design-system.tsx": {
+    "jsx-a11y/label-has-associated-control": {
+      "count": 4
+    }
+  },
+  "apps/mac/src/components/env/apply-dialog.tsx": {
+    "jsx-a11y/label-has-associated-control": {
+      "count": 1
+    },
+    "jsx-a11y/no-autofocus": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/env/device-dialog.tsx": {
+    "jsx-a11y/no-autofocus": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/env/env-detail.tsx": {
+    "typescript/no-meaningless-void-operator": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/env/import-dialog.tsx": {
+    "jsx-a11y/label-has-associated-control": {
+      "count": 1
+    },
+    "jsx-a11y/no-autofocus": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/inbox/inbox-icons.tsx": {
+    "react/no-children-prop": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/inbox/inbox-thread.tsx": {
+    "react/purity": {
+      "count": 1
+    },
+    "unicorn/no-array-reverse": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/inbox/inbox.tsx": {
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 1
+    },
+    "react/purity": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/library/collection-skeleton.tsx": {
+    "jsx-a11y/control-has-associated-label": {
+      "count": 2
+    },
+    "react/no-array-index-key": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/library/index-table.tsx": {
+    "jsx-a11y/control-has-associated-label": {
+      "count": 1
+    },
+    "react/purity": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/library/list-peek.tsx": {
+    "react/purity": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/library/resource-index.tsx": {
+    "react/no-array-index-key": {
+      "count": 2
+    },
+    "react/no-unstable-nested-components": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/library/resource-menu.tsx": {
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 3
+    },
+    "react/jsx-no-constructed-context-values": {
+      "count": 1
+    },
+    "react/no-object-type-as-default-prop": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/menu-bar/menu-bar.tsx": {
+    "jsx-a11y/no-noninteractive-element-interactions": {
+      "count": 1
+    },
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/onboarding/onboarding.tsx": {
+    "jsx-a11y/img-redundant-alt": {
+      "count": 1
+    },
+    "react/purity": {
+      "count": 1
+    },
+    "typescript/no-unnecessary-type-conversion": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/onboarding/profile-step.tsx": {
+    "jsx-a11y/img-redundant-alt": {
+      "count": 1
+    },
+    "typescript/no-base-to-string": {
+      "count": 1
+    },
+    "unicorn/prefer-add-event-listener": {
+      "count": 4
+    }
+  },
+  "apps/mac/src/components/onboarding/recovery-step.tsx": {
+    "react/no-array-index-key": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/onboarding/use-onboarding.ts": {
+    "promise/no-callback-in-promise": {
+      "count": 2
+    },
+    "typescript/no-unnecessary-boolean-literal-compare": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/platform/workspace-cache.test.tsx": {
+    "vitest/no-conditional-expect": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/platform/workspace-cache.tsx": {
+    "typescript/no-extraneous-class": {
+      "count": 1
+    },
+    "typescript/unbound-method": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/projects/project-invite-dialog.tsx": {
+    "jsx-a11y/no-autofocus": {
+      "count": 1
+    },
+    "typescript/no-unnecessary-boolean-literal-compare": {
+      "count": 1
+    },
+    "unicorn/prefer-string-starts-ends-with": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/projects/project-invite.ts": {
+    "unicorn/prefer-string-starts-ends-with": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/projects/project-setup.tsx": {
+    "jsx-a11y/no-autofocus": {
+      "count": 2
+    },
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/projects/repository-connections.tsx": {
+    "typescript/no-unnecessary-type-assertion": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/projects/source-folders.tsx": {
+    "unicorn/prefer-array-find": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/projects/use-project-setup.ts": {
+    "typescript/no-unnecessary-boolean-literal-compare": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/projects/use-repositories.ts": {
+    "typescript/no-unnecessary-boolean-literal-compare": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/reader/file-diff.tsx": {
+    "react/no-array-index-key": {
+      "count": 3
+    }
+  },
+  "apps/mac/src/components/reader/file-review.tsx": {
+    "react/no-object-type-as-default-prop": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/reader/markdown-blocks.tsx": {
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/reader/markdown-properties.tsx": {
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/reader/mermaid-diagram.tsx": {
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/reader/pierre-diff.tsx": {
+    "unicorn/prefer-add-event-listener": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/reader/resource-content.tsx": {
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 1
+    },
+    "react/no-array-index-key": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/sessions/session-detail.tsx": {
+    "react/no-unstable-nested-components": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/sessions/session-launcher.tsx": {
+    "jsx-a11y/control-has-associated-label": {
+      "count": 2
+    },
+    "jsx-a11y/interactive-supports-focus": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/sessions/session-view.tsx": {
+    "react/incompatible-library": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/sessions/transcript-reader.tsx": {
+    "jsx-a11y/no-noninteractive-element-interactions": {
+      "count": 1
+    },
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 1
+    },
+    "react/incompatible-library": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/sessions/use-session-messages.ts": {
+    "typescript/no-extraneous-class": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/sessions/use-session-titles.ts": {
+    "no-unmodified-loop-condition": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/settings/codex-trust-notices.tsx": {
+    "unicorn/prefer-array-find": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/settings/settings-danger.tsx": {
+    "jsx-a11y/no-autofocus": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/settings/settings-members.tsx": {
+    "unicorn/prefer-string-starts-ends-with": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/settings/settings-permissions.tsx": {
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 2
+    },
+    "typescript/no-unnecessary-type-assertion": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/settings/settings-profile.tsx": {
+    "jsx-a11y/img-redundant-alt": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/settings/settings-sections.tsx": {
+    "unicorn/prefer-array-find": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/sharing/browser-handoff-dialog.test.tsx": {
+    "typescript/no-extraneous-class": {
+      "count": 1
+    },
+    "typescript/no-unnecessary-type-conversion": {
+      "count": 2
+    },
+    "typescript/unbound-method": {
+      "count": 2
+    },
+    "vitest/no-conditional-expect": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/sharing/private-cloud-dialog.tsx": {
+    "typescript/no-unnecessary-boolean-literal-compare": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/sharing/request-review.tsx": {
+    "react/no-array-index-key": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/sharing/reviews-page.tsx": {
+    "jsx-a11y/control-has-associated-label": {
+      "count": 1
+    },
+    "react/jsx-key": {
+      "count": 7
+    }
+  },
+  "apps/mac/src/components/sharing/share-dialog.tsx": {
+    "jsx-a11y/label-has-associated-control": {
+      "count": 1
+    },
+    "typescript/no-unnecessary-boolean-literal-compare": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/skills/global-skill-import.tsx": {
+    "jsx-a11y/no-autofocus": {
+      "count": 1
+    },
+    "jsx-a11y/no-noninteractive-element-interactions": {
+      "count": 2
+    },
+    "jsx-a11y/no-static-element-interactions": {
+      "count": 1
+    },
+    "react/no-array-index-key": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/skills/skill-action-tooltip.tsx": {
+    "jsx-a11y/click-events-have-key-events": {
+      "count": 1
+    },
+    "jsx-a11y/no-static-element-interactions": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/skills/skill-detail.tsx": {
+    "react/no-array-index-key": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/skills/skill-review-overlay.tsx": {
+    "typescript/no-unnecessary-boolean-literal-compare": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/skills/use-skill-summaries.ts": {
+    "no-unmodified-loop-condition": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/sync/session-recovery.ts": {
+    "typescript/no-unnecessary-boolean-literal-compare": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/sync/sync-menu.tsx": {
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 1
+    },
+    "react/immutability": {
+      "count": 2
+    },
+    "react/no-array-index-key": {
+      "count": 1
+    },
+    "react/no-object-type-as-default-prop": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/ui/item-menu.test.tsx": {
+    "react/jsx-key": {
+      "count": 1
+    },
+    "typescript/no-extraneous-class": {
+      "count": 1
+    },
+    "vitest/valid-expect": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/ui/modal.tsx": {
+    "jsx-a11y/no-noninteractive-tabindex": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/ui/switch.tsx": {
+    "jsx-a11y/role-has-required-aria-props": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/ui/toasts.tsx": {
+    "jsx-a11y/no-static-element-interactions": {
+      "count": 1
+    },
+    "react/immutability": {
+      "count": 1
+    },
+    "unicorn/prefer-string-starts-ends-with": {
+      "count": 2
+    }
+  },
+  "apps/mac/src/components/workspace/project-home.tsx": {
+    "react/purity": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/components/workspace/project-navigation.tsx": {
+    "jsx-a11y/interactive-supports-focus": {
+      "count": 1
+    }
+  },
+  "apps/mac/src/onboarding-preview.ts": {
+    "unicorn/require-module-specifiers": {
+      "count": 1
+    }
+  },
+  "scripts/dependency-licenses.ts": {
+    "typescript/no-unnecessary-type-assertion": {
+      "count": 2
+    }
+  },
+  "scripts/design-system-preview.ts": {
+    "import/no-named-as-default-member": {
+      "count": 2
+    }
+  },
+  "scripts/desktop-update-policy.mjs": {
+    "typescript/require-array-sort-compare": {
+      "count": 1
+    }
+  },
+  "scripts/profile-e2e.ts": {
+    "typescript/no-unnecessary-type-parameters": {
+      "count": 1
+    }
+  },
+  "scripts/repository-access-e2e.ts": {
+    "no-unmodified-loop-condition": {
+      "count": 1
+    }
+  },
+  "tests/design-literals.test.ts": {
+    "import/no-named-as-default-member": {
+      "count": 1
+    },
+    "unicorn/prefer-string-starts-ends-with": {
+      "count": 1
+    }
+  },
+  "tests/pierre-diffs-compat.test.ts": {
+    "typescript/no-extraneous-class": {
+      "count": 5
+    }
+  },
+  "tests/ui/auth.spec.ts": {
+    "unicorn/prefer-array-find": {
+      "count": 2
+    }
+  },
+  "tests/ui/browser-handoff.spec.ts": {
+    "typescript/no-unnecessary-type-assertion": {
+      "count": 1
+    },
+    "unicorn/prefer-array-find": {
+      "count": 1
+    }
+  },
+  "tests/ui/devices.spec.ts": {
+    "import/no-named-as-default": {
+      "count": 1
+    }
+  },
+  "tests/ui/fixtures/design-measure.ts": {
+    "import/no-named-as-default-member": {
+      "count": 1
+    }
+  },
+  "tests/ui/fixtures/detail-gallery.ts": {
+    "typescript/no-base-to-string": {
+      "count": 1
+    }
+  },
+  "tests/ui/fixtures/repository-connections.ts": {
+    "typescript/no-unnecessary-type-conversion": {
+      "count": 1
+    },
+    "typescript/restrict-template-expressions": {
+      "count": 2
+    }
+  },
+  "tests/ui/fixtures/settings.ts": {
+    "typescript/no-unnecessary-type-assertion": {
+      "count": 1
+    }
+  },
+  "tests/ui/global-skills.spec.ts": {
+    "no-unsafe-optional-chaining": {
+      "count": 1
+    }
+  },
+  "tests/ui/governance.spec.ts": {
+    "typescript/no-base-to-string": {
+      "count": 1
+    },
+    "unicorn/no-array-fill-with-reference-type": {
+      "count": 1
+    }
+  },
+  "tests/ui/markdown-reader.spec.ts": {
+    "import/no-named-as-default": {
+      "count": 1
+    }
+  },
+  "tests/ui/menu-bar.spec.ts": {
+    "unicorn/prefer-array-find": {
+      "count": 1
+    }
+  },
+  "tests/ui/metadata-loading.spec.ts": {
+    "typescript/require-array-sort-compare": {
+      "count": 2
+    }
+  },
+  "tests/ui/onboarding.spec.ts": {
+    "unicorn/prefer-array-find": {
+      "count": 11
+    },
+    "unicorn/prefer-set-has": {
+      "count": 1
+    }
+  },
+  "tests/ui/plugin-connections.spec.ts": {
+    "typescript/unbound-method": {
+      "count": 1
+    }
+  },
+  "tests/ui/project-home.spec.ts": {
+    "typescript/restrict-template-expressions": {
+      "count": 3
+    }
+  },
+  "tests/ui/project-sharing.spec.ts": {
+    "typescript/no-unnecessary-type-assertion": {
+      "count": 3
+    }
+  },
+  "tests/ui/queued-upload-review.spec.ts": {
+    "no-unsafe-optional-chaining": {
+      "count": 1
+    }
+  },
+  "tests/ui/repository-connections.spec.ts": {
+    "unicorn/no-array-fill-with-reference-type": {
+      "count": 1
+    },
+    "unicorn/prefer-array-find": {
+      "count": 3
+    }
+  },
+  "tests/ui/resource-context-menu.spec.ts": {
+    "no-unsafe-optional-chaining": {
+      "count": 1
+    }
+  },
+  "tests/ui/resource-detail.spec.ts": {
+    "typescript/no-base-to-string": {
+      "count": 1
+    },
+    "typescript/unbound-method": {
+      "count": 1
+    }
+  },
+  "tests/ui/resource-navigation.spec.ts": {
+    "typescript/no-base-to-string": {
+      "count": 1
+    }
+  },
+  "tests/ui/skills-index.spec.ts": {
+    "typescript/no-unnecessary-type-assertion": {
+      "count": 2
+    }
+  },
+  "tests/ui/transcript-reader.spec.ts": {
+    "typescript/no-unnecessary-type-assertion": {
+      "count": 3
+    }
+  }
+}
