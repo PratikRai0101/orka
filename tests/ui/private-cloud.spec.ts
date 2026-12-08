@@ -88,6 +88,7 @@ test("team session previews are compact by default on a compatible service", asy
   await expect(
     dialog.getByText(/read this compressed conversation/),
   ).toBeVisible();
+  await expect(dialog.getByText(/project-relative file paths/)).toHaveCount(0);
   const tools = dialog.getByRole("switch", {
     name: "Include tool calls and results",
   });
@@ -115,4 +116,60 @@ test("team session previews are compact by default on a compatible service", asy
         }),
       ]),
     );
+});
+
+test("selected team sharing discloses file paths before submitting the frozen preview", async ({
+  page,
+}) => {
+  await resourceLibraryFixture(page, {
+    teamCompactSessions: true,
+    teamSessionFiles: true,
+  });
+  await openSessionMenu(page, "Private session notes");
+  await page.getByRole("menuitem", { name: "Share with team…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Share with team" });
+  await expect(dialog.getByText(/project-relative file paths/)).toBeVisible();
+  const shares = () =>
+    page.evaluate(() =>
+      (window as unknown as LibraryWindow).library.calls.filter(
+        (call) => call.args.action === "share",
+      ),
+    );
+  expect(await shares()).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Share with team" }).click();
+  await expect
+    .poll(shares)
+    .toMatchObject([{ args: { input: { previewToken: "team-no-tools" } } }]);
+});
+
+test("a live full Pi preview requires disclosure even with cached compact support", async ({
+  page,
+}) => {
+  await resourceLibraryFixture(page, {
+    teamCompactSessions: true,
+    compactTeamPreviewDisabled: true,
+    piSession: true,
+  });
+  await openSessionMenu(page, "Private Pi session");
+  await page.getByRole("menuitem", { name: "Share with team…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Share with team" });
+  const confirm = dialog.getByRole("checkbox", {
+    name: "Include the complete Pi session",
+  });
+  const upload = dialog.getByRole("button", { name: "Share with team" });
+  await expect(confirm).toBeVisible();
+  await expect(upload).toBeDisabled();
+  await expect(dialog.getByRole("switch")).toHaveCount(0);
+  await confirm.check();
+  await upload.click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as LibraryWindow).library.calls.find(
+            (call) => call.args.action === "share",
+          )?.args.input,
+      ),
+    )
+    .toMatchObject({ acknowledgedPiPreviewToken: "full-pi-session" });
 });

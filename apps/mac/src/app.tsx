@@ -79,6 +79,7 @@ import {
   type ReviewsView,
 } from "./components/sharing/reviews-page.js";
 import { ReviewStepper } from "./components/sharing/review-stepper.js";
+import { SessionFilesNotice } from "./components/sharing/session-files-notice.js";
 import { RepositoryConnections } from "./components/projects/repository-connections.js";
 import { useBackgroundRepositoryAccess } from "./components/projects/use-repositories.js";
 import { RepositoryFilter } from "./components/projects/repository-filter.js";
@@ -1814,6 +1815,13 @@ function WorkspaceApp({
           />
         )}
         {connectorDialog}
+        {state.sessionFilesNoticePending && state.config?.apiUrl && (
+          <SessionFilesNotice
+            key={workspaceScope}
+            user={state.user}
+            service={state.config.apiUrl}
+          />
+        )}
       </div>
     </ResourceMenuProvider>
   );

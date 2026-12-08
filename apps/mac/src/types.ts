@@ -115,6 +115,7 @@ export interface SyncQueueEntry {
   cancelRequested?: boolean;
 }
 export interface Snapshot {
+  sessionFilesNoticePending?: boolean;
   onboarding?: import("./components/onboarding/model.js").OnboardingInfo;
   accountProfile?:
     import("./components/onboarding/model.js").AccountProfile | null;

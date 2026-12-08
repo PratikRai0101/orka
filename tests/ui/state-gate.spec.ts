@@ -68,7 +68,68 @@ const connectorConsent = async (page: Page) => {
   return dialog;
 };
 
+test("automatic sharing waits for the upgraded account to acknowledge file paths", async ({
+  page,
+}) => {
+  await settingsFixture(page, {
+    openSettings: false,
+    pendingSessionFilesNotice: true,
+  });
+  const dialog = page.getByRole("dialog", {
+    name: "File paths in automatic sharing",
+  });
+  await expect(dialog.getByText(/project-relative file paths/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Later" }).click();
+  await expect(dialog).toHaveCount(0);
+  const noticePending = () =>
+    page.evaluate(
+      () =>
+        (
+          window as Window & {
+            settingsState?: { sessionFilesNoticePending: boolean };
+          }
+        ).settingsState?.sessionFilesNoticePending,
+    );
+  expect(await noticePending()).toBe(true);
+  await page.reload();
+  await dialog.getByRole("button", { name: "Got it" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await noticePending()).toBe(false);
+});
+
 const states: Record<string, State> = {
+  "automatic sharing: session file paths": {
+    kind: "dialog",
+    trapFocus: true,
+    open: async (page) => {
+      await settingsFixture(page, {
+        openSettings: false,
+        pendingSessionFilesNotice: true,
+      });
+      return page.getByRole("dialog", {
+        name: "File paths in automatic sharing",
+      });
+    },
+  },
+  "automatic sharing: session file paths save failure": {
+    kind: "dialog",
+    trapFocus: true,
+    open: async (page) => {
+      await settingsFixture(page, {
+        openSettings: false,
+        pendingSessionFilesNotice: true,
+        failSessionFilesNotice: true,
+      });
+      const dialog = page.getByRole("dialog", {
+        name: "File paths in automatic sharing",
+      });
+      await dialog.getByRole("button", { name: "Got it" }).click();
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Couldn’t save your acknowledgment",
+      );
+      return dialog;
+    },
+  },
   "connector: approval": {
     kind: "dialog",
     trapFocus: true,

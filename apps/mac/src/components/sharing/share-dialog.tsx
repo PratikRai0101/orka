@@ -274,9 +274,11 @@ export function ShareDialog({
     online: state.sync?.online !== false,
   });
 
+  const previewIsCompact = preview
+    ? preview.compactSession === true
+    : compactSession;
   const piSession =
-    !compactSession &&
-    !preview?.compactSession &&
+    !previewIsCompact &&
     (resource.source === "pi" || Boolean(preview?.piScope));
   const piConfirmed =
     preview !== null && acknowledgedPiToken === preview.previewToken;
@@ -434,6 +436,7 @@ export function ShareDialog({
     : `${files.length} ${files.length === 1 ? "file" : "files"}`;
   const detail = `${count} · ${fileSize(bytes)}`;
   const piWarningId = React.useId();
+  const compactScopeId = React.useId();
   const projectName = project
     ? `${project.name}${state.config?.mode === "self-hosted" ? " · Self-hosted" : ""}`
     : "";
@@ -475,7 +478,13 @@ export function ShareDialog({
             size="sm"
             className="share-dialog-action"
             aria-describedby={
-              piSession && status.action === "share" ? piWarningId : undefined
+              status.action === "share" && preview
+                ? piSession
+                  ? piWarningId
+                  : preview.compactSession
+                    ? compactScopeId
+                    : undefined
+                : undefined
             }
             disabled={
               status.actionDisabled ||
@@ -508,21 +517,25 @@ export function ShareDialog({
             {detail}
           </p>
         </div>
-        {compactSession && toolChoice !== null && status.action === "share" && (
-          <label className="share-dialog-pi-consent">
-            <Switch
-              checked={toolChoice}
-              disabled={context.busy}
-              onChange={(event) => {
-                setPreview(null);
-                setToolChoice(event.currentTarget.checked);
-              }}
-            />
-            Include tool calls and results
-          </label>
-        )}
+        {previewIsCompact &&
+          toolChoice !== null &&
+          status.action === "share" && (
+            <label className="share-dialog-pi-consent">
+              <Switch
+                checked={toolChoice}
+                disabled={context.busy}
+                onChange={(event) => {
+                  setPreview(null);
+                  setToolChoice(event.currentTarget.checked);
+                }}
+              />
+              Include tool calls and results
+            </label>
+          )}
         {preview?.compactSession && (
-          <p className="share-dialog-scope-note">{preview.note}</p>
+          <p className="share-dialog-scope-note" id={compactScopeId}>
+            {preview.note}
+          </p>
         )}
         {piSession && (
           <p

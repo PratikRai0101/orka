@@ -47,6 +47,8 @@ export async function resourceLibraryFixture(
     browserHandoffs?: boolean;
     privateCloud?: boolean;
     teamCompactSessions?: boolean;
+    teamSessionFiles?: boolean;
+    compactTeamPreviewDisabled?: boolean;
     browserHandoffSkills?: boolean;
     piSession?: boolean;
     antigravitySession?: boolean;
@@ -374,6 +376,17 @@ export async function resourceLibraryFixture(
             args.action === "preview-share"
           ) {
             const input = args.input as Record<string, unknown>;
+            if (
+              options.compactTeamPreviewDisabled &&
+              input.resourceId === "session-pi"
+            )
+              return {
+                title: "Private Pi session",
+                previewToken: "full-pi-session",
+                piScope: { entries: 24, offBranchEntries: 7 },
+                files: [{ path: "session.jsonl", size: 1200 }],
+                note: "This snapshot includes all saved branches, including abandoned branches, tool records and reasoning omitted from the reader.",
+              };
             return {
               title: "Private session notes",
               previewToken: input.includeToolCalls
@@ -386,7 +399,9 @@ export async function resourceLibraryFixture(
                   size: input.includeToolCalls ? 900 : 300,
                 },
               ],
-              note: "Team members can read this compressed conversation and use it to start a continuation.",
+              note: options.teamSessionFiles
+                ? "Team members can see this conversation and any project-relative file paths it touched."
+                : "Team members can read this compressed conversation and use it to start a continuation.",
             };
           }
           if (command === "sync_progress")

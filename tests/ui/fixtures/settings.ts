@@ -112,6 +112,8 @@ export async function settingsFixture(
     profileSupported?: boolean;
     missingPreferences?: boolean;
     memoryNewestEditWins?: boolean;
+    pendingSessionFilesNotice?: boolean;
+    failSessionFilesNotice?: boolean;
     failInitial?: boolean;
     cachedMembers?: boolean;
     olderService?: boolean;
@@ -272,7 +274,12 @@ export async function settingsFixture(
                 folderState: options.folderState ?? "connected",
               },
             ],
-            sharing: { ...off, memory: true, skill: true },
+            sharing: {
+              ...off,
+              memory: true,
+              skill: true,
+              session: Boolean(options.pendingSessionFilesNotice),
+            },
             lifecycleRevision: 1,
             policyRevision: 1,
             governed: true,
@@ -347,6 +354,7 @@ export async function settingsFixture(
       localHardwareFamily: options.localHardwareFamily,
       background: options.missingPreferences ? null : true,
       memoryNewestEditWins: options.memoryNewestEditWins,
+      sessionFilesNoticePending: options.pendingSessionFilesNotice ?? false,
     };
     const catalog = {
       owner: user === "owner",
@@ -865,6 +873,16 @@ export async function settingsFixture(
             };
           }
           if (command === "settings_command") {
+            if (args.action === "acknowledge-session-files-notice") {
+              if (
+                options.failSessionFilesNotice ||
+                args.context?.user !== state.user ||
+                args.context?.service !== state.config.apiUrl
+              )
+                throw new Error("Couldn’t save the notice");
+              state.sessionFilesNoticePending = false;
+              return null;
+            }
             if (args.action === "private-cloud-settings")
               return { allowMcpRead };
             if (args.action === "set-private-mcp-access") {

@@ -227,7 +227,7 @@ fn compact_opencode_snapshot_can_continue_in_codex_and_claude() {
         "messages": [{"id":"msg_1","type":"user","text":"Continue this task"}]
     }))
     .unwrap();
-    crate::team_compact_session::prepare(&mut resource, &records, false).unwrap();
+    crate::team_compact_session::prepare(&mut resource, &records, false, None).unwrap();
     let id = resource["resourceId"].as_str().unwrap();
     db::upsert(
         &f.db,

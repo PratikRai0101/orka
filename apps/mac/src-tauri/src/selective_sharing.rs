@@ -72,9 +72,10 @@ pub fn catalog(db: &Connection, project: &Value, input: &Value) -> Result<Value>
 }
 
 pub(crate) async fn configure_team_preview(input: &mut Value) {
-    if input["kind"] != "session" || input["compactSession"] == true {
+    if input["kind"] != "session" {
         return;
     }
+    input["sessionFiles"] = json!(false);
     let (Some(owner), Some(origin)) =
         (input["accountId"].as_str(), input["serviceOrigin"].as_str())
     else {
@@ -85,15 +86,18 @@ pub(crate) async fn configure_team_preview(input: &mut Value) {
         return; // An offline preview cannot bypass the later capability check.
     };
     if caps["teamCompactSessions"] != 1 {
+        // A compact request cannot fall back to sharing the full session.
         return;
     }
-    let preferences =
-        super::private_cloud::preferences("cloud-session-preferences", owner, origin, None).await;
+    input["compactSession"] = json!(true);
+    input["sessionFiles"] = json!(caps["sessionFiles"] == 1);
     if !input["includeToolCalls"].is_boolean() {
+        let preferences =
+            super::private_cloud::preferences("cloud-session-preferences", owner, origin, None)
+                .await;
         input["includeToolCalls"] =
             json!(preferences.is_ok_and(|prefs| prefs["includeToolCalls"] == true));
     }
-    input["compactSession"] = json!(true);
 }
 
 pub fn preview(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
@@ -158,6 +162,7 @@ pub(crate) fn preview_from_local_with_progress(
     let is_pi = resource["source"] == "pi";
     let compact = resource["kind"] == "session" && input["compactSession"] == true;
     let include_tools = compact && input["includeToolCalls"] == true;
+    let file_source = (compact && input["sessionFiles"] == true).then_some((db, &scoped));
     let pi_scope = if resource["nativeSession"] == true {
         let snapshot = crate::local_resources::live_session(db, project, local)?;
         if resource["files"] != json!(snapshot.content.manifest()) {
@@ -170,6 +175,7 @@ pub(crate) fn preview_from_local_with_progress(
                 &mut resource,
                 &snapshot.redacted_records,
                 include_tools,
+                file_source,
             )?;
         } else {
             resource["files"] = json!(snapshot.content.persist()?);
@@ -183,7 +189,7 @@ pub(crate) fn preview_from_local_with_progress(
             .transpose()?
     } else if compact {
         let records = crate::history::resource_records(&resource)?;
-        crate::team_compact_session::prepare(&mut resource, &records, include_tools)?;
+        crate::team_compact_session::prepare(&mut resource, &records, include_tools, file_source)?;
         None
     } else if is_pi {
         Some(pi_preview_scope(&crate::history::resource_records(
@@ -237,7 +243,9 @@ pub(crate) fn preview_from_local_with_progress(
         .iter()
         .filter_map(|file| file["size"].as_u64())
         .sum();
-    let note = if compact {
+    let note = if file_source.is_some() {
+        "Team members can see this conversation and any project-relative file paths it touched."
+    } else if compact {
         "Team members can read this compressed conversation and use it to start a continuation."
     } else if is_pi {
         "This snapshot includes all saved branches, including abandoned branches, tool records and reasoning omitted from the reader. Later edits and future turns stay private unless you share again."

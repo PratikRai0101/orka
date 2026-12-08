@@ -5,6 +5,22 @@ use crate::{
 };
 use serde_json::{json, Value};
 
+pub(crate) const SESSION_FILES_NOTICE: &str = "automaticSessionFilesNotice";
+
+pub(crate) fn automatic_session_files(db: &rusqlite::Connection, supported: bool) -> Result<bool> {
+    if !supported {
+        return Ok(false);
+    }
+    if db::get(db, SESSION_FILES_NOTICE)?.is_null() {
+        db.execute(
+            "INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)",
+            [SESSION_FILES_NOTICE, "\"pending\""],
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(db::get(db, SESSION_FILES_NOTICE)? == "acknowledged")
+}
+
 pub(crate) fn memory_newest_edit_wins(db: &rusqlite::Connection) -> Result<bool> {
     Ok(db::get(db, "memoryNewestEditWins")?
         .as_bool()
@@ -22,6 +38,15 @@ pub async fn settings_command(
     let service = db::get(&db, "config")?["apiUrl"].clone();
     if context["user"] != owner || context["service"] != service {
         return Err("Account or service changed. Reopen Settings.".into());
+    }
+    if action == "acknowledge-session-files-notice" {
+        if owner.is_null() || service.is_null() {
+            return Err("Sign in first.".into());
+        }
+        if db::get(&db, SESSION_FILES_NOTICE)? == "pending" {
+            db::set(&db, SESSION_FILES_NOTICE, &json!("acknowledged"))?;
+        }
+        return Ok(Value::Null);
     }
     if action == "memory-newest-edit-wins" {
         let enabled = input

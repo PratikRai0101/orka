@@ -180,6 +180,45 @@ async fn memory_conflict_preference_defaults_on_and_persists_locally() {
 }
 
 #[tokio::test]
+async fn existing_automatic_sharing_continues_without_paths_until_notice_is_acknowledged() {
+    let mut f = Fixture::new();
+    set_sharing(&mut f, &["session"]);
+    let db = db::open().unwrap();
+    let context = json!({
+        "user": db::get(&db, "user").unwrap(),
+        "service": db::get(&db, "config").unwrap()["apiUrl"],
+    });
+    assert!(!crate::settings::automatic_session_files(&db, false).unwrap());
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["sessionFilesNoticePending"],
+        false
+    );
+    assert!(!crate::settings::automatic_session_files(&db, true).unwrap());
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["sessionFilesNoticePending"],
+        true
+    );
+    assert!(crate::settings::settings_command(
+        "acknowledge-session-files-notice".into(),
+        json!({"user":context["user"],"service":"https://different.example"}),
+        None,
+    )
+    .await
+    .is_err());
+    assert!(!crate::settings::automatic_session_files(&db, true).unwrap());
+    crate::settings::settings_command("acknowledge-session-files-notice".into(), context, None)
+        .await
+        .unwrap();
+    let reopened = crate::db::open().unwrap();
+    assert!(crate::settings::automatic_session_files(&reopened, true).unwrap());
+    assert!(!crate::settings::automatic_session_files(&reopened, false).unwrap());
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["sessionFilesNoticePending"],
+        false
+    );
+}
+
+#[tokio::test]
 async fn sharing_settings_persist_and_native_queue_rejects_unselected_kinds() {
     let mut f = Fixture::new();
     set_sharing(&mut f, &[]);
