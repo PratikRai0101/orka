@@ -549,8 +549,7 @@
     border-radius: var(--radius-surface);
     box-shadow: var(--shadow-workspace);
   }
-  .app > main > header,
-  .banner {
+  .app > main > header {
     @apply shrink-0;
   }
   header {
@@ -588,9 +587,6 @@
   }
   .actions {
     @apply flex flex-wrap items-center gap-2;
-  }
-  .spacer {
-    @apply flex-1;
   }
   .source-label {
     @apply inline-flex items-center gap-1.5 text-xs font-normal text-secondary;
@@ -1065,13 +1061,6 @@
     text-decoration: none;
     display: inline-block;
   }
-  .banner {
-    @apply flex items-center justify-between gap-4 border-b border-line bg-panel px-7 py-3 text-body-xs;
-    overflow-wrap: anywhere;
-  }
-  .banner button {
-    @apply shrink-0;
-  }
   .error {
     @apply border-l-2 border-strong bg-raised text-foreground;
   }
@@ -1306,8 +1295,7 @@
   }
   .resource-detail,
   .resource-index-body,
-  .session-preview-status,
-  .banner {
+  .session-preview-status {
     @apply px-5;
   }
   .folder-connection {

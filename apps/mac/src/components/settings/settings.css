@@ -573,9 +573,6 @@
   .modal.settings-migration p {
     @apply text-body-sm text-secondary;
   }
-  .settings-confirm-actions {
-    @apply flex flex-wrap justify-end gap-2;
-  }
   .modal.project-lifecycle-confirm .ui-field__support p {
     @apply text-body-xs text-muted;
   }
