@@ -287,14 +287,27 @@ fn prompt_denial<'project>(
 }
 
 pub(super) fn verify_companion() -> Result<Companion> {
-    let binary = companion()?;
-    let mut command = sanitized_command(&binary);
-    let version = command
+    check_companion(companion()?)
+}
+
+fn check_companion(binary: PathBuf) -> Result<Companion> {
+    let output = sanitized_command(&binary)
         .arg("--thencee-engine-version")
         .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| serde_json::from_slice::<Value>(&output.stdout).ok());
+        .map_err(|error| Error::failed(format!("Can't start the thencee engine: {error}")))?;
+    // The dynamic loader explains a missing library or an older glibc on stderr.
+    if !output.status.success() {
+        let reason = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(Error::failed(if reason.is_empty() {
+            format!(
+                "The thencee engine can't run on this system ({}).",
+                output.status
+            )
+        } else {
+            format!("The thencee engine can't run on this system:\n{reason}")
+        }));
+    }
+    let version = serde_json::from_slice::<Value>(&output.stdout).ok();
     if !version
         .as_ref()
         .is_some_and(|value| value["standaloneSync"] == CONTRACT && value["checkoutLease"] == 1)
@@ -472,4 +485,49 @@ fn sanitized_command(program: &Path) -> Command {
         .env_remove("THENCEE_SERVER")
         .env_remove("ORKA_TEST_HOME");
     command
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn an_engine_that_cannot_start_shows_why() {
+        let folder = tempfile::tempdir().unwrap();
+        let engine = |name: &str, script: &str| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        };
+        let failure = |path| check_companion(path).err().unwrap().message;
+        let loader = "thencee-engine: error while loading shared libraries: libgdk-3.so.0: cannot open shared object file: No such file or directory";
+        assert_eq!(
+            failure(engine(
+                "missing-library",
+                &format!("echo '{loader}' >&2\nexit 127")
+            )),
+            format!("The thencee engine can't run on this system:\n{loader}")
+        );
+        assert_eq!(
+            failure(engine("silent", "exit 1")),
+            "The thencee engine can't run on this system (exit status: 1)."
+        );
+        let unreadable = engine("unreadable", "exit 0");
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(failure(unreadable).starts_with("Can't start the thencee engine: "));
+        assert_eq!(
+            failure(engine(
+                "older",
+                r#"echo '{"standaloneSync":2,"checkoutLease":1}'"#
+            )),
+            "This thencee engine has an incompatible version."
+        );
+        let current = engine(
+            "current",
+            r#"echo '{"standaloneSync":1,"checkoutLease":1,"promptContext":1}'"#,
+        );
+        assert!(check_companion(current).unwrap().prompt_context);
+    }
 }

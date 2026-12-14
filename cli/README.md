@@ -21,7 +21,7 @@ Or install it with `npm install --global thencee`. The `thencee` package runs a 
 
 The platform packages are optional dependencies, and nothing runs at install time. If npm was told to skip optional dependencies (`--omit=optional`, `--no-optional` or `omit=optional` in `.npmrc`), thencee says so; install it again without that setting.
 
-The glibc builds need glibc 2.34 or later, as on Ubuntu 22.04, Debian 12 and RHEL 9. On an older Linux, install the static musl build instead with `npm install --global thencee --libc=musl`; thencee uses it when the glibc package is missing.
+The glibc builds need glibc 2.34 or later, as on Ubuntu 22.04, Debian 12 and RHEL 9. They load only the C runtime, so they also run in minimal containers. On an older Linux, install the static musl build instead with `npm install --global thencee --libc=musl`; thencee uses it when the glibc package is missing.
 
 thencee needs Git 2.7 or later.
 
@@ -75,7 +75,7 @@ Without the app, run `thencee sync` inside a linked checkout. It refreshes the s
 
 On a server that supports automatic Only me saving, a full engine pass waits for your account to acknowledge the notice. A terminal `thencee sync` can show the notice before a full pass. Choose to keep the account setting, turn automatic saving off, or decide later. You can also run `thencee only-me review` in your own terminal. The lightweight checkout refresh handles shared items only.
 
-On a machine without Orka desktop, the optional `@thencee/full` package includes the native engine. Link a fresh Git checkout, then run `thencee-full sync --engine` in it. If the project has registered source folders, link the checkout to its existing source. The engine keeps an independent local database and resumes failed uploads, and requires a saved thencee sign-in with a writable project grant covering all four kinds and Only me. Add `--publish` to enable automatic Team sharing of local memories and skills for the pass. Use the standalone engine for subsequent syncs of that checkout. A successful project feed also refreshes an installed offline prompt hook with the Team memories available to this link.
+On a machine without Orka desktop, the optional `@thencee/full` package includes the native engine. On Linux it needs glibc 2.34 or later, like the glibc builds, and no GUI libraries or display, so it runs in containers and VMs. It has no musl build. Link a fresh Git checkout, then run `thencee-full sync --engine` in it. If the project has registered source folders, link the checkout to its existing source. The engine keeps an independent local database and resumes failed uploads, and requires a saved thencee sign-in with a writable project grant covering all four kinds and Only me. Add `--publish` to enable automatic Team sharing of local memories and skills for the pass. Use the standalone engine for subsequent syncs of that checkout. A successful project feed also refreshes an installed offline prompt hook with the Team memories available to this link.
 
 `thencee only-me status --json` reads the account setting without changing it, including the kinds selected and the notice date. `thencee only-me off --json` requires a sign-in with write access and turns automatic saving off across the Dashboard, desktop, and every device. You can resume it in Orka settings. Scripts and JSON-mode sync never acknowledge the notice.
 

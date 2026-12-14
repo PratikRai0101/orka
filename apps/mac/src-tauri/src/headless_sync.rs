@@ -3,16 +3,15 @@
 //! first. Both run before the Tauri builder, so they never open a window. A
 //! bare `--orka-sync` keeps its old behaviour in `main`.
 use crate::{
-    db, projects, session_cleanup,
+    db, projects,
     sync::{self, shorten},
-    updates,
 };
+#[cfg(feature = "desktop")]
+use crate::{session_cleanup, updates};
 use serde_json::{json, Value};
-use std::{
-    collections::HashSet,
-    io::Write,
-    time::{Duration, Instant},
-};
+#[cfg(feature = "desktop")]
+use std::time::Instant;
+use std::{collections::HashSet, io::Write, time::Duration};
 use uuid::Uuid;
 
 /// The version of the `--orka-sync` contract this app keeps: its flags, exit
@@ -30,11 +29,13 @@ const REPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Runs `--orka-version`, or `--orka-sync` with flags, and returns its exit
 /// code, or `None` for any other launch, a bare `--orka-sync` included.
+#[cfg(feature = "desktop")]
 pub(crate) fn run(args: &mut Vec<String>) -> Option<i32> {
     run_to(args, &mut std::io::stdout(), &mut std::io::stderr())
 }
 
 /// [`run`], printing to `out` and `err` in place of stdout and stderr.
+#[cfg(feature = "desktop")]
 fn run_to(args: &mut Vec<String>, out: &mut impl Write, err: &mut impl Write) -> Option<i32> {
     if args.get(1).is_some_and(|arg| arg == "--orka-version") {
         return Some(print_version(&args[2..], out, err));
@@ -194,6 +195,7 @@ struct Request {
     wait: Option<u64>,
 }
 
+#[cfg(feature = "desktop")]
 impl Request {
     fn parse(flags: &[String]) -> Result<Self, Failure> {
         let mut request = Self::default();

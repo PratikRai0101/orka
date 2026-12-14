@@ -12,6 +12,7 @@ on:
       - "licenses/**"
       - "package*.json"
       - "scripts/bun-integrity.json"
+      - "scripts/check-linux-binary.sh"
       - "scripts/dependency-licenses.ts"
       - "scripts/install-bun.sh"
       - "vendor/**"
@@ -27,6 +28,7 @@ on:
       - "licenses/**"
       - "package*.json"
       - "scripts/bun-integrity.json"
+      - "scripts/check-linux-binary.sh"
       - "scripts/dependency-licenses.ts"
       - "scripts/install-bun.sh"
       - "vendor/**"
@@ -40,6 +42,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # thencee's engine companion as the CLI release builds it: the desktop crate
+  # without its desktop feature, on Ubuntu 22.04 and without GUI packages.
+  engine:
+    name: Linux thencee engine
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          components: clippy
+      - run: cargo clippy --locked --no-default-features -- -D warnings
+        working-directory: apps/mac/src-tauri
+      - run: cargo build --locked --no-default-features
+        working-directory: apps/mac/src-tauri
+      - name: Check that the engine runs and needs no GUI libraries or newer glibc
+        run: |
+          engine=apps/mac/src-tauri/target/debug/portable-workspace-mac
+          "$engine" --thencee-engine-version | grep -F '"standaloneSync":1'
+          scripts/check-linux-binary.sh "$engine"
   build:
     name: Linux desktop (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}

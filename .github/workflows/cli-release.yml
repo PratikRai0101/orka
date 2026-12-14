@@ -45,7 +45,7 @@ jobs:
   build:
     name: Build ${{ matrix.target }}
     needs: version
-    runs-on: ${{ inputs.package == 'full' && matrix.full_runner || matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     # The macOS builds read the Mac app's Developer ID secrets.
     environment: ${{ !inputs.build_only && endsWith(matrix.target, '-apple-darwin') && 'macos-signing' || '' }}
     timeout-minutes: ${{ inputs.package == 'full' && 90 || 45 }}
@@ -57,14 +57,12 @@ jobs:
             runner: macos-15
           - target: x86_64-apple-darwin
             runner: macos-15-intel
-          # The glibc builds come from Ubuntu 22.04 so they run on glibc 2.35
+          # The glibc builds come from Ubuntu 22.04 so they run on glibc 2.34
           # and later; the static musl builds run on any Linux.
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-22.04
-            full_runner: ubuntu-24.04
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-22.04-arm
-            full_runner: ubuntu-24.04-arm
           - target: x86_64-unknown-linux-musl
             runner: ubuntu-24.04
             musl: true
@@ -90,36 +88,21 @@ jobs:
         if: inputs.package == 'full' && !matrix.musl
         with:
           node-version-file: .node-version
-      - uses: ./.github/actions/setup
-        if: inputs.package == 'full' && !matrix.musl
-        with:
-          install: ${{ runner.os == 'Windows' && 'false' || 'true' }}
-      - name: Install frontend dependencies on Windows
-        if: inputs.package == 'full' && runner.os == 'Windows'
-        working-directory: .
-        run: bun install --frozen-lockfile --ignore-scripts
-      - name: Build assets required by the Rust desktop crate
-        if: inputs.package == 'full' && !matrix.musl
-        working-directory: apps/mac
-        run: bun run build
       - name: Install the musl C compiler
         if: matrix.musl
         run: |
           sudo apt-get update && sudo apt-get install --no-install-recommends -y musl-tools
           echo "TARGET_CC=musl-gcc" >> "$GITHUB_ENV"
       - run: cargo build --locked --release --target ${{ matrix.target }}
-      - name: Install native engine build dependencies on Linux
-        if: inputs.package == 'full' && runner.os == 'Linux' && !matrix.musl
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libayatana-appindicator3-dev libdbus-1-dev librsvg2-dev libwebkit2gtk-4.1-dev unzip zip
+      # Without the desktop feature, the companion is only the engine: it needs
+      # neither the app's frontend nor GUI libraries to build or run.
       - name: Build the native engine companion
         if: inputs.package == 'full' && !matrix.musl
         working-directory: apps/mac/src-tauri
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          cargo build --locked --release --target "$TARGET"
+          cargo build --locked --release --no-default-features --target "$TARGET"
           folder="$GITHUB_WORKSPACE/cli/target/$TARGET/release"
           if [ "${{ runner.os }}" = Windows ]; then
             cp "target/$TARGET/release/portable-workspace-mac.exe" "$folder/thencee-engine.exe"
@@ -185,6 +168,11 @@ jobs:
             "$engine" --thencee-engine-version | node -e 'const version = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (version.standaloneSync !== 1 || version.checkoutLease !== 1) process.exit(1)'
             cp "$engine" "$RUNNER_TEMP/binary/$TARGET/"
           fi
+      - name: Check that the Linux binaries need no GUI libraries or newer glibc
+        if: runner.os == 'Linux' && !matrix.musl
+        env:
+          TARGET: ${{ matrix.target }}
+        run: ../scripts/check-linux-binary.sh "$RUNNER_TEMP/binary/$TARGET"/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}

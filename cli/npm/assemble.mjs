@@ -162,8 +162,8 @@ const fullReadme = `# thencee with the native sync engine
 
 Run \`npx --package @thencee/full thencee-full sync --engine\` in a linked checkout.
 The package supports x64 and ARM64 on macOS, Windows, and Linux. The Linux
-build targets Ubuntu 24.04 with glibc 2.39 and depends on
-\`libgtk-3-0t64\`, \`libwebkit2gtk-4.1-0\`, and \`libayatana-appindicator3-1\`.
+builds need glibc 2.34 or later, as on Ubuntu 22.04, Debian 12 and RHEL 9, and
+no GUI libraries, so they run in containers and VMs without a desktop.
 
 Find sign-in instructions and the command reference in the [CLI guide](${repository}/blob/main/cli/README.md).
 `;

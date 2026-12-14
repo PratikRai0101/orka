@@ -5,17 +5,23 @@ import { dirname, join, sep } from "node:path";
 import test from "node:test";
 import { check } from "../scripts/check-engine-boundary.js";
 
+const desktopGate = '#[cfg(feature = "desktop")]\n';
+/** A crate root that declares the desktop modules for the desktop build. */
+const root = (profilesGate = desktopGate) =>
+  `mod engine;\n${profilesGate}mod profiles;\n${desktopGate}mod updates;\nfn main() {}\n`;
+
 /**
  * What the check reports when `engine.rs` holds `code` and `files` hold the
  * other files beside it, by path, with places relative to the crate.
  */
-function problems(code: string, files: Record<string, string> = {}) {
+function problems(
+  code: string,
+  files: Record<string, string> = {},
+  engineBuild: string[] = [],
+) {
   const source = mkdtempSync(join(tmpdir(), "engine-boundary-"));
   try {
-    writeFileSync(
-      join(source, "main.rs"),
-      "mod engine;\nmod profiles;\nmod updates;\nfn main() {}\n",
-    );
+    writeFileSync(join(source, "main.rs"), root());
     writeFileSync(join(source, "profiles.rs"), "pub fn current() {}\n");
     writeFileSync(join(source, "updates.rs"), "pub fn executable() {}\n");
     writeFileSync(join(source, "engine.rs"), code);
@@ -26,6 +32,7 @@ function problems(code: string, files: Record<string, string> = {}) {
     const boundary = {
       engine: ["engine"],
       desktop: ["main", "profiles", "updates"],
+      engineBuild,
     };
     return check(source, boundary).map((problem) =>
       problem.replaceAll(source + sep, ""),
@@ -166,4 +173,28 @@ await test("test code is skipped, and only test code", () => {
   assert.deepEqual(problems(run("#[cfg(test)]", "let _ = 1;", executable)), [
     "engine -> updates::executable (engine.rs:4)",
   ]);
+});
+
+await test("the crate root declares desktop modules only for the desktop build", () => {
+  const ungated = [
+    'profiles is a desktop module, so main.rs must declare it with #[cfg(feature = "desktop")].',
+  ];
+  for (const gate of [
+    desktopGate,
+    '#[cfg(all(feature = "desktop", unix))]\n',
+    '#[cfg(all(unix, feature = "desktop"))]\n',
+    '#[cfg(all(unix, all(target_os = "macos", feature = "desktop")))]\n',
+    '#[allow(dead_code)]\n#[cfg(feature = "desktop")]\n',
+  ])
+    assert.deepEqual(problems("", { "main.rs": root(gate) }), [], gate);
+  for (const gate of [
+    "",
+    '#[cfg(not(feature = "desktop"))]\n',
+    '#[cfg(any(unix, feature = "desktop"))]\n',
+    '#[cfg(all(unix, not(feature = "desktop")))]\n',
+    '#[cfg(all(unix, any(windows, feature = "desktop")))]\n',
+    '// #[cfg(feature = "desktop")]\n',
+  ])
+    assert.deepEqual(problems("", { "main.rs": root(gate) }), ungated, gate);
+  assert.deepEqual(problems("", { "main.rs": root("") }, ["profiles"]), []);
 });

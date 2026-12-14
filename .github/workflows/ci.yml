@@ -429,15 +429,25 @@ jobs:
             ~/.cargo/git/db/
             apps/mac/src-tauri/target/
       # Recovery builds in a temporary directory and the license check reads
-      # dependency metadata. Native Rust fixtures still run serially.
+      # dependency metadata. Native Rust fixtures still run serially, on one
+      # core. Beside them, on one more core at a lower priority, Clippy checks
+      # thencee's engine companion, which the CLI release builds without the
+      # desktop feature, in its own target directory.
       - name: Run macOS Rust, recovery, and license checks
         shell: bash
         run: |
           (
             cd apps/mac/src-tauri
-            cargo fmt --all --check &&
-              cargo test --workspace --locked -- --test-threads=1 &&
-              cargo clippy --workspace --locked --all-targets -- -D warnings
+            cargo fmt --all --check || exit 1
+            CARGO_TARGET_DIR=target/engine nice cargo clippy --locked --no-default-features -j 1 -- -D warnings \
+              > "$RUNNER_TEMP/engine-clippy.log" 2>&1 &
+            engine_pid=$!
+            status=0
+            cargo test --workspace --locked -- --test-threads=1 &&
+              cargo clippy --workspace --locked --all-targets -- -D warnings || status=1
+            wait "$engine_pid" || status=1
+            cat "$RUNNER_TEMP/engine-clippy.log"
+            exit "$status"
           ) &
           rust_pid=$!
           DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer scripts/test-macos-recovery.sh &

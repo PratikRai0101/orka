@@ -1,21 +1,31 @@
+// Without the desktop feature only the thencee engine runs, so the app's
+// engine functions go unused.
+#![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 mod account_profile;
 mod agent_sessions;
 mod antigravity_sessions;
+#[cfg(feature = "desktop")]
 mod app_record;
 mod attention;
+#[cfg(feature = "desktop")]
 mod auth;
+#[cfg(feature = "desktop")]
 mod bundles;
 mod claude_import;
 mod codex_import;
 mod codex_skills;
 mod codex_trust;
+#[cfg(feature = "desktop")]
 mod commands;
 pub(crate) mod compat;
 mod context_sharing;
 mod db;
+#[cfg(feature = "desktop")]
 mod desktop_usage;
 mod device_metadata;
+#[cfg(feature = "desktop")]
 mod doctor;
+#[cfg(feature = "desktop")]
 mod engine_commands;
 mod git_artifacts;
 mod global_skills;
@@ -24,16 +34,19 @@ mod handoffs;
 mod headless_sync;
 mod history;
 mod host;
+#[cfg(feature = "desktop")]
 mod inbox;
 mod indexer;
 mod intake_receipts;
 #[cfg(target_os = "linux")]
 mod linux_platform;
 mod local_resources;
+#[cfg(feature = "desktop")]
 mod main_window;
 mod memory_context;
 mod memory_upload;
 mod memory_upload_review;
+#[cfg(feature = "desktop")]
 mod menu_bar;
 mod native;
 mod onboarding;
@@ -41,15 +54,21 @@ mod opencode_sessions;
 mod packages;
 mod pi_sessions;
 mod plans;
+#[cfg(feature = "desktop")]
 #[cfg_attr(not(unix), path = "plugin_broker_unavailable.rs")]
 mod plugin_broker;
+#[cfg(feature = "desktop")]
 mod plugin_connection;
+#[cfg(feature = "desktop")]
 mod plugin_mcp;
 mod plugin_operations;
+#[cfg(feature = "desktop")]
 mod plugin_process;
+#[cfg(feature = "desktop")]
 #[cfg_attr(not(unix), path = "plugin_update_unavailable.rs")]
 mod plugin_update;
 mod private_cloud;
+#[cfg(feature = "desktop")]
 mod profiles;
 mod projects;
 mod repair;
@@ -57,6 +76,7 @@ mod repositories;
 mod resource_commands;
 mod scan_cache;
 mod selective_sharing;
+#[cfg(feature = "desktop")]
 mod session_cleanup;
 mod session_forks;
 mod session_launcher;
@@ -64,6 +84,7 @@ mod session_presentation;
 mod session_redaction;
 mod session_translation;
 mod settings;
+#[cfg(feature = "desktop")]
 mod settings_lifecycle;
 mod skill_decision;
 mod skill_reconciliation;
@@ -77,7 +98,7 @@ mod sync_schedule;
 mod team_compact_session;
 #[cfg(test)]
 mod test_http;
-#[cfg(any(test, debug_assertions))]
+#[cfg(all(feature = "desktop", any(test, debug_assertions)))]
 mod test_support;
 #[cfg(all(test, unix))]
 mod tests;
@@ -86,21 +107,27 @@ mod transcript;
 pub(crate) mod tests {
     pub(crate) static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 }
+#[cfg(feature = "desktop")]
 mod updates;
 mod upload_review;
 #[cfg(windows)]
 mod windows_platform;
 mod worktree_integration;
 mod worktrees;
+#[cfg(feature = "desktop")]
 use serde_json::json;
-#[cfg(debug_assertions)]
+#[cfg(all(feature = "desktop", debug_assertions))]
 use serde_json::Value;
+#[cfg(feature = "desktop")]
 use std::io::Read;
+#[cfg(feature = "desktop")]
 use tauri::Manager;
 
 /// The app's side of the calls the sync engine makes upward.
+#[cfg(feature = "desktop")]
 struct DesktopHost;
 
+#[cfg(feature = "desktop")]
 impl host::Host for DesktopHost {
     fn tokens(&self) -> &dyn host::TokenSource {
         &auth::SessionTokens
@@ -143,15 +170,27 @@ pub(crate) fn test_host() -> &'static dyn host::Host {
 /// Prepares the profile as the app starts, before anything syncs or a
 /// Settings save: an interval still on the former default moves to the
 /// current one.
+#[cfg(feature = "desktop")]
 fn prepare_profile(db: &rusqlite::Connection) {
     let _ = sync_schedule::adopt_default(db);
 }
 
 fn main() {
-    let mut args = std::env::args().collect::<Vec<_>>();
+    let args = std::env::args().collect::<Vec<_>>();
     if let Some(code) = standalone_engine::run(&args) {
         std::process::exit(code);
     }
+    #[cfg(feature = "desktop")]
+    desktop(args);
+    #[cfg(not(feature = "desktop"))]
+    {
+        eprintln!("This build runs only the thencee engine.");
+        std::process::exit(2);
+    }
+}
+
+#[cfg(feature = "desktop")]
+fn desktop(mut args: Vec<String>) {
     host::register(&DesktopHost);
     if let Err(error) = profiles::initialize(&mut args) {
         eprintln!("{error}");

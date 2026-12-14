@@ -2,8 +2,14 @@ use std::{env, path::PathBuf, process::Command};
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    // Windows has no bundled connector, so its build does not need archive tools.
-    if !matches!(env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("windows")) {
+    let target_os = env::var("CARGO_CFG_TARGET_OS");
+    let bridge = "/usr/bin/orka";
+    if target_os.as_deref() == Ok("linux") {
+        println!("cargo:rustc-env=ORKA_LINUX_PLUGIN_BRIDGE={bridge}");
+    }
+    // Neither Windows nor the engine has a bundled connector, so their builds
+    // do not need Node.js or archive tools.
+    if cfg!(feature = "desktop") && target_os.as_deref() != Ok("windows") {
         let repository = manifest_dir.join("../../..");
         let plugin = repository.join("plugins/orka");
         let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
@@ -18,10 +24,8 @@ fn main() {
         package
             .arg(plugin.join("scripts/package.mjs"))
             .arg(out_dir.join("orka-plugin.zip"));
-        if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-            let bridge = "/usr/bin/orka";
+        if target_os.as_deref() == Ok("linux") {
             package.arg(bridge);
-            println!("cargo:rustc-env=ORKA_LINUX_PLUGIN_BRIDGE={bridge}");
         }
         let status = package
             .status()
@@ -29,6 +33,7 @@ fn main() {
         assert!(status.success(), "Bundled Orka plugin packaging failed");
     }
 
+    #[cfg(feature = "desktop")]
     tauri_build::build();
     println!("cargo:rerun-if-changed=icons");
 }
