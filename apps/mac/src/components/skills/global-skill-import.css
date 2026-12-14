@@ -126,10 +126,8 @@
 }
 
 .add-skills-repository-select > span {
+  @apply truncate;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .add-skills-repository-select > svg {
@@ -236,11 +234,9 @@
 }
 
 .add-skills-name {
+  @apply truncate;
   min-width: 0;
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .add-skills-row[data-unavailable] .add-skills-name {
@@ -410,10 +406,8 @@
 }
 
 .add-skills-peek-meta > span {
+  @apply truncate;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .add-skills-peek-meta[data-agents] > span {

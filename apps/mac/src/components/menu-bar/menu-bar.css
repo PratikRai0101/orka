@@ -86,9 +86,7 @@ html[data-system-tray] {
   font-variant-numeric: tabular-nums;
 }
 .menu-bar-progress .menu-bar-detail {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @apply truncate;
 }
 .menu-bar-status progress {
   display: block;

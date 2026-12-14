@@ -137,9 +137,7 @@
 
 .sync-now-copy strong > span:last-child,
 .sync-now-copy p {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @apply truncate;
 }
 
 .sync-now-copy p {
@@ -325,11 +323,9 @@
 }
 
 .sync-project-name {
+  @apply truncate;
   min-width: 0;
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   text-align: left;
 }
 
@@ -370,9 +366,7 @@
 }
 
 .sync-needs-copy > * {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @apply truncate;
 }
 
 .sync-needs-copy strong {
@@ -421,15 +415,13 @@
 }
 
 .sync-next-name {
+  @apply truncate;
   min-width: 0;
   flex: 1;
-  overflow: hidden;
   color: var(--text-primary);
   font-size: var(--body-sm-font-size);
   line-height: var(--body-sm-line-height);
   letter-spacing: var(--body-sm-letter-spacing);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .sync-pill {

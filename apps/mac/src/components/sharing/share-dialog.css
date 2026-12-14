@@ -48,10 +48,8 @@
 }
 
 .modal.share-dialog .share-dialog-card p {
-  overflow: hidden;
+  @apply truncate;
   margin: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .modal.share-dialog .share-dialog-title {
@@ -137,13 +135,11 @@
 }
 
 .share-dialog-facts dd {
+  @apply truncate;
   min-width: 0;
-  overflow: hidden;
   margin: 0;
   color: var(--text-primary);
   font-weight: var(--font-weight-medium);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .share-dialog-pill {

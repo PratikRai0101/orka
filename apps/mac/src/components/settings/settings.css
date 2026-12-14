@@ -800,9 +800,7 @@
     @apply truncate;
   }
   .settings-member-identity strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @apply truncate;
   }
   .settings-member-role {
     @apply inline-flex h-8 items-center rounded-lg border border-line px-3 text-label-xs text-foreground;

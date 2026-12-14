@@ -185,24 +185,20 @@
 }
 
 .home-update-title {
-  overflow: hidden;
+  @apply truncate;
   font-size: var(--label-sm-font-size);
   font-weight: var(--label-sm-font-weight);
   line-height: var(--label-sm-line-height);
   letter-spacing: var(--label-sm-letter-spacing);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .home-update-metadata {
-  overflow: hidden;
+  @apply truncate;
   color: var(--text-tertiary);
   font-size: var(--body-xs-font-size);
   font-weight: var(--body-xs-font-weight);
   line-height: var(--body-xs-line-height);
   letter-spacing: var(--body-xs-letter-spacing);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .home-update-title-skeleton {

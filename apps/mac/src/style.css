@@ -124,11 +124,9 @@
   cursor: pointer;
 }
 .source-folder-path {
+  @apply truncate;
   display: block;
   color: var(--text-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .source-scan-message {
   color: var(--text-secondary);
@@ -1696,11 +1694,9 @@
   border-radius: 6px;
 }
 .project-menu-item > span {
+  @apply truncate;
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .project-menu-item:focus-visible {
   outline-offset: -2px;

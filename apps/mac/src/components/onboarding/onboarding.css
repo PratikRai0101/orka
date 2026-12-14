@@ -453,9 +453,7 @@
 .onboarding-flow__project strong,
 .onboarding-flow__project small,
 .onboarding-flow__invite-row small {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  @apply truncate;
 }
 .onboarding-flow__tools {
   display: flex;

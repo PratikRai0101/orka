@@ -146,10 +146,8 @@
 }
 
 .index-table-heading-label {
+  @apply truncate;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .index-table-name {
@@ -169,10 +167,10 @@
 }
 
 .index-table-open {
+  @apply truncate;
   min-width: 0;
   margin: -2px 0;
   padding: 2px 0;
-  overflow: hidden;
   border: 0;
   background: transparent;
   color: var(--text-primary);
@@ -180,8 +178,6 @@
   font-weight: var(--font-weight-medium);
   line-height: 20px;
   text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -191,14 +187,12 @@
 }
 
 .index-table-name-detail {
+  @apply truncate;
   min-width: 0;
   max-width: 50%;
   flex-shrink: 0;
-  overflow: hidden;
   color: var(--text-secondary);
   font-size: var(--body-xs-font-size);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .index-table-fork {
@@ -221,10 +215,8 @@
 }
 
 .index-table-repository-label > span {
+  @apply truncate;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .index-table-agent .source-label {
@@ -232,9 +224,7 @@
 }
 
 .index-table-updated {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @apply truncate;
 }
 
 .index-table-person {
@@ -270,10 +260,8 @@
 }
 
 .index-table-person-name {
+  @apply truncate;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .index-status-pill {

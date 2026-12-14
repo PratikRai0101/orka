@@ -69,12 +69,10 @@
 }
 
 .index-filter-chip-value {
+  @apply truncate;
   min-width: 0;
-  overflow: hidden;
   color: var(--text-primary);
   font-weight: var(--font-weight-medium);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .index-filter-chip-remove {
