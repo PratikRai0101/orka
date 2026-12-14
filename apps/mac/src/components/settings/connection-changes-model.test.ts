@@ -261,11 +261,15 @@ describe("connection changes", () => {
       { projectId: "one", connectionId: "cursor" },
     ]);
     const offered = [revertAll(review)];
+    const continued = [review.continued];
     while (review.more) {
       review = await continueReview(call, review.walk);
       offered.push(revertAll(review));
+      continued.push(review.continued);
     }
     expect(offered).toEqual([500, 500, 500, 500, 500, 150]);
+    // Only the first round starts from the beginning, so the rest say so.
+    expect(continued).toEqual([false, true, true, true, true, true]);
     // 27 pages, each read once: no round starts over.
     expect(requests).toHaveLength(27);
     expect(

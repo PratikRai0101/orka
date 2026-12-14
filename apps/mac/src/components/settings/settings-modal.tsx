@@ -394,17 +394,18 @@ export const SettingsModal = forwardRef<
       else if (next !== section) setFocusTarget({ section: next });
     },
   }));
-  const settleRevert = () => {
+  const settleRevert = (succeeded: boolean) => {
     if (!leavingRevert || pending === null) return;
     setLeavingRevert(false);
-    if (!dirty()) navigate(pending);
+    if (!succeeded) setPending(null);
+    else if (!dirty()) navigate(pending);
   };
   const exitGuard = useRef({ dirty, request, close: onClose, settleRevert });
   exitGuard.current = { dirty, request, close: onClose, settleRevert };
-  const markReverting = useCallback((reverting: boolean) => {
+  const markReverting = useCallback((reverting: boolean, succeeded = true) => {
     const finished = revertInFlight.current && !reverting;
     revertInFlight.current = reverting;
-    if (finished) exitGuard.current.settleRevert();
+    if (finished) exitGuard.current.settleRevert(succeeded);
   }, []);
   useEffect(() => {
     const unload = (event: BeforeUnloadEvent) => {

@@ -150,6 +150,7 @@ export interface Review {
   changes: ReviewChange[];
   more: boolean;
   unchecked: boolean;
+  continued: boolean;
   refused: { projectId: string; problem: string }[];
   walk: ReviewWalk;
 }
@@ -175,10 +176,10 @@ const eligibleCount = (changes: ReviewChange[]) =>
 
 /**
  * Continues every connection where the walk stopped, and never rereads what
- * it passed. That is safe because the service pages a connection's changes in
- * resource ID order and this dialog already listed everything before that
- * point; its own reverts only turn those into skips. Changes made elsewhere
- * meanwhile show when the review opens again.
+ * it passed. The dialog's own reverts only turn changes it listed into skips.
+ * Anything else that changes before that point meanwhile, such as a new item,
+ * whose ID is random, or an item that can be reverted again, shows only when
+ * the review opens again, and the dialog says so.
  */
 export async function continueReview(
   call: RevertCall,
@@ -208,6 +209,7 @@ export async function continueReview(
       changes: changes(),
       more,
       unchecked: !more && reads.some((read) => !read.done),
+      continued: walk.reads.some((read) => read.done || read.after !== null),
       refused: [...refused].map(([projectId, problem]) => ({
         projectId,
         problem,

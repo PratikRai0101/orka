@@ -66,6 +66,8 @@ const reviewRow = (page: Page, name: string) =>
     .getByRole("listitem")
     .filter({ hasText: name })
     .getByRole("button", { name: "Revert changes…" });
+const madeMeanwhile =
+  "Changes made while you review show when you open the review again.";
 const applied = async (page: Page) =>
   (await revertRequests(page)).filter((request) => request.action === "apply");
 
@@ -438,6 +440,48 @@ test("Settings dims the review behind its guard and closes once the revert finis
     .toEqual([false]);
 });
 
+test("a revert that fails while Settings waits to close keeps Settings open", async ({
+  page,
+}) => {
+  const scene = revertScene({
+    pending: "apply",
+    failApply: { after: 1, error: "403: not_member: Project access denied" },
+  });
+  scene.changes[`one/${cursor}`] = manyChanges(150);
+  scene.changes[`two/${cursor}`] = [];
+  await settingsPage(page, "Connections", scene);
+  await reviewRow(page, "Orka, Website").click();
+  const dialog = review(page);
+  await dialog.getByRole("button", { name: "Revert 150 changes…" }).click();
+  await dialog
+    .getByRole("button", { name: "Revert 150 changes", exact: true })
+    .click();
+  await expect(
+    dialog.getByRole("button", { name: "Reverting changes…" }),
+  ).toBeDisabled();
+  await page.evaluate(() =>
+    (window as any).settingsEmit("settings-close-requested", "close"),
+  );
+  const guard = page.getByRole("dialog", {
+    name: "Leave before the revert finishes?",
+  });
+  await expect(guard).toBeVisible();
+  await page.evaluate(() =>
+    (window as any).connectionReverts.controls.release(),
+  );
+  // The revert stopped, so Settings stays open to show why.
+  await expect(guard).toHaveCount(0);
+  await expect(dialog).toContainText(
+    "You can no longer revert these changes: Project access denied. It stopped with 50 changes left.",
+  );
+  expect(
+    (await settingsCalls(page)).filter(
+      (call) => call.command === "finish_settings_close",
+    ),
+  ).toEqual([]);
+  await capture(page, "dialog-guard-failed");
+});
+
 test("a refused preview explains itself without a retry that can't help", async ({
   page,
 }) => {
@@ -471,6 +515,7 @@ test("one review offers at most 500 changes and reverts them 100 at a time", asy
   await expect(dialog).toContainText(
     "There are more changes than one review shows. Revert these, then review the rest.",
   );
+  await expect(dialog).not.toContainText(madeMeanwhile);
   await capture(page, "dialog-limit");
   await dialog.getByRole("button", { name: "Revert 500 changes…" }).click();
   await dialog
@@ -492,6 +537,21 @@ test("one review offers at most 500 changes and reverts them 100 at a time", asy
     );
   const before = (await previews()).length;
   await capture(page, "dialog-review-more");
+  await expect(dialog).toContainText(madeMeanwhile);
+  // The connection writes a new item meanwhile. Its random ID lands before
+  // where the review stopped, so only a new review finds it.
+  await page.evaluate(
+    ([key, written]) =>
+      (window as any).connectionReverts.service.changes[key].unshift(written),
+    [
+      `one/${cursor}`,
+      {
+        ...manyChanges(1)[0],
+        resourceId: resourceId(1),
+        title: "Written meanwhile",
+      },
+    ] as const,
+  );
   await dialog.getByRole("button", { name: "Review more changes" }).click();
   await expect(
     dialog.getByRole("heading", { name: "Preview changes" }),
@@ -502,13 +562,18 @@ test("one review offers at most 500 changes and reverts them 100 at a time", asy
   expect(
     (await previews()).slice(before).map((request) => request.afterResourceId),
   ).toEqual([resourceId(599), resourceId(699)]);
+  await capture(page, "dialog-continued");
+  await expect(dialog).toContainText(madeMeanwhile);
+  await expect(dialog).not.toContainText("Written meanwhile");
 
   // A new review starts over, so it also catches changes made meanwhile.
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await reviewRow(page, "Orka, Website").click();
   await expect(review(page).getByRole("status")).toHaveText(
-    "150 changes can be reverted · 500 skipped",
+    "151 changes can be reverted · 500 skipped",
   );
+  await expect(review(page)).toContainText("Written meanwhile");
+  await expect(review(page)).not.toContainText(madeMeanwhile);
 });
 
 test("a review checks further past 10,000 changes from where it stopped", async ({
@@ -535,13 +600,17 @@ test("a review checks further past 10,000 changes from where it stopped", async 
       (request) => request.action === "preview",
     );
   const before = (await previews()).length;
-  await dialog.getByRole("button", { name: "Check further" }).click();
+  await dialog.getByRole("button", { name: "Check further" }).press("Enter");
   await expect(dialog.getByRole("status")).toHaveText(
     "1 change can be reverted · 10,050 skipped",
   );
   await expect(
     dialog.getByRole("button", { name: "Check further" }),
   ).toHaveCount(0);
+  await expect(
+    dialog.getByRole("heading", { name: "Preview changes" }),
+  ).toBeFocused();
+  await expect(dialog).toContainText(madeMeanwhile);
   const further = (await previews()).slice(before);
   expect(further).toHaveLength(1);
   expect(further[0]?.afterResourceId).toBe(resourceId(5_000 + 9_999));
@@ -550,6 +619,38 @@ test("a review checks further past 10,000 changes from where it stopped", async 
     .getByRole("button", { name: "Revert 1 change", exact: true })
     .click();
   await expect(dialog.getByRole("status")).toHaveText("1 reverted · 0 skipped");
+});
+
+test("Revert waits while a further check has failed", async ({ page }) => {
+  const scene = revertScene();
+  scene.changes[`one/${cursor}`] = [...manyChanges(10), ...manySkips(10_050)];
+  scene.changes[`two/${cursor}`] = [];
+  await settingsPage(page, "Connections", scene);
+  await reviewRow(page, "Orka, Website").click();
+  const dialog = review(page);
+  await expect(dialog.getByRole("status")).toHaveText(
+    "10 changes can be reverted · 9,990 skipped",
+  );
+  await page.evaluate(() => {
+    (window as any).connectionReverts.service.previewError =
+      "503: Service unavailable";
+  });
+  await dialog.getByRole("button", { name: "Check further" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Couldn’t check the changes: Service unavailable.",
+  );
+  await capture(page, "dialog-further-failed");
+  // The list is hidden behind the error, so nothing can be reverted from it.
+  await expect(
+    dialog.getByRole("button", { name: "Revert 10 changes…" }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByRole("status")).toHaveText(
+    "10 changes can be reverted · 10,050 skipped",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Revert 10 changes…" }),
+  ).toBeEnabled();
 });
 
 test("closing a review stops its check, and reopening checks once", async ({

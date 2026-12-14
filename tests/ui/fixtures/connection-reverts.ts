@@ -32,7 +32,7 @@ export interface RevertService {
   /** Changes by `${projectId}/${connectionId}`. */
   changes: Record<string, RevertChange[]>;
   listError?: string;
-  /** The first preview fails with this error. */
+  /** One preview fails with this error: the first, or the next once set. */
   previewError?: string;
   /** Previews in this project are refused, as when the account lost access to it. */
   refusePreview?: string;
@@ -222,6 +222,7 @@ export async function connectionRevertFixture(
       connectionReverts: {
         requests,
         controls,
+        service: fixture,
         async handle(input: Record<string, any>) {
           requests.push(structuredClone(input));
           const state = (window as any).settingsState;

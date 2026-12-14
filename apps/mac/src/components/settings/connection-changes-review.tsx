@@ -62,6 +62,7 @@ const sampleReview: Review = {
   changes: [sampleChange(1), sampleChange(2), sampleChange(3)],
   more: false,
   unchecked: false,
+  continued: false,
   refused: [],
   walk: startReview([]),
 };
@@ -81,6 +82,8 @@ function ChangeText({ title, meta }: { title: string; meta: string }) {
 }
 
 const SKIPS_LISTED = 3;
+const MADE_MEANWHILE =
+  "Changes made while you review show when you open the review again.";
 
 interface SkipGroupRows {
   detail: string;
@@ -296,6 +299,7 @@ export function ConnectionChangesReview({
     setApplying(true);
     setApplyError("");
     heading.current?.focus();
+    let succeeded = false;
     try {
       for (const batch of plan) {
         if (done.has(batch.requestId)) continue;
@@ -303,6 +307,7 @@ export function ConnectionChangesReview({
         if (!active.current) return;
         setOutcomes(new Map(done));
       }
+      succeeded = true;
       goTo("results", "heading");
     } catch (error) {
       if (!active.current) return;
@@ -319,7 +324,7 @@ export function ConnectionChangesReview({
       if (!revertRetryable(error)) goTo("results", "heading");
     } finally {
       inFlight.current = false;
-      markReverting(false);
+      markReverting(false, succeeded);
       if (active.current) setApplying(false);
     }
   }
@@ -402,7 +407,9 @@ export function ConnectionChangesReview({
               size="sm"
               variant="primary"
               ref={primary}
-              disabled={applying || checking || chosen.length === 0}
+              disabled={
+                applying || checking || Boolean(loadError) || !chosen.length
+              }
               onClick={() =>
                 step === "preview" ? goTo("confirm", "heading") : void apply()
               }
@@ -473,6 +480,7 @@ export function ConnectionChangesReview({
                   {countLabel(ready.length, "change", "changes")} can be
                   reverted · {formatCount(shown.length - ready.length)} skipped
                 </p>
+                {loaded.continued && <p>{MADE_MEANWHILE}</p>}
                 {loaded.refused.map(({ projectId, problem }) => (
                   <p key={projectId}>
                     Couldn’t check {projectName(projectId)}: {problem}.
@@ -493,7 +501,10 @@ export function ConnectionChangesReview({
                     <Button
                       size="sm"
                       disabled={checking}
-                      onClick={() => void load(loaded.walk, loaded)}
+                      onClick={() => {
+                        heading.current?.focus();
+                        void load(loaded.walk, loaded);
+                      }}
                     >
                       {checking && <ActivityIndicator />}
                       {checking ? "Checking…" : "Check further"}
@@ -591,6 +602,7 @@ export function ConnectionChangesReview({
               ? outcomeSummary(results.map(({ item }) => item))
               : "No changes were reverted."}
           </p>
+          <p>{MADE_MEANWHILE}</p>
           {outcomeList}
           {skips.length > 0 && (
             <SkippedChanges label="Skipped in the preview" groups={skips} />
