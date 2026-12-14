@@ -1,4 +1,8 @@
-import { CircleCheckIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  CircleCheckBigIcon,
+  CircleCheckIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import React, {
   createContext,
   useCallback,
@@ -16,7 +20,7 @@ export interface OnboardingToastInput {
   message: string;
   action?: { label: string; onClick: () => void };
   sticky?: boolean;
-  tone?: "error" | "success";
+  tone?: "error" | "success" | "neutral";
   large?: boolean;
 }
 
@@ -83,7 +87,13 @@ export function OnboardingToastSlot({ floating }: { floating?: boolean }) {
           className={`ob-toast ob-toast--${current.tone ?? "error"}${floating ? " ob-toast--floating" : ""}${current.action ? " ob-toast--actionable" : ""}${current.large ? " ob-toast--large" : ""}`}
           data-kind={current.kind}
         >
-          {current.tone === "success" ? (
+          {current.tone === "neutral" ? (
+            <CircleCheckBigIcon
+              className="ob-toast__icon"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          ) : current.tone === "success" ? (
             <CircleCheckIcon className="ob-toast__icon" aria-hidden="true" />
           ) : (
             <TriangleAlertIcon className="ob-toast__icon" aria-hidden="true" />

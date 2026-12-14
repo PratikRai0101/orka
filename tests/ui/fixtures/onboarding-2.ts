@@ -87,6 +87,27 @@ export interface SignedOutOptions {
         };
     link?: string | null;
   };
+  /** Signed in with setup finished, on Home for acme-web. */
+  home?: {
+    /** Merged over the finished setup draft. */
+    draft?: Record<string, unknown>;
+    /** Whether background sync is on; null when never asked. */
+    background?: boolean | null;
+    /** acme-web's folder is linked to a GitHub repository. */
+    repository?: boolean;
+    /** What acme-web shares, by type. */
+    sharing?: Record<string, boolean>;
+    /** People in acme-web besides alex. */
+    teammates?: string[];
+    /** A shared skill from this teammate is in acme-web. */
+    skillFrom?: string;
+  };
+  /** What turning on background sync answers; "pending" never answers. */
+  background?: "on" | "login-item" | "fail" | "pending";
+  /** What an invite link previews as; "pending" never answers. */
+  preview?: Record<string, unknown> | "pending";
+  /** What joining from a link answers; it succeeds when unset. */
+  join?: "fail" | "pending";
   /** false refuses every copy. */
   clipboard?: false;
   /** Fails the next attempt to open a web page. */
@@ -135,6 +156,65 @@ export const history: ProjectRow[] = [
   row("docs-site", "Developer", ["claude"], 3, 18 * 24 * 60),
 ];
 
+const homeAgo = (minutes: number) => new Date(ago(minutes)).toISOString();
+/** acme-web's library as Home draws it: newest first, then older work. */
+export const homeLibrary = (
+  [
+    ["passkey-sign-in", "session", "Add passkey sign-in", 12],
+    [
+      "checkout-retries",
+      "memory",
+      "Checkout retries reuse the idempotency key",
+      40,
+    ],
+    ["retry-checkout", "session", "Retry checkout on timeout", 60],
+    ["release-notes", "skill", "release-notes", 120],
+    ["passkey-rollout", "plan", "Passkey rollout", 180],
+    ["flaky-cart", "session", "Fix flaky cart test", 300],
+    ["session-timeouts", "session", "Raise session timeouts", 20 * 60],
+    [
+      "payment-confirmation",
+      "session",
+      "Review payment confirmation flow",
+      26 * 60,
+    ],
+    ["declined-cards", "session", "Add fallback for declined cards", 27 * 60],
+    ["cart-totals", "session", "Cache cart totals", 2 * 24 * 60],
+    ["search-ranking", "session", "Tune search ranking", 3 * 24 * 60],
+    ["orders-export", "session", "Export orders as CSV", 4 * 24 * 60],
+    ["api-errors", "memory", "API errors carry a stable code", 2 * 24 * 60],
+    ["feature-flags", "memory", "Feature flags live in config", 3 * 24 * 60],
+    ["test-data", "memory", "Tests build their own data", 4 * 24 * 60],
+    ["release-train", "memory", "Releases go out on Tuesdays", 5 * 24 * 60],
+    ["review", "skill", "review", 6 * 24 * 60],
+  ] as const
+).map(([id, kind, title, minutes]) => ({
+  resourceId: id,
+  projectId: "acme-web",
+  sourceId: "desktop",
+  source: "claude",
+  kind,
+  title,
+  owner: "alex",
+  updatedBy: "alex",
+  updatedAt: homeAgo(minutes),
+  deleted: false,
+  revision: 1,
+  logicalPath: `claude/${id}`,
+  files: [
+    {
+      path:
+        kind === "skill"
+          ? "SKILL.md"
+          : kind === "session"
+            ? "session.jsonl"
+            : "content.md",
+      hash: `hash-${id}`,
+      size: 10,
+    },
+  ],
+}));
+
 export type OnboardingWindow = Window & {
   onboarding2: {
     calls: [string, Record<string, unknown>][];
@@ -166,11 +246,17 @@ export const setOnboarding = (page: Page, options: SignedOutOptions) =>
     );
   }, options);
 
+/** Delivers a link the way macOS hands one to the running app. */
+export const openLink = (page: Page, link: string) =>
+  page.evaluate((link) => {
+    (window as unknown as OnboardingWindow).onboarding2.link = link;
+  }, link);
+
 export const cloud = "https://api.tryorca.ai";
 
 export async function signedOut(page: Page, options: SignedOutOptions = {}) {
   await page.addInitScript(
-    ({ options, cloud }) => {
+    ({ options, cloud, library, acmeWeb }) => {
       const calls: [string, Record<string, unknown>][] = [];
       const copied: string[] = [];
       const control = {
@@ -191,27 +277,127 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
       const fail = (problem: string | undefined) => {
         if (problem) throw new Error(`problem:${problem}`);
       };
+      const home = options.home;
+      const finished = home
+        ? {
+            step: "ready",
+            at: "welcome",
+            setup: "team",
+            reviewed: true,
+            folder: "",
+            projects: [{ ...acmeWeb, projectId: "acme-web" }],
+            selected: [acmeWeb.path],
+            share: {
+              session: { on: true, to: "private" },
+              skill: { on: true, to: "team" },
+              memory: { on: true, to: "team" },
+            },
+            ...home.draft,
+          }
+        : null;
       const state = {
-        user: options.location === undefined && !options.step ? null : "alex",
+        user:
+          options.location === undefined && !options.step && !home
+            ? null
+            : "alex",
         profile: "default",
         config: options.selfHosted
           ? null
           : { apiUrl: cloud, syncMinutes: 15, mode: "cloud" },
-        projects: [],
-        resources: [],
+        projects: home
+          ? [
+              {
+                id: "acme-web",
+                name: "acme-web",
+                path: acmeWeb.path,
+                role: "owner",
+                sources: [
+                  {
+                    id: "desktop",
+                    name: "acme-web",
+                    path: acmeWeb.path,
+                    folderState: "connected",
+                    gitRepository: true,
+                    repository: home.repository
+                      ? {
+                          id: "1",
+                          fullName: "acme/acme-web",
+                          cloneUrl: "https://github.com/acme/acme-web",
+                          defaultBranch: "main",
+                          private: true,
+                          revision: 1,
+                        }
+                      : null,
+                  },
+                ],
+                sharing: {
+                  session: true,
+                  skill: true,
+                  memory: true,
+                  plan: true,
+                  env: false,
+                  ...home.sharing,
+                },
+              },
+            ]
+          : [],
+        resources: home
+          ? [
+              ...library,
+              ...(home.skillFrom
+                ? [
+                    {
+                      ...library[3],
+                      resourceId: "teammate-skill",
+                      title: "deploy-checklist",
+                      owner: home.skillFrom,
+                      updatedBy: home.skillFrom,
+                      updatedAt: library[15].updatedAt,
+                      logicalPath: "claude/teammate-skill",
+                    },
+                  ]
+                : []),
+            ]
+          : [],
+        governance: home
+          ? [
+              {
+                projectId: "acme-web",
+                catalog: {
+                  access: {},
+                  members: [
+                    { id: "alex", role: "owner" },
+                    ...(home.teammates ?? []).map((name) => ({
+                      id: name,
+                      role: "member",
+                      name,
+                    })),
+                  ],
+                },
+              },
+            ]
+          : [],
         bindings: [],
         conflicts: [],
         activity: [],
         outbox: [],
         errors: [],
-        sync: null,
-        daemon: null,
+        sync: home ? { online: true } : null,
+        daemon: home ? { running: true } : null,
         devices: [],
         deviceId: "onboarding-2",
-        background: null,
+        background: home ? (home.background ?? null) : null,
         accountProfile: null as Record<string, unknown> | null,
-        onboarding:
-          options.location !== undefined || options.step
+        onboarding: home
+          ? {
+              active: false,
+              completed: true,
+              draft: finished as Record<string, unknown>,
+              setup: null,
+              home: finished as Record<string, unknown> | null,
+              location: { ok: true, path: "/Applications/Thencee.app" },
+            }
+          : options.location !== undefined || options.step
             ? {
                 active: true,
                 completed: false,
@@ -226,12 +412,14 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                     } as Record<string, unknown>)
                   : null,
                 setup: null,
+                home: null as Record<string, unknown> | null,
                 location: options.step
                   ? { ok: true, path: "/Applications/Thencee.app" }
                   : { ok: false, reason: "dmg" },
               }
             : null,
       };
+      const never = () => new Promise<never>(() => {});
       Object.assign(window, {
         onboarding2: control,
         isTauri: true,
@@ -246,6 +434,26 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                 throw new Error("Its local data wouldn’t open.");
               return { ...state };
             }
+            if (command === "invite_preview") {
+              if (options.preview === "pending") await never();
+              return options.preview ?? { status: "unsupported" };
+            }
+            if (command === "cloud_action" && args.action === "join") {
+              if (options.join === "pending") await never();
+              if (options.join === "fail") throw new Error("problem:other");
+              return { id: "acme-web" };
+            }
+            if (command === "cloud_action" && args.action === "invite")
+              return {
+                token: "8fK2mQ4v9",
+                url: "https://thencee.com/j/8fK2mQ4v9",
+              };
+            if (command === "cancel_project_setup") return null;
+            if (
+              command === "repository_command" &&
+              args.action === "capabilities"
+            )
+              return { enabled: Boolean(home) };
             if (command === "plugin:deep-link|get_current")
               return options.inviteLink ? [options.inviteLink] : [];
             if (command === "sign_in_problem")
@@ -284,6 +492,14 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
               if (options.code && args.code && args.code !== options.code)
                 throw new Error("problem:other");
               state.user = "alex";
+              state.onboarding ??= {
+                active: true,
+                completed: false,
+                draft: null,
+                setup: null,
+                home: null,
+                location: { ok: true, path: "/Applications/Thencee.app" },
+              };
               return { signedIn: true };
             }
             if (command === "retry_sign_in_storage") {
@@ -442,9 +658,21 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                   Object.assign(state.onboarding, {
                     active: false,
                     completed: true,
+                    home: state.onboarding.draft,
                   });
+                if (state.background === null) state.background = false;
                 return { ok: true };
               }
+              if (args.action === "background") {
+                if (options.background === "pending") await never();
+                if (options.background === "fail")
+                  throw new Error("problem:other");
+                if (options.background === "login-item")
+                  return { on: false, problem: "login-item" };
+                state.background = true;
+                return { on: true };
+              }
+              if (args.action === "open-settings") return { ok: true };
               return {};
             }
             return null;
@@ -452,7 +680,12 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
         },
       });
     },
-    { options, cloud },
+    {
+      options,
+      cloud,
+      library: homeLibrary,
+      acmeWeb: history.find((project) => project.name === "acme-web")!,
+    },
   );
   await page.goto("/");
 }

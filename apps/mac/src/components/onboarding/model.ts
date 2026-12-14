@@ -132,6 +132,7 @@ export interface OnboardingDraft {
   setup?: "team" | "solo";
   joinedProjectId?: string;
   agentsSkipped?: boolean;
+  backgroundAsked?: boolean;
 }
 /** Unknown activity sorts last. External history can exceed the JavaScript Date range. */
 export function activityTime(value?: number): number {
@@ -330,6 +331,7 @@ export interface OnboardingInfo {
   active: boolean;
   draft?: OnboardingDraft | null;
   setup?: OnboardingDraft | null;
+  home?: OnboardingDraft | null;
   location?: { ok: boolean; path: string; reason?: string };
 }
 export type OnboardingPlace =
@@ -351,6 +353,10 @@ export const syncState = (
     ? "attention"
     : "synced";
 };
+export function firstSyncPill(info?: OnboardingInfo | null) {
+  const state = info?.home && !info.active ? syncState(info.home) : null;
+  return state === "syncing" || state === "attention" ? state : null;
+}
 export const initialDraft: OnboardingDraft = {
   step: "profile",
   projects: [],

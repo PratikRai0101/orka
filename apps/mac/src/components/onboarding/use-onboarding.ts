@@ -4,6 +4,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { invoke } from "../platform/product-command.js";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Snapshot } from "../../types.js";
+import { defaultSharing } from "../projects/project-sharing.js";
 import {
   destinationCandidates,
   initialDraft,
@@ -192,7 +193,10 @@ export function useOnboarding(
   const adjustWrites = useRef(Promise.resolve());
   const adjust = (
     change: Partial<
-      Pick<OnboardingDraft, "at" | "share" | "shareEach" | "perProject">
+      Pick<
+        OnboardingDraft,
+        "at" | "share" | "shareEach" | "perProject" | "agentsSkipped"
+      >
     >,
   ) => {
     if (!active.current) return;
@@ -767,7 +771,10 @@ export function useOnboarding(
       })),
     startSharing: () =>
       current.current.at ? adjust({ at: "agents" }) : sync(),
-    place: (at: OnboardingPlace) => adjust({ at }),
+    place: (
+      at: OnboardingPlace,
+      extra?: Pick<OnboardingDraft, "agentsSkipped">,
+    ) => adjust({ ...extra, at }),
     setSharing: (
       kind: keyof Omit<OnboardingDraft["sharing"], "env">,
       enabled: boolean,
@@ -835,6 +842,25 @@ export function useOnboarding(
           setup: undefined,
         });
       }),
+    joinLink: async (invite: { token: string; serviceUrl?: string }) => {
+      try {
+        await draftWrites.current;
+        const result = await invoke<{ id: string }>("cloud_action", {
+          action: "join",
+          input: { ...invite, sharing: defaultSharing },
+          onProgress: new Channel<{ waiting: boolean }>(() => {}),
+        });
+        await checkpoint({
+          step: "ready",
+          at: "agents",
+          joinedProjectId: result.id,
+          setup: undefined,
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
     back: (step: OnboardingStep) => attempt(() => checkpoint({ step })),
     findProjects: () => void attempt(() => find()),
     addFolder: () =>

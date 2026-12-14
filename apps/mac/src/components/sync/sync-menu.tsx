@@ -123,7 +123,9 @@ export function SyncMenu({
   onOpenChange,
   onAction,
   onSettings,
+  badge,
 }: {
+  badge?: { label: string; content: React.ReactNode };
   state: Snapshot;
   projectId?: string;
   queue?: SyncQueueEntry[];
@@ -430,21 +432,29 @@ export function SyncMenu({
         <button
           type="button"
           ref={setTrigger}
-          className="sync-status"
-          aria-label={chip.name}
-          title={chip.name}
+          className={badge ? "sync-status sync-status--badge" : "sync-status"}
+          aria-label={badge?.label ?? chip.name}
+          title={badge?.label ?? chip.name}
         >
-          <ChipGlyph indicator={chip.indicator} />
-          <span className="sync-status-label">{chip.label}</span>
-          {chip.count > 0 && (
-            <span className="sync-status-count" aria-hidden="true">
-              {chip.count > 99 ? "99+" : chip.count}
-              {describeAttentionCount && chip.label !== "Needs you" && (
-                <span className="sync-status-count-label">
-                  {chip.count === 1 ? " needs attention" : " need attention"}
+          {badge ? (
+            badge.content
+          ) : (
+            <>
+              <ChipGlyph indicator={chip.indicator} />
+              <span className="sync-status-label">{chip.label}</span>
+              {chip.count > 0 && (
+                <span className="sync-status-count" aria-hidden="true">
+                  {chip.count > 99 ? "99+" : chip.count}
+                  {describeAttentionCount && chip.label !== "Needs you" && (
+                    <span className="sync-status-count-label">
+                      {chip.count === 1
+                        ? " needs attention"
+                        : " need attention"}
+                    </span>
+                  )}
                 </span>
               )}
-            </span>
+            </>
           )}
         </button>
       </Popover.Trigger>

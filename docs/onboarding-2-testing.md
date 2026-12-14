@@ -54,7 +54,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 - [x] With a pending invite for the sign-in email, the screen becomes “Where do you want to start?” and lists every invite first, then “Or start your own”. **(gap: no lookup by email today)** Checked in the app against a fixture and on the server by `invite-lookup.integration.ts` (orka-api #166). Not checked against a deployed server, which does not have #166 yet.
 - [x] With several invites, each can be selected, and the main button names the one chosen (“Join acme-web”).
 - [x] Joining from an invite skips project and sharing setup and lands on Connect agents. **(assumed: landing page)** “Back” is off there, because the invite is already accepted.
-- [ ] An `orka://join` link still opens the join dialog outside onboarding. Unchanged from today; the dialog over a step is milestone 8.
+- [x] An `orka://join` link still opens the join dialog outside onboarding. Unchanged, and checked by the existing join specs. During onboarding the link opens the dialog over the step instead (milestone 8, below).
 
 ## Projects
 
@@ -81,7 +81,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 - [x] Each type has an on/off toggle and a choice of “Private cloud” or “Team shared”.
 - [x] “Just for me” accounts see the solo version of this step.
 - [x] Turning every type off shows the “Sharing is off” callout above the list, and “Connect agents” stays enabled.
-- [ ] Continuing with nothing shared adds “Turn on sharing” as the first Home checklist step, making seven. **(gap)** Not yet: the Home checklist arrives in milestone 8. The choice is saved with onboarding so the checklist can read it.
+- [x] Continuing with nothing shared adds “Turn on sharing” as the first Home checklist step, making seven. **(gap)** With one step already done the count reads “1 of 7”, and “Turn on” opens the project’s sharing settings.
 - [x] “Set per project” shows one row per project. **(gap: no per-project setting today)** One group of three rows per project, as drawn.
 - [x] Returning account on a new Mac: a folder that matches an existing project shows “Goes to” and a pill with that project’s name, with no prompt to choose. Checked with a fixture that answers as the server does for a matched folder; not checked against a real second Mac.
 - [x] A folder with no match shows “Goes to New project”.
@@ -98,8 +98,8 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 - [x] A project that needs access, a resource kept local and a changed folder connection each turn the pill to “Needs attention”. **(assumed: one pill for all three)**
 - [x] Clicking the pill during onboarding does nothing.
 - [x] No sync problem disables a main button on any step.
-- [ ] The same pill, in the same state, is in the Home header after onboarding. Not yet: the Home header these frames draw arrives in milestone 8.
-- [ ] Every sync problem can be seen in detail and fixed from Home. **(gap: Home sync panel not designed)** Not yet: until milestone 8 the sync menu’s “Resume setup” opens the old recovery screens.
+- [x] The same pill, in the same state, is in the Home header after onboarding. It shows while the first sync runs or needs attention, and the header goes back to its usual status once that sync is done.
+- [ ] Every sync problem can be seen in detail and fixed from Home. **(gap: Home sync panel not designed)** Not designed. The Home pill opens the existing sync panel, which lists each problem with its own action; its “Resume” rows still open the old recovery screens until those go in milestone 9.
 
 ## Connect agents
 
@@ -120,7 +120,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 - [x] After a wait with no call, the pill reads “No call yet” and “Do this later” appears. **(assumed: wait length not chosen)** The wait is one minute.
 - [x] An expired agent sign-in shows “Agent sign-in expired”. Shown when the only agent is a hosted one whose connection has expired.
 - [x] “Invite team” is enabled in every state.
-- [ ] Skipping this step leaves “Run your first prompt” unticked on the Home checklist. Not yet: the Home checklist arrives in milestone 8.
+- [x] Skipping this step leaves “Run your first prompt” unticked on the Home checklist. The step is ticked only by an agent call that counts as “it worked” for the prompt set, so skipping leaves it open.
 
 ## Invite team
 
@@ -145,8 +145,8 @@ Tests are in `tests/ui/onboarding-invite.spec.ts` unless a line names another.
 - [x] On a server that cannot send email, the block shows the link with “One use · Expires in 24 hours” and has no “Send invite”.
 - [x] A copied link works once and stops working after 24 hours. Proved on the server, not in the app: `tests/invite-batch.integration.ts` in orka-api#178.
 - [x] “Finish setup” is enabled with nobody invited.
-- [ ] “Invite a teammate” then stays open on the Home checklist. Not yet: the Home checklist arrives in milestone 8.
-- [ ] Inviting someone here ticks “Invite a teammate” on the Home checklist. Not yet: milestone 8.
+- [x] “Invite a teammate” then stays open on the Home checklist. `tests/ui/onboarding-home.spec.ts`.
+- [x] Inviting someone here ticks “Invite a teammate” on the Home checklist. Home asks the same invite list the step shows (`tests/ui/onboarding-home.spec.ts`); on a server without batch invites that list is empty, and the step is ticked once the teammate joins.
 - [x] With more invited than fit (four rows at 1160×800), the list scrolls inside its block and the footer stays put.
 - [x] More pills than fit on one line wrap to the next, and the area scrolls before it pushes the bar down.
 - [x] A “Just for me” account never sees this step.
@@ -182,28 +182,28 @@ The scenario table and the four prompt sets are in `onboarding-2-scope.md`, unde
 - [x] New project created in onboarding: the three prompts ask the agent to save something, and none asks it to find anything.
 - [x] After the agent saves a memory, session or skill to the new project, the pill reads “Saved to your library” and the item is in the project. **(gap: no write signal today)** Checked with a fixture for the pill and a native test for the signal; not run with a real agent.
 - [x] Sharing off for every type: two connection prompts show, and neither needs library content to succeed.
-- [ ] Skipping Connect agents skips this step, and “Run your first prompt” stays open on the Home checklist. The step is skipped (checked); the checklist half waits for milestone 8.
+- [x] Skipping Connect agents skips this step, and “Run your first prompt” stays open on the Home checklist. Both checked; the checklist step stays open until an agent call counts as “it worked”.
 - [x] When two scenarios apply (for example “Just for me” with sharing off), the set follows the tie-break order in the scope file.
 - [ ] A read prompt never names a topic that is not in the person’s library. **(assumed)** Not done: the prompts are the fixed lines in the scope table, which name “auth” and “checkout”. Sync has only just started on this step, so the library cannot be searched for a topic yet.
 - [ ] Every prompt on every path can be completed by Claude Code and by Codex with the tools Thencee gives them. Not verified: no real agent was run against these prompts on this machine.
 
 ## Background sync modal
 
-- [ ] The modal’s heading reads “Always have the latest from your team?”.
-- [ ] For a “Just for me” account the heading reads “Always have the latest in every agent?”, and no line mentions a team or shared updates.
-- [ ] “Turn on” shows “Turning on…” with both buttons disabled until macOS answers.
-- [ ] With Thencee’s login item switched off in macOS, the modal changes to “Allow Thencee in System Settings”, and “Open System Settings” opens Login Items & Extensions. **(assumed; gap: full page today)**
-- [ ] Coming back after allowing it turns sync on without another press.
-- [ ] Any other failure shows a toast with “Try again”, and the modal stays open.
-- [ ] On success the modal closes, a toast says “Background sync is on.”, and “Turn on background sync” is ticked on the checklist.
-- [ ] “Not now” closes the modal, and the checklist step stays open; the modal does not come back by itself.
+- [x] The modal’s heading reads “Always have the latest from your team?”.
+- [x] For a “Just for me” account the heading reads “Always have the latest in every agent?”, and no line mentions a team or shared updates. The second line reads “Every agent gets your latest work”.
+- [x] “Turn on” shows “Turning on…” with both buttons disabled until macOS answers.
+- [x] With Thencee’s login item switched off in macOS, the modal changes to “Allow Thencee in System Settings”, and “Open System Settings” opens Login Items & Extensions. **(assumed; gap: full page today)** Checked with the browser fixture; a real Login Items refusal was not provoked.
+- [x] Coming back after allowing it turns sync on without another press.
+- [x] Any other failure shows a toast with “Try again”, and the modal stays open.
+- [x] On success the modal closes, a toast says “Background sync is on.”, and “Turn on background sync” is ticked on the checklist. The frame “05 Turned on” still draws the step open; the app follows the scope.
+- [x] “Not now” closes the modal, and the checklist step stays open; the modal does not come back by itself. Escape does the same, except while “Turning on…”.
 
 ## Join link during onboarding
 
-- [ ] Opening an invite link on any onboarding step shows a “Join …?” dialog over that step. **(assumed; gap: app shell today)**
-- [ ] “Join” lands on Connect agents; “Cancel” returns to the same step with every earlier choice kept.
-- [ ] An expired link shows “This invite has expired” and returns to setup.
-- [ ] Opening a link before sign-in does not lose the invite: it is offered after sign-in.
+- [x] Opening an invite link on any onboarding step shows a “Join …?” dialog over that step. **(assumed; gap: app shell today)** Checked on Profile, Pick a project and Select what to share.
+- [x] “Join” lands on Connect agents; “Cancel” returns to the same step with every earlier choice kept. A typed name and the chosen projects are kept, and focus returns to where it was.
+- [x] An expired link shows “This invite has expired” and returns to setup. A link that is not a valid invite shows the same dialog, and so does a join that fails because the invite ran out meanwhile.
+- [x] Opening a link before sign-in does not lose the invite: it is offered after sign-in. Checked with the browser fixture.
 
 ## Telemetry
 
@@ -221,7 +221,7 @@ The scenario table and the four prompt sets are in `onboarding-2-scope.md`, unde
 
 - [x] No password field, “Use a password” link or magic-link waiting screen exists anywhere.
 - [x] A server offering only passwords shows “No sign-in methods”, with the line about asking the admin for email code sign-in. _The line follows the frame: “This server has no sign-in methods turned on. Ask its admin, or change server.” It does not name email code sign-in._
-- [ ] There is no sync step, no “Start syncing” button, no “Set up later”, no “Resume setup” row in the sync panel, and no full-page “Background sync is off”.
+- [ ] There is no sync step, no “Start syncing” button, no “Set up later”, no “Resume setup” row in the sync panel, and no full-page “Background sync is off”. Not yet: the new flow never reaches them, but the old screens are still in the code for setups saved by older builds and go in milestone 9.
 - [ ] The window cannot be made smaller than 1160×800, in onboarding or after. Check the rest of the app still lays out at that minimum.
 - [x] An emailed invite opened by a different signed-in email joins the project; it is not refused. Proved on the server (orka-api#178: `TestDashboardJoinsThroughTheBridge`, `tests/project-invite.integration.ts`). Not run from the app against a real server.
 
@@ -232,13 +232,13 @@ The scenario table and the four prompt sets are in `onboarding-2-scope.md`, unde
 
 ## Home checklist and background sync
 
-- [ ] The checklist has six steps: Run your first prompt, Turn on background sync, Invite a teammate, Connect a GitHub repo, Try a teammate’s skill, Connect a second agent.
-- [ ] Steps already done in onboarding arrive ticked.
-- [ ] To-do steps come first and finished steps sink to the bottom.
-- [ ] “Try a teammate’s skill” is locked until a teammate shares one.
-- [ ] The progress ring and count match the ticked steps.
-- [ ] The background sync modal appears on Home after onboarding ends, once.
-- [ ] “Turn on” also turns on open at login and the menu bar item, and all three can be changed in Settings. **(assumed)**
+- [x] The checklist has six steps: Run your first prompt, Turn on background sync, Invite a teammate, Connect a GitHub repo, Try a teammate’s skill, Connect a second agent. “Connect a GitHub repo” is left out on a server that cannot link repositories.
+- [x] Steps already done in onboarding arrive ticked. Each is read from real state: an agent call, background sync on, an invite or a second member, a linked repository, two connected agents.
+- [x] To-do steps come first and finished steps sink to the bottom.
+- [x] “Try a teammate’s skill” is locked until a teammate shares one.
+- [x] The progress ring and count match the ticked steps.
+- [x] The background sync modal appears on Home after onboarding ends, once.
+- [ ] “Turn on” also turns on open at login and the menu bar item, and all three can be changed in Settings. **(assumed)** Not done: “Turn on” changes background sync only. Follow-up.
 
 ## Plans
 

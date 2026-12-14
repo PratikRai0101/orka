@@ -561,3 +561,17 @@
 .session-recovery-result .ui-button {
   justify-self: start;
 }
+
+.workspace-header .sync-status.sync-status--badge {
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border-radius: var(--onboarding-radius-pill);
+  background: transparent;
+}
+.workspace-header .sync-status.sync-status--badge:hover {
+  box-shadow: none;
+}
+.sync-status--badge:hover .ob-state {
+  box-shadow: var(--onboarding-hover-overlay);
+}

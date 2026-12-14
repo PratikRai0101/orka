@@ -65,7 +65,8 @@ export type OnboardingControl =
   | "join"
   | "join_cancel"
   | "expired_back"
-  | "toast_action";
+  | "toast_action"
+  | "view";
 export type OnboardingAgentId =
   | "claude_local"
   | "codex_local"

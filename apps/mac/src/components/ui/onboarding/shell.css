@@ -387,6 +387,9 @@
 .ob-toast--success .ob-toast__icon {
   color: var(--green-text);
 }
+.ob-toast--neutral .ob-toast__icon {
+  color: var(--text-primary);
+}
 .ob-toast__message {
   flex: 0 1 auto;
   min-width: 0;
@@ -397,7 +400,8 @@
 .ob-toast__message {
   color: var(--text-primary);
 }
-.ob-toast--actionable .ob-toast__message {
+.ob-toast--actionable .ob-toast__message,
+.ob-toast--neutral .ob-toast__message {
   color: var(--text-secondary);
 }
 .ob-toast--large {

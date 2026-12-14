@@ -1,3 +1,5 @@
+#[cfg(feature = "desktop")]
+use crate::commands;
 pub(crate) mod discovery;
 mod install;
 mod invites;
@@ -128,8 +130,13 @@ pub fn snapshot(db: &rusqlite::Connection) -> Result<Value> {
     } else {
         Value::Null
     };
+    let home = if matches && completed && draft["at"].is_string() && draft["deferred"] != true {
+        draft.clone()
+    } else {
+        Value::Null
+    };
     Ok(
-        json!({"active":active,"draft":if active && matches {draft.clone()} else {Value::Null},"setup":setup,"firstLaunchAt":first,"location":install::location()?,"auth":Value::Null}),
+        json!({"active":active,"draft":if active && matches {draft.clone()} else {Value::Null},"setup":setup,"home":home,"firstLaunchAt":first,"location":install::location()?,"auth":Value::Null}),
     )
 }
 /// Invites waiting for the signed-in address. A server that cannot look them up reports none.
@@ -138,7 +145,7 @@ async fn pending_invites() -> Result<Value> {
         .as_str()
         .ok_or("Sign in first")?
         .to_string();
-    if crate::auth::capabilities(service).await?["invites"]["pending"] != 1 {
+    if crate::host::get().capabilities(service).await?["invites"]["pending"] != 1 {
         return Ok(json!({"supported":false,"invites":[]}));
     }
     let found = sync::api("GET", "/v2/invites/pending", None).await?;
@@ -152,6 +159,13 @@ async fn pending_invites() -> Result<Value> {
         })
         .unwrap_or_default();
     Ok(json!({"supported":true,"invites":invites}))
+}
+#[cfg(feature = "desktop")]
+fn background_result(outcome: commands::Background) -> Value {
+    match outcome {
+        commands::Background::Set => json!({"on":true}),
+        commands::Background::NeedsLoginItem => json!({"on":false,"problem":"login-item"}),
+    }
 }
 fn checkpoint(mut input: Value) -> Result<Value> {
     let _state_lock = state_lock()?;
@@ -377,6 +391,11 @@ fn adjust(scope: (&str, &str), input: &Value) -> Result<Value> {
         change["perProject"] = input["perProject"].clone();
         shared = true;
     }
+    for key in ["agentsSkipped", "backgroundAsked"] {
+        if input[key].is_boolean() {
+            change[key] = input[key].clone();
+        }
+    }
     let draft = patch_job(scope, &change)?;
     if shared {
         for project in draft["projects"].as_array().into_iter().flatten() {
@@ -432,7 +451,7 @@ async fn begin_agent_setup(scope: (&str, &str), input: &Value) -> Result<Value> 
 
     let id = uuid::Uuid::new_v4().to_string();
     let started = db::now();
-    let instance = crate::auth::capabilities(scope.1.into()).await?;
+    let instance = crate::host::get().capabilities(scope.1.into()).await?;
     let hosted = instance["agentActivity"]["setup"] == 1;
     if hosted {
         let mut request = json!({"id":id});
@@ -456,7 +475,8 @@ async fn agents(scope: Option<(&str, &str)>, expected: &Value) -> Result<Value> 
     let service = config["apiUrl"]
         .as_str()
         .ok_or("Configure a service first")?;
-    let instance = crate::auth::capabilities(service.into())
+    let instance = crate::host::get()
+        .capabilities(service.into())
         .await
         .unwrap_or(Value::Null);
     let address = instance["hostedMcpServer"]["url"].as_str();
@@ -1546,6 +1566,8 @@ pub(crate) async fn run_onboarding_command(
                 setup_status()
             }
             "open-settings" => install::open_settings(input["kind"].as_str().unwrap_or("privacy")),
+            #[cfg(feature = "desktop")]
+            "background" => commands::set_background(true).map(background_result),
             "app-location" => install::location(),
             "resume-setup" => {
                 let lock = sync_lock()?;
@@ -1712,6 +1734,60 @@ mod tests {
             "{connected}"
         );
         assert_eq!(calls, 1);
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn turning_on_background_sync_names_the_login_items_refusal() {
+        assert_eq!(
+            background_result(commands::Background::Set),
+            json!({"on":true})
+        );
+        assert_eq!(
+            background_result(commands::Background::NeedsLoginItem),
+            json!({"on":false,"problem":"login-item"})
+        );
+    }
+
+    #[test]
+    fn a_finished_setup_reaches_home_and_remembers_the_background_question() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        let db = db::open().unwrap();
+        let service = "https://api.example.test";
+        db::set(&db, "user", &json!("u1")).unwrap();
+        db::set(&db, "config", &json!({"apiUrl": service})).unwrap();
+        let saved = |draft: Value| {
+            write_draft(&json!({"active":false,"owner":"u1","service":service,"draft":draft}))
+                .unwrap();
+        };
+        let finished = json!({"step":"ready","at":"welcome","setup":"team","projects":[],"selected":[],"completedAt":"2026-12-10T00:00:00Z"});
+        saved(finished.clone());
+        db::set(&db, "onboardingComplete", &json!(true)).unwrap();
+        let shown = snapshot(&db).unwrap();
+        assert_eq!(shown["active"], false);
+        assert_eq!(shown["home"]["setup"], "team");
+        assert!(shown["home"]["backgroundAsked"].is_null());
+
+        adjust(
+            ("u1", service),
+            &json!({"backgroundAsked":true,"agentsSkipped":true,"completedAt":null}),
+        )
+        .unwrap();
+        let shown = snapshot(&db).unwrap();
+        assert_eq!(shown["home"]["backgroundAsked"], true);
+        assert_eq!(shown["home"]["agentsSkipped"], true);
+        assert_eq!(shown["home"]["completedAt"], finished["completedAt"]);
+        assert!(adjust(("u2", service), &json!({"backgroundAsked":true})).is_err());
+
+        let mut deferred = finished.clone();
+        deferred["deferred"] = json!(true);
+        saved(deferred);
+        assert!(snapshot(&db).unwrap()["home"].is_null());
+        let mut legacy = finished;
+        legacy["at"] = Value::Null;
+        saved(legacy);
+        assert!(snapshot(&db).unwrap()["home"].is_null());
     }
 
     #[test]

@@ -222,7 +222,7 @@ async function homeFixture(page: Page, persistedCatalogs = false) {
   }, persistedCatalogs);
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Recent Updates", exact: true }),
+    page.getByRole("heading", { name: "Recent updates", exact: true }),
   ).toBeVisible();
 }
 
@@ -252,7 +252,7 @@ test("Home and sidebar restore project counts before any collection opens", asyn
   await expect(totals(page).locator("strong")).toHaveText(["—", "0", "—", "—"]);
   await expect(sidebar.locator(".project-section-total")).toHaveText(["0"]);
   await page.evaluate(() => window.finishProjectCatalog());
-  await expect(totals(page).locator("strong")).toHaveText(["0", "0", "3", "0"]);
+  await expect(totals(page).locator("strong")).toHaveText(["0", "0", "0", "3"]);
   await expect(sidebar.locator(".project-section-total")).toHaveText([
     "0",
     "0",

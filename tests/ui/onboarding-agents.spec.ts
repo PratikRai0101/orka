@@ -179,7 +179,10 @@ test("Try a prompt opens the prompt step and Back returns to the agents", async 
   await open(page, "agents", { plugins: { claude: "installed" } });
   await main(page, "Try a prompt").click();
   await expect(page.getByRole("heading", { name: promptTitle })).toBeVisible();
-  expect((await actions(page, "adjust")).at(-1)).toEqual({ at: "prompt" });
+  expect((await actions(page, "adjust")).at(-1)).toEqual({
+    agentsSkipped: false,
+    at: "prompt",
+  });
   await expect(page.locator(".ob-shell__status [role=status]")).toHaveCount(0);
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByRole("heading", { name: agentsTitle })).toBeVisible();
@@ -191,7 +194,10 @@ test("Skip on the agents passes the prompt step", async ({ page }) => {
   await page.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(page.getByRole("heading", { name: agentsTitle })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: promptTitle })).toHaveCount(0);
-  expect((await actions(page, "adjust")).at(-1)).toEqual({ at: "invite" });
+  expect((await actions(page, "adjust")).at(-1)).toEqual({
+    agentsSkipped: true,
+    at: "invite",
+  });
 });
 
 test("Copy puts the exact prompt on the clipboard and marks that row for a moment", async ({
@@ -334,8 +340,9 @@ test("joining from an invite lands on the agents and ends in the joined project"
   ).toBeDisabled();
   await main(page, "Try a prompt").click();
   await expect(prompts(page).first()).toContainText("teammates");
-  await main(page, "Invite team").click();
-  expect((await actions(page, "complete")).at(-1)).toMatchObject({
-    defer: false,
-  });
+  await main(page, "Finish setup").click();
+  await page.getByRole("button", { name: "Open Thencee" }).click();
+  await expect
+    .poll(async () => (await actions(page, "complete")).at(-1))
+    .toMatchObject({ defer: false });
 });

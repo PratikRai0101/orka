@@ -670,7 +670,7 @@ for (const width of [1160, 900])
       page.getByRole("heading", { name: "Orka", exact: true }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole("heading", { name: "Recent Updates", exact: true }),
+      page.getByRole("heading", { name: "Recent updates", exact: true }),
     ).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath(`home-${width}.png`) });
     await page

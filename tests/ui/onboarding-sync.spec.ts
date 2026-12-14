@@ -210,7 +210,10 @@ test("skip leaves the agents without connecting any", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "Skip" }).click();
   await expect(page.getByRole("heading", { name: title })).toHaveCount(0);
-  expect((await actions(page, "adjust")).at(-1)).toEqual({ at: "invite" });
+  expect((await actions(page, "adjust")).at(-1)).toEqual({
+    agentsSkipped: true,
+    at: "invite",
+  });
   expect(await onboardingCalls(page, "install_orka_plugin")).toEqual([]);
 });
 

@@ -414,6 +414,7 @@ test("Finish setup works with nobody invited, and Back returns to Try a prompt",
   await expect(emails(page)).toBeFocused();
   await emails(page).fill("maya@acme");
   await page.getByRole("button", { name: "Finish setup" }).click();
+  await page.getByRole("button", { name: "Open Thencee" }).click();
   await expect
     .poll(async () => (await actions(page, "complete")).length)
     .toBe(1);
@@ -428,6 +429,7 @@ test("someone setting up just for themselves finishes from Try a prompt and neve
     page.getByRole("heading", { name: "Want to see it work?" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Finish setup" }).click();
+  await page.getByRole("button", { name: "Open Thencee" }).click();
   await expect
     .poll(async () => (await actions(page, "complete")).length)
     .toBe(1);

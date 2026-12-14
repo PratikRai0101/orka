@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import {
   drawnAt,
   history,
+  openLink,
   setOnboarding,
   signedOut,
   type SignedOutOptions,
@@ -260,7 +261,157 @@ const invites = [
   },
 ];
 
+function home(
+  options: SignedOutOptions = {},
+  then: (page: Page) => Promise<unknown> = async () => {},
+): StateOpener {
+  return async (page) => {
+    await page.clock.setFixedTime(drawnAt);
+    await signedOut(page, {
+      plugins: { claude: "installed", codex: "installed" },
+      ...options,
+      home: {
+        ...options.home,
+        draft: { backgroundAsked: true, ...options.home?.draft },
+      },
+    });
+    await page.locator(".ob-home__progress").getByText(/of \d/).waitFor();
+    await page.locator('[data-step="agent"] img').waitFor();
+    await then(page);
+  };
+}
+const nothing = {
+  session: off("private"),
+  skill: off("team"),
+  memory: off("team"),
+};
+const backgroundModal =
+  (name = "Always have the latest from your team?") =>
+  async (page: Page) => {
+    await page.getByRole("dialog", { name }).waitFor();
+    await rest(page);
+  };
+function asking(
+  options: SignedOutOptions = {},
+  then: (page: Page) => Promise<unknown> = backgroundModal(),
+): StateOpener {
+  return home(
+    {
+      ...options,
+      home: {
+        ...options.home,
+        draft: { backgroundAsked: false, ...options.home?.draft },
+      },
+    },
+    then,
+  );
+}
+const turnOn = async (page: Page) => {
+  await backgroundModal()(page);
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
+  await page.mouse.move(0, 0);
+};
+const joinLink = `orka://join/${"8f2c".repeat(12)}`;
+const maya = {
+  status: "available",
+  projectName: "acme-web",
+  expiresAt: "2026-12-16T12:00:00Z",
+  invitedBy: "Maya",
+  teammates: 4,
+};
+const joining = (
+  options: SignedOutOptions,
+  then: (page: Page) => Promise<unknown>,
+) =>
+  projects({ ...listed(["acme-web"]), ...options }, async (page) => {
+    await openLink(page, joinLink);
+    await then(page);
+    await rest(page);
+  });
+
 export const states: Record<string, StateOpener> = {
+  "09 Welcome": async (page) => {
+    await signedOut(page, {
+      step: "syncing",
+      draft: {
+        setup: "team",
+        at: "welcome",
+        reviewed: true,
+        projects: history,
+        selected: [folder("acme-web")],
+        share: usual,
+      },
+    });
+    await page
+      .getByRole("heading", { name: "Welcome to Thencee", level: 1 })
+      .waitFor();
+    await rest(page);
+  },
+  "10 Home · First run": home(),
+  "10 Home · Sharing off": home({
+    home: {
+      sharing: { session: false, skill: false, memory: false, plan: false },
+      draft: { share: nothing },
+    },
+  }),
+  "10 Home · Sync · 01 Syncing": home({ home: { draft: { step: "syncing" } } }),
+  "10 Home · Sync · 02 Needs attention": home({
+    home: { draft: { step: "sync-error" } },
+  }),
+  "11 Background sync · 01 Ask": asking(),
+  "11 Background sync · 02 Turning on": asking(
+    { background: "pending" },
+    async (page) => {
+      await turnOn(page);
+      await page.getByRole("button", { name: "Turning on…" }).waitFor();
+    },
+  ),
+  "11 Background sync · 03 Allow in System Settings": asking(
+    { background: "login-item" },
+    async (page) => {
+      await turnOn(page);
+      await page
+        .getByRole("dialog", { name: "Allow Thencee in System Settings" })
+        .waitFor();
+      await rest(page);
+    },
+  ),
+  "11 Background sync · 04 Couldn’t turn on": asking(
+    { background: "fail" },
+    async (page) => {
+      await turnOn(page);
+      await page.getByText("Couldn’t turn on background sync.").waitFor();
+      await rest(page);
+    },
+  ),
+  "11 Background sync · 05 Turned on": asking(
+    { background: "on" },
+    async (page) => {
+      await turnOn(page);
+      await page.getByText("Background sync is on.").waitFor();
+      await page.locator('[data-step="background"] img').waitFor();
+    },
+  ),
+  "11 Background sync · 06 Just for me": asking(
+    { home: { draft: { setup: "solo" } } },
+    backgroundModal("Always have the latest in every agent?"),
+  ),
+  "Join link · 01 Join dialog over a step": joining({ preview: maya }, (page) =>
+    page.getByRole("dialog", { name: "Join acme-web?" }).waitFor(),
+  ),
+  "Join link · 02 Joining": joining(
+    { preview: maya, join: "pending" },
+    async (page) => {
+      await page.getByRole("button", { name: "Join acme-web" }).click();
+      await page.getByRole("button", { name: "Joining" }).waitFor();
+      await page.mouse.move(0, 0);
+    },
+  ),
+  "Join link · 03 Invite expired": joining(
+    { preview: { status: "unavailable", invitedBy: "Maya" } },
+    (page) =>
+      page.getByRole("dialog", { name: "This invite has expired" }).waitFor(),
+  ),
   "02 Profile · 01 Empty": signIn({ step: "profile" }, profile),
   "02 Profile · 02 Name prefilled": signIn(
     { step: "profile", profile: alex() },

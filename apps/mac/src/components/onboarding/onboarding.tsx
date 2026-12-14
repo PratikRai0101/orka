@@ -25,6 +25,9 @@ import { SetupStep } from "./setup-step.js";
 import { SharingStep } from "./sharing-step.js";
 import { AgentsStep, type AgentId } from "./agents-step.js";
 import { InviteStep } from "./invite-step.js";
+import { WelcomeStep } from "./welcome-step.js";
+import { JoinLink } from "./join-dialog.js";
+import { previousStep } from "./flow.js";
 import { PromptStep } from "./prompt-step.js";
 import { beginAgentSetup, useAgentActivity, useAgents } from "./use-agents.js";
 import { useInvites } from "./use-invites.js";
@@ -67,14 +70,14 @@ export function Onboarding({
   state,
   refresh,
   onComplete,
+  invite,
 }: {
   state: Snapshot;
   refresh: () => Promise<void>;
   onComplete: (projectId: string) => void;
+  invite?: { link: string; onClose: () => void };
 }) {
   const flow = useOnboarding(state, refresh, onComplete);
-  const beforeInvite = useRef<"agents" | "prompt">("prompt");
-  const step = flow.draft.step;
   const entry = useRef(
     state.onboarding?.draft?.deferred ||
       (state.onboarding?.draft?.step &&
@@ -83,6 +86,34 @@ export function Onboarding({
       : ("onboarding_started" as const),
   );
   useProductView(entry.current);
+  return (
+    <>
+      {currentScreen(state, refresh, flow)}
+      {invite && (
+        <OnboardingToastProvider
+          key={invite.link}
+          onShow={(kind) =>
+            onboardingEvents.toast("join", kind as OnboardingToastKind)
+          }
+        >
+          <JoinLink
+            link={invite.link}
+            service={state.config?.apiUrl}
+            onJoin={flow.joinLink}
+            onClose={invite.onClose}
+          />
+        </OnboardingToastProvider>
+      )}
+    </>
+  );
+}
+
+function currentScreen(
+  state: Snapshot,
+  refresh: () => Promise<void>,
+  flow: ReturnType<typeof useOnboarding>,
+) {
+  const step = flow.draft.step;
   if (step === "location")
     return (
       <LocationStep
@@ -172,16 +203,11 @@ export function Onboarding({
           onboardingEvents.toast("agents", kind as OnboardingToastKind)
         }
       >
-        <AgentsScreen
-          state={state}
-          flow={flow}
-          onLeave={(prompt) => {
-            beforeInvite.current = prompt ? "prompt" : "agents";
-          }}
-        />
+        <AgentsScreen state={state} flow={flow} />
       </OnboardingToastProvider>
     );
   if (at === "prompt") return <PromptScreen state={state} flow={flow} />;
+  if (at === "welcome") return <WelcomeScreen flow={flow} />;
   if (at && at !== "sharing")
     return (
       <OnboardingToastProvider
@@ -193,7 +219,9 @@ export function Onboarding({
         <InviteScreen
           state={state}
           flow={flow}
-          onBack={() => flow.place(beforeInvite.current)}
+          onBack={() =>
+            flow.place(flow.draft.agentsSkipped ? "agents" : "prompt")
+          }
         />
       </OnboardingToastProvider>
     );
@@ -222,20 +250,58 @@ export function Onboarding({
 }
 
 function afterAgents(flow: ReturnType<typeof useOnboarding>) {
-  const joined = flow.draft.joinedProjectId;
-  if (joined) flow.completeProject(joined);
-  else if (flow.draft.setup === "solo") flow.complete();
-  else flow.place("invite");
+  flow.place(
+    flow.draft.joinedProjectId || flow.draft.setup === "solo"
+      ? "welcome"
+      : "invite",
+  );
+}
+
+function WelcomeScreen({ flow }: { flow: ReturnType<typeof useOnboarding> }) {
+  const { draft } = flow;
+  const joined = draft.joinedProjectId;
+  const back = previousStep("welcome", {
+    setup: draft.setup,
+    joined: Boolean(joined),
+    agentsSkipped: draft.agentsSkipped,
+  });
+  return (
+    <WelcomeStep
+      busy={flow.busy}
+      onBack={() =>
+        flow.place(
+          back === "invite" || back === "prompt" || back === "agents"
+            ? back
+            : "agents",
+        )
+      }
+      onOpen={() => {
+        const chosen = readableSelection(draft);
+        const created = chosen.filter((project) => project.created).length;
+        onboardingEvents.finished(
+          joined ? "invited" : (draft.setup ?? "team"),
+          !chosen.length
+            ? "none"
+            : created === chosen.length
+              ? "created"
+              : created
+                ? "mixed"
+                : "scanned",
+          draft.agentsSkipped ? "none" : promptSet(draft),
+        );
+        if (joined) flow.completeProject(joined);
+        else flow.complete();
+      }}
+    />
+  );
 }
 
 function AgentsScreen({
   state,
   flow,
-  onLeave,
 }: {
   state: Snapshot;
   flow: ReturnType<typeof useOnboarding>;
-  onLeave: (prompt: boolean) => void;
 }) {
   const agents = useAgents({
     user: state.user,
@@ -257,13 +323,16 @@ function AgentsScreen({
         for (const [id] of connected)
           onboardingEvents.choice("agent", id as AgentId);
         onboardingEvents.choice("prompt_set", promptSet(flow.draft));
-        onLeave(true);
-        flow.place("prompt");
+        flow.place("prompt", { agentsSkipped: false });
       }}
       onSkip={() => {
         onboardingEvents.choice("prompt_set", "none");
-        onLeave(false);
-        afterAgents(flow);
+        flow.place(
+          flow.draft.joinedProjectId || flow.draft.setup === "solo"
+            ? "welcome"
+            : "invite",
+          { agentsSkipped: true },
+        );
       }}
       onBack={() => flow.place("sharing")}
     />
@@ -293,7 +362,7 @@ function PromptScreen({
     <PromptStep
       set={set}
       state={activity}
-      solo={flow.draft.setup === "solo"}
+      last={flow.draft.setup === "solo" || Boolean(flow.draft.joinedProjectId)}
       projectName={project?.name}
       onCopy={() => {
         void beginAgentSetup(scope, kind, project?.projectId).catch(() => {});
@@ -331,10 +400,10 @@ function InviteScreen({
       link={invites.link}
       sync={syncState(flow.draft)}
       busy={flow.busy}
-      onChoose={invites.choose}
-      onSend={invites.send}
-      onLink={invites.makeLink}
-      onFinish={flow.complete}
+      onChoose={(projectId) => invites.choose(projectId)}
+      onSend={(emails, projectId) => invites.send(emails, projectId)}
+      onLink={(projectId) => invites.makeLink(projectId)}
+      onFinish={() => flow.place("welcome")}
       onBack={onBack}
     />
   );

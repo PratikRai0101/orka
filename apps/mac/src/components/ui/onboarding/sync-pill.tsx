@@ -12,7 +12,13 @@ const labels: Record<SyncPillState, string> = {
   attention: "Needs attention",
 };
 
-export function SyncPill({ state }: { state: SyncPillState | null }) {
+export function SyncPill({
+  state,
+  quiet,
+}: {
+  state: SyncPillState | null;
+  quiet?: boolean;
+}) {
   const [seen, setSeen] = useState(state);
   const [over, setOver] = useState(state === "synced");
   if (seen !== state) {
@@ -27,7 +33,10 @@ export function SyncPill({ state }: { state: SyncPillState | null }) {
   if (!state || (state === "synced" && over)) return null;
   const props = { strokeWidth: 1.75, "aria-hidden": true } as const;
   return (
-    <span className={`ob-state ob-state--${state}`} role="status">
+    <span
+      className={`ob-state ob-state--${state}`}
+      role={quiet ? undefined : "status"}
+    >
       {state === "syncing" ? (
         <LoaderIcon {...props} className="ob-spin" />
       ) : state === "synced" ? (

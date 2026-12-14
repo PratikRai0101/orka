@@ -102,7 +102,7 @@ function Status({ state, set }: { state: PromptState; set: PromptSet }) {
 export function PromptStep({
   set,
   state,
-  solo,
+  last,
   projectName,
   onCopy,
   onContinue,
@@ -111,7 +111,7 @@ export function PromptStep({
 }: {
   set: PromptSet;
   state: PromptState;
-  solo: boolean;
+  last: boolean;
   projectName?: string;
   onCopy?: () => void;
   onContinue: () => void;
@@ -171,7 +171,7 @@ export function PromptStep({
               onContinue();
             }}
           >
-            {solo ? "Finish setup" : "Invite team"}
+            {last ? "Finish setup" : "Invite team"}
           </OnboardingButton>
         </OnboardingFooter>
       }

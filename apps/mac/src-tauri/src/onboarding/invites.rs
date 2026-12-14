@@ -34,7 +34,8 @@ fn account() -> Result<(String, String)> {
 }
 
 async fn capability(origin: &str) -> Value {
-    crate::auth::capabilities(origin.to_owned())
+    crate::host::get()
+        .capabilities(origin.to_owned())
         .await
         .map(|instance| instance["invites"].clone())
         .unwrap_or(Value::Null)
