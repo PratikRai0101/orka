@@ -240,7 +240,7 @@ pub(crate) fn install(
         if fs::symlink_metadata(path).is_ok() {
             let existing = packages::directory(path)?;
             if indexer::manifest_hash(&json!(existing))
-                != indexer::manifest_hash(&resource["files"])
+                != indexer::local_manifest_hash("skill", &resource["files"])
             {
                 return Err("An existing skill differs at the selected target. Existing files were preserved.".into());
             }

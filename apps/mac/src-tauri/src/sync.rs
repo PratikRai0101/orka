@@ -1456,8 +1456,8 @@ fn automatic_skill_binding(
         .map(|(_, files)| indexer::manifest_hash(files))
         .collect();
     let empty = indexer::manifest_hash(&json!([]));
-    let base = indexer::manifest_hash(&binding["base"]["files"]);
-    let incoming = indexer::manifest_hash(&resource["files"]);
+    let base = indexer::local_manifest_hash("skill", &binding["base"]["files"]);
+    let incoming = indexer::local_manifest_hash("skill", &resource["files"]);
     if guards
         .iter()
         .any(|hash| hash != &empty && hash != &base && hash != &incoming)
@@ -1492,13 +1492,10 @@ fn guard_unbound_destinations(
     if unbound.is_empty() {
         return Ok(());
     }
-    let incoming = indexer::manifest_hash(&resource["files"]);
+    let kind = resource["kind"].as_str().ok_or("Missing kind")?;
+    let incoming = indexer::local_manifest_hash(kind, &resource["files"]);
     let empty = indexer::manifest_hash(&json!([]));
-    let current = live_hash(
-        &json!({"paths":unbound,"base":resource}),
-        resource["kind"].as_str().ok_or("Missing kind")?,
-        root,
-    )?;
+    let current = live_hash(&json!({"paths":unbound,"base":resource}), kind, root)?;
     if current
         .iter()
         .any(|hash| hash != &empty && hash != &incoming)
@@ -1764,7 +1761,7 @@ fn materialize_install(
     }
     if b["paths"].is_array() && !(kind == "memory" && resource["source"] == "codex") {
         let expected = b["writeGuard"].as_str().unwrap_or("");
-        let base = indexer::manifest_hash(&b["base"]["files"]);
+        let base = indexer::local_manifest_hash(kind, &b["base"]["files"]);
         if live_hash(
             &b,
             kind,

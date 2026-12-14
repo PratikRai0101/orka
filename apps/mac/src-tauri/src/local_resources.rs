@@ -146,9 +146,16 @@ fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<V
         None => None,
     };
     let mut resource = if let Some(resource) = published.filter(|r| r["deleted"] != true) {
+        // A local skill never holds the operating-system metadata that the
+        // shared revision may.
+        let shared_files = if input["kind"] == "skill" {
+            crate::packages::skill_files(&resource["files"])
+        } else {
+            resource["files"].clone()
+        };
         if resource["owner"] != user
             || input["oversizedLocalSession"].is_null()
-                && (resource["files"] == input["files"]
+                && (shared_files == input["files"]
                     || shared_snapshot_is_current(db, &resource, entry)?)
         {
             return Ok(Some(resource));

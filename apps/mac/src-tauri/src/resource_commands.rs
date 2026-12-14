@@ -321,7 +321,10 @@ fn deletion_state(db: &Connection, project: &Value, resource: &Value) -> Result<
             resource["kind"].as_str().ok_or("Missing category")?,
             root,
         )?;
-        let base = indexer::manifest_hash(&binding["base"]["files"]);
+        let base = indexer::local_manifest_hash(
+            resource["kind"].as_str().unwrap_or_default(),
+            &binding["base"]["files"],
+        );
         if guards.iter().enumerate().any(|(i, hash)| {
             hash != &base
                 && Some(hash.as_str())

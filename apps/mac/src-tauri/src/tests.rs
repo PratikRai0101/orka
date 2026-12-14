@@ -1942,6 +1942,263 @@ fn acknowledged_skill_edits_settle_both_mirrors_without_requeuing() {
     }
 }
 #[test]
+fn operating_system_metadata_is_no_part_of_a_skill() {
+    let f = Fixture::new();
+    let directory = f.root.join(".agents/skills/test-skill");
+    let mirror = f.root.join(".claude/skills/test-skill");
+    let listed = |copy: &Path| -> Vec<String> {
+        let mut files: Vec<String> = walkdir::WalkDir::new(copy)
+            .into_iter()
+            .map(Result::unwrap)
+            .filter(|entry| entry.file_type().is_file())
+            .map(|entry| {
+                let relative = entry.path().strip_prefix(copy).unwrap();
+                relative.to_string_lossy().into_owned()
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    // Finder's, Explorer's and an archive's own files are never shared,
+    // `Icon\r` included, whose name no shared path may have.
+    fs::create_dir_all(directory.join("__MACOSX")).unwrap();
+    fs::write(directory.join("SKILL.md"), "skill").unwrap();
+    for metadata in [".DS_Store", "Icon\r", "Thumbs.db", "__MACOSX/._SKILL.md"] {
+        fs::write(directory.join(metadata), "metadata").unwrap();
+    }
+    indexer::scan(&f.db, &f.project).unwrap();
+    let queued = &f.outbox()[0]["resource"]["files"];
+    assert_eq!(queued.as_array().unwrap().len(), 1);
+    assert_eq!(queued[0]["path"], "SKILL.md");
+    let accepted = f.accept(&f.resources()[0]);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+
+    // Nor does a change to them change the skill.
+    fs::write(directory.join(".DS_Store"), "Finder").unwrap();
+    fs::write(mirror.join(".DS_Store"), "Finder").unwrap();
+    fs::write(mirror.join("desktop.ini"), "Explorer").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+
+    // A revision that an older app shared with them installs without them,
+    // whatever their executable bits, and is no local change once it has.
+    let file = |path: &str, bytes: &[u8], executable: bool| json!({"path":path,"hash":db::blob(bytes).unwrap(),"size":bytes.len(),"executable":executable});
+    let mut update = accepted.clone();
+    update["revision"] = json!(2);
+    update["files"] = json!([
+        file(".DS_Store", b"Finder", false),
+        file("SKILL.md", b"skill update", false),
+        file("__MACOSX/._SKILL.md", b"AppleDouble", false),
+        file("scripts/._run.sh", b"AppleDouble", true),
+    ]);
+    let id = update["resourceId"].as_str().unwrap();
+    db::upsert(
+        &f.db,
+        "resources",
+        id,
+        f.project["id"].as_str().unwrap(),
+        &update,
+    )
+    .unwrap();
+    sync::materialize(&f.db, &f.project, &update).unwrap();
+    for copy in [&directory, &mirror] {
+        assert_eq!(listed(copy), ["SKILL.md"]);
+        assert_eq!(
+            fs::read_to_string(copy.join("SKILL.md")).unwrap(),
+            "skill update"
+        );
+    }
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+    indexer::discover_handoff_skills(&f.db, &f.project).unwrap();
+    let local = crate::local_resources::discovered_skill(&f.db, &f.project, id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(local["revision"], 2);
+    assert!(local["localChanges"].is_null());
+}
+#[test]
+fn a_note_an_older_app_took_of_metadata_queues_no_upload() {
+    let f = Fixture::new();
+    let directory = f.root.join(".agents/skills/test-skill");
+    let mirror = f.root.join(".claude/skills/test-skill");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("SKILL.md"), "skill").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let accepted = f.accept(&f.resources()[0]);
+    // An older app noted its copies with Finder's file, which the shared
+    // revision lacks, as when the service dropped its upload as unchanged.
+    let mut noted = packages::directory(&directory).unwrap();
+    for copy in [&directory, &mirror] {
+        fs::write(copy.join(".DS_Store"), "Finder").unwrap();
+    }
+    noted.insert(
+        0,
+        json!({"path":".DS_Store","hash":db::blob(b"Finder").unwrap(),"size":6,"executable":false}),
+    );
+    let note = indexer::manifest_hash(&json!(noted));
+    let id = accepted["resourceId"].as_str().unwrap();
+    let mut binding = indexer::binding(&f.db, id).unwrap();
+    binding["lastSeenHash"] = json!(note);
+    binding["writeGuard"] = json!(note);
+    binding["guards"] = json!([note, note]);
+    db::upsert(
+        &f.db,
+        "bindings",
+        id,
+        f.project["id"].as_str().unwrap(),
+        &binding,
+    )
+    .unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+}
+/// The project as a capture-only scan sees it after the team deleted it.
+fn capture_only(f: &Fixture) -> Value {
+    let mut deleted = f.project.clone();
+    deleted["deletedAt"] = json!("2026-11-18T00:00:00Z");
+    deleted["archivedAt"] = deleted["deletedAt"].clone();
+    deleted["purgeAfter"] = json!((chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339());
+    let id = deleted["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", id, "", &deleted).unwrap();
+    deleted["captureOnly"] = json!(true);
+    deleted
+}
+/// Each queued or held skill upload: whether it deletes the skill, and the
+/// text of its one file.
+fn queued_skill(f: &Fixture) -> Vec<(Value, String)> {
+    f.outbox()
+        .iter()
+        .map(|change| {
+            let files = &change["resource"]["files"];
+            let text = files[0]["hash"].as_str().map_or_else(String::new, |hash| {
+                String::from_utf8(db::blob_read(hash).unwrap()).unwrap()
+            });
+            (change["resource"]["deleted"].clone(), text)
+        })
+        .collect()
+}
+#[test]
+fn a_skill_deleted_before_its_first_revision_installs_is_deleted() {
+    let f = Fixture::new();
+    let directory = f.root.join(".agents/skills/release");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("SKILL.md"), "Shared once").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    // The team published the first upload, but no pull installed it, so the
+    // skill's base is still the placeholder, which has no files.
+    let mut published = f.resources()[0].clone();
+    published["revision"] = json!(1);
+    f.db.execute("DELETE FROM outbox", []).unwrap();
+    sync::apply_event(&f.db, &json!({"resource":published,"conflicts":[]})).unwrap();
+    fs::remove_dir_all(&directory).unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(true), String::new())]);
+    assert!(sync::materialize(&f.db, &f.project, &published).is_err());
+    assert!(!directory.exists());
+}
+#[test]
+fn a_revert_of_an_edit_the_team_has_but_no_pull_installed_is_queued() {
+    let f = Fixture::new();
+    let skill = f.root.join(".agents/skills/release/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, "First").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let first = f.accept(&f.resources()[0]);
+    fs::write(&skill, "Edited").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    // The team published the edit as revision 2, but no pull installed it.
+    let mut edited = first.clone();
+    edited["files"] = f.outbox()[0]["resource"]["files"].clone();
+    edited["revision"] = json!(2);
+    f.db.execute("DELETE FROM outbox", []).unwrap();
+    sync::apply_event(&f.db, &json!({"resource":edited,"conflicts":[]})).unwrap();
+    fs::write(&skill, "First").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    // This checks only that the revert is queued and no pull overwrites it.
+    // The upload carries base revision 1, because only a pull moves a skill's
+    // base, so the service merges it with the edit and drops it as unchanged,
+    // and the next pull restores the edit. That end-to-end result depends on a
+    // separate follow-up.
+    assert_eq!(queued_skill(&f), [(json!(false), "First".to_string())]);
+    assert!(sync::materialize(&f.db, &f.project, &edited).is_err());
+    assert_eq!(fs::read_to_string(&skill).unwrap(), "First");
+}
+#[test]
+fn a_held_skill_deleted_before_a_restore_holds_its_deletion() {
+    let f = Fixture::new();
+    let deleted = capture_only(&f);
+    let directory = f.root.join(".agents/skills/release");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("SKILL.md"), "Held").unwrap();
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(false), "Held".to_string())]);
+    fs::remove_dir_all(&directory).unwrap();
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(true), String::new())]);
+}
+#[test]
+fn a_held_skill_edit_reverted_before_a_restore_holds_the_revert() {
+    let f = Fixture::new();
+    let copies =
+        [".agents", ".claude"].map(|tool| f.root.join(tool).join("skills/release/SKILL.md"));
+    fs::create_dir_all(copies[0].parent().unwrap()).unwrap();
+    fs::write(&copies[0], "Shared").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    f.accept(&f.resources()[0]);
+    let deleted = capture_only(&f);
+    for copy in &copies {
+        fs::write(copy, "Held edit").unwrap();
+    }
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(false), "Held edit".to_string())]);
+    for copy in &copies {
+        fs::write(copy, "Shared").unwrap();
+    }
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(false), "Shared".to_string())]);
+}
+#[test]
+fn a_retained_mirror_that_differs_only_in_metadata_detaches_no_draft() {
+    let f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap();
+    let file = |path: &str, bytes: &[u8]| json!({"path":path,"hash":db::blob(bytes).unwrap(),"size":bytes.len(),"executable":false});
+    // An older app recorded the mirror with Finder's file.
+    let mirror = json!([file(".DS_Store", b"Finder"), file("SKILL.md", b"base")]);
+    let retained = json!({"id":"retained","status":"retained","resource":{"resourceId":"skill","kind":"skill","files":mirror},"baseFiles":[file("SKILL.md", b"base")],"sharedFiles":[file("SKILL.md", b"shared")],"mirrors":[{"path":".agents/skills/skill","files":mirror}]});
+    db::upsert(&f.db, "drafts", "retained", project, &retained).unwrap();
+    crate::skill_reconciliation::detach_retained(&f.db, project, "skill").unwrap();
+    assert!(
+        db::rows(&f.db, "SELECT value FROM drafts WHERE id='retained'", &[])
+            .unwrap()
+            .is_empty()
+    );
+}
+#[test]
+fn an_apple_double_file_is_metadata_whatever_its_name_but_a_secret_file_is_refused() {
+    let f = Fixture::new();
+    let skill = f.root.join("skill");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(skill.join("SKILL.md"), "skill").unwrap();
+    // As thencee has it: `._.env` is the AppleDouble file of one, no secret.
+    fs::write(skill.join("._.env"), "AppleDouble").unwrap();
+    let files = packages::directory(&skill).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["path"], "SKILL.md");
+    // The scan cache keeps the folder, so the second read walks nothing.
+    let blobs = db::BlobStore::current().unwrap();
+    for _ in 0..2 {
+        let cached = crate::scan_cache::skill_directory(&f.db, &blobs, &skill).unwrap();
+        assert_eq!(cached, files);
+    }
+    assert_eq!(crate::scan_cache::skill_dir_reads(&skill), 1);
+    fs::write(skill.join(".env"), "TOKEN=1").unwrap();
+    assert!(packages::directory(&skill)
+        .unwrap_err()
+        .starts_with("Secret files"));
+}
+#[test]
 fn deleting_a_skill_mirror_produces_one_tombstone() {
     let f = Fixture::new();
     let directory = f.root.join(".agents/skills/test-skill");

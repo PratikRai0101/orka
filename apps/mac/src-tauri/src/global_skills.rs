@@ -546,7 +546,8 @@ pub fn adopt_import(
     candidate["paths"] = json!(paths);
     let guards = crate::sync::live_hash(&candidate, "skill", root).unwrap_or_default();
     let hash = indexer::manifest_hash(&resource["files"]);
-    if guards.len() != 2 || guards.iter().any(|guard| guard != &hash) {
+    let local = indexer::local_manifest_hash("skill", &resource["files"]);
+    if guards.len() != 2 || guards.iter().any(|guard| guard != &local) {
         return Ok(binding);
     }
     candidate["base"] = resource.clone();

@@ -661,7 +661,10 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
                     vec![packages::file(path, "content.md")?]
                 };
                 if indexer::manifest_hash(&json!(files))
-                    != indexer::manifest_hash(&b["base"]["files"])
+                    != indexer::local_manifest_hash(
+                        r["kind"].as_str().unwrap_or_default(),
+                        &b["base"]["files"],
+                    )
                 {
                     let mut draft = r.clone();
                     draft["files"] = json!(files);
@@ -914,17 +917,18 @@ pub fn install_preview(db: &Connection, id: &str) -> Result<Value> {
         return Err("This resource does not require installation review".into());
     }
     let b = installation_binding(db, &r, &p)?;
+    let kind = r["kind"].as_str().ok_or("Missing kind")?;
     let guards = sync::live_hash(
         &b,
-        r["kind"].as_str().ok_or("Missing kind")?,
+        kind,
         Path::new(p["path"].as_str().ok_or("Connect a folder")?),
     )?;
     let token = db::digest(json!({"resource":r,"guards":guards,"sourceId":p["sourceId"],"path":p["path"],"folderIdentity":p["folderIdentity"]}).to_string().as_bytes());
     let empty = indexer::manifest_hash(&json!([]));
     let dirty = guards.iter().any(|h| {
         h != &empty
-            && h != &indexer::manifest_hash(&b["base"]["files"])
-            && h != &indexer::manifest_hash(&r["files"])
+            && h != &indexer::local_manifest_hash(kind, &b["base"]["files"])
+            && h != &indexer::local_manifest_hash(kind, &r["files"])
     });
     let root = Path::new(p["path"].as_str().ok_or("Connect a folder")?);
     let mut copies = Vec::new();
@@ -947,8 +951,11 @@ pub fn install_preview(db: &Connection, id: &str) -> Result<Value> {
         copies.push(json!({"path":path,"files":files,"manifest":manifest}));
     }
     let before = first_existing.and_then(|i| copies.get(i));
+    // An install never writes a skill's operating-system metadata.
     let (after, after_manifest) = preview_files(&if r["deleted"] == true {
         json!([])
+    } else if r["kind"] == "skill" {
+        packages::skill_files(&r["files"])
     } else {
         r["files"].clone()
     })?;
@@ -1226,11 +1233,12 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
             let r=resource(&db,id)?;let mut b=installation_binding(&db,&r,&p)?;
             if reviewed["dirty"]==true {
                 if input["preserveLocal"]!=true {return Err("Preserve your local edits before installing".into());}
+                let kind=r["kind"].as_str().unwrap_or_default();
                 for raw in b["paths"].as_array().cloned().unwrap_or_default() {
                     let path=Path::new(raw.as_str().ok_or("Invalid local path")?);
                     if !path.exists(){continue;}
                     let mut saved=r.clone();saved["files"]=if r["kind"]=="skill"{json!(packages::directory(path)?)}else{json!([packages::file(path,"content.md")?])};
-                    if indexer::manifest_hash(&saved["files"])!=indexer::manifest_hash(&b["base"]["files"]) && indexer::manifest_hash(&saved["files"])!=indexer::manifest_hash(&r["files"]) {saved["deleted"]=json!(false);capture(&db,&p,&saved,&json!([path]))?;}
+                    if indexer::manifest_hash(&saved["files"])!=indexer::local_manifest_hash(kind,&b["base"]["files"]) && indexer::manifest_hash(&saved["files"])!=indexer::local_manifest_hash(kind,&r["files"]) {saved["deleted"]=json!(false);capture(&db,&p,&saved,&json!([path]))?;}
                 }
             }
             b["reviewedRevision"]=r["revision"].clone();

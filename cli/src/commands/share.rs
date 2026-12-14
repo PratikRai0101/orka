@@ -637,12 +637,17 @@ fn holds(root: &Path, relative: &str, hash: &str) -> bool {
 }
 
 /// Whether two items have the same files: paths, contents and executable bits.
+/// A skill's operating-system metadata is no part of it, and no local copy
+/// holds it, so a shared revision's is left out.
 fn same_files(a: &Value, b: &Value) -> bool {
     let files = |item: &Value| -> BTreeSet<(String, String, bool)> {
         item["files"]
             .as_array()
             .into_iter()
             .flatten()
+            .filter(|file| {
+                item["kind"] != "skill" || !file["path"].as_str().is_some_and(files::is_os_metadata)
+            })
             .map(|file| {
                 (
                     file["path"].as_str().unwrap_or_default().to_owned(),
@@ -1353,5 +1358,22 @@ mod tests {
             outcome(&change, &json!({"status":"conflict"})).unwrap(),
             "conflict"
         );
+    }
+
+    /// A skill that an older app shared with Finder's metadata is the same
+    /// skill as its local copy, which never holds it.
+    #[test]
+    fn shared_skills_are_compared_without_operating_system_metadata() {
+        let file = |path: &str, hash: &str| json!({"path":path,"hash":hash,"executable":false});
+        let local = json!({"kind":"skill","files":[file("SKILL.md","a")]});
+        let shared = json!({"kind":"skill","files":[
+            file(".DS_Store","b"), file("SKILL.md","a"), file("__MACOSX/._SKILL.md","c"),
+        ]});
+        assert!(same_files(&shared, &local));
+        let edited = json!({"kind":"skill","files":[file(".DS_Store","b"), file("SKILL.md","d")]});
+        assert!(!same_files(&edited, &local));
+        // Only metadata is nothing to compare.
+        let metadata = json!({"kind":"skill","files":[file(".DS_Store","b")]});
+        assert!(!same_files(&metadata, &json!({"kind":"skill","files":[]})));
     }
 }
