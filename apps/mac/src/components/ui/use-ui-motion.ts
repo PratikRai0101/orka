@@ -1,13 +1,13 @@
 import { useMemo } from "react";
 import { useReducedMotion, type Transition } from "motion/react";
 
-export function useUiMotion(durationToken = "--motion-control-duration") {
+export function useUiMotion(durationToken: string) {
   const reduced = useReducedMotion();
   const transition = useMemo<Transition>(() => {
     const styles = getComputedStyle(document.documentElement);
     const duration = styles.getPropertyValue(durationToken).trim();
     const points = styles
-      .getPropertyValue("--motion-control-ease")
+      .getPropertyValue("--motion-ease")
       .match(/[\d.]+/g)
       ?.map(Number);
     return {

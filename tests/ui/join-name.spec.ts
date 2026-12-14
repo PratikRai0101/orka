@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { test, expect, type Page } from "./support/test.js";
+import { settled } from "./fixtures/preview-card.js";
 
 const inviteToken = "ab".repeat(24);
 const expiredOrUsed =
@@ -141,6 +142,7 @@ for (const width of [1160, 900]) {
       input: await dialog.getByLabel("Invite link or token").boundingBox(),
       footer: await dialog.locator(".ui-modal-footer").boundingBox(),
     });
+    await settled(dialog);
     const before = await anchors();
     await page.evaluate(() =>
       (

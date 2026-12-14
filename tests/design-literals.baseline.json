@@ -51,7 +51,7 @@
   "components/onboarding/onboarding.css: background: rgba(0, 0, 0, 0.48)": 1,
   "components/onboarding/onboarding.css: border-color: rgba(255, 255, 255, 0.08)": 1,
   "components/onboarding/onboarding.css: border-radius: 10px": 3,
-  "components/onboarding/onboarding.css: border-radius: 12px": 6,
+  "components/onboarding/onboarding.css: border-radius: 12px": 5,
   "components/onboarding/onboarding.css: border-radius: 12px 0 0 12px": 1,
   "components/onboarding/onboarding.css: border-radius: 12px 12px 0 0": 1,
   "components/onboarding/onboarding.css: border-radius: 15.453px": 1,
@@ -74,8 +74,8 @@
   "components/onboarding/onboarding.css: font-family: \"Orka Onboarding Inter\", \"Inter Variable\", sans-serif": 2,
   "components/onboarding/onboarding.css: font-family: \"Orka Onboarding Plex\"": 1,
   "components/onboarding/onboarding.css: font-family: \"Orka Onboarding Plex\", sans-serif": 1,
-  "components/onboarding/onboarding.css: font-size: 12px": 10,
-  "components/onboarding/onboarding.css: font-size: 14px": 5,
+  "components/onboarding/onboarding.css: font-size: 12px": 9,
+  "components/onboarding/onboarding.css: font-size: 14px": 4,
   "components/onboarding/onboarding.css: font-size: 16px": 6,
   "components/onboarding/onboarding.css: font-size: 20px": 1,
   "components/onboarding/onboarding.css: font-size: 24px": 1,
@@ -157,7 +157,5 @@
   "style.css: transition: box-shadow 120ms ease": 1,
   "style.css: transition: none !important": 2,
   "style.css: transition: opacity 120ms ease 50ms, visibility 0s": 1,
-  "style.css: transition: opacity 160ms cubic-bezier(0.23, 1, 0.32, 1), filter 160ms cubic-bezier(0.23, 1, 0.32, 1), transform 160ms cubic-bezier(0.23, 1, 0.32, 1)": 1,
-  "style.css: transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1)": 1,
   "style.css: visibility: hidden !important": 1
 }

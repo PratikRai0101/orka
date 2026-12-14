@@ -1371,6 +1371,12 @@ for (const size of [
         if (event.animationName === "popover-disappear")
           (window as any).popoverExits += 1;
       });
+      document.addEventListener("animationstart", (event) => {
+        if (event.animationName === "popover-disappear")
+          (window as any).popoverExitDuration = getComputedStyle(
+            event.target as Element,
+          ).animationDuration;
+      });
     });
     const sort = page.getByRole("button", { name: /^Sort/ });
     await sort.click();
@@ -1393,11 +1399,14 @@ for (const size of [
         exact: true,
       });
       await files.click();
-      await expect(filesMenu).toHaveCSS("animation-duration", "0.16s");
+      await expect(filesMenu).toHaveCSS("animation-duration", "0.15s");
       await filesMenu
         .getByRole("button", { name: "references/tokens.md" })
         .click();
       await expect(filesMenu).toHaveCount(0);
+      expect(
+        await page.evaluate(() => (window as any).popoverExitDuration),
+      ).toBe("0.1s");
       await expect(files).toBeFocused();
     } else {
       await page

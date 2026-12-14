@@ -124,6 +124,7 @@ export function Drawer({
       {...events}
       onClose={onClose}
       className={`drawer ${className}`.trim()}
+      entryScale={1}
     >
       <Dialog.Title className="sr-only">{title}</Dialog.Title>
       {children}
@@ -155,14 +156,19 @@ function DialogFrame({
   onCloseAutoFocus,
   onKeyDownCapture,
   dismissOnBackdrop = false,
+  entryScale = 0.97,
 }: DialogEvents & {
   onClose: () => void;
   className: string;
   children: React.ReactNode;
   accessibleLabel?: string;
   onOpenAutoFocus?: (event: Event) => void;
+  entryScale?: number;
 }) {
-  const { transition, reduced } = useUiMotion();
+  const { transition, reduced } = useUiMotion("--motion-duration-200");
+  const [hostsToasts, setHostsToasts] = React.useState(
+    reduced || entryScale === 1,
+  );
   const dismissToastOnEscape = useToastEscape();
   const [returnFocusTo] = React.useState(() =>
     document.activeElement instanceof HTMLElement
@@ -215,12 +221,13 @@ function DialogFrame({
           }}
         >
           <motion.div
-            initial={reduced ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
+            initial={reduced ? false : { opacity: 0, scale: entryScale }}
+            animate={{ opacity: 1, scale: 1 }}
             transition={transition}
+            onAnimationComplete={() => setHostsToasts(true)}
           >
             {children}
-            <ToastViewport modal />
+            {hostsToasts && <ToastViewport modal />}
           </motion.div>
         </Dialog.Content>
       </Dialog.Portal>

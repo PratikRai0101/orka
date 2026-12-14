@@ -1,6 +1,5 @@
 /* Approved radius roles. Canonical app tokens live in design-system.css. */
 :root {
-  --radius-none: 0px;
   --radius-detail: 4px;
   --radius-control: 9px;
   --radius-surface: 12px;

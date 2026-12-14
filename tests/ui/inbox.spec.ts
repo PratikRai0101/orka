@@ -7,6 +7,7 @@ import {
   inboxFixture,
   type InboxFixture,
 } from "./fixtures/inbox.js";
+import { settled } from "./fixtures/preview-card.js";
 
 const sampleImageUpload = {
   name: inboxChart.name,
@@ -114,6 +115,7 @@ test("formats Inbox Markdown and links remote images without loading them", asyn
   const viewer = page.getByRole("dialog", { name: inboxChart.name });
   const previewImage = viewer.getByRole("img", { name: inboxChart.name });
   await expect(previewImage).toBeVisible();
+  await settled(viewer);
   expect((await previewImage.boundingBox())?.width).toBe(384);
   await expect(
     viewer.getByRole("region", { name: "Image preview" }),
@@ -157,6 +159,7 @@ test("fits an oversized Inbox attachment inside its preview", async ({
   const dialog = page.getByRole("dialog", { name: inboxChart.name });
   const image = dialog.getByRole("img", { name: inboxChart.name });
   await expect(image).toHaveJSProperty("naturalWidth", 1600);
+  await settled(dialog);
   const region = dialog.getByRole("region", { name: "Image preview" });
   for (const viewport of [
     { width: 900, height: 640 },

@@ -4,7 +4,7 @@ The native frontend now uses the 24 color tokens in `design-system.css` (mirrore
 
 ## Sources
 
-- `apps/mac/src/design-system.css`: canonical color, typography, and button dimension tokens; shared control styles.
+- `apps/mac/src/design-system.css`: canonical color, typography, button dimension and motion tokens; shared control styles. Motion durations come from one scale (50, 100, 150, 200 and 300ms) with one easing curve, `cubic-bezier(0.165, 0.84, 0.44, 1)`.
 - `apps/mac/src/style.css`: app layout, navigation, input, resource, and overlay treatments.
 - `apps/mac/tailwind.config.cjs`: semantic Tailwind colors and typography mapped to the canonical tokens. Existing color aliases remain compatible.
 - `apps/mac/src/components/ui/button.tsx`: text action control.
@@ -27,7 +27,7 @@ The native frontend now uses the 24 color tokens in `design-system.css` (mirrore
 
 Variants are `primary`, `secondary`, and `tertiary`; sizes are `lg`, `md`, and `sm`. Defaults are secondary/md. The default HTML type is `button`; use `type="submit"` explicitly in forms. Native disabled, focus, keyboard, ref, and click behavior is preserved. Primary buttons darken on press, including with reduced motion. Secondary buttons retain their fill under hover and pressed overlays. Tertiary buttons are transparent at rest.
 
-Text and icon buttons keep their resting size on hover. Background, color, and permitted shadow changes provide feedback without moving or resizing their labels and icons. Pointer press retains a 97% scale: press takes 100ms and release takes 160ms, using `cubic-bezier(0.23, 1, 0.32, 1)`. Disabled controls, keyboard focus, and reduced-motion interactions stay stationary. This follows the Emil design engineering guidance to reduce frequent hover motion and reserve scale for deliberate press feedback.
+Text and icon buttons keep their resting size on hover. Background, color, and permitted shadow changes provide feedback without moving or resizing their labels and icons. Pointer press retains a 97% scale: press takes 100ms and release takes 150ms, using `cubic-bezier(0.165, 0.84, 0.44, 1)`. Disabled controls, keyboard focus, and reduced-motion interactions stay stationary. This follows the Emil design engineering guidance to reduce frequent hover motion and reserve scale for deliberate press feedback.
 
 ## Icon and IconButton
 

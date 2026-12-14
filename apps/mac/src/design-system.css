@@ -1,17 +1,14 @@
 @layer base {
   :root {
     --shell-header-height: 52px;
-    --sidebar-content-inset: 12px;
     --sidebar-item-height: 36px;
     --sidebar-item-gap: 8px;
-    --sidebar-selection-duration: 200ms;
     --workspace-inset: 8px;
     --resource-detail-max-width: 870px;
     --shadow-workspace: 0 8px 32px #0008, 0 2px 8px #0006;
     --shadow-modal: 0 24px 80px #0008;
     --shadow-drawer: -16px 0 64px #0006;
     --shadow-tooltip: 0 8px 12px rgb(0 0 0 / 30%);
-    --radius-none: 0px;
     --radius-detail: 4px;
     --radius-control: 9px;
     --radius-surface: 12px;
@@ -69,10 +66,16 @@
     --field-lg-icon-gap: 12px;
     --field-md-icon-gap: 12px;
     --field-sm-icon-gap: 8px;
-    --motion-control-ease: cubic-bezier(0.23, 1, 0.32, 1);
-    --motion-control-duration: 160ms;
-    --motion-control-press-duration: 100ms;
-    --motion-popover-exit-duration: 120ms;
+    --motion-duration-50: 50ms;
+    --motion-duration-100: 100ms;
+    --motion-duration-150: 150ms;
+    --motion-duration-200: 200ms;
+    --motion-duration-300: 300ms;
+    --motion-ease: cubic-bezier(0.165, 0.84, 0.44, 1);
+    --motion-control-ease: var(--motion-ease);
+    --motion-control-duration: var(--motion-duration-150);
+    --motion-control-press-duration: var(--motion-duration-100);
+    --motion-popover-exit-duration: var(--motion-duration-100);
     --button-scale-pressed: 0.97;
     --font-weight-regular: 400;
     --font-weight-medium: 500;

@@ -230,15 +230,6 @@
   animation: sync-activity-spin 1s linear infinite;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sync-ring {
-    animation: none;
-  }
-  .sync-now-track > span {
-    transition: none;
-  }
-}
-
 .sync-tabs {
   display: flex;
   flex-shrink: 0;

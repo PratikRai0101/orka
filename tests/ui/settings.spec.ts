@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from "./support/test.js";
 import { writeFile } from "node:fs/promises";
 import { AxeBuilder } from "@axe-core/playwright";
 import { settingsFixture, settingsCalls } from "./fixtures/settings.js";
+import { settled } from "./fixtures/preview-card.js";
 const button = (scope: Locator, name: string) =>
   scope.getByRole("button", { name, exact: true });
 const usageSignals = async (page: Page): Promise<string[]> =>
@@ -1772,6 +1773,7 @@ for (const viewport of [
         name: legacy ? "Review role migration" : "Review latest permissions",
       });
       await expect(review).toBeVisible();
+      await settled(review);
       const body = review.getByRole("region", {
         name: legacy ? "Migration comparison" : "Permission comparison",
       });

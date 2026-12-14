@@ -246,10 +246,3 @@
     padding: 24px 16px;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .home-overview-total,
-  .home-update {
-    transition: none;
-  }
-}

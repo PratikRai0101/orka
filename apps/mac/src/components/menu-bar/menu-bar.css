@@ -167,11 +167,6 @@ html[data-system-tray] {
     transform: rotate(360deg);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .menu-bar-spinning {
-    animation: none;
-  }
-}
 @media (prefers-reduced-transparency: reduce) {
   .menu-bar-panel {
     background: var(--surface-secondary);
