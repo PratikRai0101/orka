@@ -4,7 +4,7 @@ The native frontend now uses the 24 color tokens in `design-system.css` (mirrore
 
 ## Sources
 
-- `apps/mac/src/design-system.css`: canonical color, typography, button dimension and motion tokens; shared control styles. Motion durations come from one scale (50, 100, 150, 200 and 300ms) with one easing curve, `cubic-bezier(0.165, 0.84, 0.44, 1)`.
+- `apps/mac/src/design-system.css`: canonical color, typography, button dimension and motion tokens; shared control styles. Motion durations come from one scale (50, 100, 150, 200 and 300ms) with one easing curve, `cubic-bezier(0.165, 0.84, 0.44, 1)`. Menus and action popovers open at once and fade out over 50ms, and close at once with reduced motion. A closed menu or action popover leaves focus and the accessibility tree at once; an inert copy of it fades out in its place (`ui/item-menu.tsx`).
 - `apps/mac/src/style.css`: app layout, navigation, input, resource, and overlay treatments.
 - `apps/mac/tailwind.config.cjs`: semantic Tailwind colors and typography mapped to the canonical tokens. Existing color aliases remain compatible.
 - `apps/mac/src/components/ui/button.tsx`: text action control.

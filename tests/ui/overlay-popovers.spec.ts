@@ -79,3 +79,59 @@ test("the project switcher focuses the chosen project on open and returns focus 
   await expect(list).toHaveCount(0);
   await expectFocusOnPage(page);
 });
+
+test("the project switcher closes before an option's menu action runs and then hands focus on", async ({
+  page,
+}) => {
+  await settingsFixture(page, { openSettings: false, websiteRole: "owner" });
+  const trigger = projectPicker(page);
+  const list = page.getByRole("listbox", { name: "Projects", exact: true });
+  const actions = page.getByRole("menu", {
+    name: "Actions for Website",
+    exact: true,
+  });
+  // An action that leaves focus alone returns it to the switcher's trigger.
+  await trigger.click();
+  await projectOption(page, "Website").press("Shift+F10");
+  await actions
+    .getByRole("menuitem", { name: "Open project", exact: true })
+    .press("Enter");
+  await expect(list).toHaveCount(0);
+  await expect(trigger).toContainText("Website");
+  await expect(trigger).toBeFocused();
+
+  // An action that opens a dialog runs once the list has gone, and the dialog keeps focus.
+  await trigger.click();
+  await projectOption(page, "Orka").click({ button: "right" });
+  await page.evaluate(() => {
+    const order: string[] = [];
+    (window as unknown as { order: string[] }).order = order;
+    new MutationObserver(() => {
+      for (const [step, present] of [
+        ["list closed", !document.querySelector('[role="listbox"]')],
+        [
+          "dialog opened",
+          Array.from(document.querySelectorAll('[role="dialog"]')).some(
+            (dialog) => !dialog.querySelector('[role="listbox"]'),
+          ),
+        ],
+      ] as const)
+        if (present && !order.includes(step)) order.push(step);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await page
+    .getByRole("menu", { name: "Actions for Orka", exact: true })
+    .getByRole("menuitem", { name: "Delete project…", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Delete project?" });
+  await expect(
+    dialog.getByRole("textbox", { name: "Project name", exact: true }),
+  ).toBeFocused();
+  await expect(list).toHaveCount(0);
+  expect(
+    await page.evaluate(() => (window as unknown as { order: string[] }).order),
+  ).toEqual(["list closed", "dialog opened"]);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});

@@ -1366,18 +1366,27 @@ for (const size of [
     await detailFixture(page);
     await page.getByRole("button", { name: /^Memories/ }).click();
     await page.evaluate(() => {
-      (window as any).popoverExits = 0;
-      document.addEventListener("animationend", (event) => {
-        if (event.animationName === "popover-disappear")
-          (window as any).popoverExits += 1;
-      });
-      document.addEventListener("animationstart", (event) => {
-        if (event.animationName === "popover-disappear")
-          (window as any).popoverExitDuration = getComputedStyle(
-            event.target as Element,
-          ).animationDuration;
-      });
+      const fadeOuts: string[] = ((window as any).fadeOuts = []);
+      const record = (element: Element) => {
+        const style = getComputedStyle(element);
+        if (style.animationName === "overlay-fade-out")
+          fadeOuts.push(
+            `${element.getAttribute("aria-label")} ${style.animationDuration}`,
+          );
+      };
+      // A closed menu or popover leaves an inert copy that fades out.
+      new MutationObserver((records) => {
+        for (const { addedNodes } of records)
+          for (const node of addedNodes)
+            if (node instanceof Element && node.matches("[inert]"))
+              for (const overlay of node.querySelectorAll(
+                '[role="menu"], [role="dialog"]',
+              ))
+                record(overlay);
+      }).observe(document.body, { childList: true });
     });
+    const fadeOuts = (): Promise<string[]> =>
+      page.evaluate(() => (window as any).fadeOuts);
     const sort = page.getByRole("button", { name: /^Sort/ });
     await sort.click();
     await page
@@ -1399,14 +1408,12 @@ for (const size of [
         exact: true,
       });
       await files.click();
-      await expect(filesMenu).toHaveCSS("animation-duration", "0.15s");
+      await expect(filesMenu).toHaveCSS("animation-name", "none");
       await filesMenu
         .getByRole("button", { name: "references/tokens.md" })
         .click();
       await expect(filesMenu).toHaveCount(0);
-      expect(
-        await page.evaluate(() => (window as any).popoverExitDuration),
-      ).toBe("0.1s");
+      expect(await fadeOuts()).toContain("Files 0.05s");
       await expect(files).toBeFocused();
     } else {
       await page
@@ -1429,23 +1436,30 @@ for (const size of [
 
     await more(page).press("Enter");
     await expect(menu(page)).toHaveCSS("animation-name", "none");
+    let exits = (await fadeOuts()).length;
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
     await expect(more(page)).toBeFocused();
+    await expect
+      .poll(async () => (await fadeOuts()).slice(exits))
+      .toEqual(["More resource actions 0.05s"]);
     await more(page).click();
     await expect(menu(page)).toHaveCSS("animation-name", "none");
-    const exits = await page.evaluate(() => (window as any).popoverExits);
+    exits = (await fadeOuts()).length;
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
-    expect(await page.evaluate(() => (window as any).popoverExits)).toBe(exits);
+    await expect
+      .poll(async () => (await fadeOuts()).slice(exits))
+      .toEqual(["More resource actions 0.05s"]);
 
+    exits = (await fadeOuts()).length;
     await page.emulateMedia({ reducedMotion: "reduce" });
     await more(page).click();
     await expect(menu(page)).toHaveCSS("animation-name", "none");
     await menu(page).getByRole("menuitem", { name: "Show Markdown" }).click();
     await expect(menu(page)).toHaveCount(0);
     await expect(more(page)).toBeFocused();
-    expect(await page.evaluate(() => (window as any).popoverExits)).toBe(exits);
+    expect(await fadeOuts()).toHaveLength(exits);
   });
 }
 

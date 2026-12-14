@@ -75,7 +75,6 @@
     --motion-control-ease: var(--motion-ease);
     --motion-control-duration: var(--motion-duration-150);
     --motion-control-press-duration: var(--motion-duration-100);
-    --motion-popover-exit-duration: var(--motion-duration-100);
     --button-scale-pressed: 0.97;
     --font-weight-regular: 400;
     --font-weight-medium: 500;

@@ -12,7 +12,7 @@ import {
 import { ChecklistIcon, InboxIcon } from "@primer/octicons-react";
 import React from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import type { WorkspaceResource as Resource } from "../../types.js";
 import type { Project, ProjectPage } from "../../types.js";
 import { displayText } from "../library/resource-presentation.js";
@@ -253,88 +253,72 @@ export function ProjectPicker({
           </button>
         </Popover.Trigger>
       </ItemContextMenu>
-      <Popover.Portal forceMount>
-        <AnimatePresence>
-          {open && (
-            <Popover.Content
-              forceMount
-              asChild
-              side="top"
-              align="start"
-              sideOffset={6}
-              collisionPadding={12}
-              aria-label="Project menu"
-              onKeyDownCapture={() => setKeyboard(true)}
-              onPointerDownCapture={() => setKeyboard(false)}
-              onCloseAutoFocus={(event) => {
-                const action = actionAfterClose.current;
-                if (action) {
-                  actionAfterClose.current = null;
-                  event.preventDefault();
-                  action();
-                  return;
-                }
-                const focused = document.activeElement;
-                if (
-                  focused &&
-                  focused !== document.body &&
-                  !listRef.current?.contains(focused)
-                )
-                  event.preventDefault();
-              }}
-              onOpenAutoFocus={(event) => {
-                event.preventDefault();
-                const items = options();
-                (focusEdge.current
-                  ? items[focusEdge.current === "last" ? items.length - 1 : 0]
-                  : (items.find(
-                      (x) => x.getAttribute("aria-selected") === "true",
-                    ) ?? items[0])
-                )?.focus();
-                focusEdge.current = null;
-              }}
-            >
-              <motion.div
-                className="project-menu"
-                initial={false}
-                animate={{ opacity: 1 }}
-                transition={{ duration: 0 }}
-                exit={{ opacity: 0, transition: { duration: 0 } }}
-              >
-                <div
-                  id={listId}
-                  role="listbox"
-                  aria-label="Projects"
-                  className="project-menu-options"
-                  ref={listRef}
-                  onKeyDown={onKeys}
-                  {...hover.handlers}
-                >
-                  <FluidHoverHighlight
-                    hover={hover}
-                    className="project-menu-hover"
-                  />
-                  {projects.map((project, index) => (
-                    <ProjectOption
-                      key={project.id}
-                      project={project}
-                      selected={project.id === projectId}
-                      index={index}
-                      registerItem={hover.registerItem}
-                      actions={actions(project)}
-                      onChoose={() => {
-                        if (projectId && project.id !== projectId)
-                          productAction()("project_switched");
-                        onProjectChange(project.id);
-                        setOpen(false);
-                      }}
-                    />
-                  ))}
-                </div>
-              </motion.div>
-            </Popover.Content>
-          )}
-        </AnimatePresence>
+      <Popover.Portal>
+        <Popover.Content
+          className="project-menu"
+          side="top"
+          align="start"
+          sideOffset={6}
+          collisionPadding={12}
+          aria-label="Project menu"
+          onKeyDownCapture={() => setKeyboard(true)}
+          onPointerDownCapture={() => setKeyboard(false)}
+          onCloseAutoFocus={(event) => {
+            const action = actionAfterClose.current;
+            if (action) {
+              actionAfterClose.current = null;
+              event.preventDefault();
+              action();
+              return;
+            }
+            const focused = document.activeElement;
+            if (
+              focused &&
+              focused !== document.body &&
+              !listRef.current?.contains(focused)
+            )
+              event.preventDefault();
+          }}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            const items = options();
+            (focusEdge.current
+              ? items[focusEdge.current === "last" ? items.length - 1 : 0]
+              : (items.find(
+                  (x) => x.getAttribute("aria-selected") === "true",
+                ) ?? items[0])
+            )?.focus();
+            focusEdge.current = null;
+          }}
+        >
+          <div
+            id={listId}
+            role="listbox"
+            aria-label="Projects"
+            className="project-menu-options"
+            ref={listRef}
+            onKeyDown={onKeys}
+            {...hover.handlers}
+          >
+            <FluidHoverHighlight hover={hover} className="project-menu-hover" />
+            {projects.map((project, index) => (
+              <ProjectOption
+                key={project.id}
+                project={project}
+                selected={project.id === projectId}
+                index={index}
+                registerItem={hover.registerItem}
+                actions={actions(project)}
+                onChoose={() => {
+                  if (projectId && project.id !== projectId)
+                    productAction()("project_switched");
+                  onProjectChange(project.id);
+                  setOpen(false);
+                }}
+              />
+            ))}
+          </div>
+        </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
   );

@@ -854,15 +854,6 @@
   }
   .resource-actions-popover {
     @apply z-50 flex min-w-48 max-w-[calc(100vw-32px)] flex-col gap-1 rounded-lg bg-raised p-1.5 shadow-2xl;
-    transform-origin: var(--radix-popover-content-transform-origin);
-  }
-  .resource-actions-popover[data-state="open"][data-motion="pointer"] {
-    animation: project-menu-appear var(--motion-control-duration)
-      var(--motion-control-ease);
-  }
-  .resource-actions-popover[data-state="closed"][data-motion="pointer"] {
-    animation: popover-disappear var(--motion-popover-exit-duration) ease-in;
-    pointer-events: none;
   }
   .resource-actions-popover .ui-button {
     @apply w-full justify-start;
@@ -1342,29 +1333,14 @@
   left: -100000px;
   top: 0;
 }
-@keyframes project-menu-appear {
-  from {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
 @keyframes sync-activity-spin {
   to {
     transform: rotate(360deg);
   }
 }
-@keyframes popover-disappear {
-  from {
-    opacity: 1;
-    transform: scale(1);
-  }
+@keyframes overlay-fade-out {
   to {
     opacity: 0;
-    transform: scale(0.97);
   }
 }
 @media (prefers-reduced-motion: reduce) {

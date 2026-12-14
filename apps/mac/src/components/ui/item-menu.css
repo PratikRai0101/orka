@@ -17,6 +17,12 @@
   user-select: none;
 }
 
+[inert] > :is(.item-menu-content, .resource-actions-popover) {
+  animation: overlay-fade-out var(--motion-duration-50) var(--motion-ease)
+    forwards;
+  pointer-events: none;
+}
+
 .item-menu-action {
   display: flex;
   align-items: center;
