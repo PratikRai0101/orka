@@ -175,6 +175,43 @@ fn prepare_profile(db: &rusqlite::Connection) {
     let _ = sync_schedule::adopt_default(db);
 }
 
+/// Runs an agent's `--orka-context` call on its JSON input. The process exits
+/// as soon as it prints the result, so the call holds the action's outcome
+/// event and sends it before it returns.
+#[cfg(feature = "desktop")]
+fn context_call(raw: &str) -> db::Result<serde_json::Value> {
+    desktop_usage::start_context();
+    let v = serde_json::from_str::<serde_json::Value>(raw).map_err(|e| e.to_string())?;
+    let action = v["action"].as_str().ok_or("Missing action")?.to_string();
+    if ![
+        "context",
+        "catalog",
+        "resource",
+        "drafts",
+        "draft",
+        "save-candidate",
+        "submit-draft",
+        "refresh-draft",
+        "request-access",
+        "requests",
+        "request",
+        "reconcile-history",
+    ]
+    .contains(&action.as_str())
+    {
+        return Err("This agent operation is unavailable".into());
+    }
+    tokio::runtime::Runtime::new()
+        .map_err(|e| e.to_string())?
+        .block_on(async {
+            let result = governance::governance_command(action, v["input"].clone()).await;
+            if result.is_ok() {
+                desktop_usage::finish_context().await;
+            }
+            result
+        })
+}
+
 fn main() {
     let args = std::env::args().collect::<Vec<_>>();
     if let Some(code) = standalone_engine::run(&args) {
@@ -310,40 +347,7 @@ fn desktop(mut args: Vec<String>) {
     if args.get(1).is_some_and(|a| a == "--orka-context") {
         let mut raw = String::new();
         let _ = std::io::stdin().take(2_000_000).read_to_string(&mut raw);
-        let result = serde_json::from_str::<serde_json::Value>(&raw)
-            .map_err(|e| e.to_string())
-            .and_then(|v| {
-                let action = v["action"].as_str().ok_or("Missing action")?.to_string();
-                if ![
-                    "context",
-                    "catalog",
-                    "resource",
-                    "drafts",
-                    "draft",
-                    "save-candidate",
-                    "submit-draft",
-                    "refresh-draft",
-                    "request-access",
-                    "requests",
-                    "request",
-                    "reconcile-history",
-                ]
-                .contains(&action.as_str())
-                {
-                    return Err("This agent operation is unavailable".into());
-                }
-                tokio::runtime::Runtime::new()
-                    .map_err(|e| e.to_string())?
-                    .block_on(async {
-                        let result =
-                            governance::governance_command(action, v["input"].clone()).await;
-                        if result.is_ok() {
-                            desktop_usage::finish_context().await;
-                        }
-                        result
-                    })
-            });
-        match result {
+        match context_call(&raw) {
             Ok(value) => println!("{value}"),
             Err(error) => {
                 println!("{}", json!({"status":"awaiting_permission","error":error}));
