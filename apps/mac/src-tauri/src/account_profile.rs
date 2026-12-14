@@ -84,9 +84,57 @@ fn validate(input: &Value) -> Result<Value> {
     {
         return Err("Choose a PNG photo up to 512 by 512 pixels".into());
     }
-    Ok(
-        json!({"displayName":name,"jobRole":if role.is_empty(){Value::Null}else{json!(role)},"avatarUrl":input["avatarUrl"],"avatarData":input["avatarData"],"source":"user"}),
-    )
+    let mut data = json!({"displayName":name,"jobRole":if role.is_empty(){Value::Null}else{json!(role)},"avatarUrl":input["avatarUrl"],"avatarData":input["avatarData"],"source":"user"});
+    if let Some(list) = input["agents"].as_array() {
+        let mut agents: Vec<&str> = Vec::new();
+        for agent in list {
+            let agent = agent
+                .as_str()
+                .filter(|agent| AGENTS.contains(agent))
+                .ok_or("Choose agents from the list")?;
+            if !agents.contains(&agent) {
+                agents.push(agent);
+            }
+        }
+        data["agents"] = json!(agents);
+    }
+    if !input["company"].is_null() {
+        let company = input["company"].as_str().unwrap_or("").trim();
+        if company.chars().count() > 80 {
+            return Err("Enter a company name of up to 80 characters".into());
+        }
+        data["company"] = if company.is_empty() {
+            Value::Null
+        } else {
+            json!(company)
+        };
+    }
+    Ok(data)
+}
+/// The agents a person can list on their profile, as the service names them.
+const AGENTS: [&str; 10] = [
+    "claude-code",
+    "codex",
+    "cursor",
+    "github-copilot",
+    "gemini-cli",
+    "windsurf",
+    "cline",
+    "opencode",
+    "zed",
+    "other",
+];
+fn lists_agents(caps: &Value) -> bool {
+    caps["profile"]["agents"] == true && caps["profile"]["company"] == true
+}
+/// The part of a profile a service that predates agents and company can store.
+fn without_agents(data: &Value) -> Value {
+    let mut data = data.clone();
+    if let Some(fields) = data.as_object_mut() {
+        fields.remove("agents");
+        fields.remove("company");
+    }
+    data
 }
 async fn capabilities() -> Result<Value> {
     let config = db::get(&db::open()?, "config")?;
@@ -173,6 +221,7 @@ pub async fn load() -> Result<Value> {
             profile["supported"] = json!(caps["onboarding"] == 1);
             profile["detailsSupported"] =
                 json!(caps["profile"]["version"] == 2 && caps["profile"]["conditionalSave"] == 1);
+            profile["agentsSupported"] = json!(lists_agents(&caps));
             profile["offline"] = json!(false);
             if profile["supported"] == true && profile["pending"] != true {
                 let input = json!({"displayName":profile["displayName"],"avatarUrl":profile["avatarUrl"],"source":profile["source"],"ifAbsent":true});
@@ -187,6 +236,10 @@ pub async fn load() -> Result<Value> {
                     "revision",
                 ] {
                     profile[key] = saved[key].clone();
+                }
+                if lists_agents(&caps) && profile["agentsPending"] != true {
+                    profile["agents"] = saved["agents"].clone();
+                    profile["company"] = saved["company"].clone();
                 }
             }
         }
@@ -240,25 +293,62 @@ async fn save_with_confirmation(input: Value, require_confirmation: bool) -> Res
             .ok_or("Reload your profile before saving.")?;
         data["expectedRevision"] = json!(revision);
     }
+    let agents = lists_agents(&caps);
+    for key in ["agents", "company"] {
+        if data.get(key).is_none() {
+            profile[key] = old[key].clone();
+        }
+    }
     if supported {
-        let saved = sync::api("PUT", "/v2/profile", Some(&data)).await?;
+        let sent = if agents {
+            data.clone()
+        } else {
+            without_agents(&data)
+        };
+        let saved = sync::api("PUT", "/v2/profile", Some(&sent)).await?;
         profile["revision"] = saved["revision"].clone();
     }
     profile["supported"] = json!(caps["onboarding"] == 1);
     profile["detailsSupported"] = json!(supported);
+    profile["agentsSupported"] = json!(agents);
     profile["pending"] = json!(!supported);
+    // Agents and company wait on this Mac until the service can store them.
+    profile["agentsPending"] = json!(if data.get("agents").is_some()
+        || data.get("company").is_some()
+    {
+        !(supported && agents)
+    } else {
+        old["agentsPending"] == true && !(supported && agents)
+    });
     same_account(&owner, &service)?;
     db::set(&db::open()?, "accountProfile", &profile)?;
     Ok(profile)
 }
 pub async fn flush_pending() -> Result<()> {
     let profile = db::get(&db::open()?, "accountProfile")?;
-    if profile["pending"] != true {
+    if profile["pending"] != true && profile["agentsPending"] != true {
         return Ok(());
     }
     let caps = capabilities().await?;
-    if caps["onboarding"] == 1 && caps["profile"]["version"] == 2 {
+    if caps["onboarding"] != 1 || caps["profile"]["version"] != 2 {
+        return Ok(());
+    }
+    if profile["pending"] == true {
         save(profile).await?;
+    } else if lists_agents(&caps) {
+        // The rest of the profile may have changed on another Mac since, so only the waiting fields are sent.
+        let owner = db::get(&db::open()?, "user")?;
+        let service = db::get(&db::open()?, "config")?["apiUrl"].clone();
+        let current = sync::api("GET", "/v2/profile", None).await?;
+        let input = json!({"displayName":current["displayName"],"avatarUrl":current["avatarUrl"],"source":current["source"],"agents":profile["agents"],"company":profile["company"],"expectedRevision":current["revision"]});
+        let saved = sync::api("PUT", "/v2/profile", Some(&input)).await?;
+        same_account(&owner, &service)?;
+        let db = db::open()?;
+        let mut stored = db::get(&db, "accountProfile")?;
+        stored["revision"] = saved["revision"].clone();
+        stored["agentsSupported"] = json!(true);
+        stored["agentsPending"] = json!(false);
+        db::set(&db, "accountProfile", &stored)?;
     }
     Ok(())
 }
@@ -283,5 +373,22 @@ mod tests {
         assert_eq!(data["jobRole"], "Designer");
         assert!(data.get("role").is_none());
         assert!(validate(&json!({"displayName":" "})).is_err());
+        let listed = validate(&json!({"displayName":"Alex","agents":["codex","claude-code","codex"],"company":" Acme Inc. "})).unwrap();
+        assert_eq!(listed["agents"], json!(["codex", "claude-code"]));
+        assert_eq!(listed["company"], "Acme Inc.");
+        assert!(data.get("agents").is_none() && data.get("company").is_none());
+        assert_eq!(
+            validate(&json!({"displayName":"Alex","company":" "})).unwrap()["company"],
+            Value::Null
+        );
+        assert!(validate(&json!({"displayName":"Alex","agents":["not-an-agent"]})).is_err());
+        assert!(validate(&json!({"displayName":"Alex","company":"a".repeat(81)})).is_err());
+        let older = without_agents(&listed);
+        assert!(older.get("agents").is_none() && older.get("company").is_none());
+        assert_eq!(older["displayName"], "Alex");
+        assert!(lists_agents(
+            &json!({"profile":{"agents":true,"company":true}})
+        ));
+        assert!(!lists_agents(&json!({"profile":{"version":2}})));
     }
 }

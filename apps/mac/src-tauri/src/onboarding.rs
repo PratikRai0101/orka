@@ -131,6 +131,27 @@ pub fn snapshot(db: &rusqlite::Connection) -> Result<Value> {
         json!({"active":active,"draft":if active && matches {draft.clone()} else {Value::Null},"setup":setup,"firstLaunchAt":first,"location":install::location()?,"auth":Value::Null}),
     )
 }
+/// Invites waiting for the signed-in address. A server that cannot look them up reports none.
+async fn pending_invites() -> Result<Value> {
+    let service = db::get(&db::open()?, "config")?["apiUrl"]
+        .as_str()
+        .ok_or("Sign in first")?
+        .to_string();
+    if crate::auth::capabilities(service).await?["invites"]["pending"] != 1 {
+        return Ok(json!({"supported":false,"invites":[]}));
+    }
+    let found = sync::api("GET", "/v2/invites/pending", None).await?;
+    let invites = found["invites"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| row["projectId"].is_string() && row["projectName"].is_string())
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Ok(json!({"supported":true,"invites":invites}))
+}
 fn checkpoint(mut input: Value) -> Result<Value> {
     let _state_lock = state_lock()?;
     let step = input["step"].as_str().ok_or("Missing onboarding step")?;
@@ -1120,6 +1141,16 @@ pub(crate) async fn run_onboarding_command(
             "save-profile" => {
                 let _lock = crate::projects::lock()?;
                 runtime.block_on(crate::account_profile::save(input))
+            }
+            "pending-invites" => runtime.block_on(pending_invites()),
+            "accept-invite" => {
+                let project = input["projectId"].as_str().ok_or("Choose an invite")?;
+                runtime.block_on(projects::cloud_action_scoped(
+                    "accept-invite".into(),
+                    json!({"projectId": project}),
+                    scope,
+                    None,
+                ))
             }
             "save-settings-profile" => {
                 let _lock = crate::projects::lock()?;

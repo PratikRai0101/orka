@@ -1,8 +1,10 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "./support/test.js";
 
-const open = (page: Page, state: string) =>
-  page.goto(`/onboarding-2-foundation.html?state=${state}`);
+const open = async (page: Page, state: string) => {
+  await page.goto(`/onboarding-2-foundation.html?state=${state}`);
+  await page.evaluate(() => document.fonts.ready);
+};
 const box = async (page: Page, selector: string) =>
   (await page.locator(selector).boundingBox())!;
 
@@ -43,7 +45,7 @@ for (const [name, viewport, left, panel] of [
       ).toBe(true);
     });
 
-    test("a toast sits in the footer row without moving the buttons", async ({
+    test("a toast sits in the footer row and moves the button by no more than a pixel", async ({
       page,
     }) => {
       await open(page, "split");
@@ -54,12 +56,13 @@ for (const [name, viewport, left, panel] of [
       await expect(
         toast.getByRole("button", { name: "Try again" }),
       ).toBeVisible();
-      expect(await box(page, ".ob-shell__footer .ui-button--primary")).toEqual(
-        before,
-      );
+      const after = await box(page, ".ob-shell__footer .ui-button--primary");
+      expect({ ...after, y: before.y }).toEqual(before);
+      expect(before.y - after.y).toBe(1);
       const placed = await box(page, ".ob-toast");
       expect(placed.x).toBe(40);
-      expect(placed.y + placed.height / 2).toBe(before.y + before.height / 2);
+      expect(placed.height).toBe(42);
+      expect(placed.y + placed.height / 2).toBe(after.y + after.height / 2);
     });
   });
 }

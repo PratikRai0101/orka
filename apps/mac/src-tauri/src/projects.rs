@@ -1042,7 +1042,7 @@ pub(crate) async fn cloud_action_scoped(
     scope: Option<(&str, &str)>,
     progress: Option<&dyn Progress>,
 ) -> Result<Value> {
-    let adding = action == "create" || action == "join";
+    let adding = matches!(action.as_str(), "create" | "join" | "accept-invite");
     let sharing = if adding {
         Some(if input.get("sharing").is_some() {
             serde_json::from_value::<Sharing>(input["sharing"].clone())
@@ -1139,6 +1139,7 @@ pub(crate) fn project_endpoint(action: &str) -> Result<&'static str> {
         "revoke-invite" => "/v2/invites/revoke",
         "preview-invite" => "/v2/invites/preview",
         "join" => "/v2/join",
+        "accept-invite" => "/v2/invites/accept",
         _ => return Err("Unknown project action".into()),
     })
 }

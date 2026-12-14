@@ -123,10 +123,12 @@ export const OnboardingButton = React.forwardRef<
 export function OnboardingFooter({
   onBack,
   backDisabled,
+  note,
   children,
 }: {
   onBack?: () => void;
   backDisabled?: boolean;
+  note?: string;
   children?: React.ReactNode;
 }) {
   return (
@@ -143,7 +145,13 @@ export function OnboardingFooter({
         </button>
       )}
       <OnboardingToastSlot />
-      <span className="ob-shell__footer-spacer" />
+      {note ? (
+        <p className="ob-shell__footer-note" role="status">
+          {note}
+        </p>
+      ) : (
+        <span className="ob-shell__footer-spacer" />
+      )}
       {children}
     </footer>
   );
@@ -262,5 +270,27 @@ export function OnboardingStepModal({
       </div>
       <div className="ob-modal__buttons">{children}</div>
     </Modal>
+  );
+}
+
+export function OnboardingWindow({
+  title,
+  className = "",
+  children,
+}: {
+  title: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={`ob-window ${className}`.trim()}>
+      <div className="ob-window__bar">
+        <i />
+        <i />
+        <i />
+        <span>{title}</span>
+      </div>
+      {children}
+    </div>
   );
 }

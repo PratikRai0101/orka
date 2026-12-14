@@ -13,6 +13,7 @@ import {
   type DiscoveredProject,
   type OnboardingDraft,
   type OnboardingStep,
+  type PendingInvite,
 } from "./model.js";
 export const onboardingCommand = <T>(
   action: string,
@@ -135,6 +136,7 @@ export function useOnboarding(
     state.accountProfile ?? null,
   );
   const [profileReady, setProfileReady] = useState(false);
+  const [invites, setInvites] = useState<PendingInvite[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const current = useRef(draft);
@@ -215,26 +217,53 @@ export function useOnboarding(
       if (active.current) setBusy(false);
     }
   };
+  const attempt = async (task: () => Promise<unknown>) => {
+    if (locked.current) return false;
+    locked.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await draftWrites.current;
+      if (!active.current) return false;
+      await task();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      locked.current = false;
+      if (active.current) setBusy(false);
+    }
+  };
   useEffect(() => {
     if (draft.step !== "profile") return;
     let live = true;
     void command<AccountProfile>("profile")
       .then((value) => {
-        if (live) {
-          setProfile(value);
-          setProfileReady(true);
-        }
+        if (live) setProfile(value);
       })
-      .catch((e) => {
-        if (live) {
-          setError(String(e));
-          setProfileReady(true);
-        }
+      .catch(() => {})
+      .finally(() => {
+        if (live) setProfileReady(true);
       });
     return () => {
       live = false;
     };
   }, [draft.step, command]);
+  const introducing = draft.step === "profile" || draft.step === "setup";
+  useEffect(() => {
+    if (!introducing) return;
+    let live = true;
+    void command<{ invites: PendingInvite[] }>("pending-invites")
+      .then((found) => {
+        if (live) setInvites(found.invites ?? []);
+      })
+      .catch(() => {
+        if (live) setInvites((known) => known ?? []);
+      });
+    return () => {
+      live = false;
+    };
+  }, [introducing, command]);
   useEffect(() => {
     if (!["syncing", "retrying"].includes(draft.step)) return;
     let live = true;
@@ -626,15 +655,30 @@ export function useOnboarding(
     defer: () => complete(undefined, true),
     completeProject: (id: string) => complete(id),
     background,
+    invites,
     saveProfile: (input: AccountProfile) =>
-      void run(async () => {
-        if (!input.jobRole?.trim())
-          throw new Error("Select your role to continue.");
+      attempt(async () => {
         const value = await command<AccountProfile>("save-profile", input);
         setProfile(value);
-        await checkpoint({ step: "discover" });
+        await checkpoint({ step: "setup" });
         await refresh();
       }),
+    chooseSetup: (setup: "team" | "solo") =>
+      attempt(() =>
+        checkpoint({ step: "discover", setup, joinedProjectId: undefined }),
+      ),
+    joinInvite: (projectId: string) =>
+      attempt(async () => {
+        const joined = await command<{ id: string }>("accept-invite", {
+          projectId,
+        });
+        await checkpoint({ joinedProjectId: joined.id, setup: undefined });
+        await command("complete", { defer: false });
+        if (!active.current) return;
+        onComplete(joined.id);
+        await refresh();
+      }),
+    back: (step: OnboardingStep) => attempt(() => checkpoint({ step })),
     toggle: (path: string) =>
       updateChoices((value) => ({
         selected: value.selected.includes(path)

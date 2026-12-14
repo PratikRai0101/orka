@@ -110,9 +110,6 @@
     }
   },
   "apps/mac/src/components/onboarding/profile-step.tsx": {
-    "jsx-a11y/img-redundant-alt": {
-      "count": 1
-    },
     "typescript/no-base-to-string": {
       "count": 1
     },

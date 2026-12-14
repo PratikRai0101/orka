@@ -16,6 +16,21 @@ export interface SignedOutOptions {
   pendingEmail?: string;
   inviteLink?: string;
   location?: boolean;
+  /** Signed in and inside onboarding, on this step. */
+  step?: "profile" | "setup";
+  /** What the account profile loads as; null fails the load. */
+  profile?: Record<string, unknown> | null;
+  /** Invites waiting for the signed-in address. */
+  invites?: {
+    projectId: string;
+    projectName: string;
+    inviterName?: string;
+    members?: number;
+  }[];
+  saveProfile?: string;
+  accept?: string;
+  checkpoint?: string;
+  setup?: "team" | "solo";
 }
 
 export type OnboardingWindow = Window & {
@@ -54,7 +69,7 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
         if (problem) throw new Error(`problem:${problem}`);
       };
       const state = {
-        user: options.location === undefined ? null : "alex",
+        user: options.location === undefined && !options.step ? null : "alex",
         profile: "default",
         config: options.selfHosted
           ? null
@@ -71,14 +86,25 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
         devices: [],
         deviceId: "onboarding-2",
         background: null,
+        accountProfile: null as Record<string, unknown> | null,
         onboarding:
-          options.location !== undefined
+          options.location !== undefined || options.step
             ? {
                 active: true,
                 completed: false,
-                draft: null,
+                draft: options.step
+                  ? ({
+                      step: options.step,
+                      projects: [],
+                      selected: [],
+                      folder: "",
+                      setup: options.setup,
+                    } as Record<string, unknown>)
+                  : null,
                 setup: null,
-                location: { ok: false, reason: "dmg" },
+                location: options.step
+                  ? { ok: true, path: "/Applications/Thencee.app" }
+                  : { ok: false, reason: "dmg" },
               }
             : null,
       };
@@ -151,8 +177,48 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
               return link;
             }
             if (command === "onboarding_command") {
+              const input = (args.input ?? {}) as Record<string, unknown>;
               if (args.action === "app-location")
                 return { ok: options.location === false };
+              if (args.action === "profile") {
+                if (options.profile === null) throw new Error("problem:other");
+                return {
+                  displayName: "",
+                  jobRole: null,
+                  avatarUrl: null,
+                  avatarData: null,
+                  agents: null,
+                  company: null,
+                  supported: true,
+                  detailsSupported: true,
+                  agentsSupported: true,
+                  ...options.profile,
+                };
+              }
+              if (args.action === "save-profile") {
+                fail(options.saveProfile);
+                state.accountProfile = { ...input, supported: true };
+                return state.accountProfile;
+              }
+              if (args.action === "pending-invites")
+                return { supported: true, invites: options.invites ?? [] };
+              if (args.action === "accept-invite") {
+                fail(options.accept);
+                return { id: input.projectId };
+              }
+              if (args.action === "checkpoint") {
+                fail(options.checkpoint);
+                if (state.onboarding) state.onboarding.draft = input;
+                return input;
+              }
+              if (args.action === "complete") {
+                if (state.onboarding)
+                  Object.assign(state.onboarding, {
+                    active: false,
+                    completed: true,
+                  });
+                return { ok: true };
+              }
               return {};
             }
             return null;

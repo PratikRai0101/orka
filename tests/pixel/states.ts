@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import {
   signedOut,
@@ -43,7 +45,128 @@ const options = async (page: Page) => {
     .waitFor();
 };
 
+/** The sample photo the Profile frames show; exported with the Figma references. */
+function samplePhoto() {
+  const path = fileURLToPath(
+    new URL(
+      "../../artifacts/onboarding-2/assets/m2/profile-avatar-you.png",
+      import.meta.url,
+    ),
+  );
+  return existsSync(path)
+    ? `data:image/png;base64,${readFileSync(path).toString("base64")}`
+    : null;
+}
+const alex = () => ({
+  displayName: "Alex Levinson",
+  avatarData: samplePhoto(),
+});
+const ready = () => ({
+  ...alex(),
+  jobRole: "engineering",
+  agents: ["claude-code", "codex"],
+  company: "Acme Inc.",
+});
+const profile = async (page: Page) => {
+  await heading(page, "Who are you?");
+  await page
+    .getByRole("button", { name: /^(Add|Change) photo$/ })
+    .and(page.locator(":enabled"))
+    .waitFor();
+};
+const setup = (page: Page) => heading(page, "How will you use Thencee?");
+const invites = [
+  {
+    projectId: "p-acme",
+    projectName: "acme-web",
+    inviterName: "Maya",
+    members: 4,
+  },
+  {
+    projectId: "p-design",
+    projectName: "design-system",
+    inviterName: "Sam",
+    members: 6,
+  },
+];
+
 export const states: Record<string, StateOpener> = {
+  "02 Profile · 01 Empty": signIn({ step: "profile" }, profile),
+  "02 Profile · 02 Name prefilled": signIn(
+    { step: "profile", profile: alex() },
+    async (page) => {
+      await profile(page);
+      await page.getByRole("button", { name: "Change photo" }).waitFor();
+    },
+  ),
+  "02 Profile · 03 Ready": signIn(
+    { step: "profile", profile: ready() },
+    async (page) => {
+      await profile(page);
+      await page
+        .getByRole("button", { name: "Developer", pressed: true })
+        .waitFor();
+    },
+  ),
+  "02 Profile · 04 Name missing": signIn(
+    { step: "profile", profile: ready() },
+    async (page) => {
+      await profile(page);
+      await page.getByRole("textbox", { name: "Name" }).fill("");
+      await page.getByRole("textbox", { name: "Name" }).press("Enter");
+      await page.getByRole("alert").getByText("Enter your name.").waitFor();
+      await page.getByRole("heading").click();
+    },
+  ),
+  "02 Profile · 05 Couldn’t save": signIn(
+    { step: "profile", profile: ready(), saveProfile: "other" },
+    async (page) => {
+      await profile(page);
+      await page.getByRole("button", { name: "Choose setup" }).click();
+      await page
+        .getByRole("alert")
+        .getByText("Couldn’t save your profile.")
+        .waitFor();
+      await page.getByRole("heading").click();
+    },
+  ),
+  "02 Profile · 06 Server needs an update": signIn(
+    { step: "profile", profile: { ...ready(), agentsSupported: false } },
+    async (page) => {
+      await profile(page);
+      await page.getByText("This server needs an update").waitFor();
+    },
+  ),
+  "03 Setup choice · 01 Nothing chosen": signIn(
+    { step: "setup" },
+    async (page) => {
+      await setup(page);
+      await page.getByRole("radio", { name: /With my team/ }).waitFor();
+    },
+  ),
+  "03 Setup choice · 02 With my team": signIn(
+    { step: "setup" },
+    async (page) => {
+      await setup(page);
+      await page.getByRole("radio", { name: /With my team/ }).click();
+      await page.getByRole("heading").click();
+    },
+  ),
+  "03 Setup choice · 03 Just for me": signIn(
+    { step: "setup" },
+    async (page) => {
+      await setup(page);
+      await page.getByRole("radio", { name: /Just for me/ }).click();
+      await page.getByRole("heading").click();
+    },
+  ),
+  "03 Setup choice · 04 Invites found": signIn(
+    { step: "setup", invites },
+    async (page) => {
+      await heading(page, "Where do you want to start?");
+      await page.getByRole("button", { name: "Join acme-web" }).waitFor();
+    },
+  ),
   "00 Startup · 01 Loading": signIn({ startup: "pending" }, (page) =>
     heading(page, "Opening Thencee"),
   ),

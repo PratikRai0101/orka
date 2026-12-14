@@ -20,6 +20,10 @@ import {
 import type { Snapshot } from "../../types.js";
 import { LocationStep } from "./location-step.js";
 import { ProfileStep } from "./profile-step.js";
+import { SetupStep } from "./setup-step.js";
+import { OnboardingToastProvider } from "../ui/onboarding/toast.js";
+import { onboardingEvents } from "../platform/onboarding-events.js";
+import type { OnboardingToastKind } from "../platform/onboarding-vocabulary.js";
 import { RecoveryStep } from "./recovery-step.js";
 import {
   activityTime,
@@ -55,9 +59,7 @@ export function Onboarding({
   onComplete: (projectId: string) => void;
 }) {
   const flow = useOnboarding(state, refresh, onComplete);
-  const { draft, busy, error } = flow;
-  const step = draft.step;
-  useProductView(`onboarding_step_viewed:${step.replaceAll("-", "_")}`);
+  const step = flow.draft.step;
   const entry = useRef(
     state.onboarding?.draft?.deferred ||
       (state.onboarding?.draft?.step &&
@@ -66,6 +68,62 @@ export function Onboarding({
       : ("onboarding_started" as const),
   );
   useProductView(entry.current);
+  if (step === "location")
+    return (
+      <LocationStep
+        check={flow.locationFound}
+        onFound={() => flow.go("profile")}
+      />
+    );
+  if (step === "profile")
+    return (
+      <OnboardingToastProvider
+        key="profile"
+        onShow={(kind) =>
+          onboardingEvents.toast("profile", kind as OnboardingToastKind)
+        }
+      >
+        <ProfileStep
+          profile={flow.profile}
+          ready={flow.profileReady}
+          busy={flow.busy}
+          onSave={flow.saveProfile}
+        />
+      </OnboardingToastProvider>
+    );
+  if (step === "setup")
+    return (
+      <OnboardingToastProvider
+        key="setup"
+        onShow={(kind) =>
+          onboardingEvents.toast("setup", kind as OnboardingToastKind)
+        }
+      >
+        <SetupStep
+          invites={flow.invites}
+          saved={flow.draft.setup}
+          busy={flow.busy}
+          onChoose={flow.chooseSetup}
+          onJoin={flow.joinInvite}
+          onBack={() => void flow.back("profile")}
+        />
+      </OnboardingToastProvider>
+    );
+  return <LegacyOnboarding state={state} flow={flow} refresh={refresh} />;
+}
+
+function LegacyOnboarding({
+  state,
+  flow,
+  refresh,
+}: {
+  state: Snapshot;
+  flow: ReturnType<typeof useOnboarding>;
+  refresh: () => Promise<void>;
+}) {
+  const { draft, busy, error } = flow;
+  const step = draft.step;
+  useProductView(`onboarding_step_viewed:${step.replaceAll("-", "_")}`);
   const repositoryCall = useRepositoryCommand(state);
   const [repositoryEnabled, setRepositoryEnabled] = useState(false);
   const [githubSetup, setGithubSetup] = useState(false);
@@ -167,23 +225,6 @@ export function Onboarding({
       ? 3
       : 2;
   const go = (next: OnboardingStep) => flow.go(next);
-  if (step === "profile")
-    return (
-      <ProfileStep
-        profile={flow.profile}
-        ready={flow.profileReady}
-        busy={busy}
-        error={error}
-        onSave={flow.saveProfile}
-      />
-    );
-  if (step === "location")
-    return (
-      <LocationStep
-        check={flow.locationFound}
-        onFound={() => flow.go("profile")}
-      />
-    );
   const avatar =
     flow.profile?.avatarData ??
     flow.profile?.avatarPreview ??

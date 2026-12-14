@@ -47,14 +47,14 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 
 ## Profile and setup choice
 
-- [ ] Profile cannot continue until the required fields are filled; Company is optional.
-- [ ] Several agents can be selected under “Agents you use”.
-- [ ] With no pending invite, Setup choice shows only “With my team” and “Just for me”.
-- [ ] No “Join with an invite” or invite-link button exists anywhere in onboarding.
-- [ ] With a pending invite for the sign-in email, the screen becomes “Where do you want to start?” and lists every invite first, then “Or start your own”. **(gap: no lookup by email today)**
-- [ ] With several invites, each can be selected, and the main button names the one chosen (“Join acme-web”).
-- [ ] Joining from an invite skips project and sharing setup and lands on Connect agents. **(assumed: landing page)**
-- [ ] An `orka://join` link still opens the join dialog outside onboarding.
+- [x] Profile cannot continue until the required fields are filled; Company is optional. Required: name, role and at least one agent. On a server that cannot store role and agents, only the name is required.
+- [x] Several agents can be selected under “Agents you use”.
+- [x] With no pending invite, Setup choice shows only “With my team” and “Just for me”.
+- [x] No “Join with an invite” or invite-link button exists anywhere in onboarding.
+- [x] With a pending invite for the sign-in email, the screen becomes “Where do you want to start?” and lists every invite first, then “Or start your own”. **(gap: no lookup by email today)** Checked in the app against a fixture and on the server by `invite-lookup.integration.ts` (orka-api #166). Not checked against a deployed server, which does not have #166 yet.
+- [x] With several invites, each can be selected, and the main button names the one chosen (“Join acme-web”).
+- [ ] Joining from an invite skips project and sharing setup and lands on Connect agents. **(assumed: landing page)** Not yet: joining works and skips project and sharing setup, but Connect agents arrives in milestone 6. Until then a joined person lands in the project.
+- [ ] An `orka://join` link still opens the join dialog outside onboarding. Unchanged from today; the dialog over a step is milestone 8.
 
 ## Projects
 
@@ -166,7 +166,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 ## Toast position
 
 - [ ] On steps with a back button, the toast sits in the footer row between the back button and the main button, and nothing moves when it appears.
-- [ ] On Profile it sits at the left of the footer row; on Sign in and Location it sits at the bottom left, above the terms line.
+- [x] On Profile it sits at the left of the footer row; on Sign in and Location it sits at the bottom left, above the terms line.
 - [ ] A long message is shortened to fit the row; the toast is never taller than one line and never covers a list, a field or a button.
 
 ## Try a prompt · by scenario

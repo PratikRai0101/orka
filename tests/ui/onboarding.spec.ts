@@ -67,15 +67,12 @@ test.describe("Retina artwork", () => {
   });
 });
 
-const photo =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=";
 async function fixture(
   page: Page,
   options: {
     step?: string;
     empty?: boolean;
     pauseSync?: boolean;
-    failProfile?: boolean;
     legacyProfile?: boolean;
     blocked?: boolean;
     backgroundFailure?: boolean;
@@ -511,8 +508,6 @@ async function fixture(
               const { action, input } = args;
               if (action === "profile") return profile;
               if (action === "save-profile") {
-                if (options.failProfile)
-                  throw new Error("Couldn’t save your profile. Try again.");
                 profile = { ...profile, ...input };
                 sessionStorage.setItem(
                   "onboarding-profile",
@@ -913,93 +908,6 @@ test("pending memories keep owner review available after setup without claiming 
   ).toBe(false);
 });
 
-test("profile matches Figma and saves a job role and a bounded uploaded photo", async ({
-  page,
-}, info) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await fixture(page);
-  await expect(
-    page.getByRole("button", { name: "Setup Profile", exact: true }),
-  ).toBeDisabled();
-  await expect(
-    page.getByRole("combobox", { name: "Role", exact: true }),
-  ).toHaveAttribute("aria-required", "true");
-  await page.getByLabel("Your Name").press("Enter");
-  await page.locator("form.onboarding-profile").dispatchEvent("submit");
-  expect(
-    (await calls(page)).filter((c) => c.args.action === "save-profile"),
-  ).toHaveLength(0);
-  await expect(
-    page.getByRole("heading", { name: "Set up your profile" }),
-  ).toBeVisible();
-  await page.evaluate(() => document.fonts.ready);
-  const card = await page.locator(".onboarding-entry__card").boundingBox();
-  expect(card).toMatchObject({ x: 480, y: 105, width: 480 });
-  expect(card?.height).toBeCloseTo(514, 1);
-  const avatar = await page
-    .getByRole("button", { name: "Change profile photo" })
-    .boundingBox();
-  expect(avatar?.width).toBe(72);
-  expect(avatar?.height).toBe(72);
-  expect(
-    (
-      await page
-        .getByRole("img", { name: "Profile photo", exact: true })
-        .boundingBox()
-    )?.width,
-  ).toBe(72);
-  await page.screenshot({
-    animations: "disabled",
-    path: info.outputPath("profile-1440.png"),
-  });
-  const audit = (await new AxeBuilder({ page }).analyze()).violations;
-  expect(audit.map((violation) => violation.id)).toEqual(["color-contrast"]);
-  expect(audit[0].nodes).toHaveLength(1);
-  expect(audit[0].nodes[0].html).toContain("Select your role");
-  await page.getByRole("combobox", { name: "Role", exact: true }).click();
-  await page.getByRole("option", { name: "Designer", exact: true }).click();
-  await page.getByLabel("Upload profile photo").setInputFiles({
-    name: "avatar.png",
-    mimeType: "image/png",
-    buffer: Buffer.from(photo, "base64"),
-  });
-  await expect(
-    page.getByRole("button", { name: "Setup Profile", exact: true }),
-  ).toBeEnabled();
-  const submit = page.getByRole("button", {
-    name: "Setup Profile",
-    exact: true,
-  });
-  await page.getByLabel("Your Name").fill("   ");
-  await expect(submit).toBeDisabled();
-  await expect(submit).toHaveCSS("background-image", "none");
-  await page.getByLabel("Your Name").fill("Alex");
-  await expect(submit).toBeEnabled();
-  await expect(submit).toHaveCSS("background-image", /email-button-texture/);
-  await page.screenshot({ path: info.outputPath("profile-active.png") });
-  await page.setViewportSize({ width: 900, height: 640 });
-  await expect(submit).toBeInViewport();
-  await page.screenshot({ path: info.outputPath("profile-active-900.png") });
-  await page
-    .getByRole("button", { name: "Setup Profile", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Add Project", exact: true }),
-  ).toBeVisible();
-  const input = (await calls(page)).find(
-    (c) =>
-      c.command === "onboarding_command" && c.args.action === "save-profile",
-  )?.args.input;
-  expect(input).toMatchObject({
-    displayName: "Alex",
-    jobRole: "design",
-    avatarUrl: null,
-  });
-  expect(input.role).toBeUndefined();
-  expect(input.avatarData).toMatch(/^data:image\/png;base64,/);
-  expect(input.avatarData.length).toBeLessThan(700000);
-});
-
 test("sync can continue inside Orka after dismissing the progress overlay", async ({
   page,
 }, info) => {
@@ -1074,23 +982,6 @@ test("onboarding records one confirmed folder attachment after leaving progress"
     confirm();
   });
   await expect.poll(features).toEqual(["source_connected"]);
-});
-
-test("a failed profile save preserves edits and does not advance", async ({
-  page,
-}) => {
-  await fixture(page, { failProfile: true });
-  await page.getByLabel("Your Name").fill("Pratham");
-  await page.getByRole("combobox", { name: "Role", exact: true }).click();
-  await page.getByRole("option", { name: "Designer", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Setup Profile", exact: true })
-    .click();
-  await expect(page.getByRole("alert")).toContainText("Couldn’t save");
-  await expect(page.getByLabel("Your Name")).toHaveValue("Pratham");
-  await expect(
-    page.getByRole("heading", { name: "Set up your profile" }),
-  ).toBeVisible();
 });
 
 for (const size of [

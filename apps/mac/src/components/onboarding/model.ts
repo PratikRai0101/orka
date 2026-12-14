@@ -36,11 +36,21 @@ export interface AccountProfile {
   avatarUrl?: string | null;
   avatarData?: string | null;
   avatarPreview?: string | null;
+  agents?: string[] | null;
+  company?: string | null;
   supported?: boolean;
   detailsSupported?: boolean;
+  agentsSupported?: boolean;
   revision?: string;
   pending?: boolean;
   offline?: boolean;
+}
+export interface PendingInvite {
+  projectId: string;
+  projectName: string;
+  inviterName?: string | null;
+  members?: number;
+  expiresAt?: string;
 }
 export interface DiscoveredProject {
   path: string;
