@@ -635,6 +635,42 @@
       animation: none;
     }
   }
+  .ui-preview-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-default);
+    border-radius: 10px;
+    background: var(--surface-tertiary);
+    box-shadow: var(--shadow-tooltip);
+    color: var(--text-secondary);
+    font-size: var(--body-xs-font-size);
+    pointer-events: none;
+    transform-origin: top;
+    --ui-preview-from: translateY(-2px);
+  }
+  .ui-preview-card[data-side] {
+    animation: ui-preview-card-in var(--motion-duration-100) var(--motion-ease);
+  }
+  .ui-preview-card[data-side="above"] {
+    transform-origin: bottom;
+    --ui-preview-from: translateY(2px);
+  }
+  .ui-preview-card[data-side="left"] {
+    transform-origin: right;
+    --ui-preview-from: translateX(2px);
+  }
+  .ui-preview-card[data-side="right"] {
+    transform-origin: left;
+    --ui-preview-from: translateX(-2px);
+  }
+  @keyframes ui-preview-card-in {
+    from {
+      opacity: 0;
+      transform: var(--ui-preview-from) scale(0.98);
+    }
+  }
 }
 @font-face {
   font-family: "Orka Display Inter";

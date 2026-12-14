@@ -35,6 +35,7 @@ import { readSkillMarkdown } from "./skill-markdown.js";
 import { useToastEscape, useToasts } from "../ui/toasts.js";
 import { useConnectProject } from "../projects/use-project-setup.js";
 import { isConsumer } from "../access/knowledge-roles.js";
+import { useHoverPreview } from "../ui/use-hover-preview.js";
 import "../ui/item-menu.css";
 import "./global-skill-import.css";
 
@@ -64,7 +65,6 @@ interface ImportResult {
 }
 type Run = (action: () => Promise<unknown>) => Promise<void>;
 
-const PEEK_DELAY = 400;
 const SYNC_WAIT_MS = 5000;
 const STALE_SKILL = "Global skill unavailable. Scan again.";
 const NAME_TAKEN =
@@ -254,7 +254,7 @@ function AddSkills({
   const [waiting, setWaiting] = useState(false);
   const [retry, setRetry] = useState("");
   const [failed, setFailed] = useState<Record<string, string>>({});
-  const [peek, setPeek] = useState<{
+  const [peek, preview] = useHoverPreview<{
     id: string;
     top: number;
     maxWidth: number;
@@ -262,7 +262,6 @@ function AddSkills({
   }>();
   const active = useRef(true);
   const generation = useRef(0);
-  const peekTimer = useRef(0);
   const list = useRef<HTMLUListElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const pendingUsage = useRef<SkillUsage>(undefined);
@@ -277,7 +276,6 @@ function AddSkills({
     setSelected(new Set());
     setFailed({});
     setRetry("");
-    setPeek(undefined);
   }
 
   const rescan = useCallback(async () => {
@@ -301,10 +299,10 @@ function AddSkills({
     return () => {
       active.current = false;
       generation.current += 1;
-      window.clearTimeout(peekTimer.current);
+      preview.hide();
       window.cancelAnimationFrame(rankingFrame.current);
     };
-  }, [rescan, target]);
+  }, [rescan, target, preview]);
 
   const applyRanking = useCallback(() => {
     window.cancelAnimationFrame(rankingFrame.current);
@@ -543,8 +541,7 @@ function AddSkills({
     }
   };
 
-  const openPeek = (id: string, row: HTMLElement, delay: number) => {
-    window.clearTimeout(peekTimer.current);
+  const openPeek = (id: string, row: HTMLElement, hover?: boolean) => {
     const popover = row.closest<HTMLElement>(".add-skills-popover");
     if (!popover) return;
     const { left, right, top } = popover.getBoundingClientRect();
@@ -552,14 +549,7 @@ function AddSkills({
     const rightSpace = window.innerWidth - right;
     const side = left >= 321 || left >= rightSpace ? "left" : "right";
     const maxWidth = (side === "left" ? left : rightSpace) - 21;
-    peekTimer.current = window.setTimeout(
-      () => setPeek({ id, top: rowTop, maxWidth, side }),
-      delay,
-    );
-  };
-  const closePeek = () => {
-    window.clearTimeout(peekTimer.current);
-    setPeek(undefined);
+    preview.show({ id, top: rowTop, maxWidth, side }, hover);
   };
   const peeked = peek && skills.find((skill) => skill.id === peek.id);
 
@@ -793,7 +783,6 @@ function AddSkills({
               onPointerLeave={applyRanking}
               onBlurCapture={applyRanking}
               onKeyDown={moveFocus}
-              onScroll={closePeek}
             >
               {visible.map((skill) => {
                 const reason = unavailable(skill);
@@ -803,13 +792,13 @@ function AddSkills({
                       className="add-skills-row"
                       data-unavailable={reason ? "" : undefined}
                       onPointerEnter={(event) =>
-                        openPeek(skill.id, event.currentTarget, PEEK_DELAY)
+                        openPeek(skill.id, event.currentTarget, true)
                       }
-                      onPointerLeave={closePeek}
+                      onPointerLeave={preview.leave}
                       onFocus={(event) =>
-                        openPeek(skill.id, event.currentTarget, 0)
+                        openPeek(skill.id, event.currentTarget)
                       }
-                      onBlur={closePeek}
+                      onBlur={preview.leave}
                     >
                       <input
                         type="checkbox"
@@ -903,7 +892,7 @@ function AddSkills({
       {peeked && peek && (
         <div
           id={peekId}
-          className="add-skills-peek"
+          className="ui-preview-card add-skills-peek"
           role="tooltip"
           data-side={peek.side}
           style={{
