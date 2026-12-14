@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import {
   drawnAt,
   history,
+  setOnboarding,
   signedOut,
   type SignedOutOptions,
 } from "../ui/fixtures/onboarding-2.js";
@@ -86,6 +87,34 @@ function sharing(
     await then(page);
   };
 }
+
+function agents(
+  step: "syncing" | "ready" | "offline" | "sync-error",
+  then: (page: Page) => Promise<unknown> = async () => {},
+  options: SignedOutOptions = {},
+): StateOpener {
+  return async (page) => {
+    await signedOut(page, {
+      step: step === "ready" ? "syncing" : step,
+      draft: {
+        setup: "team",
+        at: "agents",
+        reviewed: true,
+        projects: history,
+        selected: [folder("acme-web")],
+        share: usual,
+      },
+      hosted: { connected: ["claude_hosted"] },
+      ...options,
+    });
+    await heading(page, "Which agents should use your library?");
+    await page.getByText("Connected", { exact: true }).first().waitFor();
+    if (step === "ready") await setOnboarding(page, { job: { step } });
+    await then(page);
+  };
+}
+const pill = (name: string) => (page: Page) =>
+  page.getByRole("status").filter({ hasText: name }).waitFor();
 
 const email = (page: Page, value: string) =>
   page.getByRole("textbox", { name: "Email" }).fill(value);
@@ -319,6 +348,13 @@ export const states: Record<string, StateOpener> = {
       memory: on("private"),
     },
   }),
+  "06 Connect agents · Sync · 01 Syncing": agents("syncing", pill("Syncing")),
+  "06 Connect agents · Sync · 02 Synced": agents("ready", pill("Synced")),
+  "06 Connect agents · Sync · 03 Offline": agents("offline", pill("Offline")),
+  "06 Connect agents · Sync · 04 Needs attention": agents(
+    "sync-error",
+    pill("Needs attention"),
+  ),
   "05 Select what to share · 06 Set per project": sharing(
     {
       selected: [folder("acme-web"), folder("acme-api")],

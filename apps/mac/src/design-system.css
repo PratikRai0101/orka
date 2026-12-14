@@ -269,6 +269,13 @@
       rgb(18 18 18 / 90%) 70%,
       #121212 100%
     );
+    --onboarding-quiet-text: #808080;
+    --onboarding-sync-shimmer: linear-gradient(
+      to right,
+      rgb(96 165 250 / 45%) 0%,
+      #a0d8ff 50%,
+      rgb(96 165 250 / 45%) 100%
+    );
     --onboarding-spin-duration: 1.1s;
     --onboarding-shimmer-duration: 1.6s;
   }

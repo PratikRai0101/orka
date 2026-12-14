@@ -34,6 +34,9 @@ for (const size of Object.keys(sizes) as FrameSize[]) {
         await page.evaluate(async () => {
           document.documentElement.dataset.obStill = "";
           await document.fonts.ready;
+          await Promise.all(
+            [...document.images].map((image) => image.decode().catch(() => {})),
+          );
         });
         const path = capturePath(size, frame.slug);
         mkdirSync(dirname(path), { recursive: true });

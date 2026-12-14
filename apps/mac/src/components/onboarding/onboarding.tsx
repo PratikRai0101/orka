@@ -23,6 +23,8 @@ import { ProfileStep } from "./profile-step.js";
 import { ProjectsStep } from "./projects-step.js";
 import { SetupStep } from "./setup-step.js";
 import { SharingStep } from "./sharing-step.js";
+import { AgentsStep } from "./agents-step.js";
+import { useAgents } from "./use-agents.js";
 import { OnboardingToastProvider } from "../ui/onboarding/toast.js";
 import { onboardingEvents } from "../platform/onboarding-events.js";
 import type { OnboardingToastKind } from "../platform/onboarding-vocabulary.js";
@@ -34,6 +36,7 @@ import {
   rankedProjects,
   readableSelection,
   suggestedSource,
+  syncState,
   type DiscoveredProject,
   type OnboardingStep,
 } from "./model.js";
@@ -150,7 +153,27 @@ export function Onboarding({
         />
       </OnboardingToastProvider>
     );
-  if (step === "sharing" || step === "review")
+  const at = flow.draft.at;
+  if (at === "agents")
+    return (
+      <OnboardingToastProvider
+        key="agents"
+        onShow={(kind) =>
+          onboardingEvents.toast("agents", kind as OnboardingToastKind)
+        }
+      >
+        <AgentsScreen state={state} flow={flow} />
+      </OnboardingToastProvider>
+    );
+  if (at && at !== "sharing")
+    return (
+      <LegacyOnboarding
+        state={state}
+        flow={{ ...flow, draft: { ...flow.draft, step: "invite" } }}
+        refresh={refresh}
+      />
+    );
+  if (at === "sharing" || step === "sharing" || step === "review")
     return (
       <OnboardingToastProvider
         key="sharing"
@@ -172,6 +195,31 @@ export function Onboarding({
       </OnboardingToastProvider>
     );
   return <LegacyOnboarding state={state} flow={flow} refresh={refresh} />;
+}
+
+function AgentsScreen({
+  state,
+  flow,
+}: {
+  state: Snapshot;
+  flow: ReturnType<typeof useOnboarding>;
+}) {
+  const agents = useAgents({
+    user: state.user,
+    service: state.config?.apiUrl,
+  });
+  return (
+    <AgentsStep
+      states={agents.states}
+      busy={agents.busy}
+      sync={syncState(flow.draft)}
+      onConnect={agents.connect}
+      onSetUp={() => {}}
+      onContinue={() => flow.place("invite")}
+      onSkip={() => flow.place("invite")}
+      onBack={() => flow.place("sharing")}
+    />
+  );
 }
 
 function LegacyOnboarding({

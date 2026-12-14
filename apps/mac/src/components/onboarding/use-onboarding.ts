@@ -19,6 +19,7 @@ import {
   sharingPaths,
   suggestedSource,
   type ShareChoice,
+  type OnboardingPlace,
   type ShareKind,
 } from "./model.js";
 export const onboardingCommand = <T>(
@@ -188,6 +189,34 @@ export function useOnboarding(
     },
     [applyDraft, command],
   );
+  const adjustWrites = useRef(Promise.resolve());
+  const adjust = (
+    change: Partial<
+      Pick<OnboardingDraft, "at" | "share" | "shareEach" | "perProject">
+    >,
+  ) => {
+    if (!active.current) return;
+    setError("");
+    applyDraft({ ...current.current, ...change });
+    adjustWrites.current = adjustWrites.current
+      .then(() => command("adjust", change))
+      .then(
+        () => {},
+        (e) => {
+          if (active.current) setError(String(e));
+        },
+      );
+  };
+  const applyJob = useCallback(
+    (saved: OnboardingDraft) => {
+      const known = current.current;
+      const { at, share, shareEach, perProject } = known;
+      applyDraft(
+        at ? { ...known, ...saved, at, share, shareEach, perProject } : saved,
+      );
+    },
+    [applyDraft],
+  );
   const updateChoices = (
     patch: (
       draft: OnboardingDraft,
@@ -204,7 +233,17 @@ export function useOnboarding(
       >
     >,
   ) => {
-    if (locked.current || !active.current) return;
+    if (!active.current) return;
+    if (current.current.at) {
+      const { share, shareEach, perProject } = patch(current.current);
+      adjust({
+        ...(share && { share }),
+        ...(shareEach && { shareEach }),
+        ...(perProject !== undefined && { perProject }),
+      });
+      return;
+    }
+    if (locked.current) return;
     setError("");
     queueDraft({ ...current.current, ...patch(current.current) }, true);
   };
@@ -283,7 +322,7 @@ export function useOnboarding(
     const poll = async () => {
       try {
         const saved = await command<OnboardingDraft>("progress");
-        if (live && saved?.step) applyDraft(saved);
+        if (live && saved?.step) applyJob(saved);
       } catch (e) {
         if (live) setError(String(e));
       } finally {
@@ -295,15 +334,43 @@ export function useOnboarding(
       live = false;
       clearTimeout(timer);
     };
-  }, [draft.step, command, applyDraft]);
+  }, [draft.step, command, applyJob]);
+  const waitingForNetwork = draft.step === "offline" && Boolean(draft.at);
+  useEffect(() => {
+    if (!waitingForNetwork) return;
+    let live = true;
+    const retry = () => {
+      if (!live || current.current.step !== "offline") return;
+      applyDraft({ ...current.current, step: "retrying" });
+      void command<OnboardingDraft>("batch-sync", { retry: true }).then(
+        (saved) => {
+          if (active.current) applyJob(saved);
+        },
+        () => {
+          if (active.current && current.current.step === "retrying") {
+            applyDraft({ ...current.current, step: "offline" });
+          }
+        },
+      );
+    };
+    const timer = setInterval(retry, 15_000);
+    window.addEventListener("online", retry);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      window.removeEventListener("online", retry);
+    };
+  }, [waitingForNetwork, command, applyDraft, applyJob]);
   const go = (step: OnboardingStep) =>
-    void run(() =>
-      checkpoint(
-        step === "select"
-          ? { step, projects: rankedProjects(current.current.projects) }
-          : { step },
-      ),
-    );
+    current.current.at
+      ? adjust({ at: "agents" })
+      : void run(() =>
+          checkpoint(
+            step === "select"
+              ? { step, projects: rankedProjects(current.current.projects) }
+              : { step },
+          ),
+        );
   const historyWithFallback = useCallback(
     () =>
       command<DiscoveryResult>("discover").catch((): DiscoveryResult => ({
@@ -580,6 +647,7 @@ export function useOnboarding(
         if (!selected.length) throw new Error("Choose at least one project.");
         await checkpoint({
           step: "syncing",
+          at: "agents",
           selected,
           reviewed: true,
           sharing: current.current.sharing,
@@ -601,7 +669,7 @@ export function useOnboarding(
           if (next.step === "sync-error" || next.step === "offline")
             record("onboarding_sync_failed");
           if (active.current) {
-            applyDraft(next);
+            applyJob(next);
             await refresh();
           }
         })
@@ -697,7 +765,9 @@ export function useOnboarding(
             )
           : value.shareEach,
       })),
-    startSharing: () => sync(),
+    startSharing: () =>
+      current.current.at ? adjust({ at: "agents" }) : sync(),
+    place: (at: OnboardingPlace) => adjust({ at }),
     setSharing: (
       kind: keyof Omit<OnboardingDraft["sharing"], "env">,
       enabled: boolean,

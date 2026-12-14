@@ -415,7 +415,7 @@
   cursor: pointer;
 }
 
-.ob-pill {
+.ob-state {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -430,24 +430,24 @@
   font-weight: var(--font-weight-medium);
   white-space: nowrap;
 }
-.ob-pill > svg {
+.ob-state > svg {
   flex-shrink: 0;
   width: 12px;
   height: 12px;
 }
-.ob-pill--syncing {
+.ob-state--syncing {
   background: var(--blue-surface);
   color: var(--blue-text);
 }
-.ob-pill--synced {
+.ob-state--synced {
   background: var(--green-surface);
   color: var(--green-text);
 }
-.ob-pill--offline {
+.ob-state--offline {
   background: var(--surface-tertiary);
   color: var(--text-secondary);
 }
-.ob-pill--attention {
+.ob-state--attention {
   background: var(--red-surface);
   color: var(--red-text);
 }
@@ -481,6 +481,19 @@
   to {
     background-position: -100% 0;
   }
+}
+.ob-state--syncing .ob-shimmer {
+  background-image: var(--onboarding-sync-shimmer);
+}
+.ob-state--offline > svg {
+  color: var(--text-primary);
+  opacity: 0.8;
+}
+[data-ob-still] .ob-state--syncing .ob-shimmer {
+  background: var(--onboarding-sync-shimmer);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 [data-ob-still] .ob-spin,
 [data-ob-still] .ob-shimmer {

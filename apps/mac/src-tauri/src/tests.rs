@@ -3878,6 +3878,55 @@ fn completed_setup_keeps_a_disconnected_folder_visible_despite_an_old_scan() {
 }
 
 #[test]
+fn sharing_changed_after_sync_started_reaches_connected_projects_and_keeps_the_job_state() {
+    let f = Fixture::new();
+    let service = "http://127.0.0.1:1";
+    let user = db::get(&f.db, "user").unwrap();
+    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
+    let context = json!({"user":user,"service":service});
+    let id = f.project["id"].as_str().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let call = |action: &str, input: Value| {
+        runtime.block_on(crate::onboarding::onboarding_command(
+            action.into(),
+            input,
+            Some(context.clone()),
+        ))
+    };
+    let on = |to: &str| json!({"on":true,"to":to});
+    call(
+        "checkpoint",
+        json!({"step":"syncing","at":"agents","reviewed":true,"selected":[f.root],
+            "share":{"session":on("team"),"skill":on("team"),"memory":on("team")},
+            "projects":[{"path":f.root,"name":"test","projectId":id,"status":"syncing"}]}),
+    )
+    .unwrap();
+
+    let moved = call("adjust", json!({"at":"prompt","step":"ready"})).unwrap();
+    assert_eq!(moved["at"], "prompt");
+    assert_eq!(moved["step"], "syncing");
+    assert_eq!(moved["projects"][0]["status"], "syncing");
+    assert!(call("adjust", json!({"at":"select"})).is_err());
+
+    let changed = call(
+        "adjust",
+        json!({"share":{"session":{"on":false,"to":"team"},"skill":on("private"),"memory":on("team")}}),
+    )
+    .unwrap();
+    assert_eq!(changed["at"], "prompt");
+    let project = db::rows(&f.db, "SELECT value FROM projects WHERE id=?", &[&id])
+        .unwrap()
+        .remove(0);
+    assert_eq!(project["sharing"]["session"], false);
+    assert_eq!(project["sharing"]["skill"], false);
+    assert_eq!(project["sharing"]["memory"], true);
+    assert_eq!(
+        db::get(&f.db, "privateKinds").unwrap()[id],
+        json!(["skill"])
+    );
+}
+
+#[test]
 fn deferred_setup_resumes_its_saved_selection_without_starting_sync() {
     let f = Fixture::new();
     let service = "http://127.0.0.1:1";

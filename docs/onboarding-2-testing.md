@@ -91,15 +91,15 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 
 ## Sync
 
-- [ ] Sync starts as soon as sharing is set; there is no sync step or sync screen.
-- [ ] The header pill shows “Syncing” with shimmering text and a rotating loader.
-- [ ] When sync finishes, the pill turns green “Synced” briefly, then hides.
-- [ ] Going offline turns the pill to “Offline”; coming back returns it to “Syncing”.
-- [ ] A project that needs access, a resource kept local and a changed folder connection each turn the pill to “Needs attention”. **(assumed: one pill for all three)**
-- [ ] Clicking the pill during onboarding does nothing.
-- [ ] No sync problem disables a main button on any step.
-- [ ] The same pill, in the same state, is in the Home header after onboarding.
-- [ ] Every sync problem can be seen in detail and fixed from Home. **(gap: Home sync panel not designed)**
+- [x] Sync starts as soon as sharing is set; there is no sync step or sync screen.
+- [x] The header pill shows “Syncing” with shimmering text and a rotating loader.
+- [x] When sync finishes, the pill turns green “Synced” briefly, then hides.
+- [x] Going offline turns the pill to “Offline”; coming back returns it to “Syncing”.
+- [x] A project that needs access, a resource kept local and a changed folder connection each turn the pill to “Needs attention”. **(assumed: one pill for all three)**
+- [x] Clicking the pill during onboarding does nothing.
+- [x] No sync problem disables a main button on any step.
+- [ ] The same pill, in the same state, is in the Home header after onboarding. Not yet: the Home header these frames draw arrives in milestone 8.
+- [ ] Every sync problem can be seen in detail and fixed from Home. **(gap: Home sync panel not designed)** Not yet: until milestone 8 the sync menu’s “Resume setup” opens the old recovery screens.
 
 ## Connect agents
 

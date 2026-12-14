@@ -629,6 +629,14 @@ async function fixture(
                 return draft;
               }
               if (action === "progress") return draft;
+              if (action === "adjust") {
+                draft = { ...draft, ...input };
+                sessionStorage.setItem(
+                  "onboarding-draft",
+                  JSON.stringify(draft),
+                );
+                return draft;
+              }
               if (action === "setup-status")
                 return {
                   hooks: {
@@ -682,6 +690,15 @@ const calls = (page: Page) =>
   page.evaluate(
     () => (window as any).onboardingCalls as { command: string; args: any }[],
   );
+const agentsHeading = (page: Page) =>
+  page.getByRole("heading", {
+    name: "Which agents should use your library?",
+    exact: true,
+  });
+const syncPill = (page: Page) =>
+  page.locator(".ob-shell__status [role=status]");
+const inviteHeading = (page: Page) =>
+  page.getByRole("heading", { name: "Invite teammates", exact: true });
 
 /** The list row for the project folder at this full path. */
 const projectRow = (page: Page, path: string) =>
@@ -785,9 +802,7 @@ test("sharing toggles do not flash buttons and unsaved choices cannot start sync
     (window as any).checkpointControls.fail = false;
   });
   await connectAgents(page).click();
-  await expect(
-    page.getByRole("heading", { name: "Sync Complete", exact: true }),
-  ).toBeVisible();
+  await expect(agentsHeading(page)).toBeVisible();
   const saved = (await calls(page))
     .filter((call) => call.args.action === "checkpoint")
     .at(-1);
@@ -812,19 +827,13 @@ test("pending memories keep owner review available after setup without claiming 
     .getByRole("button", { name: "Choose what to share", exact: true })
     .click();
   await connectAgents(page).click();
-  await expect(
-    page.getByRole("heading", { name: "Projects connected", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Sync Complete", exact: true }),
-  ).toHaveCount(0);
+  await expect(agentsHeading(page)).toBeVisible();
   await page.screenshot({
     animations: "disabled",
     path: info.outputPath("pending-review-completion.png"),
   });
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await page.getByRole("button", { name: "Not now", exact: true }).click();
+  await page.getByRole("button", { name: "Skip", exact: true }).click();
+  await expect(inviteHeading(page)).toBeVisible();
   await page.getByRole("button", { name: "Open Orka", exact: true }).click();
   const chip = page.locator(".workspace-header .sync-status");
   await expect(chip).toHaveAttribute(
@@ -860,7 +869,7 @@ test("pending memories keep owner review available after setup without claiming 
   ).toBe(false);
 });
 
-test("sync can continue inside Orka after dismissing the progress overlay", async ({
+test("sync keeps running while onboarding moves on to invites and into Orka", async ({
   page,
 }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -869,31 +878,19 @@ test("sync can continue inside Orka after dismissing the progress overlay", asyn
     .getByRole("button", { name: "Choose what to share", exact: true })
     .click();
   await connectAgents(page).click();
-  await expect(page.getByRole("dialog")).toContainText("Syncing your projects");
+  await expect(agentsHeading(page)).toBeVisible();
+  await expect(syncPill(page)).toHaveText("Syncing");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
   await page.screenshot({
     animations: "disabled",
     path: info.outputPath("sync-progress.png"),
   });
-  await page.keyboard.press("Escape");
-  await expect(
-    page.getByRole("heading", { name: "Syncing your projects", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByText("0 of 7 projects synced", { exact: true }),
-  ).toBeVisible();
-  await page.screenshot({
-    animations: "disabled",
-    path: info.outputPath("continue-sync.png"),
-  });
-  await page
-    .getByRole("button", { name: "View sync progress", exact: true })
-    .click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Skip", exact: true }).click();
+  await expect(inviteHeading(page)).toBeVisible();
   await page.getByRole("button", { name: "Open Orka", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Syncing your projects", exact: true }),
-  ).toHaveCount(0);
+  await expect(inviteHeading(page)).toHaveCount(0);
+  await expect(agentsHeading(page)).toHaveCount(0);
   expect(
     (await calls(page)).filter((c) => c.args.action === "batch-sync"),
   ).toHaveLength(1);
@@ -902,7 +899,7 @@ test("sync can continue inside Orka after dismissing the progress overlay", asyn
   ).toHaveLength(1);
 });
 
-test("onboarding records one confirmed folder attachment after leaving progress", async ({
+test("onboarding records one confirmed folder attachment after leaving onboarding", async ({
   page,
 }) => {
   await fixture(page, { step: "select", pauseSync: true });
@@ -910,12 +907,10 @@ test("onboarding records one confirmed folder attachment after leaving progress"
     .getByRole("button", { name: "Choose what to share", exact: true })
     .click();
   await connectAgents(page).click();
-  await expect(page.getByRole("dialog")).toContainText("Syncing your projects");
-  await page.keyboard.press("Escape");
+  await expect(agentsHeading(page)).toBeVisible();
+  await page.getByRole("button", { name: "Skip", exact: true }).click();
   await page.getByRole("button", { name: "Open Orka", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Syncing your projects", exact: true }),
-  ).toHaveCount(0);
+  await expect(inviteHeading(page)).toHaveCount(0);
   const features = async () =>
     (await calls(page))
       .filter(({ command }) => command === "record_desktop_usage")
@@ -1045,7 +1040,7 @@ for (const width of [1440, 1160])
     }
   });
 
-test("profile, projects, sync, background choice, and fresh one-use invites reach the workspace", async ({
+test("profile, projects, sync, agents, and fresh one-use invites reach the workspace", async ({
   page,
 }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -1055,35 +1050,26 @@ test("profile, projects, sync, background choice, and fresh one-use invites reac
     .click();
   await shareSwitch(page, "sessions").click();
   await connectAgents(page).click();
+  await expect(agentsHeading(page)).toBeVisible();
+  await expect(syncPill(page)).toHaveText("Synced");
+  await page.screenshot({
+    animations: "disabled",
+    path: info.outputPath("agents.png"),
+  });
+  await page.getByRole("button", { name: "Skip", exact: true }).click();
+  await expect(inviteHeading(page)).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Sync Complete", exact: true }),
-  ).toBeVisible();
-  await page.screenshot({
-    animations: "disabled",
-    path: info.outputPath("sync-complete.png"),
-  });
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText("Keep projects synced");
-  await page.screenshot({
-    animations: "disabled",
-    path: info.outputPath("background.png"),
-  });
-  await page.getByRole("button", { name: "Not now", exact: true }).click();
+    page.getByRole("dialog", { name: "Keep projects synced" }),
+  ).toHaveCount(0);
   expect(
-    (await calls(page)).find((c) => c.command === "background_agent")?.args,
-  ).toEqual({
-    enabled: false,
-  });
+    (await calls(page)).some((c) => c.command === "background_agent"),
+  ).toBe(false);
   const consent = (await calls(page))
     .filter((c) => c.args.action === "checkpoint")
     .find((c) => c.args.input.step === "syncing")?.args.input;
   expect(consent.reviewed).toBe(true);
   expect(consent.share.session.on).toBe(false);
   expect(consent.sharing.env).toBe(false);
-  await expect(
-    page.getByRole("heading", { name: "Invite teammates", exact: true }),
-  ).toBeVisible();
   await page.screenshot({
     animations: "disabled",
     path: info.outputPath("invites.png"),

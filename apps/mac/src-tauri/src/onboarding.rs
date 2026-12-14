@@ -336,6 +336,70 @@ fn chosen_sharing(draft: &Value, path: &str) -> Option<(Value, Vec<&'static str>
     Some((sharing, private))
 }
 
+fn apply_share(draft: &Value, path: &str, id: &str) -> Result<()> {
+    let Some((sharing, private)) = chosen_sharing(draft, path) else {
+        return Ok(());
+    };
+    let db = db::open()?;
+    if let Some(mut project) = db::rows(&db, "SELECT value FROM projects WHERE id=?", &[&id])?
+        .into_iter()
+        .next()
+    {
+        let mut next = project["sharing"].clone();
+        for kind in ["session", "skill", "memory"] {
+            next[kind] = sharing[kind].clone();
+        }
+        if next != project["sharing"] {
+            project["sharing"] = next;
+            db::upsert(&db, "projects", id, id, &project)?;
+        }
+    }
+    crate::private_cloud::choose(&db, id, &private)
+}
+
+fn adjust(scope: (&str, &str), input: &Value) -> Result<Value> {
+    let mut change = json!({});
+    if let Some(at) = input["at"].as_str() {
+        if !["sharing", "agents", "prompt", "invite", "welcome"].contains(&at) {
+            return Err("Invalid onboarding progress".into());
+        }
+        change["at"] = json!(at);
+    }
+    let mut shared = false;
+    for key in ["share", "shareEach"] {
+        if input[key].is_object() {
+            change[key] = input[key].clone();
+            shared = true;
+        }
+    }
+    if input["perProject"].is_boolean() {
+        change["perProject"] = input["perProject"].clone();
+        shared = true;
+    }
+    let draft = patch_job(scope, &change)?;
+    if shared {
+        for project in draft["projects"].as_array().into_iter().flatten() {
+            if let (Some(path), Some(id)) =
+                (project["path"].as_str(), project["projectId"].as_str())
+            {
+                apply_share(&draft, path, id)?;
+            }
+        }
+    }
+    Ok(draft)
+}
+
+async fn agents() -> Result<Value> {
+    let config = db::get(&db::open()?, "config")?;
+    let service = config["apiUrl"]
+        .as_str()
+        .ok_or("Configure a service first")?;
+    let hosted = crate::auth::capabilities(service.into())
+        .await
+        .is_ok_and(|instance| instance["hostedMcp"] == 1);
+    Ok(json!({"hosted":{"available":hosted,"connected":[]}}))
+}
+
 fn project_review(
     paths: &[Value],
     candidates: &[Value],
@@ -756,7 +820,18 @@ async fn batch_sync(
     if !db::daemon_running()? {
         db::set(&db::open()?, "syncProgress", &Value::Null)?;
     }
-    patch_job(scope, &json!({"step":if retry{"retrying"}else{"syncing"}}))?;
+    if connections_only {
+        patch_job(scope, &json!({"step":"retrying"}))?;
+    } else {
+        patch_job(
+            scope,
+            &json!({
+                "step":if retry{"retrying"}else{"syncing"},
+                "privateCopyPending":true,
+                "error":null
+            }),
+        )?;
+    }
     for project in projects.iter().filter(|p| {
         selected.contains(&p["path"])
             && (!connections_only
@@ -767,7 +842,12 @@ async fn batch_sync(
         let path = project["path"].as_str().ok_or("Missing project folder")?;
         if let Some(id) = project["projectId"].as_str().filter(|_| retry) {
             let change = if folder_bound(&db::open()?, id, &project["path"])? {
-                json!({"status":"scanning","error":null,"issues":[],"syncStartedAt":chrono::Utc::now().timestamp_millis()})
+                match apply_share(&scoped_draft(scope)?["draft"], path, id) {
+                    Ok(()) => {
+                        json!({"status":"scanning","error":null,"issues":[],"syncStartedAt":chrono::Utc::now().timestamp_millis()})
+                    }
+                    Err(error) => json!({"status":"error","error":error,"issues":[]}),
+                }
             } else {
                 json!({"projectId":null,"status":"error","error":DESTINATION_CHANGED,"issues":[]})
             };
@@ -779,7 +859,8 @@ async fn batch_sync(
             path,
             json!({"status":if project["projectId"].is_string(){"connecting"}else{"creating"},"error":null,"issues":[] ,"syncStartedAt":chrono::Utc::now().timestamp_millis()}),
         )?;
-        let d = &saved["draft"];
+        let latest = scoped_draft(scope)?;
+        let d = &latest["draft"];
         let chosen = chosen_sharing(d, path);
         let sharing = if let Some((sharing, _)) = &chosen {
             sharing.clone()
@@ -813,8 +894,11 @@ async fn batch_sync(
                     path,
                     json!({"projectId":result["id"],"status":"scanning"}),
                 )?;
-                if let (Some((_, private)), Some(id)) = (&chosen, result["id"].as_str()) {
-                    let _ = crate::private_cloud::choose(&db::open()?, id, private);
+                if let Some(id) = result["id"].as_str() {
+                    if let Err(error) = apply_share(&scoped_draft(scope)?["draft"], path, id) {
+                        patch_project(scope, path, json!({"status":"error","error":error}))?;
+                        continue;
+                    }
                 }
                 if result["newlyConnected"] == true {
                     if let Some(completion) = completion.take() {
@@ -868,28 +952,7 @@ async fn batch_sync(
             }
         }
         if ids.is_empty() {
-            let failed = d["projects"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|p| selected.contains(&p["path"]) && p["status"] == "error");
-            let copy_projects: Vec<_> = d["projects"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|row| selected.contains(&row["path"]) && row["status"] != "skipped")
-                .filter_map(|row| row["projectId"].as_str().map(str::to_owned))
-                .collect();
-            let (owner, origin) = (scope.0.to_string(), scope.1.to_string());
-            tokio::spawn(async move {
-                let projects: Vec<_> = copy_projects.iter().map(String::as_str).collect();
-                let _ =
-                    crate::private_cloud::save_onboarding_choices(&owner, &origin, &projects).await;
-            });
-            return patch_job(
-                scope,
-                &json!({"step":if failed { failed_sync_step(&d) } else { "ready" }}),
-            );
+            return finish_first_sync(scope, &d).await;
         }
         let result = busy_retry(|| synchronize(json!({"projectIds":ids}), Some(scope))).await?;
         for row in result["projects"].as_array().into_iter().flatten() {
@@ -942,19 +1005,44 @@ async fn batch_sync(
             }
             continue;
         }
-        let d = scoped_draft(scope)?["draft"].clone();
-        let failed = d["projects"].as_array().into_iter().flatten().any(|p| {
-            d["selected"]
-                .as_array()
-                .is_some_and(|s| s.contains(&p["path"]))
-                && p["status"] == "error"
-        });
-        return patch_job(
-            scope,
-            &json!({"step":if failed{failed_sync_step(&d)}else{"ready"}}),
-        );
+        let draft = scoped_draft(scope)?["draft"].clone();
+        return finish_first_sync(scope, &draft).await;
     }
 }
+
+async fn finish_first_sync(scope: (&str, &str), draft: &Value) -> Result<Value> {
+    let selected = draft["selected"]
+        .as_array()
+        .ok_or("Missing project selection")?;
+    let projects: Vec<_> = draft["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| selected.contains(&p["path"]))
+        .collect();
+    if projects.iter().any(|p| p["status"] == "error") {
+        return patch_job(scope, &json!({"step":failed_sync_step(draft)}));
+    }
+    let ids: Vec<_> = projects
+        .iter()
+        .filter(|p| p["status"] != "skipped")
+        .filter_map(|p| p["projectId"].as_str())
+        .collect();
+    if let Err(error) = crate::private_cloud::save_onboarding_choices(scope.0, scope.1, &ids).await
+    {
+        let step = if offline_error(&error) {
+            "offline"
+        } else {
+            "sync-error"
+        };
+        return patch_job(scope, &json!({"step":step,"error":error}));
+    }
+    patch_job(
+        scope,
+        &json!({"step":"ready","privateCopyPending":false,"error":null}),
+    )
+}
+
 fn pending_connections(saved: &Value) -> bool {
     saved["draft"]["completedAt"].is_string()
         && saved["draft"]["reviewed"] == true
@@ -1055,6 +1143,7 @@ pub(crate) fn reconcile_workspace_sync(
         Some(_) => "sync-error",
         None if pending => "syncing",
         None if failed => failed_sync_step(draft),
+        None if draft["privateCopyPending"] == true => "syncing",
         None => "ready",
     });
     draft["error"] = json!(sync_error);
@@ -1069,7 +1158,9 @@ pub fn resume_sync() {
     let draft = &saved["draft"];
     let step = draft["step"].as_str().unwrap_or("");
     if draft["reviewed"] != true
-        || (draft["completedAt"].is_string() && step == "offline")
+        || (draft["completedAt"].is_string()
+            && step == "offline"
+            && draft["privateCopyPending"] != true)
         || !["syncing", "retrying", "offline"].contains(&step)
         || RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst)
     {
@@ -1255,6 +1346,11 @@ pub(crate) async fn run_onboarding_command(
                 runtime.block_on(batch_sync(input["retry"] == true, false, scope, completion))
             }
             "progress" => Ok(read_draft()?["draft"].clone()),
+            "agents" => runtime.block_on(agents()),
+            "adjust" => adjust(
+                scope.ok_or("Account or service changed. Reopen onboarding.")?,
+                &input,
+            ),
             "save-profile" => {
                 let _lock = crate::projects::lock()?;
                 runtime.block_on(crate::account_profile::save(input))
@@ -1307,6 +1403,7 @@ pub(crate) async fn run_onboarding_command(
                 }
                 saved["draft"]["completedAt"] = Value::Null;
                 saved["draft"]["deferred"] = json!(false);
+                saved["draft"]["at"] = Value::Null;
                 saved["active"] = json!(true);
                 db::set(&db, "onboardingComplete", &json!(false))?;
                 write_draft_in(&db, &saved)?;

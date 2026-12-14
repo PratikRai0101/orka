@@ -1,11 +1,9 @@
-import {
-  CircleCheckIcon,
-  LoaderIcon,
-  TriangleAlertIcon,
-  WifiOffIcon,
-} from "lucide-react";
+import { CloudOffIcon, LoaderIcon, TriangleAlertIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { onboardingArt } from "./shell.js";
 
 export type SyncPillState = "syncing" | "synced" | "offline" | "attention";
+export const SYNCED_PILL_MS = 4000;
 
 const labels: Record<SyncPillState, string> = {
   syncing: "Syncing",
@@ -15,16 +13,32 @@ const labels: Record<SyncPillState, string> = {
 };
 
 export function SyncPill({ state }: { state: SyncPillState | null }) {
-  if (!state) return null;
+  const [seen, setSeen] = useState(state);
+  const [over, setOver] = useState(state === "synced");
+  if (seen !== state) {
+    setSeen(state);
+    if (state !== "synced") setOver(false);
+  }
+  useEffect(() => {
+    if (state !== "synced") return;
+    const timer = setTimeout(() => setOver(true), SYNCED_PILL_MS);
+    return () => clearTimeout(timer);
+  }, [state]);
+  if (!state || (state === "synced" && over)) return null;
   const props = { strokeWidth: 1.75, "aria-hidden": true } as const;
   return (
-    <span className={`ob-pill ob-pill--${state}`} role="status">
+    <span className={`ob-state ob-state--${state}`} role="status">
       {state === "syncing" ? (
         <LoaderIcon {...props} className="ob-spin" />
       ) : state === "synced" ? (
-        <CircleCheckIcon {...props} />
+        <img
+          src={onboardingArt("check-12.svg")}
+          width={12}
+          height={12}
+          alt=""
+        />
       ) : state === "offline" ? (
-        <WifiOffIcon {...props} />
+        <CloudOffIcon {...props} />
       ) : (
         <TriangleAlertIcon {...props} />
       )}

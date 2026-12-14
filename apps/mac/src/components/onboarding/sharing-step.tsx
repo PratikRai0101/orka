@@ -109,10 +109,12 @@ export function SharingVisual() {
 function Destination({
   project,
   draft,
+  locked,
   onChoose,
 }: {
   project: DiscoveredProject;
   draft: OnboardingDraft;
+  locked: boolean;
   onChoose: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -178,7 +180,7 @@ function Destination({
           aria-expanded={open}
           aria-controls={open ? menu : undefined}
           aria-label={`${project.name} goes to ${name}`}
-          disabled={Boolean(match?.connectedId)}
+          disabled={locked || Boolean(match?.connectedId)}
           onClick={() => setOpen((value) => !value)}
         >
           <span>{name}</span>
@@ -369,6 +371,7 @@ export function SharingStep({
   const paths = projects.map(({ path }) => path);
   const returning = (draft.catalog?.length ?? 0) > 0;
   const each = Boolean(draft.perProject);
+  const locked = Boolean(draft.at);
   return (
     <OnboardingShell
       dot={2}
@@ -382,7 +385,7 @@ export function SharingStep({
             onboardingEvents.control("sharing", "back");
             onBack();
           }}
-          backDisabled={busy}
+          backDisabled={busy || locked}
         >
           <OnboardingButton
             variant="primary"
@@ -434,6 +437,7 @@ export function SharingStep({
               key={project.path}
               project={project}
               draft={draft}
+              locked={locked}
               onChoose={(id) => onDestination(project.path, id)}
             />
           ))}

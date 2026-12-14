@@ -5012,6 +5012,9 @@ pub(crate) async fn run_mode(foreground: bool) {
             .and_then(|db| crate::onboarding::snapshot(&db))
             .is_ok_and(|value| value["active"] == true);
         let onboarding_sync = crate::onboarding::sync_running().unwrap_or(false);
+        if reconnect && !onboarding_active && !onboarding_sync {
+            crate::onboarding::resume_sync();
+        }
         if !user.is_empty() && !onboarding_active && !onboarding_sync {
             let queued = db::open().and_then(|db| {
                 let now = SyncQueue::now();

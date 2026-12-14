@@ -4,6 +4,7 @@ import {
   initialDraft,
   lastActive,
   nothingShared,
+  syncState,
   projectLine,
   shareFor,
   type DiscoveredProject,
@@ -109,4 +110,33 @@ test("nothing is shared only when every type is off everywhere it applies", () =
   expect(nothingShared(each, ["/a"])).toBe(true);
   expect(shareFor(each, "/b").skill.on).toBe(true);
   expect(shareFor({ ...each, perProject: false }, "/b").skill.on).toBe(false);
+});
+
+test("the sync pill follows the job once sharing is set, and a finished job with a problem needs attention", () => {
+  const project = { path: "/a", name: "a" } as OnboardingDraft["projects"][0];
+  const at = (step: OnboardingDraft["step"], extra = {}) =>
+    syncState({
+      step,
+      at: "agents",
+      selected: ["/a"],
+      projects: [{ ...project, ...extra }],
+    });
+  expect(
+    syncState({ step: "syncing", selected: ["/a"], projects: [project] }),
+  ).toBeNull();
+  expect(at("syncing")).toBe("syncing");
+  expect(at("retrying")).toBe("syncing");
+  expect(at("offline")).toBe("offline");
+  expect(at("sync-error")).toBe("attention");
+  expect(at("ready")).toBe("synced");
+  expect(at("ready", { status: "error" })).toBe("attention");
+  expect(at("ready", { issues: [{ error: "kept" }] })).toBe("attention");
+  expect(
+    syncState({
+      step: "ready",
+      at: "agents",
+      selected: [],
+      projects: [{ ...project, status: "error" }],
+    }),
+  ).toBe("synced");
 });

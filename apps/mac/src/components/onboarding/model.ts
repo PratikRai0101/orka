@@ -125,6 +125,7 @@ export interface OnboardingDraft {
   shareEach?: Record<string, ShareChoice>;
   perProject?: boolean;
   privateCloud?: boolean;
+  at?: OnboardingPlace;
   reviewed?: boolean;
   completedAt?: string;
   deferred?: boolean;
@@ -284,6 +285,25 @@ export interface OnboardingInfo {
   setup?: OnboardingDraft | null;
   location?: { ok: boolean; path: string; reason?: string };
 }
+export type OnboardingPlace =
+  "sharing" | "agents" | "prompt" | "invite" | "welcome";
+export type SyncState = "syncing" | "synced" | "offline" | "attention";
+export const syncState = (
+  draft: Pick<OnboardingDraft, "step" | "at" | "projects" | "selected">,
+): SyncState | null => {
+  if (!draft.at) return null;
+  if (draft.step === "offline") return "offline";
+  if (draft.step === "sync-error") return "attention";
+  if (draft.step === "syncing" || draft.step === "retrying") return "syncing";
+  if (draft.step !== "ready") return null;
+  return draft.projects.some(
+    (project) =>
+      draft.selected.includes(project.path) &&
+      (project.status === "error" || (project.issues?.length ?? 0) > 0),
+  )
+    ? "attention"
+    : "synced";
+};
 export const initialDraft: OnboardingDraft = {
   step: "profile",
   projects: [],

@@ -25,7 +25,11 @@ export interface SignedOutOptions {
     | "access-error"
     | "select"
     | "partial-access"
-    | "sharing";
+    | "sharing"
+    | "syncing"
+    | "ready"
+    | "offline"
+    | "sync-error";
   /** Merged over the saved onboarding draft. */
   draft?: Record<string, unknown>;
   /** History the scan finds; null fails it, "pending" never answers. */
@@ -52,6 +56,15 @@ export interface SignedOutOptions {
   accept?: string;
   checkpoint?: string;
   setup?: "team" | "solo";
+  /** What the running sync reports next, merged over the saved draft. */
+  job?: Record<string, unknown>;
+  /** What starting or retrying sync answers; without it sync never answers. */
+  sync?: Record<string, unknown>;
+  /** The plugin status of each local agent, as the app's plugin check names it. */
+  plugins?: Partial<Record<"claude" | "codex", string>>;
+  /** The status an install ends with; "problem" fails the call. */
+  install?: Partial<Record<"claude" | "codex", string>>;
+  hosted?: { available?: boolean; connected?: string[] };
 }
 
 export interface ProjectRow {
@@ -241,6 +254,21 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
               return link;
             }
             if (command === "plugin:dialog|open") return options.pick ?? null;
+            if (command === "plugin_update_status")
+              return {
+                bundledVersion: "1.0.0",
+                hosts: (["claude", "codex"] as const).map((host) => ({
+                  host,
+                  status: options.plugins?.[host] ?? "not_installed",
+                  installedVersion: null,
+                })),
+              };
+            if (command === "install_orka_plugin") {
+              const host = args.host as "claude" | "codex";
+              const status = options.install?.[host] ?? "installed";
+              if (status === "problem") throw new Error("problem:other");
+              return { host, status, installedVersion: "1.0.0" };
+            }
             if (command === "onboarding_command") {
               const input = (args.input ?? {}) as Record<string, unknown>;
               if (args.action === "discover") {
@@ -266,7 +294,25 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                 fail(options.review);
                 return { matches: {}, catalog: [], ...options.reviewed };
               }
-              if (args.action === "batch-sync") await new Promise(() => {});
+              if (args.action === "batch-sync") {
+                if (!options.sync || !state.onboarding)
+                  await new Promise(() => {});
+                else
+                  return Object.assign(
+                    state.onboarding.draft as object,
+                    options.sync,
+                  );
+              }
+              if (args.action === "progress")
+                return { ...state.onboarding?.draft, ...options.job };
+              if (args.action === "adjust")
+                return state.onboarding
+                  ? Object.assign(state.onboarding.draft as object, input)
+                  : {};
+              if (args.action === "agents")
+                return {
+                  hosted: { available: true, connected: [], ...options.hosted },
+                };
               if (args.action === "app-location")
                 return { ok: options.location === false };
               if (args.action === "profile") {
