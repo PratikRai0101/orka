@@ -266,6 +266,53 @@ export function nothingShared(draft: OnboardingDraft, paths: string[]) {
   );
 }
 
+export type PromptSet = "a" | "b" | "c" | "d";
+export const promptSets: Record<PromptSet, string[]> = {
+  a: [
+    "Use Thencee to find what my teammates decided about auth, then follow it in this change.",
+    "Use Thencee to run our team’s review skill on my diff.",
+    "Use Thencee to read the latest session on checkout and tell me what’s left to do.",
+  ],
+  b: [
+    "Use Thencee to find what I decided about auth, then follow it in this change.",
+    "Use Thencee to run my review skill on my diff.",
+    "Use Thencee to read my latest session on checkout and tell me what’s left to do.",
+  ],
+  c: [
+    "Use Thencee to save a memory about the tools and versions this project uses.",
+    "Use Thencee to save a memory about an important decision from this session.",
+    "Use Thencee to save a memory about a reusable practice we discovered.",
+  ],
+  d: [
+    "Use Thencee to list the projects I’m connected to.",
+    "Use Thencee to check that you can reach my library.",
+  ],
+};
+export function promptSet(draft: OnboardingDraft): PromptSet {
+  const chosen = readableSelection(draft);
+  if (
+    chosen.length > 0 &&
+    nothingShared(
+      draft,
+      chosen.map((project) => project.path),
+    )
+  )
+    return "d";
+  if (chosen.length > 0 && chosen.every((project) => project.created))
+    return "c";
+  return draft.setup === "solo" ? "b" : "a";
+}
+export type AgentActivity = { call: boolean; read: boolean; write: boolean };
+export function promptText(text: string, projectName?: string) {
+  return projectName ? `${text} Save it in the "${projectName}" project.` : text;
+}
+
+export function promptActivity(set: PromptSet): keyof AgentActivity {
+  return set === "c" ? "write" : set === "d" ? "call" : "read";
+}
+export const promptWorked = (set: PromptSet, seen: AgentActivity) =>
+  seen[promptActivity(set)];
+
 export function suggestedSource(
   project: ProjectMatch | undefined,
   folderName: string,

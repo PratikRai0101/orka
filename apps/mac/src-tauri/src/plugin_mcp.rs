@@ -199,6 +199,26 @@ pub(crate) async fn call(name: &str, arguments: &Value) -> Result<Value> {
     Err(plugin_connection::RECONNECT.into())
 }
 
+pub(crate) fn writes(name: &str, arguments: &Value) -> bool {
+    if let Ok(Some(request)) = inbox_tools::request(name, arguments) {
+        return matches!(request.action, "send" | "update" | "reply");
+    }
+    if let Some(scope) = handoff_tools::scope(name) {
+        return scope != "orka.read";
+    }
+    if matches!(
+        name,
+        "share_selected" | "install_skill" | "retry_sync" | "repair_sync"
+    ) {
+        return true;
+    }
+    serde_json::from_str::<Vec<Value>>(include_str!("connector-tools.json")).is_ok_and(|shared| {
+        shared
+            .iter()
+            .any(|tool| tool["name"] == name && tool["scope"] != "orka.read")
+    })
+}
+
 pub(crate) async fn call_session(
     id: &str,
     secret: &str,

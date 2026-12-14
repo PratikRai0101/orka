@@ -4,6 +4,8 @@ import {
   initialDraft,
   lastActive,
   nothingShared,
+  promptSet,
+  promptWorked,
   syncState,
   projectLine,
   shareFor,
@@ -139,4 +141,48 @@ test("the sync pill follows the job once sharing is set, and a finished job with
       projects: [{ ...project, status: "error" }],
     }),
   ).toBe("synced");
+});
+
+test("the prompt set follows the path taken, and the later rule wins", () => {
+  const made = (name: string, created = false) =>
+    project({ path: `/work/${name}`, name, created });
+  const off = { on: false, to: "team" as const };
+  const draft = (change: Partial<OnboardingDraft>): OnboardingDraft => ({
+    ...initialDraft,
+    setup: "team",
+    projects: [made("web"), made("api", true)],
+    selected: ["/work/web"],
+    ...change,
+  });
+  expect(promptSet(draft({}))).toBe("a");
+  expect(promptSet(draft({ setup: "solo" }))).toBe("b");
+  expect(
+    promptSet(draft({ setup: undefined, joinedProjectId: "p", selected: [] })),
+  ).toBe("a");
+  expect(promptSet(draft({ selected: ["/work/api"] }))).toBe("c");
+  expect(promptSet(draft({ selected: ["/work/web", "/work/api"] }))).toBe("a");
+  expect(
+    promptSet(
+      draft({
+        setup: "solo",
+        selected: ["/work/api"],
+        share: { session: off, skill: off, memory: off },
+      }),
+    ),
+  ).toBe("d");
+  expect(promptWorked("a", { call: true, read: false, write: true })).toBe(
+    false,
+  );
+  expect(promptWorked("b", { call: true, read: true, write: false })).toBe(
+    true,
+  );
+  expect(promptWorked("c", { call: true, read: true, write: false })).toBe(
+    false,
+  );
+  expect(promptWorked("c", { call: true, read: false, write: true })).toBe(
+    true,
+  );
+  expect(promptWorked("d", { call: true, read: false, write: false })).toBe(
+    true,
+  );
 });

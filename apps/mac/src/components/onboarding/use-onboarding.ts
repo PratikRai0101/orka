@@ -828,11 +828,12 @@ export function useOnboarding(
         const joined = await command<{ id: string }>("accept-invite", {
           projectId,
         });
-        await checkpoint({ joinedProjectId: joined.id, setup: undefined });
-        await command("complete", { defer: false });
-        if (!active.current) return;
-        onComplete(joined.id);
-        await refresh();
+        await checkpoint({
+          step: "ready",
+          at: "agents",
+          joinedProjectId: joined.id,
+          setup: undefined,
+        });
       }),
     back: (step: OnboardingStep) => attempt(() => checkpoint({ step })),
     findProjects: () => void attempt(() => find()),

@@ -299,13 +299,15 @@ async fn dispatch(request: &Value, peer: &Peer) -> Result<Value> {
             Ok(plugin_mcp::tools())
         }
         "call" => {
-            plugin_mcp::call_session(
-                id,
-                secret,
-                request["name"].as_str().unwrap_or(""),
-                &request["arguments"],
-            )
-            .await
+            let name = request["name"].as_str().unwrap_or("");
+            let result = plugin_mcp::call_session(id, secret, name, &request["arguments"]).await;
+            if result.as_ref().is_ok_and(|value| value["isError"] != true) {
+                crate::onboarding::agent_called(
+                    name,
+                    plugin_mcp::writes(name, &request["arguments"]),
+                );
+            }
+            result
         }
         _ => Err("Unknown connector transport operation".into()),
     }

@@ -64,7 +64,17 @@ export interface SignedOutOptions {
   plugins?: Partial<Record<"claude" | "codex", string>>;
   /** The status an install ends with; "problem" fails the call. */
   install?: Partial<Record<"claude" | "codex", string>>;
-  hosted?: { available?: boolean; connected?: string[] };
+  hosted?: {
+    offered?: string[];
+    address?: string | null;
+    connected?: string[];
+    expired?: string[];
+  };
+  activity?: { call?: boolean; read?: boolean; write?: boolean };
+  /** false refuses every copy. */
+  clipboard?: false;
+  /** Fails the next attempt to open a web page. */
+  browser?: false;
 }
 
 export interface ProjectRow {
@@ -113,6 +123,7 @@ export type OnboardingWindow = Window & {
   onboarding2: {
     calls: [string, Record<string, unknown>][];
     options: SignedOutOptions;
+    copied: string[];
     link: string | null;
   };
 };
@@ -124,6 +135,11 @@ export const onboardingCalls = (page: Page, command: string) =>
         .filter(([name]) => name === command)
         .map(([, args]) => args),
     command,
+  );
+
+export const onboardingCopied = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as OnboardingWindow).onboarding2.copied,
   );
 
 export const setOnboarding = (page: Page, options: SignedOutOptions) =>
@@ -140,7 +156,22 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
   await page.addInitScript(
     ({ options, cloud }) => {
       const calls: [string, Record<string, unknown>][] = [];
-      const control = { calls, options, link: null as string | null };
+      const copied: string[] = [];
+      const control = {
+        calls,
+        options,
+        copied,
+        link: null as string | null,
+      };
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            if (options.clipboard === false) throw new Error("denied");
+            copied.push(text);
+          },
+        },
+      });
       const fail = (problem: string | undefined) => {
         if (problem) throw new Error(`problem:${problem}`);
       };
@@ -254,6 +285,10 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
               return link;
             }
             if (command === "plugin:dialog|open") return options.pick ?? null;
+            if (command === "open_web_link") {
+              if (options.browser === false) throw new Error("problem:other");
+              return null;
+            }
             if (command === "plugin_update_status")
               return {
                 bundledVersion: "1.0.0",
@@ -311,7 +346,19 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                   : {};
               if (args.action === "agents")
                 return {
-                  hosted: { available: true, connected: [], ...options.hosted },
+                  hosted: {
+                    offered: ["claude", "codex"],
+                    address: "https://mcp.example.test/mcp",
+                    connected: [],
+                    expired: [],
+                    ...options.hosted,
+                  },
+                  activity: {
+                    call: false,
+                    read: false,
+                    write: false,
+                    ...options.activity,
+                  },
                 };
               if (args.action === "app-location")
                 return { ok: options.location === false };

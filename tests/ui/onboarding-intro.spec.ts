@@ -252,10 +252,14 @@ test("pending invites come first, each can be chosen, and the button names it", 
   await expect
     .poll(() => actions(page, "accept-invite"))
     .toEqual([{ projectId: invites[1].projectId }]);
-  await expect.poll(() => actions(page, "complete")).toHaveLength(1);
+  await expect(
+    heading(page, "Which agents should use your library?"),
+  ).toBeVisible();
   expect((await actions(page, "checkpoint")).at(-1)).toMatchObject({
     joinedProjectId: invites[1].projectId,
+    at: "agents",
   });
+  expect(await actions(page, "complete")).toHaveLength(0);
 });
 
 test("a failed join stays on setup and can be tried again", async ({
@@ -267,5 +271,7 @@ test("a failed join stays on setup and can be tried again", async ({
   await expect(heading(page, "Where do you want to start?")).toBeVisible();
   await setOnboarding(page, { accept: "" });
   await toast(page).getByRole("button", { name: "Try again" }).click();
-  await expect.poll(() => actions(page, "complete")).toHaveLength(1);
+  await expect(
+    heading(page, "Which agents should use your library?"),
+  ).toBeVisible();
 });

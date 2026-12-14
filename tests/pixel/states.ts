@@ -104,12 +104,59 @@ function agents(
         selected: [folder("acme-web")],
         share: usual,
       },
-      hosted: { connected: ["claude_hosted"] },
+      hosted: { connected: ["claude"] },
       ...options,
     });
     await heading(page, "Which agents should use your library?");
     await page.getByText("Connected", { exact: true }).first().waitFor();
     if (step === "ready") await setOnboarding(page, { job: { step } });
+    await then(page);
+  };
+}
+function connecting(
+  options: SignedOutOptions = {},
+  then: (page: Page) => Promise<unknown> = async () => {},
+): StateOpener {
+  return async (page) => {
+    await signedOut(page, {
+      step: "syncing",
+      draft: {
+        setup: "team",
+        at: "agents",
+        reviewed: true,
+        projects: history,
+        selected: [folder("acme-web")],
+        share: usual,
+      },
+      ...options,
+    });
+    await heading(page, "Which agents should use your library?");
+    await page
+      .getByRole("button", { name: "Set up Cursor" })
+      .or(page.getByText("Prompt copied"))
+      .waitFor();
+    await then(page);
+  };
+}
+function prompting(
+  options: SignedOutOptions = {},
+  then: (page: Page) => Promise<unknown> = async () => {},
+): StateOpener {
+  return async (page) => {
+    await page.clock.install();
+    await signedOut(page, {
+      step: "syncing",
+      draft: {
+        setup: "team",
+        at: "prompt",
+        reviewed: true,
+        projects: history,
+        selected: [folder("acme-web")],
+        share: usual,
+      },
+      ...options,
+    });
+    await heading(page, "Want to see it work?");
     await then(page);
   };
 }
@@ -348,6 +395,58 @@ export const states: Record<string, StateOpener> = {
       memory: on("private"),
     },
   }),
+  "06 Connect agents · 01 None connected": connecting(),
+  "06 Connect agents · 02 Waiting for browser": connecting({}, async (page) => {
+    await page.getByRole("button", { name: "Connect Codex (hosted)" }).click();
+    await pill("Waiting for browser")(page);
+  }),
+  "06 Connect agents · 03 Connected": connecting(
+    { hosted: { connected: ["claude"] } },
+    pill("Connected"),
+  ),
+  "06 Connect agents · 04 Couldn’t connect": connecting(
+    { hosted: { connected: ["claude"] }, install: { codex: "problem" } },
+    async (page) => {
+      await page.getByRole("button", { name: "Connect Codex (local)" }).click();
+      await page.getByText("Couldn’t connect Codex.").waitFor();
+    },
+  ),
+  "06 Connect agents · 05 All connected": connecting(
+    {
+      hosted: { connected: ["claude", "codex"] },
+      plugins: { claude: "installed", codex: "installed" },
+    },
+    (page) => page.getByText("Connected", { exact: true }).nth(3).waitFor(),
+  ),
+  "06 Connect agents · 06 Setup prompt copied": connecting(
+    { hosted: { connected: ["claude"] } },
+    async (page) => {
+      await page.getByRole("button", { name: "Set up Cursor" }).click();
+      await pill("Prompt copied")(page);
+    },
+  ),
+  "06 Connect agents · 07 Hosted not available": connecting(
+    { hosted: { offered: [] } },
+    (page) => page.getByText("Not on this server").first().waitFor(),
+  ),
+  "07 Try a prompt · 01 Waiting": prompting({}, pill("Waiting for your agent")),
+  "07 Try a prompt · 02 Prompt copied": prompting({}, async (page) => {
+    await page.getByRole("button", { name: "Copy prompt 1" }).click();
+    await pill("Copied")(page);
+  }),
+  "07 Try a prompt · 03 Agent connected": prompting(
+    { activity: { call: true, read: true } },
+    pill("Agent connected"),
+  ),
+  "07 Try a prompt · 04 No call yet": prompting({}, async (page) => {
+    await pill("Waiting for your agent")(page);
+    await page.clock.fastForward(61_000);
+    await pill("No call yet")(page);
+  }),
+  "07 Try a prompt · 05 Agent sign-in expired": prompting(
+    { hosted: { expired: ["claude"] } },
+    pill("Agent sign-in expired"),
+  ),
   "06 Connect agents · Sync · 01 Syncing": agents("syncing", pill("Syncing")),
   "06 Connect agents · Sync · 02 Synced": agents("ready", pill("Synced")),
   "06 Connect agents · Sync · 03 Offline": agents("offline", pill("Offline")),

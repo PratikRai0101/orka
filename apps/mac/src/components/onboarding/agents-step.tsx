@@ -138,6 +138,7 @@ export function AgentsStep({
   states,
   busy,
   sync,
+  backDisabled,
   onConnect,
   onSetUp,
   onContinue,
@@ -147,6 +148,7 @@ export function AgentsStep({
   states: Partial<Record<AgentId, AgentState>>;
   busy: Partial<Record<AgentId, boolean>>;
   sync: SyncPillState | null;
+  backDisabled?: boolean;
   onConnect: (row: AgentRow) => void;
   onSetUp: (row: AgentRow) => void;
   onContinue: () => void;
@@ -171,6 +173,7 @@ export function AgentsStep({
       visual={<AgentsVisual />}
       footer={
         <OnboardingFooter
+          backDisabled={backDisabled}
           onBack={() => {
             onboardingEvents.control("agents", "back");
             onBack();

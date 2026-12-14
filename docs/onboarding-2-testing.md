@@ -53,7 +53,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 - [x] No “Join with an invite” or invite-link button exists anywhere in onboarding.
 - [x] With a pending invite for the sign-in email, the screen becomes “Where do you want to start?” and lists every invite first, then “Or start your own”. **(gap: no lookup by email today)** Checked in the app against a fixture and on the server by `invite-lookup.integration.ts` (orka-api #166). Not checked against a deployed server, which does not have #166 yet.
 - [x] With several invites, each can be selected, and the main button names the one chosen (“Join acme-web”).
-- [ ] Joining from an invite skips project and sharing setup and lands on Connect agents. **(assumed: landing page)** Not yet: joining works and skips project and sharing setup, but Connect agents arrives in milestone 6. Until then a joined person lands in the project.
+- [x] Joining from an invite skips project and sharing setup and lands on Connect agents. **(assumed: landing page)** “Back” is off there, because the invite is already accepted.
 - [ ] An `orka://join` link still opens the join dialog outside onboarding. Unchanged from today; the dialog over a step is milestone 8.
 
 ## Projects
@@ -103,24 +103,24 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 
 ## Connect agents
 
-- [ ] With nothing connected, “Try a prompt” is disabled and “Skip” works. **(assumed)**
-- [ ] “Connect” on a local row goes straight to a green “Connected” in one click: no browser opens and no waiting state shows.
-- [ ] “Connect” on a hosted row opens the browser and shows “Waiting for browser”, then a green “Connected”. **(assumed)**
-- [ ] A failed connection shows a toast naming the agent, and that row’s button becomes “Retry”, and Retry works.
-- [ ] Connecting one agent enables “Try a prompt”.
-- [ ] All four built-in rows can be connected at once.
-- [ ] “Set up” on another agent copies a setup prompt and shows “Prompt copied”. **(assumed; gap: no destination today)**
-- [ ] On a server with no hosted connection, hosted rows are dimmed and read “Not on this server”. **(assumed)**
-- [ ] Closing the browser without approving returns a hosted row to “Connect”.
+- [x] With nothing connected, “Try a prompt” is disabled and “Skip” works. **(assumed)**
+- [x] “Connect” on a local row goes straight to a green “Connected” in one click: no browser opens and no waiting state shows. Checked with a fixture; a real install from a release build was not run on this machine.
+- [x] “Connect” on a hosted row opens the browser and shows “Waiting for browser”, then a green “Connected”. **(assumed)** The app copies the server address and opens the agent’s own connector page; the row turns green when the server lists the new connection. Checked with a fixture, not against claude.ai or ChatGPT.
+- [x] A failed connection shows a toast naming the agent, and that row’s button becomes “Retry”, and Retry works.
+- [x] Connecting one agent enables “Try a prompt”.
+- [x] All four built-in rows can be connected at once.
+- [x] “Set up” on another agent copies a setup prompt and shows “Prompt copied”. **(assumed; gap: no destination today)** The prompt asks the agent to add the server’s hosted address; on a server with no hosted address these rows read “Not on this server”.
+- [x] On a server with no hosted connection, hosted rows are dimmed and read “Not on this server”. **(assumed)**
+- [x] Closing the browser without approving returns a hosted row to “Connect”. The app cannot see the browser tab, so the row returns to “Connect” eight seconds after the app is in front again with no new connection, or after ten minutes.
 
 ## Try a prompt
 
-- [ ] Three prompts are listed, and “Copy” puts the exact text on the clipboard and shows “Copied” on that row only.
-- [ ] The pill reads “Waiting for your agent” until an agent makes a call, then “Agent connected”. **(gap: no first-call signal today)**
-- [ ] After a wait with no call, the pill reads “No call yet” and “Do this later” appears. **(assumed: wait length not chosen)**
-- [ ] An expired agent sign-in shows “Agent sign-in expired”.
-- [ ] “Invite team” is enabled in every state.
-- [ ] Skipping this step leaves “Run your first prompt” unticked on the Home checklist.
+- [x] Three prompts are listed, and “Copy” puts the exact text on the clipboard and shows “Copied” on that row only.
+- [x] The pill reads “Waiting for your agent” until an agent makes a call, then “Agent connected”. **(gap: no first-call signal today)** A local agent’s calls are seen on the Mac; a hosted agent’s need orka-api with the agent activity endpoint.
+- [x] After a wait with no call, the pill reads “No call yet” and “Do this later” appears. **(assumed: wait length not chosen)** The wait is one minute.
+- [x] An expired agent sign-in shows “Agent sign-in expired”. Shown when the only agent is a hosted one whose connection has expired.
+- [x] “Invite team” is enabled in every state.
+- [ ] Skipping this step leaves “Run your first prompt” unticked on the Home checklist. Not yet: the Home checklist arrives in milestone 8.
 
 ## Invite team
 
@@ -173,16 +173,16 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 
 The scenario table and the four prompt sets are in `onboarding-2-scope.md`, under Connect agents and try a prompt.
 
-- [ ] Team account with existing projects: the three read prompts mention teammates.
-- [ ] Joined from an invite: the same team read prompts.
-- [ ] “Just for me”: the prompts say “I” and “my”, never “teammates”, and the main button is “Finish setup”.
-- [ ] New project created in onboarding: the three prompts ask the agent to save something, and none asks it to find anything.
-- [ ] After the agent saves a memory, session or skill to the new project, the pill reads “Saved to your library” and the item is in the project. **(gap: no write signal today)**
-- [ ] Sharing off for every type: two connection prompts show, and neither needs library content to succeed.
-- [ ] Skipping Connect agents skips this step, and “Run your first prompt” stays open on the Home checklist.
-- [ ] When two scenarios apply (for example “Just for me” with sharing off), the set follows the tie-break order in the scope file.
-- [ ] A read prompt never names a topic that is not in the person’s library. **(assumed)**
-- [ ] Every prompt on every path can be completed by Claude Code and by Codex with the tools Thencee gives them.
+- [x] Team account with existing projects: the three read prompts mention teammates.
+- [x] Joined from an invite: the same team read prompts.
+- [x] “Just for me”: the prompts say “I” and “my”, never “teammates”, and the main button is “Finish setup”.
+- [x] New project created in onboarding: the three prompts ask the agent to save something, and none asks it to find anything.
+- [x] After the agent saves a memory, session or skill to the new project, the pill reads “Saved to your library” and the item is in the project. **(gap: no write signal today)** Checked with a fixture for the pill and a native test for the signal; not run with a real agent.
+- [x] Sharing off for every type: two connection prompts show, and neither needs library content to succeed.
+- [ ] Skipping Connect agents skips this step, and “Run your first prompt” stays open on the Home checklist. The step is skipped (checked); the checklist half waits for milestone 8.
+- [x] When two scenarios apply (for example “Just for me” with sharing off), the set follows the tie-break order in the scope file.
+- [ ] A read prompt never names a topic that is not in the person’s library. **(assumed)** Not done: the prompts are the fixed lines in the scope table, which name “auth” and “checkout”. Sync has only just started on this step, so the library cannot be searched for a topic yet.
+- [ ] Every prompt on every path can be completed by Claude Code and by Codex with the tools Thencee gives them. Not verified: no real agent was run against these prompts on this machine.
 
 ## Background sync modal
 

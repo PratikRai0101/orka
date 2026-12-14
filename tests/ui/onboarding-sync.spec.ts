@@ -191,7 +191,7 @@ test("a failed connection names the agent and offers Retry on that row", async (
 test("hosted rows are dimmed on a server without hosted connections", async ({
   page,
 }) => {
-  await open(page, "syncing", { hosted: { available: false } });
+  await open(page, "syncing", { hosted: { offered: [] } });
   for (const name of ["Codex", "Claude Code"]) {
     await expect(row(page, name, "Hosted")).toContainText("Not on this server");
     await expect(row(page, name, "Hosted").getByRole("button")).toHaveCount(0);

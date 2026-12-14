@@ -3878,6 +3878,88 @@ fn completed_setup_keeps_a_disconnected_folder_visible_despite_an_old_scan() {
 }
 
 #[test]
+fn onboarding_checks_current_reads_and_does_not_treat_local_writes_as_saved() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let f = Fixture::new();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let service = format!("http://{}", listener.local_addr().unwrap());
+    let server = runtime.spawn(async move {
+        let response = r#"{"version":1,"auth":{"password":true}}"#;
+        loop {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            assert_eq!(line.trim_end(), "GET /v2/instance HTTP/1.1");
+            loop {
+                line.clear();
+                if socket.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            socket.get_mut().write_all(
+                format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).as_bytes(),
+            ).await.unwrap();
+        }
+    });
+    let user = db::get(&f.db, "user").unwrap();
+    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
+    let context = json!({"user":user,"service":service});
+    let call = |action: &str, input: Value| {
+        runtime.block_on(crate::onboarding::onboarding_command(
+            action.into(),
+            input,
+            Some(context.clone()),
+        ))
+    };
+    call(
+        "checkpoint",
+        json!({"step":"syncing","at":"agents","reviewed":true,"selected":[f.root],
+            "projects":[{"path":f.root,"name":"test","status":"syncing"}]}),
+    )
+    .unwrap();
+    crate::onboarding::agent_called("create_memory", true);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+
+    call("begin-agent-setup", json!({"kind":"read"})).unwrap();
+    let before = call("agents", json!({"kind":"read"})).unwrap();
+    assert_eq!(
+        before["activity"],
+        json!({"call":false,"read":false,"write":false})
+    );
+    assert_eq!(before["hosted"]["offered"], json!([]));
+    assert!(before["hosted"]["address"].is_null());
+
+    crate::onboarding::agent_called("get_profile", false);
+    assert_eq!(
+        call("agents", json!({"kind":"read"})).unwrap()["activity"],
+        json!({"call":true,"read":false,"write":false})
+    );
+    crate::onboarding::agent_called("list_projects", false);
+    assert_eq!(
+        call("agents", json!({"kind":"read"})).unwrap()["activity"],
+        json!({"call":true,"read":true,"write":false})
+    );
+    crate::onboarding::agent_called("create_memory", true);
+    assert_eq!(
+        call("agents", json!({"kind":"read"})).unwrap()["activity"],
+        json!({"call":false,"read":true,"write":false})
+    );
+
+    server.abort();
+
+    let none = json!({});
+    assert!(crate::plugin_mcp::writes("create_memory", &none));
+    assert!(crate::plugin_mcp::writes("share_selected", &none));
+    assert!(!crate::plugin_mcp::writes("list_projects", &none));
+    assert!(!crate::plugin_mcp::writes("search_resources", &none));
+}
+
+#[test]
 fn sharing_changed_after_sync_started_reaches_connected_projects_and_keeps_the_job_state() {
     let f = Fixture::new();
     let service = "http://127.0.0.1:1";
