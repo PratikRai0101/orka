@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { lastActive, projectLine, type DiscoveredProject } from "./model.js";
+import {
+  defaultShare,
+  initialDraft,
+  lastActive,
+  nothingShared,
+  projectLine,
+  shareFor,
+  type DiscoveredProject,
+  type OnboardingDraft,
+} from "./model.js";
 
 const now = new Date(2026, 11, 9, 12, 0, 0);
 const before = (minutes: number) => now.getTime() - minutes * 60_000;
@@ -61,4 +70,43 @@ test("a project line says only what is known about it", () => {
       now,
     ),
   ).toBe("~/Developer/acme-web · Needs access");
+});
+
+test("sharing starts from what the account can use", () => {
+  const all = (to: "private" | "team") => ({
+    session: { on: true, to },
+    skill: { on: true, to },
+    memory: { on: true, to },
+  });
+  expect(defaultShare({ setup: "team" })).toEqual({
+    ...all("team"),
+    session: { on: true, to: "private" },
+  });
+  expect(defaultShare({ setup: "solo" })).toEqual(all("private"));
+  expect(defaultShare({ setup: "solo", privateCloud: false })).toEqual(
+    all("team"),
+  );
+});
+
+test("nothing is shared only when every type is off everywhere it applies", () => {
+  const draft = {
+    ...initialDraft,
+    share: {
+      session: { on: false, to: "private" },
+      skill: { on: false, to: "team" },
+      memory: { on: false, to: "team" },
+    },
+  } as OnboardingDraft;
+  expect(nothingShared(draft, ["/a", "/b"])).toBe(true);
+  const each = {
+    ...draft,
+    perProject: true,
+    shareEach: {
+      "/b": { ...draft.share!, skill: { on: true, to: "private" as const } },
+    },
+  };
+  expect(nothingShared(each, ["/a", "/b"])).toBe(false);
+  expect(nothingShared(each, ["/a"])).toBe(true);
+  expect(shareFor(each, "/b").skill.on).toBe(true);
+  expect(shareFor({ ...each, perProject: false }, "/b").skill.on).toBe(false);
 });

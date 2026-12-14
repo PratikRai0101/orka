@@ -618,10 +618,54 @@ fn check_account(owner: &str, origin: &str) -> Result<rusqlite::Connection> {
     Ok(db)
 }
 
+/// The kinds each project keeps in the private cloud without being asked.
+const CHOSEN: &str = "privateKinds";
+
+pub(crate) fn choose(db: &Connection, project: &str, kinds: &[&str]) -> Result<()> {
+    let mut chosen = db::get(db, CHOSEN)?;
+    if !chosen.is_object() {
+        chosen = json!({});
+    }
+    if let Some(projects) = chosen.as_object_mut() {
+        projects.insert(project.into(), json!(kinds));
+    }
+    db::set(db, CHOSEN, &chosen)
+}
+
+/// A project with a saved onboarding choice can further narrow what the
+/// account's automatic capture settings allow.
+pub(crate) fn onboarding_kinds(db: &Connection) -> Result<Value> {
+    db::get(db, CHOSEN)
+}
+
+// Copies a user's explicit onboarding selections for these projects.
+pub(crate) async fn save_onboarding_choices(
+    owner: &str,
+    origin: &str,
+    projects: &[&str],
+) -> Result<()> {
+    let mut chosen = onboarding_kinds(&check_account(owner, origin)?)?;
+    let Some(selected) = chosen.as_object_mut() else {
+        return Ok(());
+    };
+    selected.retain(|project, kinds| {
+        projects.contains(&project.as_str())
+            && kinds.as_array().is_some_and(|kinds| !kinds.is_empty())
+    });
+    if selected.is_empty() {
+        return Ok(());
+    }
+    let summary = save_items(owner, origin, Some(chosen)).await?;
+    if summary["failed"].as_u64() != Some(0) || summary["scanErrors"].as_u64() != Some(0) {
+        return Err("Some items could not be copied to the private cloud. Retry sync.".into());
+    }
+    Ok(())
+}
+
 fn discover_bulk_items(
     owner: &str,
     origin: &str,
-    wanted: impl Fn(&str) -> bool,
+    wanted: impl Fn(&str, &str) -> bool,
 ) -> Result<(BTreeSet<(String, String)>, usize)> {
     let _guard = projects::lock()?;
     let db = check_account(owner, origin)?;
@@ -640,7 +684,7 @@ fn discover_bulk_items(
         }
         for kind in ["memory", "plan", "session", "skill"]
             .into_iter()
-            .filter(|kind| wanted(kind))
+            .filter(|kind| wanted(project_id, kind))
         {
             match crate::indexer::discover(&db, &project, kind) {
                 Ok(entries) => {
@@ -664,7 +708,9 @@ fn discover_bulk_items(
         for draft in drafts {
             let resource = &draft["resource"];
             if resource["owner"] == owner
-                && resource["kind"].as_str().is_some_and(&wanted)
+                && resource["kind"]
+                    .as_str()
+                    .is_some_and(|kind| wanted(project_id, kind))
                 && crate::sources::for_resource(&project, resource).is_some()
             {
                 if let Some(id) = resource["resourceId"].as_str() {
@@ -727,17 +773,30 @@ pub(crate) async fn bulk_command(
         return result;
     }
 
+    save_items(owner, origin, None).await
+}
+
+async fn save_items(owner: &str, origin: &str, chosen: Option<Value>) -> Result<Value> {
     let _guard = BULK.try_lock().map_err(|_| "A save is already running.")?;
     let started = db::now();
     let mut saved_ids = ids(&saved_items(owner, origin).await?);
     let service = capabilities(owner, origin).await?;
+    if chosen.is_some() && !one_space(&service) {
+        return Err("This server cannot save private items to a selected project. Update the server before retrying.".into());
+    }
     let include_tools = preferences("cloud-session-preferences", owner, origin, None).await?
         ["includeToolCalls"]
         == true;
     let owner_scope = owner.to_owned();
     let origin_scope = origin.to_owned();
     let (items, scan_errors) = tokio::task::spawn_blocking(move || {
-        discover_bulk_items(&owner_scope, &origin_scope, |_| true)
+        discover_bulk_items(&owner_scope, &origin_scope, |project, kind| {
+            chosen.as_ref().is_none_or(|projects| {
+                projects[project]
+                    .as_array()
+                    .is_some_and(|kinds| kinds.iter().any(|value| value == kind))
+            })
+        })
     })
     .await
     .map_err(|error| error.to_string())??;

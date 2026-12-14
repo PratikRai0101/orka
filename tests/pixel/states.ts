@@ -54,6 +54,39 @@ function projects(
   };
 }
 
+const folder = (name: string) =>
+  history.find((project) => project.name === name)!.path;
+const on = (to: "private" | "team") => ({ on: true, to });
+const off = (to: "private" | "team") => ({ on: false, to });
+const usual = { session: on("private"), skill: on("team"), memory: on("team") };
+const returning = {
+  catalog: [
+    { id: "acme-web", name: "acme-web", role: "owner" },
+    { id: "acme-web-team", name: "acme-web team", role: "member" },
+  ],
+  matches: { [folder("acme-web")]: { suggestedId: "acme-web" } },
+};
+function sharing(
+  draft: Record<string, unknown> = {},
+  then: (page: Page) => Promise<unknown> = async () => {},
+  title = "What should your team see?",
+): StateOpener {
+  return async (page) => {
+    await signedOut(page, {
+      step: "sharing",
+      draft: {
+        setup: "team",
+        projects: history,
+        selected: [folder("acme-web")],
+        share: usual,
+        ...draft,
+      },
+    });
+    await heading(page, title);
+    await then(page);
+  };
+}
+
 const email = (page: Page, value: string) =>
   page.getByRole("textbox", { name: "Email" }).fill(value);
 const server = async (page: Page, value?: string) => {
@@ -261,6 +294,69 @@ export const states: Record<string, StateOpener> = {
       },
     },
     (page) => page.getByText("1 of 1 selected").waitFor(),
+  ),
+  "05 Select what to share · 01 Default": sharing(),
+  "05 Select what to share · 02 One type off": sharing({
+    share: { ...usual, session: off("private") },
+  }),
+  "05 Select what to share · 03 Nothing shared": sharing(
+    {
+      share: {
+        session: off("private"),
+        skill: off("team"),
+        memory: off("team"),
+      },
+    },
+    (page) => page.getByText("Sharing is off").waitFor(),
+  ),
+  "05 Select what to share · 04 All team shared": sharing({
+    share: { ...usual, session: on("team") },
+  }),
+  "05 Select what to share · 05 All private cloud": sharing({
+    share: {
+      session: on("private"),
+      skill: on("private"),
+      memory: on("private"),
+    },
+  }),
+  "05 Select what to share · 06 Set per project": sharing(
+    {
+      selected: [folder("acme-web"), folder("acme-api")],
+      projects: history.filter(({ name }) => name.startsWith("acme-")),
+      reviewed: true,
+      perProject: true,
+      shareEach: {
+        [folder("acme-web")]: usual,
+        [folder("acme-api")]: {
+          session: off("private"),
+          skill: on("private"),
+          memory: on("team"),
+        },
+      },
+    },
+    (page) =>
+      page.getByRole("button", { name: "Same for all projects" }).waitFor(),
+  ),
+  "05 Select what to share · 07 Matched automatically": sharing(
+    { ...returning, choices: { [folder("acme-web")]: "acme-web" } },
+    (page) => page.getByText("Goes to").waitFor(),
+  ),
+  "05 Select what to share · 08 Change project": sharing(
+    { ...returning, choices: { [folder("acme-web")]: "acme-web" } },
+    async (page) => {
+      await page.getByRole("button", { name: /goes to/ }).click();
+      await page.getByRole("menu").waitFor();
+      await page.mouse.move(700, 700);
+    },
+  ),
+  "05 Select what to share · 09 Separate project": sharing(
+    { ...returning, choices: { [folder("acme-web")]: "new" } },
+    (page) => page.getByText("New project").waitFor(),
+  ),
+  "05 Select what to share · 10 Just for me": sharing(
+    { setup: "solo", share: undefined },
+    async () => {},
+    "What should Thencee sync?",
   ),
   "00 Startup · 01 Loading": signIn({ startup: "pending" }, (page) =>
     heading(page, "Opening Thencee"),

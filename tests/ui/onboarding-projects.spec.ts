@@ -115,7 +115,7 @@ test("finding is shown inside the list block, with no dialog and no progress bar
   await expect(proceed(page)).toBeDisabled();
 });
 
-test("the chosen projects go to review, and a failure can be tried again", async ({
+test("the chosen projects are checked before sharing, and a failure can be tried again", async ({
   page,
 }) => {
   await open(page, {
@@ -130,7 +130,7 @@ test("the chosen projects go to review, and a failure can be tried again", async
   await expect(page.getByText("1 of 7 selected")).toBeVisible();
   await setOnboarding(page, { review: "" });
   await toast(page).getByRole("button", { name: "Try again" }).click();
-  await expect.poll(() => lastStep(page)).toBe("review");
+  await expect.poll(() => lastStep(page)).toBe("sharing");
   expect((await actions(page, "review")).at(-1)).toEqual({
     paths: [history[1].path],
   });

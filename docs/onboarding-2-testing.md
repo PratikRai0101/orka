@@ -77,17 +77,17 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 
 ## Sharing
 
-- [ ] Three types are listed: Sessions, Skills, Memories. Plans does not appear.
-- [ ] Each type has an on/off toggle and a choice of “Private cloud” or “Team shared”.
-- [ ] “Just for me” accounts see the solo version of this step.
-- [ ] Turning every type off shows the “Sharing is off” callout above the list, and “Connect agents” stays enabled.
-- [ ] Continuing with nothing shared adds “Turn on sharing” as the first Home checklist step, making seven. **(gap)**
-- [ ] “Set per project” shows one row per project. **(gap: no per-project setting today)**
-- [ ] Returning account on a new Mac: a folder that matches an existing project shows “Goes to” and a pill with that project’s name, with no prompt to choose.
-- [ ] A folder with no match shows “Goes to New project”.
-- [ ] The pill opens a menu of projects plus “Create a separate project”, and the choice shows on the pill.
-- [ ] The main button is never blocked by project matching. **(gap: `needsChoice` blocks today)**
-- [ ] A brand-new account never sees the “Goes to” line.
+- [x] Three types are listed: Sessions, Skills, Memories. Plans does not appear.
+- [x] Each type has an on/off toggle and a choice of “Private cloud” or “Team shared”.
+- [x] “Just for me” accounts see the solo version of this step.
+- [x] Turning every type off shows the “Sharing is off” callout above the list, and “Connect agents” stays enabled.
+- [ ] Continuing with nothing shared adds “Turn on sharing” as the first Home checklist step, making seven. **(gap)** Not yet: the Home checklist arrives in milestone 8. The choice is saved with onboarding so the checklist can read it.
+- [x] “Set per project” shows one row per project. **(gap: no per-project setting today)** One group of three rows per project, as drawn.
+- [x] Returning account on a new Mac: a folder that matches an existing project shows “Goes to” and a pill with that project’s name, with no prompt to choose. Checked with a fixture that answers as the server does for a matched folder; not checked against a real second Mac.
+- [x] A folder with no match shows “Goes to New project”.
+- [x] The pill opens a menu of projects plus “Create a separate project”, and the choice shows on the pill.
+- [x] The main button is never blocked by project matching. **(gap: `needsChoice` blocks today)**
+- [x] A brand-new account never sees the “Goes to” line.
 
 ## Sync
 

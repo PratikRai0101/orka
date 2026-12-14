@@ -1,4 +1,3 @@
-import { setSharingMode } from "./fixtures/sharing-mode.js";
 import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
@@ -7,31 +6,15 @@ test.describe("Retina artwork", () => {
 
   test("keeps Figma geometry while rendering Retina artwork", async ({
     page,
-    context,
   }, info) => {
-    await fixture(page, { step: "review" });
-    const illustration = page.locator(".onboarding-flow__illustration img");
-    await expect(illustration).toHaveJSProperty("naturalWidth", 64);
-    expect(
-      await illustration.evaluate(
-        (image: HTMLImageElement) => image.currentSrc,
-      ),
-    ).toContain("@2x.png");
-    expect(await illustration.boundingBox()).toMatchObject({
-      width: 64,
-      height: 64,
-    });
-    await illustration.screenshot({ path: info.outputPath("retina-sync.png") });
-    const invite = await context.newPage();
-    await fixture(invite, { step: "invite", projectNames: ["Orka", "Nimbus"] });
-    const people = invite.locator(".onboarding-flow__illustration img");
+    await fixture(page, { step: "invite", projectNames: ["Orka", "Nimbus"] });
+    const people = page.locator(".onboarding-flow__illustration img");
     await expect(people).toHaveJSProperty("naturalWidth", 64);
     expect(
       await people.evaluate((image: HTMLImageElement) => image.currentSrc),
     ).toContain("@2x.png");
     expect(await people.boundingBox()).toMatchObject({ width: 64, height: 64 });
     await people.screenshot({ path: info.outputPath("retina-invite.png") });
-    await invite.close();
   });
 });
 
@@ -53,7 +36,6 @@ async function fixture(
     suggestedMatch?: boolean;
     localExclusions?: boolean;
     destinationChanged?: boolean;
-    legacyMatch?: boolean;
     pauseDiscovery?: boolean;
     reverseRank?: boolean;
     repositories?: Record<string, string>;
@@ -555,6 +537,23 @@ async function fixture(
               }
               if (action === "review")
                 return {
+                  ...(options.ambiguous
+                    ? {
+                        // The native review always sends the catalog with its matches.
+                        catalog: [
+                          {
+                            id: "existing-1",
+                            name: "Personal Orka",
+                            role: "owner",
+                          },
+                          {
+                            id: "existing-2",
+                            name: "Team Orka",
+                            role: "member",
+                          },
+                        ],
+                      }
+                    : {}),
                   ...(options.suggestedMatch || options.destinationChanged
                     ? {
                         catalog: [
@@ -568,55 +567,37 @@ async function fixture(
                         ],
                       }
                     : {}),
-                  matches: options.legacyMatch
+                  matches: options.destinationChanged
                     ? {
                         [projects[0].path]: {
-                          requiresChoice: true,
-                          projects: [
-                            {
-                              id: "legacy",
-                              name: "Existing Orka",
-                              role: "owner",
-                              sourceId: null,
-                              sources: [
-                                { id: "frontend", name: "Frontend" },
-                                { id: "backend", name: "Backend" },
-                              ],
-                            },
-                          ],
+                          connectedId: "existing-1",
+                          connectedName: "Team Orka",
                         },
                       }
-                    : options.destinationChanged
+                    : options.suggestedMatch
                       ? {
                           [projects[0].path]: {
-                            connectedId: "existing-1",
-                            connectedName: "Team Orka",
+                            suggestedId: "existing-1",
                           },
                         }
-                      : options.suggestedMatch
+                      : options.ambiguous
                         ? {
                             [projects[0].path]: {
-                              suggestedId: "existing-1",
+                              projects: [
+                                {
+                                  id: "existing-1",
+                                  name: "Personal Orka",
+                                  role: "owner",
+                                },
+                                {
+                                  id: "existing-2",
+                                  name: "Team Orka",
+                                  role: "member",
+                                },
+                              ],
                             },
                           }
-                        : options.ambiguous
-                          ? {
-                              [projects[0].path]: {
-                                projects: [
-                                  {
-                                    id: "existing-1",
-                                    name: "Personal Orka",
-                                    role: "owner",
-                                  },
-                                  {
-                                    id: "existing-2",
-                                    name: "Team Orka",
-                                    role: "member",
-                                  },
-                                ],
-                              },
-                            }
-                          : {},
+                        : {},
                   supported: true,
                 };
               if (action === "batch-sync") {
@@ -688,6 +669,15 @@ async function fixture(
   );
   await page.goto("/");
 }
+const connectAgents = (page: Page) =>
+  page.getByRole("button", { name: "Connect agents", exact: true });
+const sharingHeading = (page: Page) =>
+  page.getByRole("heading", {
+    name: "What should your team see?",
+    exact: true,
+  });
+const shareSwitch = (page: Page, kind: "sessions" | "skills" | "memories") =>
+  page.getByRole("switch", { name: `Share ${kind}`, exact: true });
 const calls = (page: Page) =>
   page.evaluate(
     () => (window as any).onboardingCalls as { command: string; args: any }[],
@@ -741,9 +731,7 @@ test("project toggles stay responsive without flashing disabled buttons while ch
     (await calls(page)).some((call) => call.args.action === "review"),
   ).toBe(false);
   await page.evaluate(() => (window as any).checkpointControls.release());
-  await expect(
-    page.getByRole("heading", { name: "Sync Project", exact: true }),
-  ).toBeVisible();
+  await expect(sharingHeading(page)).toBeVisible();
   const reviewed = (await calls(page)).find(
     (call) => call.args.action === "review",
   );
@@ -766,27 +754,19 @@ test("sharing toggles do not flash buttons and unsaved choices cannot start sync
 }) => {
   await fixture(page, { step: "review", pauseCheckpoints: true });
   await watchButtonDisabling(page);
-  await setSharingMode(
-    page.getByRole("combobox", { name: "Sessions sharing", exact: true }),
-    false,
-  );
-  await setSharingMode(
-    page.getByRole("combobox", { name: "Memories sharing", exact: true }),
-    false,
-  );
-  await setSharingMode(
-    page.getByRole("combobox", { name: "Sessions sharing", exact: true }),
-    true,
-  );
-  await expect(
-    page.getByRole("combobox", { name: "Memories sharing", exact: true }),
-  ).toContainText("Only when asked");
-  expect(await page.evaluate(() => (window as any).disabledButtons)).toEqual(
-    [],
-  );
-  await page
-    .getByRole("button", { name: "Start Syncing", exact: true })
-    .click();
+  await shareSwitch(page, "sessions").click();
+  await shareSwitch(page, "memories").click();
+  await shareSwitch(page, "sessions").click();
+  await expect(shareSwitch(page, "sessions")).toBeChecked();
+  await expect(shareSwitch(page, "memories")).not.toBeChecked();
+  // A type that is off cannot change its place; nothing else may disable.
+  expect(await page.evaluate(() => (window as any).disabledButtons)).toEqual([
+    "Private cloud",
+    "Team shared",
+    "Private cloud",
+    "Team shared",
+  ]);
+  await connectAgents(page).click();
   expect(
     (await calls(page)).some((call) => call.args.action === "batch-sync"),
   ).toBe(false);
@@ -797,30 +777,26 @@ test("sharing toggles do not flash buttons and unsaved choices cannot start sync
   await expect(page.getByRole("alert")).toContainText(
     "Couldn’t save your choices",
   );
-  await expect(
-    page.getByRole("button", { name: "Start Syncing", exact: true }),
-  ).toBeEnabled();
+  await expect(connectAgents(page)).toBeEnabled();
   expect(
     (await calls(page)).some((call) => call.args.action === "batch-sync"),
   ).toBe(false);
   await page.evaluate(() => {
     (window as any).checkpointControls.fail = false;
   });
-  await page
-    .getByRole("button", { name: "Start Syncing", exact: true })
-    .click();
+  await connectAgents(page).click();
   await expect(
     page.getByRole("heading", { name: "Sync Complete", exact: true }),
   ).toBeVisible();
   const saved = (await calls(page))
     .filter((call) => call.args.action === "checkpoint")
     .at(-1);
-  expect(saved?.args.input.sharing).toMatchObject({
-    memory: false,
-    session: true,
-    plan: true,
-    skill: true,
+  expect(saved?.args.input.share).toEqual({
+    session: { on: true, to: "private" },
+    skill: { on: true, to: "team" },
+    memory: { on: false, to: "team" },
   });
+  expect(saved?.args.input.sharing.env).toBe(false);
 });
 
 test("pending memories keep owner review available after setup without claiming publication", async ({
@@ -835,9 +811,7 @@ test("pending memories keep owner review available after setup without claiming 
   await page
     .getByRole("button", { name: "Choose what to share", exact: true })
     .click();
-  await page
-    .getByRole("button", { name: "Start Syncing", exact: true })
-    .click();
+  await connectAgents(page).click();
   await expect(
     page.getByRole("heading", { name: "Projects connected", exact: true }),
   ).toBeVisible();
@@ -894,9 +868,7 @@ test("sync can continue inside Orka after dismissing the progress overlay", asyn
   await page
     .getByRole("button", { name: "Choose what to share", exact: true })
     .click();
-  await page
-    .getByRole("button", { name: "Start Syncing", exact: true })
-    .click();
+  await connectAgents(page).click();
   await expect(page.getByRole("dialog")).toContainText("Syncing your projects");
   await page.screenshot({
     animations: "disabled",
@@ -937,9 +909,7 @@ test("onboarding records one confirmed folder attachment after leaving progress"
   await page
     .getByRole("button", { name: "Choose what to share", exact: true })
     .click();
-  await page
-    .getByRole("button", { name: "Start Syncing", exact: true })
-    .click();
+  await connectAgents(page).click();
   await expect(page.getByRole("dialog")).toContainText("Syncing your projects");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Open Orka", exact: true }).click();
@@ -1023,31 +993,15 @@ for (const width of [1440, 1160])
       ),
     ).toBe(false);
     await proceed.click();
-    await expect(
-      page.getByRole("heading", { name: "Sync Project", exact: true }),
-    ).toBeVisible();
-    expect(await page.getByRole("combobox", { name: /sharing$/ }).count()).toBe(
-      4,
-    );
-    await expect(
-      page.getByRole("button", { name: "Start Syncing", exact: true }),
-    ).toBeEnabled();
-    expect(
-      (
-        await page
-          .locator(".onboarding-flow__sharing-row")
-          .first()
-          .boundingBox()
-      )?.height,
-    ).toBe(65);
+    await expect(sharingHeading(page)).toBeVisible();
+    await expect(page.getByRole("switch")).toHaveCount(3);
+    await expect(connectAgents(page)).toBeEnabled();
+    await expect(page.getByRole("switch", { name: /env/i })).toHaveCount(0);
     await page.screenshot({
       animations: "disabled",
       path: info.outputPath("sharing.png"),
     });
-    await setSharingMode(
-      page.getByRole("combobox", { name: "Sessions sharing", exact: true }),
-      false,
-    );
+    await shareSwitch(page, "sessions").click();
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(
       page.getByText("1 of 7 selected", { exact: true }),
@@ -1099,13 +1053,8 @@ test("profile, projects, sync, background choice, and fresh one-use invites reac
   await page
     .getByRole("button", { name: "Choose what to share", exact: true })
     .click();
-  await setSharingMode(
-    page.getByRole("combobox", { name: "Sessions sharing", exact: true }),
-    false,
-  );
-  await page
-    .getByRole("button", { name: "Start Syncing", exact: true })
-    .click();
+  await shareSwitch(page, "sessions").click();
+  await connectAgents(page).click();
   await expect(
     page.getByRole("heading", { name: "Sync Complete", exact: true }),
   ).toBeVisible();
@@ -1130,7 +1079,8 @@ test("profile, projects, sync, background choice, and fresh one-use invites reac
     .filter((c) => c.args.action === "checkpoint")
     .find((c) => c.args.input.step === "syncing")?.args.input;
   expect(consent.reviewed).toBe(true);
-  expect(consent.sharing).toMatchObject({ session: false });
+  expect(consent.share.session.on).toBe(false);
+  expect(consent.sharing.env).toBe(false);
   await expect(
     page.getByRole("heading", { name: "Invite teammates", exact: true }),
   ).toBeVisible();
@@ -1529,10 +1479,7 @@ test("review and sync use only readable choices while the discovery draft retain
   await page
     .getByRole("button", { name: "Choose what to share", exact: true })
     .click();
-  const start = page.getByRole("button", {
-    name: "Start Syncing",
-    exact: true,
-  });
+  const start = connectAgents(page);
   await expect(start).toBeEnabled();
 
   const history = await calls(page);
@@ -2228,51 +2175,38 @@ for (const width of [900, 1160]) {
   });
 }
 
-test("ambiguous cloud matches require a project choice before sync", async ({
+test("ambiguous cloud matches go to a new project unless another is chosen, and the choice survives Back", async ({
   page,
 }, info) => {
+  const path = "/Users/fixture/Developer/orka";
+  const lastChoice = async () =>
+    (await calls(page))
+      .filter((call) => call.args.action === "checkpoint")
+      .at(-1)?.args.input.choices[path];
   await fixture(page, { step: "select", ambiguous: true });
   await page
     .getByRole("button", { name: "Choose what to share", exact: true })
     .click();
-  await expect(
-    page.getByRole("button", { name: "Start Syncing", exact: true }),
-  ).toBeDisabled();
+  await expect(connectAgents(page)).toBeEnabled();
+  expect(await lastChoice()).toBe("new");
   await page
-    .getByRole("combobox", { name: "Connect Orka to project", exact: true })
+    .getByRole("button", { name: "Orka goes to New project", exact: true })
     .click();
   await page
-    .getByRole("option", { name: "Team Orka · Member", exact: true })
+    .getByRole("menuitemradio", { name: "Team Orka · Teammate", exact: true })
     .click();
-  await expect(
-    page.getByRole("button", { name: "Start Syncing", exact: true }),
-  ).toBeEnabled();
-  await setSharingMode(
-    page.getByRole("combobox", { name: "Sessions sharing", exact: true }),
-    false,
-  );
+  await expect(connectAgents(page)).toBeEnabled();
+  await shareSwitch(page, "sessions").click();
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page
     .getByRole("button", { name: "Choose what to share", exact: true })
     .click();
   await expect(
-    page.getByRole("combobox", {
-      name: "Connect Orka to project",
-      exact: true,
-    }),
-  ).toContainText("Team Orka · Member");
-  await expect(
-    page.getByRole("combobox", { name: "Sessions sharing", exact: true }),
-  ).toContainText("Only when asked");
-  await expect(
-    page.getByRole("button", { name: "Start Syncing", exact: true }),
-  ).toBeEnabled();
-  const lastCheckpoint = (await calls(page))
-    .filter((call) => call.args.action === "checkpoint")
-    .at(-1);
-  expect(
-    lastCheckpoint?.args.input.choices["/Users/fixture/Developer/orka"],
-  ).toBe("existing-2");
+    page.getByRole("button", { name: "Orka goes to Team Orka", exact: true }),
+  ).toBeVisible();
+  await expect(shareSwitch(page, "sessions")).not.toBeChecked();
+  await expect(connectAgents(page)).toBeEnabled();
+  expect(await lastChoice()).toBe("existing-2");
   expect(
     (await calls(page)).some((call) => call.args.action === "batch-sync"),
   ).toBe(false);
@@ -2281,90 +2215,6 @@ test("ambiguous cloud matches require a project choice before sync", async ({
     path: info.outputPath("ambiguous-match.png"),
   });
 });
-
-for (const width of [1440, 900]) {
-  test(`legacy projects require explicit project and repository choices at ${width}px`, async ({
-    page,
-  }, info) => {
-    const size = { width, height: width === 900 ? 640 : 900 };
-    const start = page.getByRole("button", {
-      name: "Start Syncing",
-      exact: true,
-    });
-    // The projects screen needs the 1160×800 minimum window; review is checked at this size.
-    const chooseWhatToShare = async () => {
-      await page.setViewportSize({
-        width: Math.max(width, 1160),
-        height: Math.max(size.height, 800),
-      });
-      await page
-        .getByRole("button", { name: "Choose what to share", exact: true })
-        .click();
-      await expect(start).toBeVisible();
-      await page.setViewportSize(size);
-    };
-    await page.setViewportSize(size);
-    await fixture(page, {
-      step: "select",
-      legacyMatch: true,
-      projectNames: ["Orka"],
-    });
-    await chooseWhatToShare();
-    const project = page.getByRole("combobox", {
-      name: "Connect Orka to project",
-      exact: true,
-    });
-    await expect(project).toContainText("Choose an Orka project");
-    await expect(start).toBeDisabled();
-    await project.click();
-    await page
-      .getByRole("option", { name: "Existing Orka · Owner", exact: true })
-      .click();
-    const source = page.getByRole("combobox", {
-      name: "Repository for Orka",
-      exact: true,
-    });
-    await expect(source).toContainText("Choose a repository");
-    await expect(start).toBeDisabled();
-    await source.click();
-    await page.getByRole("option", { name: "Backend", exact: true }).click();
-    await expect(start).toBeEnabled();
-    await page.getByRole("button", { name: "Back", exact: true }).click();
-    await chooseWhatToShare();
-    await expect(project).toContainText("Existing Orka · Owner");
-    await expect(source).toContainText("Backend");
-    await expect(start).toBeEnabled();
-    const saved = (await calls(page))
-      .filter((call) => call.args.action === "checkpoint")
-      .at(-1)?.args.input;
-    expect(saved.sourceChoices["/Users/fixture/Developer/orka"]).toBe(
-      "backend",
-    );
-    await start.scrollIntoViewIfNeeded();
-    const bounds = await start.boundingBox();
-    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(
-      width === 900 ? 640 : 900,
-    );
-    await page.screenshot({
-      path: info.outputPath("legacy-source-choice.png"),
-    });
-    await project.click();
-    await page
-      .getByRole("option", { name: "Create a separate project", exact: true })
-      .click();
-    await expect(source).toHaveCount(0);
-    await expect(start).toBeEnabled();
-    await project.click();
-    await page
-      .getByRole("option", { name: "Existing Orka · Owner", exact: true })
-      .click();
-    await expect(source).toContainText("Choose a repository");
-    await expect(start).toBeDisabled();
-    expect(
-      (await calls(page)).some((call) => call.args.action === "batch-sync"),
-    ).toBe(false);
-  });
-}
 
 test("email invites are primary during onboarding", async ({ page }) => {
   await fixture(page, {
@@ -2612,10 +2462,15 @@ for (const width of [1440, 900])
     });
   });
 
-test("a suggested destination requires confirmation and is kept when setup is saved for later", async ({
+test("a suggested destination is used without asking and sync starts", async ({
   page,
 }) => {
-  await fixture(page, { step: "discover", sample: true, suggestedMatch: true });
+  await fixture(page, {
+    step: "discover",
+    sample: true,
+    suggestedMatch: true,
+    pauseSync: true,
+  });
   await page.getByRole("button", { name: "Find projects" }).click();
   await expect(page.getByText("0 of 3 selected")).toBeVisible();
   await page.getByRole("checkbox", { name: /Orka/ }).check();
@@ -2623,32 +2478,35 @@ test("a suggested destination requires confirmation and is kept when setup is sa
   await page
     .getByRole("button", { name: "Choose what to share", exact: true })
     .click();
-  const start = page.getByRole("button", {
-    name: "Start Syncing",
-    exact: true,
-  });
-  await expect(start).toBeDisabled();
+  await expect(connectAgents(page)).toBeEnabled();
   await expect(page.getByText("~/Developer/orka")).toBeVisible();
-  await page.getByRole("combobox", { name: "Connect Orka to project" }).click();
-  await page
-    .getByRole("option", { name: "Personal Orka · Suggested match" })
-    .click();
-  await expect(start).toBeEnabled();
-  await page.getByRole("button", { name: "Set up later" }).click();
-  await page.locator(".workspace-header .sync-status").click();
-  const saved = page
-    .getByRole("dialog", { name: "Sync status and notifications" })
-    .locator(".sync-needs-row");
-  await expect(saved).toHaveText(/^Setup savedPick up where you left off/);
-  await saved
-    .getByRole("button", { name: "Resume Setup saved", exact: true })
-    .click();
   await expect(
-    page.getByRole("combobox", { name: "Connect Orka to project" }),
-  ).toContainText("Personal Orka");
+    page.getByRole("button", {
+      name: "Orka goes to Personal Orka",
+      exact: true,
+    }),
+  ).toBeEnabled();
+  const checkpoints = async () =>
+    (await calls(page))
+      .filter((c) => c.args.action === "checkpoint")
+      .map((c) => c.args.input);
+  expect((await checkpoints()).at(-1)).toMatchObject({
+    step: "sharing",
+    choices: { "/Users/fixture/Developer/orka": "existing-1" },
+  });
   expect((await calls(page)).some((c) => c.args.action === "batch-sync")).toBe(
     false,
   );
+  await connectAgents(page).click();
+  await expect
+    .poll(async () =>
+      (await calls(page)).some((c) => c.args.action === "batch-sync"),
+    )
+    .toBe(true);
+  expect((await checkpoints()).at(-1)).toMatchObject({
+    step: "syncing",
+    choices: { "/Users/fixture/Developer/orka": "existing-1" },
+  });
 });
 
 test("the sync overlay exposes completion count and continues into the workspace", async ({
@@ -2715,8 +2573,17 @@ test("a changed connection prompts review before sync can resume", async ({
     path: info.outputPath("destination-review.png"),
   });
   await page.getByRole("button", { name: "Review destinations" }).click();
-  await expect(page.getByText("Connected to Team Orka")).toBeVisible();
+  await expect(sharingHeading(page)).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Start Syncing" }),
-  ).toBeEnabled();
+    page.getByRole("button", { name: "Orka goes to Team Orka", exact: true }),
+  ).toBeDisabled();
+  await expect(connectAgents(page)).toBeEnabled();
+  expect(
+    (await calls(page))
+      .filter((call) => call.args.action === "checkpoint")
+      .at(-1)?.args.input,
+  ).toMatchObject({
+    step: "sharing",
+    choices: { "/Users/fixture/Developer/orka": "existing-1" },
+  });
 });

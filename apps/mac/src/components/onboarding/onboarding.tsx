@@ -22,6 +22,7 @@ import { LocationStep } from "./location-step.js";
 import { ProfileStep } from "./profile-step.js";
 import { ProjectsStep } from "./projects-step.js";
 import { SetupStep } from "./setup-step.js";
+import { SharingStep } from "./sharing-step.js";
 import { OnboardingToastProvider } from "../ui/onboarding/toast.js";
 import { onboardingEvents } from "../platform/onboarding-events.js";
 import type { OnboardingToastKind } from "../platform/onboarding-vocabulary.js";
@@ -146,6 +147,27 @@ export function Onboarding({
           onCreate={flow.createProject}
           onContinue={flow.chooseShare}
           onBack={() => void flow.back("setup")}
+        />
+      </OnboardingToastProvider>
+    );
+  if (step === "sharing" || step === "review")
+    return (
+      <OnboardingToastProvider
+        key="sharing"
+        onShow={(kind) =>
+          onboardingEvents.toast("sharing", kind as OnboardingToastKind)
+        }
+      >
+        <SharingStep
+          draft={flow.draft}
+          projects={readableSelection(flow.draft)}
+          busy={flow.busy}
+          failed={Boolean(flow.error)}
+          onShare={flow.setShare}
+          onPerProject={flow.setPerProject}
+          onDestination={flow.setProjectChoice}
+          onContinue={flow.startSharing}
+          onBack={() => flow.go("select")}
         />
       </OnboardingToastProvider>
     );

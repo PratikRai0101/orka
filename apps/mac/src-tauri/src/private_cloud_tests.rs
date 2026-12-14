@@ -629,6 +629,64 @@ async fn the_owner_switch_reaches_this_mac_before_the_next_sync() {
 }
 
 #[tokio::test]
+async fn only_the_kinds_chosen_for_a_project_are_saved_without_asking() {
+    for (kinds, saves) in [
+        (vec![], false),
+        (vec!["skill"], false),
+        (vec!["plan"], true),
+    ] {
+        let f = local_only();
+        let service = Service::start(&f).await;
+        let plan = write_plan(&f, &service.db);
+        let id = plan["resourceId"].as_str().unwrap().to_owned();
+        let mut body = plan_body(&plan);
+        body["projectId"] = f.project["id"].clone();
+        private_cloud::choose(&service.db, f.project["id"].as_str().unwrap(), &kinds).unwrap();
+        let (owner, origin) = (service.owner.clone(), service.origin.clone());
+        let mut expected = vec![];
+        if !kinds.is_empty() {
+            expected.extend([
+                (
+                    "GET /v2/cloud/private-items?limit=100&cursor=",
+                    Value::Null,
+                    200,
+                    json!({"items":[]}),
+                ),
+                capabilities(true),
+                (
+                    "GET /v2/cloud/session-preferences",
+                    Value::Null,
+                    200,
+                    json!({"includeToolCalls":false}),
+                ),
+            ]);
+        }
+        if saves {
+            expected.push((
+                "POST /v2/cloud/private-items?metadata=1",
+                body,
+                200,
+                json!({"id":id,"revision":1}),
+            ));
+        }
+        let (db, server) = service.expect(expected);
+        private_cloud::save_onboarding_choices(
+            &owner,
+            &origin,
+            &[f.project["id"].as_str().unwrap()],
+        )
+        .await
+        .unwrap();
+        finished(server).await;
+        assert_eq!(
+            private_cloud::saved(&db).unwrap(),
+            if saves { json!([id]) } else { json!([]) },
+            "{kinds:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn save_all_saves_local_items_under_their_project() {
     let f = local_only();
     let service = Service::start(&f).await;

@@ -226,10 +226,16 @@ pub(crate) async fn save_due(owner: &str, origin: &str) -> db::Result<()> {
         .iter()
         .filter_map(|item| Some((item["id"].as_str()?, item)))
         .collect();
+    let choices = super::onboarding_kinds(&check_account(owner, origin)?)?;
     let local_owner = owner.to_owned();
     let local_origin = origin.to_owned();
     let (items, _) = tokio::task::spawn_blocking(move || {
-        discover_bulk_items(&local_owner, &local_origin, |kind| allowed(&settings, kind))
+        discover_bulk_items(&local_owner, &local_origin, |project, kind| {
+            allowed(&settings, kind)
+                && choices[project]
+                    .as_array()
+                    .is_none_or(|kinds| kinds.iter().any(|value| value == capture_kind(kind)))
+        })
     })
     .await
     .map_err(|error| error.to_string())??;

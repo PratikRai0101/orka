@@ -14,6 +14,12 @@ import {
   type OnboardingDraft,
   type OnboardingStep,
   type PendingInvite,
+  defaultShare,
+  shareFor,
+  sharingPaths,
+  suggestedSource,
+  type ShareChoice,
+  type ShareKind,
 } from "./model.js";
 export const onboardingCommand = <T>(
   action: string,
@@ -188,7 +194,13 @@ export function useOnboarding(
     ) => Partial<
       Pick<
         OnboardingDraft,
-        "selected" | "sharing" | "choices" | "sourceChoices"
+        | "selected"
+        | "sharing"
+        | "choices"
+        | "sourceChoices"
+        | "share"
+        | "shareEach"
+        | "perProject"
       >
     >,
   ) => {
@@ -494,10 +506,9 @@ export function useOnboarding(
       (project) => project.path,
     );
     if (!selected.length) throw new Error("Choose at least one project.");
-    const review = await command<Pick<OnboardingDraft, "catalog" | "matches">>(
-      "review",
-      { paths: selected },
-    );
+    const review = await command<
+      Pick<OnboardingDraft, "catalog" | "matches" | "privateCloud">
+    >("review", { paths: selected });
     productAction()("onboarding_selection_confirmed");
     const choices = Object.fromEntries(
       Object.entries(review.matches ?? {}).flatMap(([path, match]) => {
@@ -509,29 +520,51 @@ export function useOnboarding(
           destinationCandidates(review, path).some(
             (project) => project.id === previous,
           );
-        const choice =
-          match.connectedId ??
-          (sameRemote && stillAvailable ? previous : undefined);
-        return choice ? [[path, choice]] : [];
+        const suggested = destinationCandidates(review, path).some(
+          (project) => project.id === match.suggestedId,
+        )
+          ? match.suggestedId
+          : undefined;
+        return [
+          [
+            path,
+            match.connectedId ??
+              (sameRemote && stillAvailable ? previous : undefined) ??
+              suggested ??
+              "new",
+          ],
+        ];
       }),
     );
+    const privateCloud = review.privateCloud !== false;
     await checkpoint({
-      step: "review",
+      step: "sharing",
       matches: review.matches,
       catalog: review.catalog,
+      privateCloud,
+      share:
+        current.current.share && current.current.privateCloud === privateCloud
+          ? current.current.share
+          : defaultShare({ setup: current.current.setup, privateCloud }),
       choices,
       sourceChoices: Object.fromEntries(
-        Object.entries(current.current.sourceChoices ?? {}).filter(
-          ([path, source]) => {
-            if (review.matches?.[path]?.connectedId) return false;
-            const project = destinationCandidates(review, path).find(
-              (project) => project.id === choices[path],
-            );
-            return project?.sources?.some(
-              (candidate) => candidate.id === source,
-            );
-          },
-        ),
+        selected.flatMap((path) => {
+          if (review.matches?.[path]?.connectedId) return [];
+          const project = destinationCandidates(review, path).find(
+            (project) => project.id === choices[path],
+          );
+          const previous = current.current.sourceChoices?.[path];
+          const source = project?.sources?.some(
+            (candidate) => candidate.id === previous,
+          )
+            ? previous
+            : suggestedSource(
+                project,
+                current.current.projects.find((row) => row.path === path)
+                  ?.name ?? "",
+              );
+          return source ? [[path, source]] : [];
+        }),
       ),
       reviewed: false,
     });
@@ -617,13 +650,58 @@ export function useOnboarding(
     setProjectChoice: (path: string, id: string) =>
       updateChoices((value) => ({
         choices: { ...value.choices, [path]: id },
-        sourceChoices: { ...value.sourceChoices, [path]: "" },
+        sourceChoices: {
+          ...value.sourceChoices,
+          [path]:
+            suggestedSource(
+              destinationCandidates(value, path).find(
+                (project) => project.id === id,
+              ),
+              value.projects.find((project) => project.path === path)?.name ??
+                "",
+            ) ?? "",
+        },
       })),
     setSourceChoice: (path: string, id: string) =>
       updateChoices((value) => ({
         sourceChoices: { ...value.sourceChoices, [path]: id },
       })),
-    setSharing: (kind: keyof OnboardingDraft["sharing"], enabled: boolean) =>
+    setShare: (
+      kind: ShareKind,
+      change: Partial<ShareChoice[ShareKind]>,
+      path?: string,
+    ) =>
+      updateChoices((value) => {
+        const choice = shareFor(value, path);
+        const next = { ...choice, [kind]: { ...choice[kind], ...change } };
+        return value.perProject && path
+          ? {
+              shareEach: {
+                ...value.shareEach,
+                ...Object.fromEntries(
+                  sharingPaths(value, path).map((folder) => [folder, next]),
+                ),
+              },
+            }
+          : { share: next };
+      }),
+    setPerProject: (perProject: boolean) =>
+      updateChoices((value) => ({
+        perProject,
+        shareEach: perProject
+          ? Object.fromEntries(
+              readableSelection(value).map(({ path }) => [
+                path,
+                value.shareEach?.[path] ?? shareFor(value),
+              ]),
+            )
+          : value.shareEach,
+      })),
+    startSharing: () => sync(),
+    setSharing: (
+      kind: keyof Omit<OnboardingDraft["sharing"], "env">,
+      enabled: boolean,
+    ) =>
       updateChoices((value) => ({
         sharing: { ...value.sharing, [kind]: enabled },
       })),

@@ -24,7 +24,8 @@ export interface SignedOutOptions {
     | "empty"
     | "access-error"
     | "select"
-    | "partial-access";
+    | "partial-access"
+    | "sharing";
   /** Merged over the saved onboarding draft. */
   draft?: Record<string, unknown>;
   /** History the scan finds; null fails it, "pending" never answers. */
@@ -36,6 +37,8 @@ export interface SignedOutOptions {
   create?: string;
   access?: string;
   review?: string;
+  /** What the server knows about the chosen folders. */
+  reviewed?: Record<string, unknown>;
   /** What the account profile loads as; null fails the load. */
   profile?: Record<string, unknown> | null;
   /** Invites waiting for the signed-in address. */
@@ -261,8 +264,9 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
               }
               if (args.action === "review") {
                 fail(options.review);
-                return { matches: {}, catalog: [] };
+                return { matches: {}, catalog: [], ...options.reviewed };
               }
+              if (args.action === "batch-sync") await new Promise(() => {});
               if (args.action === "app-location")
                 return { ok: options.location === false };
               if (args.action === "profile") {
