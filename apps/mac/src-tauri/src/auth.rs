@@ -15,8 +15,43 @@ struct UnsavedSession {
     expires_at: i64,
 }
 static UNSAVED: LazyLock<Mutex<Option<UnsavedSession>>> = LazyLock::new(|| Mutex::new(None));
+const KEYCHAIN_UNAVAILABLE: &str = "Keychain unavailable:";
+const KEYCHAIN_UNREADABLE: &str = "Cannot read Orka's Keychain session:";
+const SERVICE_UNREACHABLE: &str = "Cannot reach this service. Check the URL and connection.";
+const SIGN_IN_UNREACHABLE: &str = "Cannot reach the sign-in service";
+const SERVICE_UNAVAILABLE: &str = "Service is unavailable";
+const SERVICE_INVALID: &str = "Invalid service response";
+const SERVICE_FOREIGN: &str = "This URL is not an Orka service";
+const EMAIL_INVALID: &str = "Enter a valid email address";
 fn keychain_error(error: keyring::Error) -> String {
-    format!("Keychain unavailable: {error}")
+    format!("{KEYCHAIN_UNAVAILABLE} {error}")
+}
+/// What kind of sign-in failure a message from this module is, so the window
+/// never has to read its wording.
+pub fn problem(error: &str) -> &'static str {
+    if error.starts_with(KEYCHAIN_UNAVAILABLE) || error.starts_with(KEYCHAIN_UNREADABLE) {
+        let detail = error.to_ascii_lowercase();
+        return if [
+            "locked",
+            "interaction not allowed",
+            "interaction is not allowed",
+            "interaction required",
+            "-25308",
+        ]
+        .iter()
+        .any(|marker| detail.contains(marker))
+        {
+            "keychain_locked"
+        } else {
+            "keychain_denied"
+        };
+    }
+    match error {
+        SERVICE_UNREACHABLE | SIGN_IN_UNREACHABLE | SERVICE_UNAVAILABLE => "unreachable",
+        SERVICE_INVALID | SERVICE_FOREIGN => "invalid_server",
+        EMAIL_INVALID => "invalid_email",
+        _ => "other",
+    }
 }
 fn credential(name: &str) -> Result<keyring::Entry> {
     #[cfg(windows)]
@@ -48,7 +83,7 @@ pub fn test_session(value: &Value) -> Result<()> {
 pub fn session() -> Result<Value> {
     let raw = entry()?.get_password().map_err(|e| match e {
         keyring::Error::NoEntry => "Sign in required".into(),
-        other => format!("Cannot read Orka's Keychain session: {other}"),
+        other => format!("{KEYCHAIN_UNREADABLE} {other}"),
     })?;
     serde_json::from_str(&raw).map_err(|_| "Session is invalid".into())
 }
@@ -150,7 +185,7 @@ pub async fn request(config: &Value, method: &str, path: &str, body: Value) -> R
         .json(&body)
         .send()
         .await
-        .map_err(|_| "Cannot reach the sign-in service")?;
+        .map_err(|_| SIGN_IN_UNREACHABLE)?;
     let status = response.status();
     let value: Value = response
         .json()
@@ -198,6 +233,20 @@ pub async fn sign_in(email: String, password: String) -> Result<Value> {
     let _lock = crate::projects::lock()?;
     *UNSAVED.lock().map_err(|_| "Sign-in recovery unavailable")? = None;
     let config = db::get(&db::open()?, "config")?;
+    let url = config["apiUrl"]
+        .as_str()
+        .ok_or("Configure a service first")?;
+    if config["mode"] != "self-hosted" {
+        return Err("Password sign-in is available for password-only self-hosted servers".into());
+    }
+    let methods = capabilities(url.into()).await?;
+    if methods["version"] != 1
+        || methods["auth"]["password"] != true
+        || methods["auth"]["emailCode"] == true
+        || methods["auth"]["github"] == true
+    {
+        return Err("This server does not offer password-only sign-in".into());
+    }
     let value = request(
         &config,
         "POST",
@@ -218,19 +267,16 @@ pub async fn capabilities(api_url: String) -> Result<Value> {
         ))
         .send()
         .await
-        .map_err(|_| "Cannot reach this service. Check the URL and connection.")?;
+        .map_err(|_| SERVICE_UNREACHABLE)?;
     if matches!(response.status().as_u16(), 401 | 404) {
         return Ok(json!({"version":0,"auth":{"password":true,"github":false,"magicLink":false}}));
     }
     if !response.status().is_success() {
-        return Err("Service is unavailable".into());
+        return Err(SERVICE_UNAVAILABLE.into());
     }
-    let value: Value = response
-        .json()
-        .await
-        .map_err(|_| "Invalid service response")?;
+    let value: Value = response.json().await.map_err(|_| SERVICE_INVALID)?;
     if value["version"] != 1 || !value["auth"].is_object() {
-        return Err("This URL is not an Orka service".into());
+        return Err(SERVICE_FOREIGN.into());
     }
     Ok(value)
 }
@@ -268,7 +314,7 @@ pub fn pending_email_sign_in() -> Result<Value> {
     }
     let pending = match pending() {
         Ok(value) => value,
-        Err(error) if error.starts_with("Keychain unavailable:") => return Err(error),
+        Err(error) if error.starts_with(KEYCHAIN_UNAVAILABLE) => return Err(error),
         Err(_) => return Ok(Value::Null),
     };
     Ok(match pending["email"].as_str() {
@@ -284,7 +330,7 @@ pub fn cancel() -> Result<()> {
         &json!(uuid::Uuid::new_v4().to_string()),
     )?;
     if let Err(error) = remove("pending-pkce") {
-        if !error.starts_with("Keychain unavailable:") {
+        if !error.starts_with(KEYCHAIN_UNAVAILABLE) {
             return Err(error);
         }
     }
@@ -316,7 +362,7 @@ pub async fn begin(method: String, email: Option<String>) -> Result<Value> {
     }
     let email = email.unwrap_or_default().trim().to_string();
     if method == "magic-link" && (email.len() > 254 || !email.contains('@')) {
-        return Err("Enter a valid email address".into());
+        return Err(EMAIL_INVALID.into());
     }
     let verifier = random_secret();
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -528,6 +574,31 @@ pub fn sign_out() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sign_in_problems_are_named_where_their_messages_are_written() {
+        assert_eq!(
+            problem(&keychain_error(keyring::Error::NoEntry)),
+            "keychain_denied"
+        );
+        assert_eq!(
+            problem(&format!(
+                "{KEYCHAIN_UNAVAILABLE} User interaction is not allowed."
+            )),
+            "keychain_locked"
+        );
+        assert_eq!(
+            problem(&format!(
+                "{KEYCHAIN_UNREADABLE} errSecInteractionNotAllowed (-25308)"
+            )),
+            "keychain_locked"
+        );
+        assert_eq!(problem(SERVICE_UNREACHABLE), "unreachable");
+        assert_eq!(problem(SIGN_IN_UNREACHABLE), "unreachable");
+        assert_eq!(problem(SERVICE_UNAVAILABLE), "unreachable");
+        assert_eq!(problem(SERVICE_FOREIGN), "invalid_server");
+        assert_eq!(problem(EMAIL_INVALID), "invalid_email");
+        assert_eq!(problem("Token has expired or is invalid"), "other");
+    }
     #[test]
     fn accepts_only_code_callbacks() {
         let code = uuid::Uuid::new_v4();

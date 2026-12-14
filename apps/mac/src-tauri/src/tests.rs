@@ -4216,3 +4216,89 @@ fn uninstalled_skill_keeps_its_frozen_request_through_restore() {
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(f.outbox(), submitted);
 }
+
+#[tokio::test]
+async fn sign_in_uses_advertised_self_hosted_password_and_stores_the_session() {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    let fixture = Fixture::new();
+    crate::test_support::install_memory_keychain();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let user = uuid::Uuid::new_v4().to_string();
+    let account = user.clone();
+    let service = tokio::spawn(async move {
+        for (expected, response) in [
+            (
+                "GET /v2/instance HTTP/1.1",
+                json!({"version":1,"auth":{"password":true,"github":false,"emailCode":false}}),
+            ),
+            (
+                "POST /auth/token?grant_type=password HTTP/1.1",
+                json!({"user":{"id":account},"access_token":"fixture-access","refresh_token":"fixture-refresh"}),
+            ),
+        ] {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            assert_eq!(line.trim_end(), expected);
+            let mut length = 0;
+            loop {
+                line.clear();
+                if socket.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            if length > 0 {
+                let mut body = vec![0; length];
+                socket.read_exact(&mut body).await.unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&body).unwrap(),
+                    json!({"email":"maya@example.test","password":"fixture-password"})
+                );
+            }
+            let body = response.to_string();
+            socket
+                .get_mut()
+                .write_all(
+                    format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+                )
+                .await
+                .unwrap();
+        }
+    });
+    db::set(
+        &fixture.db,
+        "config",
+        &json!({"apiUrl":origin,"mode":"cloud"}),
+    )
+    .unwrap();
+    assert!(
+        crate::auth::sign_in("maya@example.test".into(), "fixture-password".into())
+            .await
+            .unwrap_err()
+            .contains("password-only self-hosted")
+    );
+    db::set(
+        &fixture.db,
+        "config",
+        &json!({"apiUrl":origin,"mode":"self-hosted"}),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::auth::sign_in(" maya@example.test ".into(), "fixture-password".into())
+            .await
+            .unwrap(),
+        json!({"signedIn":true})
+    );
+    service.await.unwrap();
+    assert_eq!(
+        crate::auth::session().unwrap()["access_token"],
+        "fixture-access"
+    );
+    assert_eq!(db::get(&db::open().unwrap(), "user").unwrap(), user);
+}

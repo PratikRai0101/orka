@@ -1587,27 +1587,19 @@ for (const step of ["finish-setup", "claude", "codex"])
 
 test("an uninstalled app explains the manual move and checks again without copying or relaunching", async ({
   page,
-}, info) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+}) => {
+  await page.setViewportSize({ width: 1160, height: 800 });
   await fixture(page, { location: false });
   await expect(
-    page.getByRole("heading", { name: "Move Orka to Applications" }),
+    page.getByRole("heading", { name: "Move Thencee to Applications" }),
+  ).toBeFocused();
+  await expect(
+    page.getByText("Quit Thencee, drag it into Applications, then reopen it."),
   ).toBeVisible();
-  await page.screenshot({
-    animations: "disabled",
-    path: info.outputPath("location.png"),
-  });
-  await page.setViewportSize({ width: 900, height: 640 });
-  const form = page.getByRole("form", { name: "Move Orka to Applications" });
-  const instructions = await form.ariaSnapshot();
-  expect(instructions).toContain("Quit Orka before replacing an existing copy");
-  expect(instructions).toContain("~/Applications");
-  await expect(form).toBeInViewport({ ratio: 1 });
-  await page
-    .getByRole("button", { name: "Check location", exact: true })
-    .click();
-  await expect(page.getByRole("alert")).toContainText(
-    "Open the copy of Orka you installed",
+  await expect(page.getByText("~/Applications")).toBeVisible();
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Open the copy in Applications, then check again.",
   );
   expect(
     (await calls(page)).some((c) =>

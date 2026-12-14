@@ -423,11 +423,6 @@
       "count": 5
     }
   },
-  "tests/ui/auth.spec.ts": {
-    "unicorn/prefer-array-find": {
-      "count": 2
-    }
-  },
   "tests/ui/browser-handoff.spec.ts": {
     "unicorn/prefer-array-find": {
       "count": 1

@@ -17,6 +17,7 @@ export interface OnboardingToastInput {
   action?: { label: string; onClick: () => void };
   sticky?: boolean;
   tone?: "error" | "success";
+  large?: boolean;
 }
 
 interface ToastApi {
@@ -79,7 +80,7 @@ export function OnboardingToastSlot({ floating }: { floating?: boolean }) {
     >
       {current && (
         <div
-          className={`ob-toast ob-toast--${current.tone ?? "error"}${floating ? " ob-toast--floating" : ""}`}
+          className={`ob-toast ob-toast--${current.tone ?? "error"}${floating ? " ob-toast--floating" : ""}${current.action ? " ob-toast--actionable" : ""}${current.large ? " ob-toast--large" : ""}`}
           data-kind={current.kind}
         >
           {current.tone === "success" ? (

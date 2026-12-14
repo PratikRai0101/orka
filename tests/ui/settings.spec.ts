@@ -1604,7 +1604,7 @@ test("profile drafts guard service setup and confirmed sign-out clears the Setti
   await expect(settings).toHaveCount(0);
   await expect(
     page.getByRole("heading", {
-      name: /^(Welcome back to|Get started with) Orka$/,
+      name: "Sign in to Thencee",
     }),
   ).toBeVisible();
 });

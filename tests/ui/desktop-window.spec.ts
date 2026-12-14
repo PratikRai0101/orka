@@ -79,7 +79,7 @@ async function startWindow(
     await expect(
       page.getByRole("heading", { name: "Your projects" }),
     ).toBeVisible();
-  else await expect(page.getByRole("status")).toHaveText("Loading…");
+  else await expect(page.getByRole("status")).toHaveText("Opening Thencee");
 }
 
 test("undecorated windows keep accessible controls during startup", async ({
@@ -106,7 +106,7 @@ test("undecorated windows keep accessible controls during startup", async ({
     "toggle_maximize",
     "close",
   ]);
-  expect(await page.locator(".app-startup").boundingBox()).toMatchObject({
+  expect(await page.locator(".ob-shell").boundingBox()).toMatchObject({
     width: 900,
   });
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(

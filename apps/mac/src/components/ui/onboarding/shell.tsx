@@ -82,7 +82,7 @@ export function OnboardingShell({
           )}
         </header>
         <div
-          className={`ob-shell__content${centred ? " ob-shell__content--centred" : ""}`}
+          className={`ob-shell__content${centred ? " ob-shell__content--centred" : ""}${centred && footer ? " ob-shell__content--footed" : ""}`}
           data-tauri-drag-region
         >
           {title && (
@@ -91,8 +91,8 @@ export function OnboardingShell({
             </h1>
           )}
           {children}
-          {floatingToast && <OnboardingToastSlot floating />}
         </div>
+        {floatingToast && <OnboardingToastSlot floating />}
         {footer}
       </div>
       {split && (
@@ -149,13 +149,46 @@ export function OnboardingFooter({
   );
 }
 
+export function OnboardingTile({
+  icon: Glyph,
+  size = 22,
+}: {
+  icon: IconGlyph;
+  size?: number;
+}) {
+  return (
+    <span className="ob-tile" aria-hidden="true">
+      <Glyph size={size} strokeWidth={1.75} />
+    </span>
+  );
+}
+
+export const OnboardingGhost = React.forwardRef<
+  HTMLButtonElement,
+  React.ButtonHTMLAttributes<HTMLButtonElement> & {
+    small?: boolean;
+    strong?: boolean;
+  }
+>(function OnboardingGhost({ small, strong, className = "", ...props }, ref) {
+  return (
+    <button
+      type="button"
+      {...props}
+      ref={ref}
+      className={`ob-ghost${small ? " ob-ghost--small" : ""}${strong ? " ob-ghost--strong" : ""} ${className}`.trim()}
+    />
+  );
+});
+
 export function OnboardingCentred({
   mark,
   title,
   titleRef,
   lines,
+  centreActions,
   children,
 }: {
+  centreActions?: boolean;
   mark?: React.ReactNode;
   title: string;
   titleRef?: React.Ref<HTMLHeadingElement>;
@@ -173,7 +206,13 @@ export function OnboardingCentred({
           {lines}
         </div>
       </div>
-      {children && <div className="ob-centred__actions">{children}</div>}
+      {children && (
+        <div
+          className={`ob-centred__actions${centreActions ? " ob-centred__actions--centre" : ""}`}
+        >
+          {children}
+        </div>
+      )}
     </div>
   );
 }

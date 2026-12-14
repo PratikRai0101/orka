@@ -27,6 +27,10 @@ for (const size of Object.keys(sizes) as FrameSize[]) {
         const open = states[frame.name];
         test.skip(!open, "This state is not built yet.");
         await open(page);
+        await page.addStyleTag({
+          content:
+            "[data-feedback-toolbar],[data-agentation-root],[data-agentation-toolbar],[data-agentation-portal]{display:none!important}",
+        });
         await page.evaluate(async () => {
           document.documentElement.dataset.obStill = "";
           await document.fonts.ready;

@@ -152,7 +152,7 @@ fn menu_bar_cannot_invoke_workspace_or_credential_commands() {
     for command in [
         "background_agent",
         "snapshot",
-        "sign_in",
+        "sign_in_problem",
         "switch_service",
         "resource_command",
         "project_command",

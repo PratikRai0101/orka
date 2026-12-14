@@ -18,7 +18,7 @@ import {
   onboardingAsset,
 } from "../account/onboarding-auth-layout.js";
 import type { Snapshot } from "../../types.js";
-import { AuthRecovery } from "../account/auth-recovery.js";
+import { LocationStep } from "./location-step.js";
 import { ProfileStep } from "./profile-step.js";
 import { RecoveryStep } from "./recovery-step.js";
 import {
@@ -179,13 +179,9 @@ export function Onboarding({
     );
   if (step === "location")
     return (
-      <AuthRecovery
-        kind="location"
-        busy={busy}
-        error={error}
-        headingRef={title}
-        onRetry={flow.checkLocation}
-        onBack={() => {}}
+      <LocationStep
+        check={flow.locationFound}
+        onFound={() => flow.go("profile")}
       />
     );
   const avatar =

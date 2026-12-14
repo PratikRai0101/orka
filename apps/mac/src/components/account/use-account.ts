@@ -7,6 +7,7 @@ import {
 } from "../projects/project-invite.js";
 
 export interface AuthCapabilities {
+  version?: number;
   auth: {
     password: boolean;
     github: boolean;
@@ -221,6 +222,7 @@ export function useAccount(
     setEmail,
     password,
     setPassword,
+    signIn,
     url,
     setUrl,
     mode,
@@ -231,7 +233,6 @@ export function useAccount(
     configure,
     connect,
     configured: Boolean(apiUrl),
-    signIn,
     begin,
     complete,
     retryKeychain,

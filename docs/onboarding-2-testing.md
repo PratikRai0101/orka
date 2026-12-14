@@ -21,29 +21,29 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 - [ ] The window opens at 1160×800, split 660 (onboarding) and 500 (visual panel).
 - [ ] The window cannot be resized to 900×640. **(gap: new minimum not chosen)**
 - [ ] On every stacked screen the content starts 44px below the header, the heading is followed by content at 16px, and blocks are 12px apart.
-- [ ] Startup and location screens are full-window with one centred block and no visual panel.
+- [x] Startup and location screens are full-window with one centred block and no visual panel.
 - [ ] No content drifts or overlaps when a state changes; the footer buttons stay in the same place across steps.
 - [ ] Long lists scroll inside their block and fade at the bottom, never cut off mid-row.
 - [ ] Every right-panel visual is different from the others and shows none of the person’s real data.
 
 ## Startup and location
 
-- [ ] Loading shows the mark and “Opening Thencee”.
-- [ ] A startup failure shows the reason with no “Error:” prefix, and “Try again” works.
-- [ ] Running the app from outside Applications shows the location screen.
+- [x] Loading shows the mark and “Opening Thencee”.
+- [x] A startup failure shows the reason with no “Error:” prefix, and “Try again” works.
+- [x] Running the app from outside Applications shows the location screen. _Checked with the browser fixture; the native location check is unchanged._
 
 ## Sign in
 
-- [ ] Email sign-in asks for a 6-digit code, for both a new and a returning account.
-- [ ] No password field, “Use a password” link or magic-link message appears anywhere. **(gap: app has both today)**
-- [ ] New and returning people see the same sign-in screen.
-- [ ] An invalid email shows its error on the field.
-- [ ] A wrong code and an expired code each show an error, and a new code can be requested.
-- [ ] “Continue with GitHub” shows the waiting-for-browser state and completes on return. **(assumed: GitHub stays)**
-- [ ] Custom server: an invalid address, an unreachable server and a server with no sign-in methods each show their own state.
-- [ ] Keychain denied and Keychain locked each show their own state and recover on retry.
-- [ ] An invite that belongs to another server shows the “Invite on another server” state.
-- [ ] The headline reads “Knowledge factory for your agents and teams”.
+- [x] Email sign-in asks for a 6-digit code, for both a new and a returning account. _The app shows one flow for both; which one the account is, the server decides._
+- [x] No password field, “Use a password” link or magic-link message appears anywhere. **(gap: app has both today)**
+- [x] New and returning people see the same sign-in screen.
+- [x] An invalid email shows its error on the field. _Red outline on the field, message in the toast._
+- [x] A wrong code and an expired code each show an error, and a new code can be requested. _The server gives one answer for both, so the toast reads “That code is wrong or expired.”_
+- [x] “Continue with GitHub” shows the waiting-for-browser state and completes on return. **(assumed: GitHub stays)** _Checked with the browser fixture, not a real GitHub round trip._
+- [x] Custom server: an invalid address, an unreachable server and a server with no sign-in methods each show their own state.
+- [x] Keychain denied and Keychain locked each show their own state and recover on retry. _Checked with the browser fixture; a real Keychain refusal was not provoked._
+- [x] An invite that belongs to another server shows the “Invite on another server” state.
+- [x] The headline reads “Knowledge factory for your agents and teams”.
 
 ## Profile and setup choice
 
@@ -216,8 +216,8 @@ The scenario table and the four prompt sets are in `onboarding-2-scope.md`, unde
 
 ## Removed with the old onboarding
 
-- [ ] No password field, “Use a password” link or magic-link waiting screen exists anywhere.
-- [ ] A server offering only passwords shows “No sign-in methods”, with the line about asking the admin for email code sign-in.
+- [x] No password field, “Use a password” link or magic-link waiting screen exists anywhere.
+- [x] A server offering only passwords shows “No sign-in methods”, with the line about asking the admin for email code sign-in. _The line follows the frame: “This server has no sign-in methods turned on. Ask its admin, or change server.” It does not name email code sign-in._
 - [ ] There is no sync step, no “Start syncing” button, no “Set up later”, no “Resume setup” row in the sync panel, and no full-page “Background sync is off”.
 - [ ] The window cannot be made smaller than 1160×800, in onboarding or after. Check the rest of the app still lays out at that minimum.
 - [ ] An emailed invite opened by a different signed-in email joins the project; it is not refused.

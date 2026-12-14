@@ -657,14 +657,7 @@ export function useOnboarding(
           kind: draft.step === "access-error" ? "privacy" : "login",
         }),
       ),
-    checkLocation: () =>
-      void run(async () => {
-        const location = await command<{ ok: boolean }>("app-location");
-        if (location.ok) await checkpoint({ step: "profile" });
-        else
-          throw new Error(
-            "Open the copy of Orka you installed, then check again.",
-          );
-      }),
+    locationFound: async () =>
+      (await command<{ ok: boolean }>("app-location")).ok,
   };
 }
