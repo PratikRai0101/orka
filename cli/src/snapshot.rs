@@ -75,7 +75,17 @@ fn apply_event(resources: &mut BTreeMap<String, Value>, event: &Value) -> Result
     if resources.get(id).is_none_or(|current| {
         current["revision"].as_u64().unwrap_or(0) <= resource["revision"].as_u64().unwrap_or(0)
     }) {
-        resources.insert(id.to_owned(), resource.clone());
+        let mut next = resource.clone();
+        if next["access"].is_null() {
+            if let Some(access) = resources
+                .get(id)
+                .and_then(|current| current.get("access"))
+                .filter(|access| !access.is_null())
+            {
+                next["access"] = access.clone();
+            }
+        }
+        resources.insert(id.to_owned(), next);
     }
     if let Some(related) = event["related"].as_array() {
         for event in related {

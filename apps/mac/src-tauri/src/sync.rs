@@ -425,9 +425,20 @@ pub fn apply_event(db: &rusqlite::Connection, event: &Value) -> Result<()> {
         .into_iter()
         .next();
     if current
+        .as_ref()
         .is_none_or(|c| c["revision"].as_u64().unwrap_or(0) <= r["revision"].as_u64().unwrap_or(0))
     {
-        db::upsert(db, "resources", id, project, r)?;
+        let mut next = r.clone();
+        if next["access"].is_null() {
+            if let Some(access) = current
+                .as_ref()
+                .and_then(|c| c.get("access"))
+                .filter(|a| !a.is_null())
+            {
+                next["access"] = access.clone();
+            }
+        }
+        db::upsert(db, "resources", id, project, &next)?;
         if r["source"] == "pi" && r["deleted"] == true {
             crate::pi_sessions::detach_copies(db, project, id)?;
         }

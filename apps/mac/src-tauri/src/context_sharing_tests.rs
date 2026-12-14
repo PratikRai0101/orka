@@ -1661,3 +1661,83 @@ fn late_owner_approval_holds_the_replaced_request_after_content_id_reuse() {
     .is_err());
     assert!(f.outbox().is_empty());
 }
+
+#[test]
+fn member_memory_edits_auto_queue_after_push_receipt_without_access() {
+    let f = fixture("publish");
+    let project = f.project["id"].as_str().unwrap();
+    db::set(
+        &f.db,
+        &format!("governance:{project}"),
+        &json!({
+            "owner": false,
+            "access": {
+                "memory": {"mode": "publish", "create": "publish"},
+                "instructions": {"mode": "publish", "create": "publish"},
+                "skill": {"mode": "publish", "create": "publish"}
+            }
+        }),
+    )
+    .unwrap();
+    let native = native_memory(&f, "Initial member learning\n");
+    indexer::scan(&f.db, &f.project).unwrap();
+    let first = queued(&f);
+    assert_eq!(first["path"], context_sharing::QUEUE_PATH);
+
+    // Push receipts from /v2/sync/push omit the per-user access object until pull.
+    publish(&f, &first, 1);
+    assert!(f.outbox().is_empty());
+    let stored = f.resources().remove(0);
+    assert!(stored["access"].is_null());
+
+    // A follow-up edit before pull must still auto-queue instead of falling back to manual publish.
+    fs::write(&native, "Updated member learning\n").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let second = queued(&f);
+    assert_eq!(second["path"], context_sharing::QUEUE_PATH);
+    assert_eq!(second["value"]["baseRevision"], 1);
+    assert_eq!(
+        second["value"]["resource"]["resourceId"],
+        first["value"]["resource"]["resourceId"]
+    );
+
+    // If a pull records a per-resource restriction, a receipt without access must preserve it.
+    let mut restricted = stored.clone();
+    restricted["revision"] = json!(2);
+    restricted["access"] = json!({"mode": "read", "create": "publish"});
+    sync::apply_event(&f.db, &json!({"resource": restricted, "conflicts": []})).unwrap();
+    publish(&f, &second, 2);
+    let after_push = f.resources().remove(0);
+    assert_eq!(after_push["access"]["mode"], "read");
+
+    fs::write(&native, "Edit after restriction\n").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+}
+
+#[test]
+fn member_add_only_memory_does_not_auto_queue_edits_after_first_publish() {
+    let f = fixture("publish");
+    let project = f.project["id"].as_str().unwrap();
+    db::set(
+        &f.db,
+        &format!("governance:{project}"),
+        &json!({
+            "owner": false,
+            "access": {
+                "memory": {"mode": "hidden", "create": "publish"},
+                "instructions": {"mode": "hidden", "create": "publish"},
+                "skill": {"mode": "hidden", "create": "publish"}
+            }
+        }),
+    )
+    .unwrap();
+    let native = native_memory(&f, "First add-only learning\n");
+    indexer::scan(&f.db, &f.project).unwrap();
+    let first = queued(&f);
+    publish(&f, &first, 1);
+
+    fs::write(&native, "Follow-up edit\n").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+}

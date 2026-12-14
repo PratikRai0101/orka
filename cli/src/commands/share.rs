@@ -704,7 +704,12 @@ fn publication_mode(
         .as_str()
         .and_then(|id| snapshot.get(id))
     {
-        return Ok(existing["access"]["mode"].as_str().map(str::to_owned));
+        if let Some(mode) = existing["access"]["mode"].as_str() {
+            return Ok(Some(mode.to_owned()));
+        }
+        return Ok(catalog["access"][policy_class(resource)?]["mode"]
+            .as_str()
+            .map(str::to_owned));
     }
     Ok(catalog["access"][policy_class(resource)?]["create"]
         .as_str()

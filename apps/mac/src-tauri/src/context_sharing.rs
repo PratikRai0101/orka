@@ -309,6 +309,13 @@ pub(crate) fn known_publication_mode(
         return Ok(Some("publish".into()));
     }
     let resource = publication_resource(db, project, resource)?;
+    let category = if governance::protected(&resource) && resource["kind"] == "memory" {
+        "instructions"
+    } else {
+        resource["kind"]
+            .as_str()
+            .ok_or("Missing resource category")?
+    };
     let existing = db::rows(
         db,
         "SELECT value FROM resources WHERE id=? AND project=?",
@@ -318,15 +325,13 @@ pub(crate) fn known_publication_mode(
         if db::get(db, &format!("policyRevision:{project}"))? == json!(STALE_POLICY_REVISION) {
             return Ok(None);
         }
-        return Ok(existing["access"]["mode"].as_str().map(str::to_owned));
-    }
-    let category = if governance::protected(&resource) && resource["kind"] == "memory" {
-        "instructions"
-    } else {
-        resource["kind"]
+        if let Some(mode) = existing["access"]["mode"].as_str() {
+            return Ok(Some(mode.to_owned()));
+        }
+        return Ok(catalog["access"][category]["mode"]
             .as_str()
-            .ok_or("Missing resource category")?
-    };
+            .map(str::to_owned));
+    }
     Ok(catalog["access"][category]["create"]
         .as_str()
         .map(str::to_owned))
