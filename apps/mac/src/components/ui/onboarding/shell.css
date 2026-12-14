@@ -623,7 +623,7 @@
   margin-left: 14px;
 }
 
-.ob-scrim {
+.overlay-backdrop.ob-scrim {
   background: var(--onboarding-scrim);
 }
 .modal.toast-host-modal.ob-modal {

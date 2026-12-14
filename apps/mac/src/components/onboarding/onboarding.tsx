@@ -20,6 +20,7 @@ import {
 import type { Snapshot } from "../../types.js";
 import { LocationStep } from "./location-step.js";
 import { ProfileStep } from "./profile-step.js";
+import { ProjectsStep } from "./projects-step.js";
 import { SetupStep } from "./setup-step.js";
 import { OnboardingToastProvider } from "../ui/onboarding/toast.js";
 import { onboardingEvents } from "../platform/onboarding-events.js";
@@ -106,6 +107,45 @@ export function Onboarding({
           onChoose={flow.chooseSetup}
           onJoin={flow.joinInvite}
           onBack={() => void flow.back("profile")}
+        />
+      </OnboardingToastProvider>
+    );
+  if (
+    [
+      "discover",
+      "folder",
+      "scanning",
+      "empty",
+      "access-error",
+      "partial-access",
+      "select",
+      "projects",
+    ].includes(step)
+  )
+    return (
+      <OnboardingToastProvider
+        key="projects"
+        onShow={(kind) =>
+          onboardingEvents.toast("projects", kind as OnboardingToastKind)
+        }
+      >
+        <ProjectsStep
+          step={step}
+          projects={flow.draft.projects}
+          selected={flow.draft.selected}
+          folder={flow.draft.folder}
+          busy={flow.busy}
+          onFind={flow.findProjects}
+          onAddFolder={flow.addFolder}
+          onRetryFolder={flow.retryFolder}
+          onOpenSettings={flow.openSettings}
+          onToggle={flow.toggle}
+          onGiveAccess={flow.giveAccess}
+          defaultPlace={flow.defaultPlace}
+          choosePlace={flow.choosePlace}
+          onCreate={flow.createProject}
+          onContinue={flow.chooseShare}
+          onBack={() => void flow.back("setup")}
         />
       </OnboardingToastProvider>
     );

@@ -239,6 +239,8 @@ export function OnboardingStepModal({
   body,
   onClose,
   busy,
+  className = "",
+  fields,
   children,
 }: {
   icon: IconGlyph;
@@ -246,6 +248,8 @@ export function OnboardingStepModal({
   body?: React.ReactNode;
   onClose: () => void;
   busy?: boolean;
+  className?: string;
+  fields?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -253,7 +257,7 @@ export function OnboardingStepModal({
       legacyFrame
       title={title}
       onClose={onClose}
-      className="ob-modal"
+      className={`ob-modal ${className}`.trim()}
       backdropClassName="ob-scrim"
       onEscapeKeyDown={(event) => {
         if (busy) event.preventDefault();
@@ -268,6 +272,7 @@ export function OnboardingStepModal({
           {body && <p className="ob-modal__body">{body}</p>}
         </div>
       </div>
+      {fields}
       <div className="ob-modal__buttons">{children}</div>
     </Modal>
   );

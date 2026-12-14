@@ -71,6 +71,7 @@ export interface DiscoveredProject {
   worktreePaths?: string[];
   linkedWorktreePaths?: string[];
   folderPick?: boolean;
+  created?: boolean;
   pendingChanges?: number;
   projectId?: string;
   status?:
@@ -130,6 +131,53 @@ export function activityTime(value?: number): number {
     value <= 8_640_000_000_000_000
     ? value
     : 0;
+}
+
+const day = 86_400_000;
+const shortDate = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+});
+const datedYear = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
+export function lastActive(value: number | undefined, now: Date) {
+  const time = activityTime(value);
+  if (!time) return "";
+  const minutes = Math.floor(Math.max(0, now.getTime() - time) / 60_000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ago`;
+  const then = new Date(time);
+  const days = Math.round(
+    (new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() -
+      new Date(then.getFullYear(), then.getMonth(), then.getDate()).getTime()) /
+      day,
+  );
+  if (days <= 1) return "Yesterday";
+  if (days < 7) return `${days}d ago`;
+  return (
+    then.getFullYear() === now.getFullYear() ? shortDate : datedYear
+  ).format(then);
+}
+
+export function projectLine(project: DiscoveredProject, now: Date) {
+  if (project.readable === false)
+    return `${project.displayPath} · Needs access`;
+  if (project.created) return `${project.displayPath} · New folder`;
+  const sessions = project.sessions ?? 0;
+  const exact = project.sessionsPartial === false;
+  return [
+    project.displayPath,
+    sessions > 0 &&
+      `${sessions}${exact ? "" : "+"} ${sessions === 1 && exact ? "session" : "sessions"}`,
+    lastActive(project.lastActiveAt, now),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function rankedProjects(projects: DiscoveredProject[]) {

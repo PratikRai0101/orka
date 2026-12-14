@@ -1042,6 +1042,44 @@ fn check_discovered_folder(path: &Path) -> Option<bool> {
     }
 }
 
+fn default_folder() -> Result<Value> {
+    let home = db::home()?;
+    let developer = home.join("Developer");
+    let path = if developer.is_dir() { developer } else { home };
+    Ok(json!({"path": path}))
+}
+/// Makes one new folder for a project. A refusal is named, not described, so the
+/// screen never has to read an error message.
+fn create_folder(input: &Value) -> Result<Value> {
+    let problem = |kind: &str| Ok(json!({"problem": kind}));
+    let name = input["name"].as_str().unwrap_or("").trim();
+    if name.is_empty()
+        || name.len() > 255
+        || name.starts_with('.')
+        || name.contains(['/', ':', '\0'])
+    {
+        return problem("name");
+    }
+    let parent = Path::new(input["parent"].as_str().unwrap_or(""));
+    if !parent.is_absolute() || !parent.is_dir() {
+        return problem("place");
+    }
+    let path = parent.join(name);
+    match fs::create_dir(&path) {
+        Ok(()) => Ok(json!({"path": fs::canonicalize(&path).unwrap_or(path)})),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => problem("exists"),
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
+            problem("place")
+        }
+        Err(_) => problem("other"),
+    }
+}
+
 #[cfg(any(debug_assertions, test))]
 pub(crate) async fn onboarding_command(
     action: String,
@@ -1084,6 +1122,8 @@ pub(crate) async fn run_onboarding_command(
                 checkpoint(input)
             }
             "discover" => discovery::discover(input["path"].as_str()),
+            "default-folder" => default_folder(),
+            "create-folder" => create_folder(&input),
             "check-discovered-folders" => {
                 let paths = input["paths"].as_array().ok_or("Choose a project folder")?;
                 let history_paths: Vec<&str> = input["historyPaths"]
@@ -1335,6 +1375,38 @@ mod tests {
             "{connected}"
         );
         assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn creating_a_project_folder_names_each_refusal_and_never_replaces_a_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let parent = home.path().to_str().unwrap();
+        let make = |name: &str, parent: &str| {
+            create_folder(&json!({"name": name, "parent": parent})).unwrap()
+        };
+        let made = make(" my-project ", parent);
+        let path = PathBuf::from(made["path"].as_str().unwrap());
+        assert!(path.is_dir() && path.ends_with("my-project"));
+        fs::write(path.join("kept.txt"), "kept").unwrap();
+        assert_eq!(make("my-project", parent)["problem"], "exists");
+        assert!(path.join("kept.txt").exists());
+        for name in ["", "  ", ".hidden", "a/b", "a:b"] {
+            assert_eq!(make(name, parent)["problem"], "name", "{name}");
+        }
+        assert_eq!(make("x", "relative")["problem"], "place");
+        assert_eq!(
+            make("x", home.path().join("missing").to_str().unwrap())["problem"],
+            "place"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = home.path().join("locked");
+            fs::create_dir(&locked).unwrap();
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+            assert_eq!(make("x", locked.to_str().unwrap())["problem"], "place");
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 
     #[test]

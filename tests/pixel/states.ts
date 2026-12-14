@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import {
+  drawnAt,
+  history,
   signedOut,
   type SignedOutOptions,
 } from "../ui/fixtures/onboarding-2.js";
@@ -23,6 +25,31 @@ function signIn(
 ): StateOpener {
   return async (page) => {
     await signedOut(page, options);
+    await then(page);
+  };
+}
+
+/** The list as drawn, which is not in order of recency; `reviewed` keeps it so. */
+const listed = (names: string[], blocked?: string): SignedOutOptions => ({
+  step: blocked ? "partial-access" : "select",
+  draft: {
+    reviewed: true,
+    projects: history.map((project) =>
+      project.name === blocked ? { ...project, readable: false } : project,
+    ),
+    selected: history
+      .filter((project) => names.includes(project.name))
+      .map((project) => project.path),
+  },
+});
+function projects(
+  options: SignedOutOptions,
+  then: (page: Page) => Promise<unknown>,
+): StateOpener {
+  return async (page) => {
+    await page.clock.setFixedTime(drawnAt);
+    await signedOut(page, options);
+    await heading(page, "Which projects do you want to add?");
     await then(page);
   };
 }
@@ -166,6 +193,74 @@ export const states: Record<string, StateOpener> = {
       await heading(page, "Where do you want to start?");
       await page.getByRole("button", { name: "Join acme-web" }).waitFor();
     },
+  ),
+  "04 Pick a project · 01 Detect": projects({ step: "discover" }, (page) =>
+    page.getByRole("button", { name: "Find projects" }).waitFor(),
+  ),
+  "04 Pick a project · 02 Finding projects": projects(
+    { step: "discover", discover: "pending" },
+    async (page) => {
+      await page.getByRole("button", { name: "Find projects" }).click();
+      await heading(page, "Finding your projects");
+    },
+  ),
+  "04 Pick a project · 03 None selected": projects(listed([]), (page) =>
+    page.getByText("0 of 7 selected").waitFor(),
+  ),
+  "04 Pick a project · 04 Some selected": projects(
+    listed(["acme-web"]),
+    (page) => page.getByText("1 of 7 selected").waitFor(),
+  ),
+  "04 Pick a project · 05 All selected": projects(
+    listed(history.map((row) => row.name)),
+    (page) => page.getByText("7 of 7 selected").waitFor(),
+  ),
+  "04 Pick a project · 06 Some need access": projects(
+    listed(["acme-web"], "acme-api"),
+    (page) => page.getByRole("button", { name: /Give access/ }).waitFor(),
+  ),
+  "04 Pick a project · 07 Nothing found": projects({ step: "empty" }, (page) =>
+    heading(page, "No projects found"),
+  ),
+  "04 Pick a project · 08 Can’t read history": projects(
+    { step: "access-error" },
+    (page) => heading(page, "Can’t read your coding history"),
+  ),
+  "04 Pick a project · 09 Folder needs access": projects(
+    { step: "access-error", draft: { folder: "/Users/alex/Documents/notes" } },
+    (page) => heading(page, "This folder needs access"),
+  ),
+  "04 Pick a project · 10 Create a project · folder sheet": projects(
+    { step: "empty" },
+    async (page) => {
+      await page.getByRole("button", { name: "Create a project" }).click();
+      await page.getByRole("dialog", { name: "Create a project" }).waitFor();
+      await page.getByRole("button", { name: "Where Developer" }).waitFor();
+      await page.mouse.move(0, 0);
+      await page.evaluate(() =>
+        (document.activeElement as HTMLElement | null)?.blur(),
+      );
+    },
+  ),
+  "04 Pick a project · 11 Project created": projects(
+    {
+      step: "select",
+      draft: {
+        reviewed: true,
+        projects: [
+          {
+            path: "/Users/alex/Developer/my-project",
+            displayPath: "~/Developer/my-project",
+            name: "my-project",
+            sources: [],
+            created: true,
+            folderPick: true,
+          },
+        ],
+        selected: ["/Users/alex/Developer/my-project"],
+      },
+    },
+    (page) => page.getByText("1 of 1 selected").waitFor(),
   ),
   "00 Startup · 01 Loading": signIn({ startup: "pending" }, (page) =>
     heading(page, "Opening Thencee"),

@@ -58,22 +58,22 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 
 ## Projects
 
-- [ ] “Find projects” lists projects from Claude Code and Codex history.
-- [ ] While finding, the list block shows “Finding your projects” with a rotating loader and no progress bar or modal.
-- [ ] The list shows a count (“2 of 7 selected”) that updates on every tick.
-- [ ] There is no search and no select-all. **(gap: app has both today)**
-- [ ] There is no “Connect a GitHub repository” action on this step.
-- [ ] The main button is disabled with nothing selected.
-- [ ] A row that needs access shows “Needs access” and “Give access”, and cannot be ticked until access is given. **(assumed)**
-- [ ] “Give access” opens the folder picker at that project’s path, and the row becomes selectable afterwards.
-- [ ] With no history found, the “Nothing found” state appears with a way to add a folder.
-- [ ] Unreadable history shows “Can’t read history”.
+- [x] “Find projects” lists projects from Claude Code and Codex history. Checked with a fixture for the list; the reading of history itself is the existing native scan and its tests.
+- [x] While finding, the list block shows “Finding your projects” with a rotating loader and no progress bar or modal.
+- [x] The list shows a count (“2 of 7 selected”) that updates on every tick.
+- [x] There is no search and no select-all. **(gap: app has both today)**
+- [x] There is no “Connect a GitHub repository” action on this step.
+- [x] The main button is disabled with nothing selected.
+- [x] A row that needs access shows “Needs access” and “Give access”, and cannot be ticked until access is given. **(assumed)**
+- [x] “Give access” opens the folder picker at that project’s path, and the row becomes selectable afterwards. Checked with a fixture; not checked against a real macOS privacy refusal.
+- [x] With no history found, the “Nothing found” state appears with a way to add a folder.
+- [x] Unreadable history shows “Can’t read history”.
 
-- [ ] With nothing found, “Create a project” opens the macOS folder sheet; “Add a folder” still opens the folder picker. **(gap: no folder creation today)**
-- [ ] Creating makes a real folder at the chosen place and a project with the same name, and the list shows it selected with “1 of 1 selected”.
-- [ ] Cancelling the sheet returns to “No projects found” with nothing created.
-- [ ] A folder name that already exists, or a place that can’t be written to, shows the system’s own error and creates nothing.
-- [ ] A created project can be carried through sharing, agents and a first prompt like any other.
+- [x] With nothing found, “Create a project” opens the macOS folder sheet; “Add a folder” still opens the folder picker. **(gap: no folder creation today)** It opens the Thencee dialog that replaced the sheet (decided 2026-12-09); its “Where” field opens the folder picker.
+- [x] Creating makes a real folder at the chosen place and a project with the same name, and the list shows it selected with “1 of 1 selected”. The folder is made by the native `create-folder` action (native test); the list is checked with a fixture. The project itself is made when sharing starts, as for any other folder.
+- [x] Cancelling the sheet returns to “No projects found” with nothing created.
+- [ ] A folder name that already exists, or a place that can’t be written to, shows the system’s own error and creates nothing. Nothing is created (native test). The message is Thencee’s own, in the footer toast, because the dialog replaced the macOS sheet.
+- [ ] A created project can be carried through sharing, agents and a first prompt like any other. Not yet checked: those steps arrive in milestones 4 to 6.
 
 ## Sharing
 

@@ -262,6 +262,12 @@
       rgb(15 27 25 / 20%) 48.276%,
       rgb(18 18 18 / 20%) 74.822%
     );
+    --onboarding-list-fade: linear-gradient(
+      to bottom,
+      rgb(18 18 18 / 0%) 0%,
+      rgb(18 18 18 / 90%) 70%,
+      #121212 100%
+    );
     --onboarding-spin-duration: 1.1s;
     --onboarding-shimmer-duration: 1.6s;
   }

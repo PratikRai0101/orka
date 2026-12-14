@@ -9,40 +9,8 @@ test.describe("Retina artwork", () => {
     page,
     context,
   }, info) => {
-    await fixture(page, { step: "select" });
+    await fixture(page, { step: "review" });
     const illustration = page.locator(".onboarding-flow__illustration img");
-    await expect(illustration).toHaveJSProperty("naturalWidth", 64);
-    expect(
-      await illustration.evaluate(
-        (image: HTMLImageElement) => image.currentSrc,
-      ),
-    ).toContain("@2x.png");
-    expect(await illustration.boundingBox()).toMatchObject({
-      width: 64,
-      height: 64,
-    });
-    await illustration.screenshot({
-      path: info.outputPath("retina-folder.png"),
-    });
-    for (const tool of ["Claude Code", "Codex"]) {
-      const image = page
-        .getByRole("img", { name: tool, exact: true })
-        .nth(tool === "Codex" ? 2 : 1);
-      await expect(image).toHaveJSProperty("naturalWidth", 28);
-      expect(
-        await image.evaluate((element: HTMLImageElement) => element.currentSrc),
-      ).toContain("@2x.png");
-      const bounds = await image.boundingBox();
-      expect(bounds).toMatchObject({ width: 28, height: 28 });
-      await page.screenshot({
-        clip: { x: bounds!.x, y: bounds!.y, width: 28, height: 28 },
-        path: info.outputPath(
-          tool === "Codex" ? "retina-codex.png" : "retina-claude.png",
-        ),
-      });
-    }
-    await page.screenshot({ path: info.outputPath("retina-selection.png") });
-    await page.getByRole("button", { name: "Proceed", exact: true }).click();
     await expect(illustration).toHaveJSProperty("naturalWidth", 64);
     expect(
       await illustration.evaluate(
@@ -468,7 +436,7 @@ async function fixture(
               command === "repository_command" &&
               args.action === "capabilities"
             )
-              return { enabled: options.repositoryEnabled ?? false };
+              return { enabled: false };
             if (command === "auth_capabilities")
               return {
                 version: 1,
@@ -725,6 +693,12 @@ const calls = (page: Page) =>
     () => (window as any).onboardingCalls as { command: string; args: any }[],
   );
 
+/** The list row for the project folder at this full path. */
+const projectRow = (page: Page, path: string) =>
+  page.locator(".ob-projects__row", {
+    has: page.locator(`.ob-projects__meta[title="${path}"]`),
+  });
+
 async function watchButtonDisabling(page: Page) {
   await page.locator("body").waitFor();
   await page.evaluate(() => {
@@ -735,7 +709,7 @@ async function watchButtonDisabling(page: Page) {
         if (button.matches("button") && button.disabled)
           disabledButtons.push(button.textContent ?? "");
       }
-    }).observe(document.querySelector(".onboarding-flow")!, {
+    }).observe(document.body, {
       subtree: true,
       attributes: true,
       attributeFilter: ["disabled"],
@@ -758,9 +732,11 @@ test("project toggles stay responsive without flashing disabled buttons while ch
     [],
   );
   await expect(
-    page.getByRole("button", { name: "Proceed", exact: true }),
+    page.getByRole("button", { name: "Choose what to share", exact: true }),
   ).toBeEnabled();
-  await page.getByRole("button", { name: "Proceed", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Choose what to share", exact: true })
+    .click();
   expect(
     (await calls(page)).some((call) => call.args.action === "review"),
   ).toBe(false);
@@ -856,7 +832,9 @@ test("pending memories keep owner review available after setup without claiming 
     projectNames: ["Orka"],
     reviewPending: true,
   });
-  await page.getByRole("button", { name: "Proceed", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Choose what to share", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Start Syncing", exact: true })
     .click();
@@ -913,7 +891,9 @@ test("sync can continue inside Orka after dismissing the progress overlay", asyn
 }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await fixture(page, { step: "select", pauseSync: true });
-  await page.getByRole("button", { name: "Proceed", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Choose what to share", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Start Syncing", exact: true })
     .click();
@@ -954,7 +934,9 @@ test("onboarding records one confirmed folder attachment after leaving progress"
   page,
 }) => {
   await fixture(page, { step: "select", pauseSync: true });
-  await page.getByRole("button", { name: "Proceed", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Choose what to share", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Start Syncing", exact: true })
     .click();
@@ -984,162 +966,54 @@ test("onboarding records one confirmed folder attachment after leaving progress"
   await expect.poll(features).toEqual(["source_connected"]);
 });
 
-for (const size of [
-  { width: 1160, height: 800 },
-  { width: 900, height: 640 },
-]) {
-  test(`discovery groups source methods before the quiet exit at ${size.width}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize(size);
-    await fixture(page, { step: "discover", repositoryEnabled: true });
-    const steps = page.getByRole("list", { name: "Onboarding steps" });
-    expect((await steps.boundingBox())!.y).toBeGreaterThanOrEqual(64);
-    const draggableBackgrounds = await page.evaluate(() =>
-      [
-        [120, 48],
-        [600, 12],
-      ].map(([x, y]) =>
-        document.elementFromPoint(x, y)?.getAttribute("data-tauri-drag-region"),
-      ),
-    );
-    expect(draggableBackgrounds).toEqual(["true", "true"]);
-    const choices = page.locator(".onboarding-flow__discovery-actions");
-    await expect(choices.getByRole("button")).toHaveText([
-      "Find my projects",
-      "Choose a folder instead",
-      "Connect a GitHub repository",
-      "Set up later",
-    ]);
-    const sources = choices.getByRole("group", {
-      name: "Choose a project source",
-    });
-    await expect(sources.getByRole("button")).toHaveCount(2);
-    await expect(choices.locator(".ui-button--primary")).toHaveText(
-      "Find my projects",
-    );
-    const defer = choices.getByRole("button", {
-      name: "Set up later",
-      exact: true,
-    });
-    await expect(defer).toHaveClass(/ui-button--tertiary/);
-    await expect(defer).toBeInViewport();
-    await choices
-      .getByRole("button", { name: "Find my projects", exact: true })
-      .focus();
-    await page.keyboard.press("Tab");
-    await expect(
-      sources.getByRole("button", { name: "Choose a folder instead" }),
-    ).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(
-      sources.getByRole("button", { name: "Connect a GitHub repository" }),
-    ).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(defer).toBeFocused();
-  });
-}
-
-for (const width of [1440, 900])
+// 1160×800 is the smallest window the app allows.
+for (const width of [1440, 1160])
   test(`discovery selection stays accurate and uses native commands at ${width}px`, async ({
     page,
   }, info) => {
-    await page.setViewportSize({ width, height: width === 900 ? 640 : 900 });
+    await page.setViewportSize({ width, height: width === 1160 ? 800 : 900 });
     await fixture(page, { step: "discover" });
-    await page.evaluate(() => document.fonts.ready);
     await expect(
-      page.getByRole("heading", { name: "Add Project" }),
+      page.getByRole("heading", {
+        name: "Which projects do you want to add?",
+        exact: true,
+      }),
     ).toBeVisible();
-    if (width === 1440) {
-      expect(
-        await page.locator(".onboarding-flow__canvas").boundingBox(),
-      ).toMatchObject({ x: 297, y: 0, width: 1143, height: 900 });
-    }
     await page.screenshot({
       animations: "disabled",
       path: info.outputPath("discovery.png"),
     });
     await page
-      .getByRole("button", { name: "Find my projects", exact: true })
+      .getByRole("button", { name: "Find projects", exact: true })
       .click();
     await expect(
       page.getByText("0 of 7 selected", { exact: true }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Proceed", exact: true }),
-    ).toBeDisabled();
-    await page.getByRole("button", { name: "Select all", exact: true }).click();
+    const proceed = page.getByRole("button", {
+      name: "Choose what to share",
+      exact: true,
+    });
+    await expect(proceed).toBeDisabled();
+    const checkboxes = page.getByRole("checkbox");
+    await expect(checkboxes).toHaveCount(7);
+    for (const checkbox of await checkboxes.all()) await checkbox.check();
     await expect(
       page.getByText("7 of 7 selected", { exact: true }),
     ).toBeVisible();
-    const firstRow = await page
-      .locator(".onboarding-flow__project")
-      .first()
-      .boundingBox();
-    expect(firstRow?.height).toBe(65);
-    const list = page.locator(".onboarding-flow__project-list");
-    expect((await list.boundingBox())?.height).toBe(width === 900 ? 260 : 351);
-    expect(
-      await list.evaluate((element) => element.scrollHeight),
-    ).toBeGreaterThan(await list.evaluate((element) => element.clientHeight));
-    await page.getByRole("checkbox").last().scrollIntoViewIfNeeded();
-    await expect(page.getByRole("checkbox").last()).toBeInViewport();
-    await list.evaluate((element) => {
-      element.scrollTop = 0;
-    });
-    await expect(
-      page.locator(".onboarding-flow__tools img").first(),
-    ).toHaveJSProperty("naturalWidth", 28);
-    expect(
-      (await page.locator(".onboarding-flow__tool").first().boundingBox())
-        ?.width,
-    ).toBe(24);
-    expect(
-      (await page.locator(".onboarding-flow__tools img").first().boundingBox())
-        ?.width,
-    ).toBe(28);
+    const rows = page.locator(".ob-projects__row");
+    await rows.last().scrollIntoViewIfNeeded();
+    await expect(rows.last()).toBeInViewport();
+    await rows.first().scrollIntoViewIfNeeded();
     await page.screenshot({
       animations: "disabled",
       path: info.outputPath("selection.png"),
     });
-    await page
-      .getByRole("button", { name: "Unselect all", exact: true })
-      .click();
+    for (const checkbox of await checkboxes.all()) await checkbox.uncheck();
     await expect(
       page.getByText("0 of 7 selected", { exact: true }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Proceed", exact: true }),
-    ).toBeDisabled();
-    await expect(page.locator(".onboarding-flow__project").first()).toHaveCSS(
-      "background-color",
-      "rgb(18, 18, 18)",
-    );
-    const checkbox = page.getByRole("checkbox").first();
-    await checkbox.check();
-    const checkmarkContrast = await checkbox.evaluate((element) => {
-      const luminance = (color: string) => {
-        const [red, green, blue] = color.match(/\d+/g)!.map((value) => {
-          const channel = Number(value) / 255;
-          return channel <= 0.04045
-            ? channel / 12.92
-            : ((channel + 0.055) / 1.055) ** 2.4;
-        });
-        return red * 0.2126 + green * 0.7152 + blue * 0.0722;
-      };
-      const fill = luminance(getComputedStyle(element).backgroundColor);
-      const checkmark = luminance(
-        getComputedStyle(element, "::after").backgroundColor,
-      );
-      return (
-        (Math.max(fill, checkmark) + 0.05) / (Math.min(fill, checkmark) + 0.05)
-      );
-    });
-    expect(checkmarkContrast).toBeGreaterThanOrEqual(3);
-    await expect(page.locator(".onboarding-flow__project").first()).toHaveCSS(
-      "background-color",
-      "rgb(24, 24, 24)",
-    );
+    await expect(proceed).toBeDisabled();
+    await checkboxes.first().check();
     await expect(
       page.getByText("1 of 7 selected", { exact: true }),
     ).toBeVisible();
@@ -1148,7 +1022,7 @@ for (const width of [1440, 900])
         (c) => c.command === "cloud_action" || c.args.action === "batch-sync",
       ),
     ).toBe(false);
-    await page.getByRole("button", { name: "Proceed", exact: true }).click();
+    await proceed.click();
     await expect(
       page.getByRole("heading", { name: "Sync Project", exact: true }),
     ).toBeVisible();
@@ -1183,41 +1057,34 @@ for (const width of [1440, 900])
       page.getByText("1 of 7 selected", { exact: true }),
     ).toBeVisible();
     for (const projectNames of [["Orka"], ["Orka", "Nimbus"]]) {
+      const count = projectNames.length;
       const shortList = await page.context().newPage();
       await shortList.setViewportSize({
         width,
-        height: width === 900 ? 640 : 900,
+        height: width === 1160 ? 800 : 900,
       });
       await fixture(shortList, { step: "select", projectNames });
-      await shortList
-        .getByRole("button", { name: "Unselect all", exact: true })
-        .click();
-      const shortListContainer = shortList.locator(
-        ".onboarding-flow__project-list",
-      );
-      expect((await shortListContainer.boundingBox())?.height).toBe(
-        66 * projectNames.length + 1,
-      );
-      expect(
-        await shortListContainer.evaluate((element) => element.scrollHeight),
-      ).toBe(
-        await shortListContainer.evaluate((element) => element.clientHeight),
-      );
       await expect(
-        shortList.getByRole("button", { name: "Proceed", exact: true }),
-      ).toBeDisabled();
+        shortList.getByText(`${count} of ${count} selected`, { exact: true }),
+      ).toBeVisible();
+      for (const checkbox of await shortList.getByRole("checkbox").all())
+        await checkbox.uncheck();
+      await expect(
+        shortList.getByText(`0 of ${count} selected`, { exact: true }),
+      ).toBeVisible();
+      const next = shortList.getByRole("button", {
+        name: "Choose what to share",
+        exact: true,
+      });
+      await expect(next).toBeDisabled();
       await shortList.screenshot({
-        path: info.outputPath(
-          `selection-${projectNames.length}-unselected.png`,
-        ),
+        path: info.outputPath(`selection-${count}-unselected.png`),
         animations: "disabled",
       });
       await shortList.getByRole("checkbox").first().check();
-      await expect(
-        shortList.getByRole("button", { name: "Proceed", exact: true }),
-      ).toBeEnabled();
+      await expect(next).toBeEnabled();
       await shortList.screenshot({
-        path: info.outputPath(`selection-${projectNames.length}-mixed.png`),
+        path: info.outputPath(`selection-${count}-mixed.png`),
         animations: "disabled",
       });
       await shortList.close();
@@ -1229,7 +1096,9 @@ test("profile, projects, sync, background choice, and fresh one-use invites reac
 }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await fixture(page, { step: "select", unconnectedProject: true });
-  await page.getByRole("button", { name: "Proceed", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Choose what to share", exact: true })
+    .click();
   await setSharingMode(
     page.getByRole("combobox", { name: "Sessions sharing", exact: true }),
     false,
@@ -1254,7 +1123,9 @@ test("profile, projects, sync, background choice, and fresh one-use invites reac
   await page.getByRole("button", { name: "Not now", exact: true }).click();
   expect(
     (await calls(page)).find((c) => c.command === "background_agent")?.args,
-  ).toEqual({ enabled: false });
+  ).toEqual({
+    enabled: false,
+  });
   const consent = (await calls(page))
     .filter((c) => c.args.action === "checkpoint")
     .find((c) => c.args.input.step === "syncing")?.args.input;
@@ -1299,13 +1170,14 @@ test("no detected projects can recover through the native folder picker", async 
 }) => {
   await fixture(page, { step: "discover", empty: true });
   await page
-    .getByRole("button", { name: "Find my projects", exact: true })
+    .getByRole("button", { name: "Find projects", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: "No projects found", exact: true }),
   ).toBeVisible();
   await page
-    .getByRole("button", { name: "Choose a folder", exact: true })
+    .locator(".ob-projects__state")
+    .getByRole("button", { name: "Add a folder", exact: true })
     .click();
   await expect(
     page.getByText("1 of 1 selected", { exact: true }),
@@ -1319,10 +1191,6 @@ test("no detected projects can recover through the native folder picker", async 
 
 for (const width of [1440, 900]) {
   for (const [step, title] of [
-    ["folder", "Connect a folder"],
-    ["empty", "No projects found"],
-    ["access-error", "Folder access needed"],
-    ["partial-access", "Some folders need access"],
     ["background-off", "Background sync is off"],
     ["offline", "You’re offline"],
     ["sync-error", "One project needs access"],
@@ -1331,16 +1199,7 @@ for (const width of [1440, 900]) {
       page,
     }, info) => {
       await page.setViewportSize({ width, height: width === 900 ? 640 : 900 });
-      await fixture(page, {
-        step,
-        sample: true,
-        blocked: step === "partial-access",
-        empty: step === "empty",
-        folder:
-          step === "folder" || step === "access-error"
-            ? "~/Documents/zephyr"
-            : undefined,
-      });
+      await fixture(page, { step, sample: true });
       await expect(
         page.getByRole("heading", { name: title, exact: true }),
       ).toBeVisible();
@@ -1404,25 +1263,44 @@ test("live sync shows completed, active, and queued projects without claiming al
 test("folder access uses the native picker and leaves the readable selections intact", async ({
   page,
 }) => {
+  const blocked = "/Users/fixture/Developer/zephyr";
   await fixture(page, { step: "discover", sample: true, blocked: true });
   await page
-    .getByRole("button", { name: "Find my projects", exact: true })
+    .getByRole("button", { name: "Find projects", exact: true })
     .click();
+  const row = projectRow(page, blocked);
+  await expect(row.locator(".ob-projects__meta")).toHaveText(
+    "~/Developer/zephyr · Needs access",
+  );
+  await expect(row.getByRole("checkbox")).toBeDisabled();
+  const readable = page.getByRole("checkbox", { name: /^Orka/ });
+  await readable.check();
   await expect(
-    page.getByRole("heading", { name: "Some folders need access" }),
+    page.getByText("1 of 3 selected", { exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Give access", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Give access to Zephyr", exact: true })
+    .click();
+  await expect(row.getByRole("checkbox")).toBeEnabled();
+  await expect(row.getByRole("checkbox")).not.toBeChecked();
+  await expect(page.getByText(/Needs access/)).toHaveCount(0);
+  await expect(readable).toBeChecked();
   await expect(
     page.getByText("1 of 3 selected", { exact: true }),
   ).toBeVisible();
   const pickers = await page.evaluate(() => (window as any).onboardingPickers);
   expect(pickers[0]).toMatchObject({
     directory: true,
-    defaultPath: "/Users/fixture/Developer/zephyr",
+    defaultPath: blocked,
   });
-  expect((await calls(page)).some((c) => c.args.action === "batch-sync")).toBe(
-    false,
-  );
+  const history = await calls(page);
+  expect(
+    history.find((c) => c.args.action === "folder-access")?.args.input,
+  ).toEqual({
+    path: blocked,
+    expectedPath: blocked,
+  });
+  expect(history.some((c) => c.args.action === "batch-sync")).toBe(false);
 });
 
 test("a denied background service returns to the confirmation and skips directly to invites", async ({
@@ -1499,34 +1377,6 @@ test("an uninstalled app explains the manual move and checks again without copyi
   ).toBe(false);
 });
 
-test("fetching uses the Figma progress overlay and can finish without a fake percentage", async ({
-  page,
-}, info) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await fixture(page, { step: "discover", pauseDiscovery: true });
-  await page
-    .getByRole("button", { name: "Find my projects", exact: true })
-    .click();
-  await expect(page.getByRole("dialog")).toContainText(
-    "Fetching your projects",
-  );
-  const modal = await page.getByRole("dialog").boundingBox();
-  expect(modal).toMatchObject({ x: 535, y: 133 });
-  expect(modal?.width).toBe(370);
-  expect(modal?.height).toBe(206);
-  await expect(page.getByRole("progressbar")).not.toHaveAttribute(
-    "aria-valuenow",
-  );
-  await page.screenshot({
-    animations: "disabled",
-    path: info.outputPath("fetching.png"),
-  });
-  await page.evaluate(() => (window as any).resolveDiscovery());
-  await expect(
-    page.getByText("0 of 7 selected", { exact: true }),
-  ).toBeVisible();
-});
-
 test("a restored list drops projects whose folder no longer exists", async ({
   page,
 }) => {
@@ -1539,9 +1389,11 @@ test("a restored list drops projects whose folder no longer exists", async ({
   await expect(
     page.getByText("7 of 7 selected", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("/Users/fixture/Developer/gone")).toHaveCount(0);
+  await expect(projectRow(page, "/Users/fixture/Developer/gone")).toHaveCount(
+    0,
+  );
   await expect(
-    page.getByText("/Users/fixture/.t3/worktrees/orka/removed"),
+    projectRow(page, "/Users/fixture/.t3/worktrees/orka/removed"),
   ).toHaveCount(0);
 });
 
@@ -1561,9 +1413,7 @@ test("a verified live worktree moves its selection to its main repository", asyn
     page.getByText("2 of 2 selected", { exact: true }),
   ).toBeVisible();
   await expect(
-    page
-      .locator(".onboarding-flow__project", { hasText: "~/Developer/orka" })
-      .getByRole("checkbox"),
+    projectRow(page, "/Users/fixture/Developer/orka").getByRole("checkbox"),
   ).toBeChecked();
 });
 
@@ -1592,11 +1442,7 @@ test("a live worktree stays selected when its main repository is unreadable", as
   await expect(
     page.getByText("1 of 4 selected", { exact: true }),
   ).toBeVisible();
-  await expect(
-    page
-      .locator(".onboarding-flow__project", { hasText: checkout })
-      .getByRole("checkbox"),
-  ).toBeChecked();
+  await expect(projectRow(page, checkout).getByRole("checkbox")).toBeChecked();
 });
 
 test("a restored T3 pick stays visible without selecting a same-named repo", async ({
@@ -1613,17 +1459,11 @@ test("a restored T3 pick stays visible without selecting a same-named repo", asy
   for (const reload of [false, true]) {
     if (reload) await page.reload();
     await expect(
-      page.getByRole("heading", { name: "Some folders need access" }),
-    ).toBeVisible();
-    await expect(page.getByText(path, { exact: true })).toBeVisible();
+      projectRow(page, path).locator(".ob-projects__meta"),
+    ).toHaveText(`${path} · Needs access`);
   }
-  await page
-    .getByRole("button", { name: "Review projects", exact: true })
-    .click();
   await expect(
-    page
-      .locator(".onboarding-flow__project", { hasText: "~/Developer/orka" })
-      .getByRole("checkbox"),
+    projectRow(page, "/Users/fixture/Developer/orka").getByRole("checkbox"),
   ).not.toBeChecked();
 });
 
@@ -1641,9 +1481,8 @@ test("a saved T3 selection survives temporary loss of access and historical attr
     worktreePaths: { Orka: [checkout] },
   });
   await expect(
-    page.getByRole("heading", { name: "Some folders need access" }),
-  ).toBeVisible();
-  await expect(page.getByText(checkout, { exact: true })).toBeVisible();
+    projectRow(page, checkout).locator(".ob-projects__meta"),
+  ).toHaveText(`${checkout} · Needs access`);
   await expect
     .poll(
       async () =>
@@ -1652,11 +1491,8 @@ test("a saved T3 selection survives temporary loss of access and historical attr
           .at(-1)?.args.input.selected,
     )
     .toEqual([checkout]);
-  await page
-    .getByRole("button", { name: "Review projects", exact: true })
-    .click();
   await expect(
-    page.getByRole("button", { name: "Proceed", exact: true }),
+    page.getByRole("button", { name: "Choose what to share", exact: true }),
   ).toBeDisabled();
 
   await page.evaluate(
@@ -1667,15 +1503,9 @@ test("a saved T3 selection survives temporary loss of access and historical attr
   await expect(
     page.getByText("1 of 2 selected", { exact: true }),
   ).toBeVisible();
+  await expect(projectRow(page, checkout).getByRole("checkbox")).toBeChecked();
   await expect(
-    page
-      .locator(".onboarding-flow__project", { hasText: checkout })
-      .getByRole("checkbox"),
-  ).toBeChecked();
-  await expect(
-    page
-      .locator(".onboarding-flow__project", { hasText: "~/Developer/orka" })
-      .getByRole("checkbox"),
+    projectRow(page, "/Users/fixture/Developer/orka").getByRole("checkbox"),
   ).not.toBeChecked();
 });
 
@@ -1690,13 +1520,15 @@ test("review and sync use only readable choices while the discovery draft retain
     blockedFolderPicks: [unavailable],
     pauseSync: true,
   });
-  await page
-    .getByRole("button", { name: "Review projects", exact: true })
-    .click();
   await expect(
     page.getByText("1 of 2 selected", { exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Proceed", exact: true }).click();
+  await expect(
+    projectRow(page, unavailable).locator(".ob-projects__meta"),
+  ).toHaveText(`${unavailable} · Needs access`);
+  await page
+    .getByRole("button", { name: "Choose what to share", exact: true })
+    .click();
   const start = page.getByRole("button", {
     name: "Start Syncing",
     exact: true,
@@ -1737,7 +1569,7 @@ for (const complete of [true, false]) {
       worktreePaths: { Orka: [checkout] },
       historyTruncated: !complete,
     });
-    await expect(page.getByText(checkout, { exact: true })).toHaveCount(0);
+    await expect(projectRow(page, checkout)).toHaveCount(0);
     const repository = page.getByRole("checkbox");
     if (complete) await expect(repository).toBeChecked();
     else await expect(repository).not.toBeChecked();
@@ -1766,9 +1598,7 @@ test("a background scan keeps a saved checkout selected during the scan", async 
     pauseDiscovery: true,
   });
   await page.waitForFunction(() => "resolveDiscovery" in window);
-  const checkbox = page
-    .locator(".onboarding-flow__project", { hasText: checkout })
-    .getByRole("checkbox");
+  const checkbox = projectRow(page, checkout).getByRole("checkbox");
   await checkbox.check();
   await expect
     .poll(
@@ -1781,7 +1611,9 @@ test("a background scan keeps a saved checkout selected during the scan", async 
 
   await page.evaluate(() => (window as any).resolveDiscovery());
   await expect(checkbox).toBeChecked();
-  await page.getByRole("button", { name: "Proceed", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Choose what to share", exact: true })
+    .click();
   await expect
     .poll(
       async () =>
@@ -1802,19 +1634,13 @@ test("a restored readable T3 worktree keeps its own selection", async ({
     unselected: [0],
     staleRows: [path, stale],
   });
-  await expect(page.getByText(stale, { exact: true })).toHaveCount(0);
+  await expect(projectRow(page, stale)).toHaveCount(0);
   await expect(
     page.getByText("1 of 2 selected", { exact: true }),
   ).toBeVisible();
+  await expect(projectRow(page, path).getByRole("checkbox")).toBeChecked();
   await expect(
-    page
-      .locator(".onboarding-flow__project", { hasText: path })
-      .getByRole("checkbox"),
-  ).toBeChecked();
-  await expect(
-    page
-      .locator(".onboarding-flow__project", { hasText: "~/Developer/orka" })
-      .getByRole("checkbox"),
+    projectRow(page, "/Users/fixture/Developer/orka").getByRole("checkbox"),
   ).not.toBeChecked();
 });
 
@@ -1823,23 +1649,33 @@ test("adding a folder works when coding history is unreadable", async ({
 }) => {
   await fixture(page, {
     step: "access-error",
+    projectNames: [],
     historyDenied: true,
     pickFolders: [
       "/Users/fixture/Elsewhere/atlas",
       "/Users/fixture/Elsewhere/beacon",
     ],
   });
+  await expect(
+    page.getByRole("heading", {
+      name: "Can’t read your coding history",
+      exact: true,
+    }),
+  ).toBeVisible();
   await page
-    .getByRole("button", { name: "Choose another folder", exact: true })
+    .locator(".ob-projects__state")
+    .getByRole("button", { name: "Add a folder", exact: true })
     .click();
   await expect(
     page.getByText("1 of 1 selected", { exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Add more", exact: true }).click();
+  await page.getByRole("button", { name: "Add a folder", exact: true }).click();
   await expect(
     page.getByText("2 of 2 selected", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("/Users/fixture/Elsewhere/beacon")).toBeVisible();
+  await expect(
+    projectRow(page, "/Users/fixture/Elsewhere/beacon"),
+  ).toBeVisible();
 });
 
 test("adding a folder keeps saved history rows when history became unreadable", async ({
@@ -1850,7 +1686,7 @@ test("adding a folder keeps saved history rows when history became unreadable", 
     historyDenied: true,
     pickFolders: ["/Users/fixture/Elsewhere/atlas"],
   });
-  await page.getByRole("button", { name: "Add more", exact: true }).click();
+  await page.getByRole("button", { name: "Add a folder", exact: true }).click();
   await expect(
     page.getByText("8 of 8 selected", { exact: true }),
   ).toBeVisible();
@@ -1866,7 +1702,7 @@ test("a background rescan never overwrites folders added while it ran", async ({
     pauseFirstRecheck: true,
   });
   await page.waitForFunction(() => "resolveRecheck" in window);
-  await page.getByRole("button", { name: "Add more", exact: true }).click();
+  await page.getByRole("button", { name: "Add a folder", exact: true }).click();
   await expect(
     page.getByText("9 of 9 selected", { exact: true }),
   ).toBeVisible();
@@ -1877,7 +1713,9 @@ test("a background rescan never overwrites folders added while it ran", async ({
   await expect(
     page.getByText("9 of 9 selected", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("/Users/fixture/Elsewhere/atlas")).toBeVisible();
+  await expect(
+    projectRow(page, "/Users/fixture/Elsewhere/atlas"),
+  ).toBeVisible();
 });
 
 test("a restored list from an older version keeps its picked folders", async ({
@@ -1901,7 +1739,9 @@ test("a restored list from an older version keeps its picked folders", async ({
   await expect(
     page.getByText("8 of 8 selected", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("/Users/fixture/Elsewhere/legacy")).toBeVisible();
+  await expect(
+    projectRow(page, "/Users/fixture/Elsewhere/legacy"),
+  ).toBeVisible();
 });
 
 for (const multiFolder of [false, true]) {
@@ -1922,16 +1762,12 @@ for (const multiFolder of [false, true]) {
       legacyPicks: multiFolder ? [child, second] : [child],
       staleRows: multiFolder ? [stale] : [second, stale],
     });
-    await expect(page.getByText(stale, { exact: true })).toHaveCount(0);
+    await expect(projectRow(page, stale)).toHaveCount(0);
     await expect(
       page.getByText("2 of 3 selected", { exact: true }),
     ).toBeVisible();
     for (const path of [child, second])
-      await expect(
-        page
-          .locator(".onboarding-flow__project", { hasText: path })
-          .getByRole("checkbox"),
-      ).toBeChecked();
+      await expect(projectRow(page, path).getByRole("checkbox")).toBeChecked();
     await expect
       .poll(async () =>
         (await calls(page))
@@ -1963,8 +1799,8 @@ for (const marked of [false, true]) {
     await expect(
       page.getByText("2 of 2 selected", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByText(picked, { exact: true })).toBeVisible();
-    await expect(page.getByText(stale, { exact: true })).toHaveCount(0);
+    await expect(projectRow(page, picked)).toBeVisible();
+    await expect(projectRow(page, stale)).toHaveCount(0);
   });
 }
 
@@ -1982,7 +1818,10 @@ test("a restored list saves folders that became readable", async ({ page }) => {
   await expect(
     page.getByText("7 of 7 selected", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Needs access", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/Needs access/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Give access/ })).toHaveCount(
+    0,
+  );
 });
 
 test("selected Claude and Codex worktrees move to their main repository", async ({
@@ -2001,12 +1840,11 @@ test("selected Claude and Codex worktrees move to their main repository", async 
       Zephyr: ["/Users/fixture/Developer/zephyr/.claude/worktrees/fix-menu"],
     },
   });
-  for (const path of ["~/Developer/nimbus", "~/Developer/zephyr"])
-    await expect(
-      page
-        .locator(".onboarding-flow__project", { hasText: path })
-        .getByRole("checkbox"),
-    ).toBeChecked();
+  for (const path of [
+    "/Users/fixture/Developer/nimbus",
+    "/Users/fixture/Developer/zephyr",
+  ])
+    await expect(projectRow(page, path).getByRole("checkbox")).toBeChecked();
 });
 
 test("a restored empty draft shows projects found by the background scan", async ({
@@ -2027,7 +1865,7 @@ test("a restored empty draft shows projects found by the background scan", async
 });
 
 for (const append of [false, true]) {
-  test(`a folder shared by picks and history keeps its pick after ${append ? "Add more" : "restore"}`, async ({
+  test(`a folder shared by picks and history keeps its pick after ${append ? "adding a folder" : "restore"}`, async ({
     page,
   }) => {
     const picked = "/Users/fixture/Developer/orka";
@@ -2042,7 +1880,9 @@ for (const append of [false, true]) {
         : { staleRows: ["/Users/fixture/Developer/stale"] }),
     });
     if (append) {
-      await page.getByRole("button", { name: "Add more", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Add a folder", exact: true })
+        .click();
       await page.waitForFunction(
         () =>
           (window as any).onboardingCalls.filter(
@@ -2051,7 +1891,7 @@ for (const append of [false, true]) {
           ).length === 2,
       );
       await page.evaluate(() => (window as any).resolveDiscovery());
-      await expect(page.getByText(extra, { exact: true })).toBeVisible();
+      await expect(projectRow(page, extra)).toBeVisible();
     }
     await expect
       .poll(
@@ -2083,7 +1923,7 @@ for (const append of [false, true]) {
       )
       .toBe(true);
     await expect(
-      page.getByText("~/Developer/orka", { exact: true }),
+      projectRow(page, "/Users/fixture/Developer/orka"),
     ).toBeVisible();
   });
 }
@@ -2100,9 +1940,9 @@ test("a rescan write and a user's next checkbox edit persist in order", async ({
   await page.waitForFunction(
     () => (window as any).checkpointControls.pending.length === 1,
   );
-  const checkbox = page
-    .locator(".onboarding-flow__project", { hasText: "~/Developer/orka" })
-    .getByRole("checkbox");
+  const checkbox = projectRow(page, "/Users/fixture/Developer/orka").getByRole(
+    "checkbox",
+  );
   await checkbox.uncheck();
   await page.evaluate(() => (window as any).checkpointControls.release());
   await expect
@@ -2144,12 +1984,12 @@ test("a restored pick with unavailable access stays in folder recovery", async (
     projectNames: ["Orka"],
     blockedFolderPicks: [path],
   });
+  await expect(projectRow(page, path).locator(".ob-projects__meta")).toHaveText(
+    `${path} · Needs access`,
+  );
+  await expect(projectRow(page, path).getByRole("checkbox")).toBeDisabled();
   await expect(
-    page.getByRole("heading", { name: "Some folders need access" }),
-  ).toBeVisible();
-  await expect(page.getByText(path, { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Give access", exact: true }),
+    page.getByRole("button", { name: "Give access to project", exact: true }),
   ).toBeEnabled();
 });
 
@@ -2169,8 +2009,8 @@ test("an incomplete history rescan keeps confirmed folders and removes missing o
   await expect(
     page.getByText("2 of 2 selected", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText(existing, { exact: true })).toBeVisible();
-  await expect(page.getByText(deleted, { exact: true })).toHaveCount(0);
+  await expect(projectRow(page, existing)).toBeVisible();
+  await expect(projectRow(page, deleted)).toHaveCount(0);
 });
 
 test("an incomplete rescan keeps a readable saved worktree instead of folding its selection", async ({
@@ -2189,11 +2029,7 @@ test("an incomplete rescan keeps a readable saved worktree instead of folding it
   await expect(
     page.getByText("1 of 2 selected", { exact: true }),
   ).toBeVisible();
-  await expect(
-    page
-      .locator(".onboarding-flow__project", { hasText: path })
-      .getByRole("checkbox"),
-  ).toBeChecked();
+  await expect(projectRow(page, path).getByRole("checkbox")).toBeChecked();
 });
 
 test("an incomplete rescan excludes saved loose chats and retains manual picks", async ({
@@ -2210,14 +2046,12 @@ test("an incomplete rescan excludes saved loose chats and retains manual picks",
     excludedHistoryPaths: [looseChat, pickedChat],
     historyIncomplete: true,
   });
-  await expect(
-    page.getByRole("heading", { name: "Add Project" }),
-  ).toBeVisible();
-  await expect(page.getByText(looseChat, { exact: true })).toHaveCount(0);
-  await expect(page.getByText(pickedChat, { exact: true })).toBeVisible();
+  await expect(projectRow(page, looseChat)).toHaveCount(0);
+  await expect(projectRow(page, pickedChat)).toBeVisible();
   await expect(
     page.getByText("2 of 2 selected", { exact: true }),
   ).toBeVisible();
+  await expect(page.getByText(/Needs access/)).toHaveCount(0);
 });
 
 test("an acknowledged access issue stays on the restored selection step", async ({
@@ -2231,41 +2065,45 @@ test("an acknowledged access issue stays on the restored selection step", async 
   await expect(
     page.getByText("2 of 3 selected", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Needs access", { exact: true })).toBeVisible();
+  await expect(
+    projectRow(page, "/Users/fixture/Developer/zephyr").locator(
+      ".ob-projects__meta",
+    ),
+  ).toHaveText("~/Developer/zephyr · Needs access");
   await expect(page.getByRole("checkbox").nth(2)).toBeDisabled();
 });
 
 test("finding projects lists them newest first with their activity", async ({
   page,
 }, info) => {
+  // Midday, so the row used 25 hours ago was used on the previous calendar day.
+  await page.clock.setFixedTime(new Date(2026, 5, 15, 12));
   await fixture(page, {
     step: "discover",
     reverseRank: true,
     repositories: { Orka: "quaylabshq/orka" },
   });
   await page
-    .getByRole("button", { name: "Find my projects", exact: true })
+    .getByRole("button", { name: "Find projects", exact: true })
     .click();
-  const rows = page.locator(".onboarding-flow__project");
+  const rows = page.locator(".ob-projects__row");
   // Aether has the highest relevance but the oldest activity.
-  await expect(rows.locator("strong").first()).toHaveText("quaylabshq/orka");
-  await expect(rows.locator("strong").last()).toHaveText("Aether");
-  await expect(rows.first().locator("small")).toHaveText("~/Developer/orka");
-  await expect(rows.first().locator(".onboarding-flow__activity")).toHaveText(
-    "48 sessions1h ago",
+  await expect(rows.locator(".ob-projects__name").first()).toHaveText("Orka");
+  await expect(rows.locator(".ob-projects__name").last()).toHaveText("Aether");
+  const lines = rows.locator(".ob-projects__meta");
+  await expect(lines.first()).toHaveText(
+    "~/Developer/orka · 48 sessions · 1h ago",
   );
-  await expect(rows.nth(1).locator(".onboarding-flow__activity")).toHaveText(
-    "43 sessions1d ago",
+  await expect(lines.nth(1)).toHaveText(
+    "~/Developer/nimbus · 43 sessions · Yesterday",
   );
-  await expect(rows.first().locator("time")).toHaveAttribute(
+  await expect(lines.nth(2)).toHaveText(
+    "~/Developer/zephyr · 38 sessions · 2d ago",
+  );
+  await expect(lines.first()).toHaveAttribute(
     "title",
-    /^Last active /,
+    "/Users/fixture/Developer/orka",
   );
-  await page
-    .getByRole("searchbox", { name: "Search projects" })
-    .fill("quaylabs");
-  await expect(rows).toHaveCount(1);
-  await page.getByRole("searchbox", { name: "Search projects" }).fill("");
   await page.screenshot({ path: info.outputPath("recent-projects.png") });
 });
 
@@ -2283,14 +2121,21 @@ test("an invalid activity date leaves the project selectable after dated rows", 
       },
     },
   });
-  await page.getByRole("button", { name: "Find my projects" }).click();
-  const rows = page.locator(".onboarding-flow__project");
-  await expect(rows.locator("strong")).toHaveText(["Nimbus", "Zephyr", "Orka"]);
+  await page.getByRole("button", { name: "Find projects" }).click();
+  const rows = page.locator(".ob-projects__row");
+  await expect(rows.locator(".ob-projects__name")).toHaveText([
+    "Nimbus",
+    "Zephyr",
+    "Orka",
+  ]);
   const undated = rows.last();
-  await expect(undated.locator("time")).toHaveCount(0);
-  await expect(undated.getByText("48 sessions", { exact: true })).toBeVisible();
+  await expect(undated.locator(".ob-projects__meta")).toHaveText(
+    "~/Developer/orka · 48 sessions",
+  );
   await undated.getByRole("checkbox").check();
-  await expect(page.getByRole("button", { name: "Proceed" })).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Choose what to share" }),
+  ).toBeEnabled();
 });
 
 test("returning from a saved review sorts rows by activity and preserves choices", async ({
@@ -2303,8 +2148,12 @@ test("returning from a saved review sorts rows by activity and preserves choices
     activity: { Orka: { lastActiveAt: 1 } },
   });
   await page.getByRole("button", { name: "Back", exact: true }).click();
-  const rows = page.locator(".onboarding-flow__project");
-  await expect(rows.locator("strong")).toHaveText(["Nimbus", "Zephyr", "Orka"]);
+  const rows = page.locator(".ob-projects__row");
+  await expect(rows.locator(".ob-projects__name")).toHaveText([
+    "Nimbus",
+    "Zephyr",
+    "Orka",
+  ]);
   await expect(rows.first().getByRole("checkbox")).not.toBeChecked();
   await expect(rows.last().getByRole("checkbox")).toBeChecked();
 });
@@ -2316,8 +2165,12 @@ test("bounded session counts are labeled as lower bounds", async ({ page }) => {
     historyTruncated: true,
     activity: { Orka: { sessions: 1000, sessionsPartial: true } },
   });
-  await page.getByRole("button", { name: "Find my projects" }).click();
-  await expect(page.getByText("1000+ sessions", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Find projects" }).click();
+  await expect(
+    projectRow(page, "/Users/fixture/Developer/orka").locator(
+      ".ob-projects__meta",
+    ),
+  ).toHaveText("~/Developer/orka · 1000+ sessions");
 });
 
 test("a saved review with legacy activity distinguishes absent counts from unverified counts", async ({
@@ -2329,29 +2182,31 @@ test("a saved review with legacy activity distinguishes absent counts from unver
     activity: { Orka: {}, Nimbus: { sessions: 9 } },
   });
   await page.getByRole("button", { name: "Back", exact: true }).click();
-  const rows = page.locator(".onboarding-flow__project");
-  await expect(rows.locator("strong")).toHaveText(["Orka", "Nimbus"]);
-  await expect(rows.first().locator(".onboarding-flow__activity")).toHaveCount(
-    0,
+  const rows = page.locator(".ob-projects__row");
+  await expect(rows.locator(".ob-projects__name")).toHaveText([
+    "Orka",
+    "Nimbus",
+  ]);
+  await expect(rows.first().locator(".ob-projects__meta")).toHaveText(
+    "~/Developer/orka",
   );
   await expect(rows.first().getByRole("checkbox")).toBeChecked();
-  await expect(
-    rows.last().getByText("9+ sessions", { exact: true }),
-  ).toBeVisible();
+  await expect(rows.last().locator(".ob-projects__meta")).toHaveText(
+    "~/Developer/nimbus · 9+ sessions",
+  );
 });
 
 for (const width of [900, 1160]) {
-  test(`long repository names leave room for source badges and activity at ${width}px`, async ({
+  test(`long project names leave room for agent logos at ${width}px`, async ({
     page,
   }) => {
-    const repository =
-      "payments-infrastructure/documentation_management_portal_service";
+    const long =
+      "payments-infrastructure-documentation-management-portal-service-for-the-whole-company-and-every-team-in-it";
     await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
-    await fixture(page, { step: "select", repositories: { Orka: repository } });
-    const row = page.locator(".onboarding-flow__project").first();
-    const name = row.locator("strong");
-    await expect(name).toHaveText(repository);
-    await expect(name).toHaveAttribute("title", repository);
+    await fixture(page, { step: "select", projectNames: [long, "Nimbus"] });
+    const row = page.locator(".ob-projects__row").first();
+    const name = row.locator(".ob-projects__name");
+    await expect(name).toHaveText(long);
     await page.evaluate(() => document.fonts.ready);
     const clipped = await name.evaluate((el) => ({
       overflow: getComputedStyle(el).overflowX,
@@ -2364,12 +2219,12 @@ for (const width of [900, 1160]) {
       truncated: true,
     });
     const bounds = await name.boundingBox();
-    const badges = await row.locator(".onboarding-flow__tools").boundingBox();
-    const activity = await row
-      .locator(".onboarding-flow__activity")
-      .boundingBox();
-    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(badges!.x);
-    expect(badges!.x + badges!.width).toBeLessThanOrEqual(activity!.x);
+    const logos = await row.locator(".ob-projects__agents").boundingBox();
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(logos!.x);
+    await expect(row.locator(".ob-projects__agents img")).toHaveCount(2);
+    await expect(row.locator(".ob-projects__agents")).toBeInViewport({
+      ratio: 1,
+    });
   });
 }
 
@@ -2377,7 +2232,9 @@ test("ambiguous cloud matches require a project choice before sync", async ({
   page,
 }, info) => {
   await fixture(page, { step: "select", ambiguous: true });
-  await page.getByRole("button", { name: "Proceed", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Choose what to share", exact: true })
+    .click();
   await expect(
     page.getByRole("button", { name: "Start Syncing", exact: true }),
   ).toBeDisabled();
@@ -2395,7 +2252,9 @@ test("ambiguous cloud matches require a project choice before sync", async ({
     false,
   );
   await page.getByRole("button", { name: "Back", exact: true }).click();
-  await page.getByRole("button", { name: "Proceed", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Choose what to share", exact: true })
+    .click();
   await expect(
     page.getByRole("combobox", {
       name: "Connect Orka to project",
@@ -2427,17 +2286,30 @@ for (const width of [1440, 900]) {
   test(`legacy projects require explicit project and repository choices at ${width}px`, async ({
     page,
   }, info) => {
-    await page.setViewportSize({ width, height: width === 900 ? 640 : 900 });
+    const size = { width, height: width === 900 ? 640 : 900 };
+    const start = page.getByRole("button", {
+      name: "Start Syncing",
+      exact: true,
+    });
+    // The projects screen needs the 1160×800 minimum window; review is checked at this size.
+    const chooseWhatToShare = async () => {
+      await page.setViewportSize({
+        width: Math.max(width, 1160),
+        height: Math.max(size.height, 800),
+      });
+      await page
+        .getByRole("button", { name: "Choose what to share", exact: true })
+        .click();
+      await expect(start).toBeVisible();
+      await page.setViewportSize(size);
+    };
+    await page.setViewportSize(size);
     await fixture(page, {
       step: "select",
       legacyMatch: true,
       projectNames: ["Orka"],
     });
-    await page.getByRole("button", { name: "Proceed", exact: true }).click();
-    const start = page.getByRole("button", {
-      name: "Start Syncing",
-      exact: true,
-    });
+    await chooseWhatToShare();
     const project = page.getByRole("combobox", {
       name: "Connect Orka to project",
       exact: true,
@@ -2458,7 +2330,7 @@ for (const width of [1440, 900]) {
     await page.getByRole("option", { name: "Backend", exact: true }).click();
     await expect(start).toBeEnabled();
     await page.getByRole("button", { name: "Back", exact: true }).click();
-    await page.getByRole("button", { name: "Proceed", exact: true }).click();
+    await chooseWhatToShare();
     await expect(project).toContainText("Existing Orka · Owner");
     await expect(source).toContainText("Backend");
     await expect(start).toBeEnabled();
@@ -2624,7 +2496,9 @@ test("background registration succeeds directly into invites without tool setup"
   ).toBeVisible();
   expect(
     (await calls(page)).find((c) => c.command === "background_agent")?.args,
-  ).toEqual({ enabled: true });
+  ).toEqual({
+    enabled: true,
+  });
 });
 
 test("a test-build restriction stays in the modal without blaming System Settings", async ({
@@ -2738,22 +2612,17 @@ for (const width of [1440, 900])
     });
   });
 
-test("search keeps offscreen selections and a suggested destination requires confirmation", async ({
+test("a suggested destination requires confirmation and is kept when setup is saved for later", async ({
   page,
 }) => {
   await fixture(page, { step: "discover", sample: true, suggestedMatch: true });
-  await page.getByRole("button", { name: "Find my projects" }).click();
+  await page.getByRole("button", { name: "Find projects" }).click();
   await expect(page.getByText("0 of 3 selected")).toBeVisible();
   await page.getByRole("checkbox", { name: /Orka/ }).check();
-  const search = page.getByRole("searchbox", { name: "Search projects" });
-  await search.fill("~/Developer/nimbus");
-  await expect(page.getByRole("checkbox")).toHaveCount(1);
-  await page.getByRole("button", { name: "Select visible" }).click();
-  await expect(page.getByText("2 of 3 selected")).toBeVisible();
-  await page.getByRole("button", { name: "Unselect visible" }).click();
-  await search.clear();
-  await expect(page.getByRole("checkbox", { name: /Orka/ })).toBeChecked();
-  await page.getByRole("button", { name: "Proceed", exact: true }).click();
+  await expect(page.getByText("1 of 3 selected")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Choose what to share", exact: true })
+    .click();
   const start = page.getByRole("button", {
     name: "Start Syncing",
     exact: true,

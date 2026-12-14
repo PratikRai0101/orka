@@ -17,7 +17,25 @@ export interface SignedOutOptions {
   inviteLink?: string;
   location?: boolean;
   /** Signed in and inside onboarding, on this step. */
-  step?: "profile" | "setup";
+  step?:
+    | "profile"
+    | "setup"
+    | "discover"
+    | "empty"
+    | "access-error"
+    | "select"
+    | "partial-access";
+  /** Merged over the saved onboarding draft. */
+  draft?: Record<string, unknown>;
+  /** History the scan finds; null fails it, "pending" never answers. */
+  discover?: ProjectRow[] | null | "pending";
+  /** What a chosen folder holds, by path; null fails the read. */
+  folders?: Record<string, ProjectRow[] | null>;
+  /** What the folder picker answers with. */
+  pick?: string | string[] | null;
+  create?: string;
+  access?: string;
+  review?: string;
   /** What the account profile loads as; null fails the load. */
   profile?: Record<string, unknown> | null;
   /** Invites waiting for the signed-in address. */
@@ -32,6 +50,48 @@ export interface SignedOutOptions {
   checkpoint?: string;
   setup?: "team" | "solo";
 }
+
+export interface ProjectRow {
+  path: string;
+  displayPath: string;
+  name: string;
+  sources: ("claude" | "codex")[];
+  readable?: boolean;
+  sessions?: number;
+  sessionsPartial?: boolean;
+  lastActiveAt?: number;
+  created?: boolean;
+  folderPick?: boolean;
+}
+
+/** The moment the Projects frames were drawn at, which their dates imply. */
+export const drawnAt = new Date("2026-12-09T12:00:00");
+const ago = (minutes: number) => drawnAt.getTime() - minutes * 60_000;
+const row = (
+  name: string,
+  folder: string,
+  sources: ProjectRow["sources"],
+  sessions: number,
+  minutes: number,
+  label = name,
+): ProjectRow => ({
+  path: `/Users/alex/${folder}/${name}`,
+  displayPath: `~/${folder}/${name}`,
+  name: label,
+  sources,
+  sessions,
+  sessionsPartial: false,
+  lastActiveAt: ago(minutes),
+});
+export const history: ProjectRow[] = [
+  row("orka-public", "Developer", ["claude", "codex"], 22, 120, "Orka Public"),
+  row("acme-web", "Developer", ["claude", "codex"], 48, 20),
+  row("acme-api", "Developer", ["claude"], 31, 26 * 60),
+  row("design-system", "Developer", ["codex"], 9, 3 * 24 * 60),
+  row("mobile-app", "Code", ["claude", "codex"], 14, 7 * 24 * 60),
+  row("infra", "Code", ["codex"], 6, 11 * 24 * 60),
+  row("docs-site", "Developer", ["claude"], 3, 18 * 24 * 60),
+];
 
 export type OnboardingWindow = Window & {
   onboarding2: {
@@ -99,6 +159,7 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                       selected: [],
                       folder: "",
                       setup: options.setup,
+                      ...options.draft,
                     } as Record<string, unknown>)
                   : null,
                 setup: null,
@@ -176,8 +237,32 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
               control.link = null;
               return link;
             }
+            if (command === "plugin:dialog|open") return options.pick ?? null;
             if (command === "onboarding_command") {
               const input = (args.input ?? {}) as Record<string, unknown>;
+              if (args.action === "discover") {
+                const found =
+                  typeof input.path === "string"
+                    ? options.folders?.[input.path]
+                    : options.discover;
+                if (found === "pending") await new Promise(() => {});
+                if (found === null) throw new Error("problem:other");
+                return { projects: found ?? [] };
+              }
+              if (args.action === "default-folder")
+                return { path: "/Users/alex/Developer" };
+              if (args.action === "create-folder")
+                return options.create
+                  ? { problem: options.create }
+                  : { path: `${String(input.parent)}/${String(input.name)}` };
+              if (args.action === "folder-access") {
+                fail(options.access);
+                return { ok: true };
+              }
+              if (args.action === "review") {
+                fail(options.review);
+                return { matches: {}, catalog: [] };
+              }
               if (args.action === "app-location")
                 return { ok: options.location === false };
               if (args.action === "profile") {

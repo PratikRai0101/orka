@@ -284,7 +284,14 @@ export function useOnboarding(
       clearTimeout(timer);
     };
   }, [draft.step, command, applyDraft]);
-  const go = (step: OnboardingStep) => void run(() => checkpoint({ step }));
+  const go = (step: OnboardingStep) =>
+    void run(() =>
+      checkpoint(
+        step === "select"
+          ? { step, projects: rankedProjects(current.current.projects) }
+          : { step },
+      ),
+    );
   const historyWithFallback = useCallback(
     () =>
       command<DiscoveryResult>("discover").catch((): DiscoveryResult => ({
@@ -482,53 +489,54 @@ export function useOnboarding(
       const paths = typeof result === "string" ? [result] : (result ?? []);
       if (paths.length) await find(paths, append);
     });
-  const proceed = () =>
-    void run(async () => {
-      const selected = readableSelection(current.current).map(
-        (project) => project.path,
-      );
-      if (!selected.length) throw new Error("Choose at least one project.");
-      const review = await command<
-        Pick<OnboardingDraft, "catalog" | "matches">
-      >("review", { paths: selected });
-      productAction()("onboarding_selection_confirmed");
-      const choices = Object.fromEntries(
-        Object.entries(review.matches ?? {}).flatMap(([path, match]) => {
-          const previous = current.current.choices?.[path];
-          const sameRemote =
-            current.current.matches?.[path]?.remoteKey === match.remoteKey;
-          const stillAvailable =
-            previous === "new" ||
-            destinationCandidates(review, path).some(
-              (project) => project.id === previous,
+  const reviewSelection = async () => {
+    const selected = readableSelection(current.current).map(
+      (project) => project.path,
+    );
+    if (!selected.length) throw new Error("Choose at least one project.");
+    const review = await command<Pick<OnboardingDraft, "catalog" | "matches">>(
+      "review",
+      { paths: selected },
+    );
+    productAction()("onboarding_selection_confirmed");
+    const choices = Object.fromEntries(
+      Object.entries(review.matches ?? {}).flatMap(([path, match]) => {
+        const previous = current.current.choices?.[path];
+        const sameRemote =
+          current.current.matches?.[path]?.remoteKey === match.remoteKey;
+        const stillAvailable =
+          previous === "new" ||
+          destinationCandidates(review, path).some(
+            (project) => project.id === previous,
+          );
+        const choice =
+          match.connectedId ??
+          (sameRemote && stillAvailable ? previous : undefined);
+        return choice ? [[path, choice]] : [];
+      }),
+    );
+    await checkpoint({
+      step: "review",
+      matches: review.matches,
+      catalog: review.catalog,
+      choices,
+      sourceChoices: Object.fromEntries(
+        Object.entries(current.current.sourceChoices ?? {}).filter(
+          ([path, source]) => {
+            if (review.matches?.[path]?.connectedId) return false;
+            const project = destinationCandidates(review, path).find(
+              (project) => project.id === choices[path],
             );
-          const choice =
-            match.connectedId ??
-            (sameRemote && stillAvailable ? previous : undefined);
-          return choice ? [[path, choice]] : [];
-        }),
-      );
-      await checkpoint({
-        step: "review",
-        matches: review.matches,
-        catalog: review.catalog,
-        choices,
-        sourceChoices: Object.fromEntries(
-          Object.entries(current.current.sourceChoices ?? {}).filter(
-            ([path, source]) => {
-              if (review.matches?.[path]?.connectedId) return false;
-              const project = destinationCandidates(review, path).find(
-                (project) => project.id === choices[path],
-              );
-              return project?.sources?.some(
-                (candidate) => candidate.id === source,
-              );
-            },
-          ),
+            return project?.sources?.some(
+              (candidate) => candidate.id === source,
+            );
+          },
         ),
-        reviewed: false,
-      });
+      ),
+      reviewed: false,
     });
+  };
+  const proceed = () => void run(reviewSelection);
   const sync = (retry = false) => {
     const recordConnected = retry ? undefined : productAction();
     void run(async () => {
@@ -679,6 +687,85 @@ export function useOnboarding(
         await refresh();
       }),
     back: (step: OnboardingStep) => attempt(() => checkpoint({ step })),
+    findProjects: () => void attempt(() => find()),
+    addFolder: () =>
+      chooseFolder(current.current.projects.length > 0, undefined),
+    chooseShare: () => attempt(reviewSelection),
+    giveAccess: async (path: string) => {
+      let given = false;
+      await attempt(async () => {
+        const chosen = await open({
+          directory: true,
+          multiple: false,
+          defaultPath: path,
+          title: "Give Thencee access to this project folder",
+        });
+        if (!chosen) {
+          given = true;
+          return;
+        }
+        await command("folder-access", { path: chosen, expectedPath: path });
+        const before = current.current;
+        const projects = before.projects.map((row) =>
+          row.path === path ? { ...row, readable: true } : row,
+        );
+        await checkpoint({ projects, step: discoveryStep(projects) });
+        given = true;
+      });
+      return given;
+    },
+    defaultPlace: async () =>
+      (await command<{ path: string }>("default-folder")).path,
+    choosePlace: async (from: string) => {
+      const chosen = await open({
+        directory: true,
+        multiple: false,
+        defaultPath: from || undefined,
+        title: "Choose where the project folder goes",
+      });
+      return typeof chosen === "string" ? chosen : null;
+    },
+    createProject: async (name: string, place: string) => {
+      let outcome:
+        "created" | "closed" | "name" | "place" | "exists" | "other" = "closed";
+      await attempt(async () => {
+        const made = await command<{
+          path?: string;
+          problem?: "name" | "place" | "exists" | "other";
+        }>("create-folder", { name, parent: place });
+        if (!made.path) {
+          outcome = made.problem ?? "other";
+          return;
+        }
+        const found = await command<DiscoveryResult>("discover", {
+          path: made.path,
+        }).catch((): DiscoveryResult => ({ projects: [] }));
+        const row: DiscoveredProject = {
+          path: made.path,
+          displayPath: made.path,
+          name,
+          sources: [],
+          ...found.projects.find((project) => project.path === made.path),
+          readable: true,
+          folderPick: true,
+          created: true,
+        };
+        const before = current.current;
+        const projects = rankedProjects([
+          ...before.projects.filter((project) => project.path !== row.path),
+          row,
+        ]);
+        await checkpoint({
+          projects,
+          selected: [...new Set([...before.selected, row.path])],
+          step: discoveryStep(projects),
+          folder: "",
+          reviewed: false,
+        });
+        outcome = "created";
+      });
+      return outcome;
+    },
     toggle: (path: string) =>
       updateChoices((value) => ({
         selected: value.selected.includes(path)
