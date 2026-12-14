@@ -735,6 +735,90 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
     }
     Ok(())
 }
+/// Drops this Mac's creates of items that the team of governed `project` has
+/// under another ID, at the same kind, path and source: their local drafts,
+/// their uploads, unsent or refused, the placeholders and bindings a scan made
+/// for them, and their errors. The service refuses to create a second item
+/// there. A scan made them before this cache knew the team's item, and the
+/// next scan takes the files for that item. Only two uploads stay: an explicit
+/// share's and one the service is already processing. Their item's local
+/// drafts, revision-0 placeholder, binding and errors are dropped all the
+/// same. Returns how many items it dropped.
+pub(crate) fn retire_shadowed_creates(db: &Connection, project: &Value) -> Result<usize> {
+    if !governed(project) {
+        return Ok(0);
+    }
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    let selected = crate::selective_sharing::QUEUE_PATH;
+    let shadowed = db::rows(
+        db,
+        "WITH team AS (
+           SELECT id, json_extract(value,'$.kind') AS kind,
+             json_extract(value,'$.logicalPath') AS path,
+             coalesce(json_extract(value,'$.sourceId'),'') AS source
+           FROM resources WHERE project=?1 AND coalesce(json_extract(value,'$.revision'),0)>0
+         ), created(resource) AS (
+           SELECT json_extract(value,'$.resource') FROM drafts WHERE project=?1
+             AND json_extract(value,'$.status')='local'
+             AND coalesce(json_extract(value,'$.baseRevision'),0)=0
+           UNION ALL SELECT json_extract(o.value,'$.resource') FROM outbox o
+             WHERE o.project=?1 AND o.path<>?2
+             AND coalesce(json_extract(o.value,'$.baseRevision'),0)=0
+             AND NOT EXISTS(SELECT 1 FROM meta WHERE key='intake-dispatch:'||o.id)
+           UNION ALL SELECT value FROM resources WHERE project=?1
+             AND coalesce(json_extract(value,'$.revision'),0)=0
+         )
+         SELECT DISTINCT json_quote(json_extract(created.resource,'$.resourceId'))
+         FROM created JOIN team ON team.kind=json_extract(created.resource,'$.kind')
+           AND team.path=json_extract(created.resource,'$.logicalPath')
+           AND team.source=coalesce(json_extract(created.resource,'$.sourceId'),'')
+           AND team.id<>json_extract(created.resource,'$.resourceId')",
+        &[&project_id, &selected],
+    )?;
+    if shadowed.is_empty() {
+        return Ok(0);
+    }
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    for id in &shadowed {
+        let id = id.as_str().ok_or("Missing resource")?;
+        tx.execute(
+            "DELETE FROM drafts WHERE project=?1 AND json_extract(value,'$.resource.resourceId')=?2
+             AND json_extract(value,'$.status')='local'
+             AND coalesce(json_extract(value,'$.baseRevision'),0)=0",
+            params![project_id, id],
+        )
+        .map_err(|e| e.to_string())?;
+        for upload in db::rows(
+            &tx,
+            "SELECT json_quote(o.id) FROM outbox o WHERE o.project=?1
+             AND json_extract(o.value,'$.resource.resourceId')=?2 AND o.path<>?3
+             AND coalesce(json_extract(o.value,'$.baseRevision'),0)=0
+             AND NOT EXISTS(SELECT 1 FROM meta WHERE key='intake-dispatch:'||o.id)",
+            &[&project_id, &id, &selected],
+        )? {
+            let upload = upload.as_str().ok_or("Missing request ID")?;
+            sync::clear_session_copy(&tx, upload)?;
+            tx.execute("DELETE FROM outbox WHERE id=?", [upload])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.execute(
+            "DELETE FROM resources WHERE project=?1 AND id=?2
+             AND coalesce(json_extract(value,'$.revision'),0)=0",
+            params![project_id, id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM bindings WHERE project=?1 AND id=?2
+             AND coalesce(json_extract(value,'$.base.revision'),0)=0",
+            params![project_id, id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM errors WHERE source=?", [id])
+            .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(shadowed.len())
+}
 pub fn reconcile_requests(db: &Connection, project: &str, requests: &Value) -> Result<()> {
     reconcile_request_page(db, project, requests, false)
 }

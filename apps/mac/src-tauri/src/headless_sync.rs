@@ -472,6 +472,20 @@ fn summary(
                   AND json_extract(r.value,'$.deleted') IS NOT 1
                   AND json_extract(b.value,'$.pendingSkillScripts.revision')=json_extract(r.value,'$.revision')
                 ORDER BY b.id", &[&id])?;
+            // Team items whose local copy holds edits that wait for someone's
+            // review: a copy of a skill, or instructions, that a scan found
+            // edited. A pass doesn't send them.
+            let held_edits = db::rows(&db, "SELECT json_object('resourceId',r.id,'kind',json_extract(r.value,'$.kind'),'logicalPath',json_extract(r.value,'$.logicalPath'))
+                FROM resources r
+                WHERE r.project=?1 AND coalesce(json_extract(r.value,'$.revision'),0)>0
+                  AND json_extract(r.value,'$.access.mode') IS NOT 'hidden'
+                  AND json_extract(r.value,'$.deleted') IS NOT 1
+                  AND (EXISTS(SELECT 1 FROM errors e WHERE e.source=r.id AND e.error IN (?2,?3))
+                    OR EXISTS(SELECT 1 FROM drafts d WHERE d.project=?1
+                      AND json_extract(d.value,'$.resource.resourceId')=r.id
+                      AND json_extract(d.value,'$.status')='local'
+                      AND json_extract(d.value,'$.conflictReview')=1))
+                ORDER BY json_extract(r.value,'$.logicalPath'), r.id", &[&id, &crate::skill_reconciliation::LOCAL_EDITS, &crate::indexer::SKILL_MIRROR_REVIEW])?;
             let mut summary = json!({
                     "id": id,
                     "name": projects::display_name(project),
@@ -482,6 +496,14 @@ fn summary(
             });
             if !held.is_empty() {
                 summary["held"] = json!(held);
+            }
+            if !held_edits.is_empty() {
+                summary["heldEdits"] = json!(held_edits);
+            }
+            // A governed project that no pass pulled yet had only its folders
+            // checked, and is scanned after its first complete pull.
+            if sync::scan_awaits_pull(&db, project)? {
+                summary["waitingForFirstPull"] = json!(true);
             }
             Ok(ProjectRun { summary, failed })
         })

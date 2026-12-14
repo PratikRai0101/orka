@@ -314,6 +314,7 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>, json: bool) -
             row["pushed"],
             row["conflicts"]
         ));
+        text.push_str(&held_back(row));
     }
     for skill in &held {
         if let (Some(title), Some(next)) = (skill["title"].as_str(), skill["next"].as_str()) {
@@ -410,7 +411,7 @@ pub(super) fn require_desktop_grant(grant: &Value) -> Result<()> {
 }
 
 fn project_report(row: &Value) -> Value {
-    json!({
+    let mut report = json!({
         "id": row["id"],
         "name": one_line(row["name"].as_str().unwrap_or("Project")),
         "pulled": row["pulled"].as_u64().unwrap_or_default(),
@@ -419,7 +420,44 @@ fn project_report(row: &Value) -> Value {
         "errors": row["errors"].as_array().into_iter().flatten().map(|error| {
             safe_message(error.as_str(), "Orka reported a project error.")
         }).collect::<Vec<_>>(),
-    })
+    });
+    if row["waitingForFirstPull"] == true {
+        report["waitingForFirstPull"] = json!(true);
+    }
+    let held = row["heldEdits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|edit| {
+            let id = Uuid::parse_str(edit["resourceId"].as_str()?).ok()?;
+            Some(json!({"resourceId":id.to_string(),
+                "kind":one_line(edit["kind"].as_str()?),
+                "logicalPath":one_line(edit["logicalPath"].as_str()?)}))
+        })
+        .collect::<Vec<_>>();
+    if !held.is_empty() {
+        report["heldEdits"] = json!(held);
+    }
+    report
+}
+
+/// The lines that say what a project's sync held back: a project that shares
+/// its local edits only after its first complete pull, and each local edit of
+/// a team item kept for review.
+pub(super) fn held_back(row: &Value) -> String {
+    let mut text = String::new();
+    if row["waitingForFirstPull"] == true {
+        text.push_str("Local edits are shared after this project's first complete pull.\n");
+    }
+    for edit in row["heldEdits"].as_array().into_iter().flatten() {
+        if let Some(path) = edit["logicalPath"].as_str() {
+            text.push_str(&format!(
+                "Held your edit of “{}” for review. It wasn't sent.\n",
+                one_line(path)
+            ));
+        }
+    }
+    text
 }
 
 fn desktop_failure(status: Option<i32>, error: &Value) -> Error {
@@ -450,4 +488,34 @@ fn safe_message(message: Option<&str>, fallback: &str) -> String {
 
 fn elapsed(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ITEM: &str = "6f1c9a52-3d4e-4b8a-9c21-7e5d0f3a8b14";
+
+    #[test]
+    fn a_report_says_what_a_project_s_sync_held_back() {
+        let row = json!({"id":ITEM,"name":"Work","pulled":1,"waitingForFirstPull":true,
+            "heldEdits":[{"resourceId":ITEM,"kind":"skill","logicalPath":"lint\nNext"},
+                {"resourceId":"not an ID","kind":"skill","logicalPath":"format"}]});
+        let report = project_report(&row);
+        assert_eq!(report["waitingForFirstPull"], true);
+        assert_eq!(
+            report["heldEdits"],
+            json!([{"resourceId":ITEM,"kind":"skill","logicalPath":"lint Next"}])
+        );
+        assert_eq!(
+            held_back(&report),
+            "Local edits are shared after this project's first complete pull.\n\
+             Held your edit of “lint Next” for review. It wasn't sent.\n"
+        );
+
+        let synced = project_report(&json!({"id":ITEM,"heldEdits":[]}));
+        assert_eq!(synced.get("waitingForFirstPull"), None);
+        assert_eq!(synced.get("heldEdits"), None);
+        assert_eq!(held_back(&synced), "");
+    }
 }

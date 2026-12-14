@@ -203,6 +203,7 @@ pub(super) fn run_link(
         ));
     }
     let mut summary = format!("{} pulled, {} pushed.\n", row["pulled"], row["pushed"]);
+    summary.push_str(&sync::held_back(row));
     if let Some(capture) = body["onlyMeCaptureError"].as_str() {
         summary.push_str(capture);
         summary.push('\n');
