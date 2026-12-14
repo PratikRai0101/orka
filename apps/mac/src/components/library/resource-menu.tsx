@@ -51,9 +51,10 @@ import { Icon } from "../ui/icon.js";
 import { MarkdownMarkIcon } from "../ui/icons.js";
 import { SessionLauncher } from "../sessions/session-launcher.js";
 import { SessionMessagesQuery } from "../sessions/use-session-messages.js";
-import type {
-  ResourceComparison,
-  ResourceView,
+import {
+  resourceInspection,
+  type ResourceComparison,
+  type ResourceView,
 } from "../reader/use-resource-view.js";
 import { sourcePath } from "../projects/project-sources.js";
 import { inactiveReason } from "../projects/project-inactive.js";
@@ -540,19 +541,18 @@ export function useBrowserHandoff() {
   };
 }
 
-/**
- * Where an item lives on this Mac: its repository folder, and, when asked
- * for, the files Copy local path reports. Neither exists off this Mac.
- */
-export function useLocalLocation(resource: ProjectResource, files: boolean) {
-  const context = useContext(ResourceMenuContext);
-  const scope = useWorkspaceScope();
+const localPaths = (
+  context: ResourceMenuContextValue | null,
+  scope: string,
+  resource: ProjectResource,
+) => {
   const project = context?.state.projects.find(
     (item) => item.id === resource.projectId,
   );
   const folder =
     (project && sourcePath(project, resource.sourceId)) || undefined;
-  const { data } = useQuery({
+  return {
+    folder,
     queryKey: [
       "local-paths",
       scope,
@@ -561,7 +561,6 @@ export function useLocalLocation(resource: ProjectResource, files: boolean) {
       resource.hash,
       folder,
     ],
-    enabled: files && Boolean(context && folder),
     queryFn: async () =>
       (
         await invoke<{ paths: string[] }>("resource_command", {
@@ -574,8 +573,37 @@ export function useLocalLocation(resource: ProjectResource, files: boolean) {
           },
         })
       ).paths,
-  });
+  };
+};
+
+/**
+ * Where an item lives on this Mac: its repository folder, and, when asked
+ * for, the files Copy local path reports. Neither exists off this Mac.
+ */
+export function useLocalLocation(resource: ProjectResource, files: boolean) {
+  const context = useContext(ResourceMenuContext);
+  const scope = useWorkspaceScope();
+  const { folder, ...query } = localPaths(context, scope, resource);
+  const { data } = useQuery({ ...query, enabled: files && Boolean(folder) });
   return { folder, files: data };
+}
+
+export function useRowIntent() {
+  const context = useContext(ResourceMenuContext);
+  const scope = useWorkspaceScope();
+  const client = useContext(QueryClientContext);
+  return (resource: ProjectResource) => {
+    void import("../reader/resource-detail.js");
+    if (!client) return;
+    if (resource.kind === "session")
+      return void SessionMessagesQuery.prefetch(client, scope, resource);
+    const { folder, ...paths } = localPaths(context, scope, resource);
+    if (folder && resource.kind !== "skill")
+      void client.query(paths).catch(() => {});
+    void client
+      .query(resourceInspection(scope, context?.state.deviceId, resource))
+      .catch(() => {});
+  };
 }
 
 export function resourceViewMenuActions(

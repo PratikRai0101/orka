@@ -1583,7 +1583,6 @@ function WorkspaceApp({
                     accessRequest={accessRequest}
                     resource={selected}
                     displayTitle={displayTitle(selected)}
-                    skillSummary={skillSummaries[skillSummaryKey(selected)]}
                     project={selectedProject}
                     user={state.user}
                     deviceId={state.deviceId}

@@ -8,7 +8,6 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import type { ProjectResource as Resource } from "../../types.js";
 import { IconButton } from "../ui/icon-button.js";
 import { Button } from "../ui/button.js";
@@ -47,8 +46,7 @@ import { sessionTree } from "../sessions/session-tree.js";
 import { IndexToolbar, useFilterCategories } from "./index-toolbar.js";
 import type { IndexStatus } from "../skills/skill-status.js";
 import { useMemberLabel } from "../access/member-names.js";
-import { SessionMessagesQuery } from "../sessions/use-session-messages.js";
-import { useWorkspaceScope } from "../platform/workspace-cache.js";
+import { useRowIntent } from "./resource-menu.js";
 
 export interface ResourceIndexProps {
   skillSummaries: SkillSummaries;
@@ -104,8 +102,7 @@ export function ResourceIndex({
   onOpen: openResource,
 }: ResourceIndexProps) {
   const memberName = useMemberLabel(user);
-  const client = useQueryClient();
-  const scope = useWorkspaceScope();
+  const rowIntent = useRowIntent();
   const { notify } = useToasts();
   const discoveryErrors = discoveryResult?.errors ?? [];
   const discoveryFailed = !resources.length && discoveryErrors.length > 0;
@@ -584,12 +581,7 @@ export function ResourceIndex({
             busy={kind === "skill" ? undefined : loading}
             focusResource={focusResource}
             onOpen={onOpen}
-            onRowIntent={
-              kind === "session"
-                ? (session) =>
-                    void SessionMessagesQuery.prefetch(client, scope, session)
-                : undefined
-            }
+            onRowIntent={rowIntent}
             titleTrailing={(resource) =>
               kind === "session" &&
               isFork(resource) && (

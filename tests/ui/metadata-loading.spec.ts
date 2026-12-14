@@ -173,6 +173,36 @@ test("Home settles failed and missing metadata into usable fallback rows", async
   );
 });
 
+test("Home reuses skill names read more than five minutes earlier", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await metadataLoadingFixture(page);
+  const skillReads = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as MetadataWindow).metadata.calls.filter(
+          ({ command }) => command === "inspect_resource",
+        ).length,
+    );
+  await page.evaluate(() => {
+    const state = (window as unknown as MetadataWindow).metadata;
+    state.held = false;
+    Object.values(state.finishes).forEach((finish) => finish());
+  });
+  const list = page.getByRole("list", { name: "Recently updated resources" });
+  const skill = list.getByRole("button", { name: /^Interface review 1/ });
+  await expect(skill).toBeVisible();
+  await expect.poll(skillReads).toBe(3);
+  await page.getByRole("button", { name: /^Skills/ }).click();
+  await expect(list).toHaveCount(0);
+  await page.clock.fastForward("06:00");
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(skill).toBeVisible();
+  await expect(list.locator(".home-update-title-skeleton")).toHaveCount(0);
+  expect(await skillReads()).toBe(3);
+});
+
 test("Home announces title errors in the existing status region", async ({
   page,
 }) => {

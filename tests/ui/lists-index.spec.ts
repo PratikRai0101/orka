@@ -459,6 +459,62 @@ test("hovering or focusing a session row prefetches its messages", async ({
   expect(await prefetched()).not.toContain("session-9");
 });
 
+test("hovering a plan row warms its peek path, its content and the reader, so opening them reads nothing again", async ({
+  page,
+}) => {
+  const readerRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/src/components/reader/resource-detail.tsx"))
+      readerRequests.push(request.url());
+  });
+  await open(page, "Plans");
+  const name = page.getByRole("button", {
+    name: "Release checklist for 0.3.19",
+    exact: true,
+  });
+  const id = await name.getAttribute("data-resource-id");
+  const reads = () =>
+    page.evaluate(() =>
+      (window as any).listsCalls.flatMap(
+        ({ name, args }: { name: string; args: any }) =>
+          name === "inspect_resource"
+            ? [`content ${args.id}`]
+            : name === "resource_command" && args.action === "paths"
+              ? [`path ${args.input.resourceId}`]
+              : [],
+      ),
+    );
+  expect(await reads()).toEqual([]);
+  expect(readerRequests).toEqual([]);
+  await name.hover();
+  await page.mouse.move(0, 0);
+  await expect
+    .poll(async () => (await reads()).sort())
+    .toEqual([`content ${id}`, `path ${id}`]);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await expect.poll(() => readerRequests.length).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (name: string, args: unknown) => {
+      if (name !== "inspect_resource" && name !== "resource_command")
+        return invoke(name, args);
+      w.listsCalls.push({ name, args });
+      return new Promise(() => {});
+    };
+  });
+  await name.hover();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "~/.claude/plans/release-checklist-for-0-3-19.md",
+  );
+  await name.click();
+  await expect(
+    page.getByRole("article", { name: "Rendered Markdown" }),
+  ).toContainText("Notes");
+  await expect(page.getByText("Loading content…")).toHaveCount(0);
+  expect((await reads()).sort()).toEqual([`content ${id}`, `path ${id}`]);
+});
+
 test("several hundred sessions list without a pager and scroll under a fixed toolbar", async ({
   page,
 }) => {

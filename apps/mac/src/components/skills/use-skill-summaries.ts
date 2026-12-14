@@ -1,45 +1,61 @@
 import { useEffect, useState } from "react";
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { invoke } from "../platform/product-command.js";
 import type { WorkspaceResource as Resource } from "../../types.js";
 import type { Inspection } from "../../types.js";
+import type { SkillMarkdown } from "./skill-markdown.js";
 
-export type SkillSummary = { name: string; description: string };
+export type SkillSummary = Omit<SkillMarkdown, "body">;
 export type SkillSummaries = Record<string, SkillSummary | null>;
 export const skillSummaryKey = (skill: Resource) =>
   `${skill.projectId}:${skill.resourceId}:${skill.revision}:${skill.files.find((file) => file.path === "SKILL.md")?.hash ?? ""}`;
-const cache = new Map<string, SkillSummary | null>();
-const pending = new Map<string, Promise<SkillSummary | null>>();
-const cacheKey = (scope: string, key: string) => JSON.stringify([scope, key]);
+const skillMarkdown = (scope: string, id: string, key: string) => ({
+  queryKey: ["skill-markdown", scope, key],
+  staleTime: Infinity,
+  gcTime: Infinity,
+  queryFn: async (): Promise<SkillSummary | null> => {
+    const value = await invoke<Inspection>("inspect_resource", {
+      id,
+      file: "SKILL.md",
+      conflictId: null,
+    });
+    if (value.content === null) return null;
+    const { readSkillMarkdown } = await import("./skill-markdown.js");
+    const { name, description, invalid } = readSkillMarkdown(value.content);
+    return { name, description, invalid };
+  },
+});
+const settledSummary = (
+  client: QueryClient,
+  scope: string,
+  { id, key }: { id: string; key: string },
+) => {
+  const state = client.getQueryState<SkillSummary | null>(
+    skillMarkdown(scope, id, key).queryKey,
+  );
+  return state?.status === "error" && state.data === undefined
+    ? null
+    : state?.data;
+};
 
-function loadSummary(id: string, key: string): Promise<SkillSummary | null> {
-  if (cache.has(key)) return Promise.resolve(cache.get(key)!);
-  if (pending.has(key)) return pending.get(key)!;
-  const request = invoke<Inspection>("inspect_resource", {
-    id,
-    file: "SKILL.md",
-    conflictId: null,
-  })
-    .then(async (value) => {
-      if (value.content === null) return null;
-      const { readSkillMarkdown } = await import("./skill-markdown.js");
-      const { name, description } = readSkillMarkdown(value.content);
-      return { name, description };
-    })
-    .catch(() => null)
-    .then((summary) => {
-      cache.set(key, summary);
-      if (cache.size > 500) cache.delete(cache.keys().next().value!);
-      return summary;
-    })
-    .finally(() => pending.delete(key));
-  pending.set(key, request);
-  return request;
+export function useSkillMetadata(skill: Resource, scope: string) {
+  const key = skill.kind === "skill" ? skillSummaryKey(skill) : "";
+  const { data } = useQuery({
+    ...skillMarkdown(scope, skill.resourceId, key),
+    enabled: Boolean(key),
+  });
+  return data ?? null;
 }
 
 export function useSkillSummaries(
   resources: Resource[],
   scope: string,
 ): SkillSummaries {
+  const client = useQueryClient();
   const manifest = JSON.stringify(
     resources
       .filter((resource) => resource.kind === "skill")
@@ -60,14 +76,20 @@ export function useSkillSummaries(
       scope,
       summaries: Object.fromEntries(
         items
-          .filter(({ key }) => cache.has(cacheKey(scope, key)))
-          .map(({ key }) => [key, cache.get(cacheKey(scope, key))!]),
+          .map((item) => [item.key, settledSummary(client, scope, item)])
+          .filter(([, summary]) => summary !== undefined),
       ),
     });
     async function worker() {
       while (!cancelled && index < items.length) {
         const item = items[index++];
-        const summary = await loadSummary(item.id, cacheKey(scope, item.key));
+        const settled = settledSummary(client, scope, item);
+        const summary =
+          settled !== undefined
+            ? settled
+            : await client
+                .query(skillMarkdown(scope, item.id, item.key))
+                .catch(() => null);
         if (!cancelled)
           setResult((current) => ({
             scope,
@@ -82,6 +104,6 @@ export function useSkillSummaries(
     return () => {
       cancelled = true;
     };
-  }, [manifest, scope]);
+  }, [client, manifest, scope]);
   return result.scope === scope ? result.summaries : {};
 }
