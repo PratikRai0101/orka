@@ -6,7 +6,7 @@ mod invites;
 use crate::{
     db::{self, Result},
     host::Completion,
-    native, projects, sync,
+    projects, sync,
 };
 use fs2::FileExt;
 use serde_json::{json, Value};
@@ -96,18 +96,17 @@ fn write_draft_in(db: &rusqlite::Connection, value: &Value) -> Result<()> {
     }
     db::set(db, "onboarding", value)
 }
-fn tools() -> Value {
-    json!({"claude":{"installed":native::binary("claude").is_ok()},"codex":{"installed":native::binary("codex").is_ok()}})
-}
 pub fn snapshot(db: &rusqlite::Connection) -> Result<Value> {
     let user = db::get(db, "user")?;
     let config = db::get(db, "config")?;
     let saved = read_draft()?;
     let matches = (saved["owner"].is_null() || saved["owner"] == user)
         && (saved["service"].is_null() || saved["service"] == config["apiUrl"]);
-    let completed = db::get(db, "onboardingComplete")? == true
-        || ((matches || user.is_null()) && !saved["draft"]["completedAt"].is_null());
     let has_projects = !db::rows(db, "SELECT value FROM projects LIMIT 1", &[])?.is_empty();
+    let reopened = matches && saved["draft"]["deferred"] == true && !has_projects;
+    let completed = !reopened
+        && (db::get(db, "onboardingComplete")? == true
+            || ((matches || user.is_null()) && !saved["draft"]["completedAt"].is_null()));
     let eligible = crate::host::get().profile() == "default"
         || (cfg!(debug_assertions) && saved["active"] == true);
     let active = eligible && !completed && (matches && saved["active"] == true || !has_projects);
@@ -122,9 +121,9 @@ pub fn snapshot(db: &rusqlite::Connection) -> Result<Value> {
     let draft = &saved["draft"];
     let setup = if matches
         && completed
-        && (draft["deferred"] == true
-            || ["syncing", "retrying", "offline", "sync-error"]
-                .contains(&draft["step"].as_str().unwrap_or("")))
+        && draft["deferred"] != true
+        && ["syncing", "retrying", "offline", "sync-error"]
+            .contains(&draft["step"].as_str().unwrap_or(""))
     {
         draft.clone()
     } else {
@@ -173,38 +172,19 @@ fn checkpoint(mut input: Value) -> Result<Value> {
     if ![
         "location",
         "profile",
-        "invite",
-        "background",
-        "background-off",
-        "partial-access",
-        "finish-setup",
-        "claude",
-        "codex",
+        "setup",
         "discover",
-        "folder",
         "scanning",
         "empty",
         "access-error",
+        "partial-access",
         "select",
-        "setup",
-        "methods",
-        "server-check",
-        "server-error",
-        "github",
-        "email",
-        "auth-error",
-        "email-code",
-        "review",
+        "sharing",
         "syncing",
-        "sync-error",
-        "offline",
         "retrying",
         "ready",
-        "projects",
-        "sharing",
-        "agents",
-        "prompt",
-        "welcome",
+        "offline",
+        "sync-error",
     ]
     .contains(&step)
         || input.to_string().len() > 1_000_000
@@ -221,9 +201,17 @@ fn checkpoint(mut input: Value) -> Result<Value> {
     if input["startedAt"].is_null() {
         input["startedAt"] = json!(db::now());
     }
-    let completed = !saved["draft"]["completedAt"].is_null();
+    let reopened = saved["draft"]["deferred"] == true;
+    let completed = !reopened && !saved["draft"]["completedAt"].is_null();
+    if let Some(fields) = input.as_object_mut() {
+        fields.remove("deferred");
+        fields.remove("completedAt");
+    }
     if completed {
         input["completedAt"] = saved["draft"]["completedAt"].clone();
+    }
+    if reopened {
+        db::set(&db, "onboardingComplete", &json!(false))?;
     }
     let same_scope = saved["owner"] == user && saved["service"] == config["apiUrl"];
     let receipts = if same_scope {
@@ -1356,16 +1344,6 @@ pub fn resume_sync() {
     });
 }
 
-fn setup_status() -> Result<Value> {
-    let db = db::open()?;
-    let mut status = tools();
-    for tool in ["claude", "codex"] {
-        status[tool]["seenAt"] = db::get(&db, &format!("hookSeen:{tool}"))?;
-    }
-    Ok(
-        json!({"hooks":status,"background":{"enabled":db::get(&db,"background")?==true,"running":db::daemon_running()?},"hidden":db::get(&db,"setupHidden")?,"completedAt":db::get(&db,"setupCompletedAt")?}),
-    )
-}
 fn check_discovered_folder(path: &Path) -> Option<bool> {
     match fs::metadata(path) {
         Ok(metadata) if metadata.is_dir() => Some(fs::read_dir(path).is_ok()),
@@ -1556,44 +1534,10 @@ pub(crate) async fn run_onboarding_command(
                 let _lock = crate::projects::lock()?;
                 runtime.block_on(crate::account_profile::load())
             }
-            "setup-status" => setup_status(),
-            "setup-hidden" => {
-                db::set(&db::open()?, "setupHidden", &input["hidden"])?;
-                setup_status()
-            }
-            "setup-completed" => {
-                db::set(&db::open()?, "setupCompletedAt", &json!(db::now()))?;
-                setup_status()
-            }
             "open-settings" => install::open_settings(input["kind"].as_str().unwrap_or("privacy")),
             #[cfg(feature = "desktop")]
             "background" => commands::set_background(true).map(background_result),
             "app-location" => install::location(),
-            "resume-setup" => {
-                let lock = sync_lock()?;
-                lock.try_lock_exclusive()
-                    .map_err(|_| "Wait for the current sync before reopening setup")?;
-                let _state_lock = state_lock()?;
-                ensure_context()?;
-                let db = db::open()?;
-                let mut saved = read_draft()?;
-                if saved["owner"] != db::get(&db, "user")?
-                    || saved["service"] != db::get(&db, "config")?["apiUrl"]
-                    || !saved["draft"]["completedAt"].is_string()
-                    || !(saved["draft"]["deferred"] == true
-                        || ["offline", "sync-error"]
-                            .contains(&saved["draft"]["step"].as_str().unwrap_or("")))
-                {
-                    return Err("There is no paused setup to resume".into());
-                }
-                saved["draft"]["completedAt"] = Value::Null;
-                saved["draft"]["deferred"] = json!(false);
-                saved["draft"]["at"] = Value::Null;
-                saved["active"] = json!(true);
-                db::set(&db, "onboardingComplete", &json!(false))?;
-                write_draft_in(&db, &saved)?;
-                Ok(json!({"ok":true}))
-            }
             "complete" => {
                 let _state_lock = state_lock()?;
                 let db = db::open()?;
@@ -1613,23 +1557,9 @@ pub(crate) async fn run_onboarding_command(
                 if !owner.is_string() || saved["owner"] != owner || saved["service"] != service {
                     return Err("Account or service changed. Reopen onboarding.".into());
                 }
-                let defer = input["defer"] == true;
-                if defer
-                    && (saved["draft"]["reviewed"] == true
-                        || ![
-                            "discover",
-                            "select",
-                            "review",
-                            "folder",
-                            "empty",
-                            "access-error",
-                            "partial-access",
-                        ]
-                        .contains(&saved["draft"]["step"].as_str().unwrap_or("")))
-                {
-                    return Err("Only setup that has not started syncing can be deferred".into());
+                if let Some(draft) = saved["draft"].as_object_mut() {
+                    draft.remove("deferred");
                 }
-                saved["draft"]["deferred"] = json!(defer);
                 saved["draft"]["completedAt"] = json!(db::now());
                 saved["active"] = json!(false);
                 write_draft_in(&db, &saved)?;
@@ -1637,9 +1567,7 @@ pub(crate) async fn run_onboarding_command(
                 if db::get(&db, "background")?.is_null() {
                     db::set(&db, "background", &json!(false))?;
                 }
-                if !defer {
-                    db::set(&db, "syncRequest", &json!(uuid::Uuid::new_v4().to_string()))?;
-                }
+                db::set(&db, "syncRequest", &json!(uuid::Uuid::new_v4().to_string()))?;
                 Ok(json!({"ok":true}))
             }
             _ => Err("Unknown onboarding action".into()),
@@ -1788,6 +1716,133 @@ mod tests {
         legacy["at"] = Value::Null;
         saved(legacy);
         assert!(snapshot(&db).unwrap()["home"].is_null());
+    }
+
+    #[test]
+    fn a_setup_an_older_build_put_off_reopens_only_while_the_account_has_no_project() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        let db = db::open().unwrap();
+        let service = "https://api.example.test";
+        db::set(&db, "user", &json!("u1")).unwrap();
+        db::set(&db, "config", &json!({"apiUrl": service})).unwrap();
+        let put_off = json!({"step":"review","selected":["/p"],
+            "projects":[{"path":"/p","name":"p"}],"reviewed":false,
+            "deferred":true,"completedAt":"2026-12-01T00:00:00Z"});
+        let saved = || {
+            write_draft(&json!({"active":false,"owner":"u1","service":service,"draft":put_off}))
+                .unwrap();
+            db::set(&db, "onboardingComplete", &json!(true)).unwrap();
+        };
+        saved();
+        let shown = snapshot(&db).unwrap();
+        assert_eq!(shown["active"], true);
+        assert_eq!(shown["draft"]["selected"], json!(["/p"]));
+        assert_eq!(shown["draft"]["step"], "review");
+        assert!(shown["setup"].is_null());
+        assert!(shown["home"].is_null());
+
+        let mut resumed = shown["draft"].clone();
+        resumed["step"] = json!("sharing");
+        checkpoint(resumed).unwrap();
+        let reopened = read_draft().unwrap();
+        assert_eq!(reopened["active"], true);
+        assert!(reopened["draft"]["completedAt"].is_null());
+        assert!(reopened["draft"]["deferred"].is_null());
+        assert_eq!(reopened["draft"]["selected"], json!(["/p"]));
+        assert_eq!(db::get(&db, "onboardingComplete").unwrap(), false);
+        assert_eq!(snapshot(&db).unwrap()["active"], true);
+
+        saved();
+        db::upsert(&db, "projects", "p1", "p1", &json!({"id":"p1","name":"p"})).unwrap();
+        let shown = snapshot(&db).unwrap();
+        assert_eq!(shown["active"], false);
+        assert!(shown["draft"].is_null());
+        assert!(shown["setup"].is_null());
+        assert!(shown["home"].is_null());
+    }
+
+    #[test]
+    fn progress_is_saved_only_with_the_steps_the_new_flow_uses_and_setup_cannot_be_put_off() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        let db = db::open().unwrap();
+        let service = "https://api.example.test";
+        db::set(&db, "user", &json!("u1")).unwrap();
+        db::set(&db, "config", &json!({"apiUrl": service})).unwrap();
+        for step in [
+            "location",
+            "profile",
+            "setup",
+            "discover",
+            "scanning",
+            "empty",
+            "access-error",
+            "partial-access",
+            "select",
+            "sharing",
+            "syncing",
+            "retrying",
+            "ready",
+            "offline",
+            "sync-error",
+        ] {
+            checkpoint(json!({"step":step,"projects":[],"selected":[]})).unwrap();
+        }
+        for step in [
+            "review",
+            "folder",
+            "projects",
+            "background",
+            "background-off",
+            "finish-setup",
+            "invite",
+            "claude",
+            "codex",
+            "agents",
+            "prompt",
+            "welcome",
+            "methods",
+            "server-check",
+            "server-error",
+            "github",
+            "email",
+            "auth-error",
+            "email-code",
+        ] {
+            assert!(checkpoint(json!({"step":step})).is_err(), "{step}");
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let context = json!({"user":"u1","service":service});
+        let call = |action: &str, input: Value| {
+            runtime.block_on(onboarding_command(
+                action.into(),
+                input,
+                Some(context.clone()),
+            ))
+        };
+        for action in [
+            "resume-setup",
+            "setup-status",
+            "setup-hidden",
+            "setup-completed",
+        ] {
+            assert_eq!(
+                call(action, json!({})).unwrap_err(),
+                "Unknown onboarding action"
+            );
+        }
+        call(
+            "checkpoint",
+            json!({"step":"sharing","projects":[],"selected":[]}),
+        )
+        .unwrap();
+        call("complete", json!({"defer":true})).unwrap();
+        let finished = read_draft().unwrap();
+        assert!(finished["draft"]["completedAt"].is_string());
+        assert!(finished["draft"]["deferred"].is_null());
+        assert!(db::get(&db, "syncRequest").unwrap().is_string());
+        assert_eq!(db::get(&db, "onboardingComplete").unwrap(), true);
     }
 
     #[test]

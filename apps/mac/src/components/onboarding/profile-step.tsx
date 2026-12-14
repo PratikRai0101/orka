@@ -13,7 +13,10 @@ import {
   OnboardingShell,
   onboardingArt,
 } from "../ui/onboarding/shell.js";
-import { useOnboardingToast } from "../ui/onboarding/toast.js";
+import {
+  useOnboardingToast,
+  useOnboardingToastKind,
+} from "../ui/onboarding/toast.js";
 import {
   onboardingEvents,
   useOnboardingStep,
@@ -225,6 +228,7 @@ export function ProfileStep({
   const dirty = useRef(false);
   const active = useRef(true);
   const toast = useOnboardingToast();
+  const nameMissing = useOnboardingToastKind() === "name_missing";
   const step = useOnboardingStep("profile");
   useEffect(() => {
     active.current = true;
@@ -253,12 +257,17 @@ export function ProfileStep({
   const submit = async () => {
     if (waiting || !described) return;
     if (!name.trim()) {
-      toast.show({ kind: "name_missing", message: "Enter your name." });
+      toast.show({
+        kind: "name_missing",
+        message: "Enter your name.",
+        sticky: true,
+      });
       nameField.current?.focus();
       return;
     }
     toast.clear();
     onboardingEvents.control("profile", "continue");
+    step.completeOnLeave();
     const saved = await onSave({
       displayName: name.trim(),
       jobRole: role,
@@ -267,8 +276,9 @@ export function ProfileStep({
       avatarData: photo,
       avatarUrl: photo ? null : (profile?.avatarUrl ?? null),
     });
-    if (saved) step.completed();
-    else if (active.current)
+    if (saved) return;
+    step.stay();
+    if (active.current)
       toast.show({
         kind: "profile_save",
         message: "Couldn’t save your profile.",
@@ -382,6 +392,7 @@ export function ProfileStep({
               maxLength={80}
               autoComplete="name"
               aria-required="true"
+              aria-invalid={nameMissing || undefined}
               value={name}
               onChange={(event) => {
                 edit();

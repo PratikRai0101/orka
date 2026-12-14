@@ -1308,7 +1308,6 @@ const states: Record<string, State> = {
 };
 const sizes = {
   regular: { width: 1160, height: 800 },
-  compact: { width: 900, height: 640 },
 };
 
 async function behavior(page: Page, state: State, surface: Locator) {

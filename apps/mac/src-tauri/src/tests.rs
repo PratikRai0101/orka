@@ -4009,43 +4009,6 @@ fn sharing_changed_after_sync_started_reaches_connected_projects_and_keeps_the_j
 }
 
 #[test]
-fn deferred_setup_resumes_its_saved_selection_without_starting_sync() {
-    let f = Fixture::new();
-    let service = "http://127.0.0.1:1";
-    let user = db::get(&f.db, "user").unwrap();
-    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
-    let context = json!({"user":user,"service":service});
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let call = |action: &str, input: Value, scope: Value| {
-        runtime.block_on(crate::onboarding::onboarding_command(
-            action.into(),
-            input,
-            Some(scope),
-        ))
-    };
-    let draft = json!({"step":"review","selected":[f.root],
-        "projects":[{"path":f.root,"name":"test"}],"reviewed":false});
-    call("checkpoint", draft.clone(), context.clone()).unwrap();
-    call("complete", json!({"defer":true}), context.clone()).unwrap();
-    let snapshot = crate::onboarding::snapshot(&f.db).unwrap();
-    assert_eq!(snapshot["active"], false);
-    assert_eq!(snapshot["setup"]["selected"], draft["selected"]);
-    assert!(db::get(&f.db, "syncRequest").unwrap().is_null());
-    assert!(call(
-        "resume-setup",
-        json!({}),
-        json!({"user":"another","service":service})
-    )
-    .is_err());
-    call("resume-setup", json!({}), context).unwrap();
-    let resumed = crate::onboarding::snapshot(&f.db).unwrap();
-    assert_eq!(resumed["active"], true);
-    assert_eq!(resumed["draft"]["selected"], draft["selected"]);
-    assert_eq!(resumed["draft"]["step"], "review");
-    assert!(db::get(&f.db, "syncRequest").unwrap().is_null());
-}
-
-#[test]
 fn broken_skill_and_stale_binding_do_not_block_healthy_files_or_queue_deletions() {
     let f = Fixture::new();
     let broken = f.root.join(".agents/skills/broken");

@@ -20,7 +20,7 @@ Choose radius and depth from shared tokens. Use small radii for details, control
 
 ## Layout
 
-Check the normal 1160 × 800 desktop and the 900 × 640 minimum without horizontal scrolling. Keep the project picker at the bottom of the sidebar and controls aligned across collection states. Truncate long names while preserving access to the full name.
+Check the 1160 × 800 desktop, which is also the minimum window size, without horizontal scrolling. Keep the project picker at the bottom of the sidebar and controls aligned across collection states. Truncate long names while preserving access to the full name.
 
 ## Components
 

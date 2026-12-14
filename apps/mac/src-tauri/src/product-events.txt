@@ -5,16 +5,6 @@ api auth_signin_failed method=password,github,magic_link,pkce
 desktop,dashboard auth_signin_cancelled
 desktop auth_recovery_completed
 desktop,dashboard auth_signout_completed
-desktop onboarding_started
-desktop onboarding_step_viewed step=location,profile,discover,scanning,empty,access_error,folder,partial_access,select,review,syncing,retrying,ready,offline,sync_error,background,background_off,finish_setup,invite,claude,codex
-desktop onboarding_discovery_completed result_count=zero,one,several
-desktop onboarding_selection_confirmed
-desktop onboarding_sync_started
-desktop onboarding_sync_completed
-desktop onboarding_sync_failed
-desktop onboarding_deferred
-desktop onboarding_resumed
-desktop onboarding_completed
 desktop onboarding_step_shown step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join
 desktop onboarding_step_completed step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join time=under_10s,under_30s,under_1m,under_3m,under_10m,over_10m
 desktop onboarding_step_skipped step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join time=under_10s,under_30s,under_1m,under_3m,under_10m,over_10m

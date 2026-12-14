@@ -155,11 +155,30 @@
   gap: 12px;
   width: 100%;
 }
+.ob-setup {
+  min-height: 0;
+}
 .ob-setup__section {
   display: flex;
+  flex-shrink: 0;
   flex-direction: column;
   gap: 20px;
   width: 100%;
+}
+.ob-setup__section--invites {
+  flex-shrink: 1;
+  min-height: 0;
+}
+.ob-setup__section--invites > .ob-setup__cards {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.ob-setup__section--invites > .ob-setup__cards::-webkit-scrollbar {
+  display: none;
+}
+.ob-setup__section--invites .ob-choice:focus-visible {
+  outline-offset: -2px;
 }
 .ob-setup__section > p {
   margin: 0;

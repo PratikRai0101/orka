@@ -930,13 +930,10 @@
         "apps/mac/src/components/sync/sync-panel-model.ts",
         "apps/mac/src/components/ui/toast-copy.ts",
         "apps/mac/src/components/access/governance-dialog.tsx",
-        "apps/mac/src/components/onboarding/recovery-step.tsx",
-        "apps/mac/src/components/onboarding/use-onboarding.ts",
         "apps/mac/src/components/settings/settings-danger.tsx",
         "apps/mac/src/components/settings/settings-members.tsx",
         "apps/mac/src/components/settings/settings-modal.tsx",
         "apps/mac/src/components/settings/settings-permissions.tsx",
-        "apps/mac/src/components/account/sign-in-form.tsx",
         "apps/mac/src/components/sharing/reviews-page.tsx",
         "apps/mac/src/components/skills/skill-review-overlay.tsx",
         "apps/mac/src/components/projects/use-repositories.ts"
@@ -948,7 +945,6 @@
     {
       "files": [
         "apps/mac/src/components/updates/desktop-updates.tsx",
-        "apps/mac/src/components/account/onboarding-auth-layout.tsx",
         "apps/mac/src/components/ui/web-link.tsx"
       ],
       "rules": {

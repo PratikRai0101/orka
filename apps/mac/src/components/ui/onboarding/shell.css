@@ -290,9 +290,7 @@
 .ob-shell input.ob-input[aria-invalid="true"] {
   border-color: var(--red-text);
 }
-.ob-shell input.ob-input--muted,
-.ob-shell input.ob-input--muted[aria-invalid="true"] {
-  border-color: var(--border-default);
+.ob-shell input.ob-input--muted {
   color: var(--text-tertiary);
 }
 .ob-tile {

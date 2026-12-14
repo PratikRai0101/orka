@@ -70,6 +70,7 @@ export function OnboardingToastProvider({
 }
 
 export const useOnboardingToast = () => useContext(ApiContext);
+export const useOnboardingToastKind = () => useContext(CurrentContext)?.kind;
 
 export function OnboardingToastSlot({ floating }: { floating?: boolean }) {
   const current = useContext(CurrentContext);

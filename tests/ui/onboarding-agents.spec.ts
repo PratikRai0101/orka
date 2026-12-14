@@ -344,5 +344,5 @@ test("joining from an invite lands on the agents and ends in the joined project"
   await page.getByRole("button", { name: "Open Thencee" }).click();
   await expect
     .poll(async () => (await actions(page, "complete")).at(-1))
-    .toMatchObject({ defer: false });
+    .toEqual({});
 });

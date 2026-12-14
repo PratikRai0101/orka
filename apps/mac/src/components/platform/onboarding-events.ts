@@ -49,29 +49,45 @@ export const onboardingEvents = {
   },
 };
 
+type StepEnd = "onboarding_step_completed" | "onboarding_step_skipped";
+type OpenStep = { step: OnboardingScreen; at: number };
+
+function endStep(current: OpenStep, event: StepEnd) {
+  productActionOrHold()(
+    event,
+    current.step,
+    timeBucket(Date.now() - current.at),
+  );
+}
+
 export function useOnboardingStep(step: OnboardingScreen) {
-  const open = useRef<{ step: OnboardingScreen; at: number } | null>(null);
+  const open = useRef<OpenStep | null>(null);
+  const leaving = useRef(false);
   useEffect(() => {
     open.current = { step, at: Date.now() };
     productActionOrHold()("onboarding_step_shown", step);
     return () => {
+      const current = open.current;
       open.current = null;
+      if (current && leaving.current)
+        endStep(current, "onboarding_step_completed");
+      leaving.current = false;
     };
   }, [step]);
-  const close = (
-    event: "onboarding_step_completed" | "onboarding_step_skipped",
-  ) => {
+  const close = (event: StepEnd) => {
     const current = open.current;
     if (!current) return;
     open.current = null;
-    productActionOrHold()(
-      event,
-      current.step,
-      timeBucket(Date.now() - current.at),
-    );
+    endStep(current, event);
   };
   return {
     completed: () => close("onboarding_step_completed"),
     skipped: () => close("onboarding_step_skipped"),
+    completeOnLeave: () => {
+      leaving.current = true;
+    },
+    stay: () => {
+      leaving.current = false;
+    },
   };
 }

@@ -38,7 +38,6 @@ const scenes: Record<string, (page: Page) => Promise<void>> = {
 };
 const sizes = {
   regular: { width: 1160, height: 800 },
-  compact: { width: 900, height: 640 },
 };
 
 for (const [scene, open] of Object.entries(scenes))

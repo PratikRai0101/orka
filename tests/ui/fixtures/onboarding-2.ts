@@ -2,6 +2,8 @@ import type { Page } from "@playwright/test";
 
 export interface SignedOutOptions {
   startup?: "pending" | "failed";
+  /** The browser refuses to open the Terms and Privacy Policy links. */
+  legal?: "fail";
   /** null keeps sign-in options loading. */
   methods?: { github?: boolean; emailCode?: boolean; password?: boolean } | null;
   selfHosted?: boolean;
@@ -29,9 +31,31 @@ export interface SignedOutOptions {
     | "syncing"
     | "ready"
     | "offline"
-    | "sync-error";
+    | "sync-error"
+    /** Saved by older builds, which the app maps to the new steps. */
+    | "scanning"
+    | "folder"
+    | "projects"
+    | "review"
+    | "retrying"
+    | "background"
+    | "background-off"
+    | "claude"
+    | "codex"
+    | "finish-setup"
+    | "invite";
   /** Merged over the saved onboarding draft. */
   draft?: Record<string, unknown>;
+  /** The saved draft outlives a reload, as the native one does. */
+  keep?: boolean;
+  /** Calls that wait for release(page), one entry per call: an action, or "discover-folder" for reading a chosen folder. */
+  hold?: string[];
+  /** The history scan stopped early. */
+  partial?: "truncated" | "incomplete";
+  /** What checking saved folders finds, by path: false needs access, null is gone, "history" is gone unless it was picked. Others are readable. */
+  checks?: Record<string, boolean | null | "history">;
+  /** Projects the account can already see. */
+  catalog?: Record<string, unknown>[];
   /** History the scan finds; null fails it, "pending" never answers. */
   discover?: ProjectRow[] | null | "pending";
   /** What a chosen folder holds, by path; null fails the read. */
@@ -101,6 +125,8 @@ export interface SignedOutOptions {
     teammates?: string[];
     /** A shared skill from this teammate is in acme-web. */
     skillFrom?: string;
+    /** Local changes in acme-web waiting for review, which Reviews lists. */
+    drafts?: Record<string, unknown>[];
   };
   /** What turning on background sync answers; "pending" never answers. */
   background?: "on" | "login-item" | "fail" | "pending";
@@ -125,6 +151,12 @@ export interface ProjectRow {
   lastActiveAt?: number;
   created?: boolean;
   folderPick?: boolean;
+  relevance?: number;
+  repository?: string;
+  worktreePaths?: string[];
+  linkedWorktreePaths?: string[];
+  projectId?: string;
+  status?: string;
 }
 
 /** The moment the Projects frames were drawn at, which their dates imply. */
@@ -221,6 +253,8 @@ export type OnboardingWindow = Window & {
     options: SignedOutOptions;
     copied: string[];
     link: string | null;
+    held: (() => void)[];
+    connected: (() => void) | null;
   };
 };
 
@@ -252,11 +286,42 @@ export const openLink = (page: Page, link: string) =>
     (window as unknown as OnboardingWindow).onboarding2.link = link;
   }, link);
 
+/** Answers every held call; later calls are not held. */
+export const release = (page: Page) =>
+  page.evaluate(() => {
+    (window as unknown as OnboardingWindow).onboarding2.held
+      .splice(0)
+      .forEach((resume) => resume());
+  });
+
+export const heldCalls = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as OnboardingWindow).onboarding2.held.length,
+  );
+
+/** Native confirms that sync attached a project folder. */
+export const confirmConnection = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as OnboardingWindow).onboarding2.connected?.(),
+  );
+
+const keptDraft = "onboarding-2-draft";
+/** The draft as last saved, when options.keep is set. */
+export const savedDraft = (page: Page) =>
+  page.evaluate(
+    (key) =>
+      JSON.parse(sessionStorage.getItem(key) ?? "null") as Record<
+        string,
+        unknown
+      > | null,
+    keptDraft,
+  );
+
 export const cloud = "https://api.tryorca.ai";
 
 export async function signedOut(page: Page, options: SignedOutOptions = {}) {
   await page.addInitScript(
-    ({ options, cloud, library, acmeWeb }) => {
+    ({ options, cloud, library, acmeWeb, kept }) => {
       const calls: [string, Record<string, unknown>][] = [];
       const copied: string[] = [];
       const control = {
@@ -264,6 +329,18 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
         options,
         copied,
         link: null as string | null,
+        held: [] as (() => void)[],
+        connected: null as (() => void) | null,
+      };
+      const restored = options.keep
+        ? (JSON.parse(sessionStorage.getItem(kept) ?? "null") as Record<
+            string,
+            unknown
+          > | null)
+        : null;
+      const keep = () => {
+        if (options.keep && state.onboarding)
+          sessionStorage.setItem(kept, JSON.stringify(state.onboarding.draft));
       };
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
@@ -340,7 +417,8 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                 },
               },
             ]
-          : [],
+          : (options.catalog ?? []),
+        ...(home?.drafts && { drafts: home.drafts }),
         resources: home
           ? [
               ...library,
@@ -402,14 +480,14 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                 active: true,
                 completed: false,
                 draft: options.step
-                  ? ({
+                  ? (restored ?? {
                       step: options.step,
                       projects: [],
                       selected: [],
                       folder: "",
                       setup: options.setup,
                       ...options.draft,
-                    } as Record<string, unknown>)
+                    })
                   : null,
                 setup: null,
                 home: null as Record<string, unknown> | null,
@@ -434,6 +512,8 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                 throw new Error("Its local data wouldn’t open.");
               return { ...state };
             }
+            if (command === "open_legal_link" && options.legal === "fail")
+              throw new Error("problem:other");
             if (command === "invite_preview") {
               if (options.preview === "pending") await never();
               return options.preview ?? { status: "unsupported" };
@@ -449,6 +529,22 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                 url: "https://thencee.com/j/8fK2mQ4v9",
               };
             if (command === "cancel_project_setup") return null;
+            if (
+              command === "governance_command" &&
+              args.action === "catalog" &&
+              home?.drafts
+            )
+              return {
+                governed: true,
+                owner: true,
+                policyRevision: 1,
+                policy: {},
+                access: {},
+                members: [],
+                memberRules: [],
+                resourceCount: 0,
+                requests: [],
+              };
             if (
               command === "repository_command" &&
               args.action === "capabilities"
@@ -538,6 +634,15 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
             }
             if (command === "onboarding_command") {
               const input = (args.input ?? {}) as Record<string, unknown>;
+              const held = options.hold?.indexOf(
+                args.action === "discover" && typeof input.path === "string"
+                  ? "discover-folder"
+                  : String(args.action),
+              );
+              if (held !== undefined && held >= 0) {
+                options.hold!.splice(held, 1);
+                await new Promise<void>((resume) => control.held.push(resume));
+              }
               if (args.action === "discover") {
                 const found =
                   typeof input.path === "string"
@@ -545,7 +650,29 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                     : options.discover;
                 if (found === "pending") await new Promise(() => {});
                 if (found === null) throw new Error("problem:other");
+                if (typeof input.path !== "string" && options.partial)
+                  return { projects: found ?? [], [options.partial]: true };
                 return { projects: found ?? [] };
+              }
+              if (
+                args.action === "check-discovered-folders" &&
+                options.checks
+              ) {
+                const checks = options.checks;
+                const asHistory = (input.historyPaths ?? []) as string[];
+                return Object.fromEntries(
+                  (input.paths as string[]).map((path) => {
+                    const found = path in checks ? checks[path] : true;
+                    return [
+                      path,
+                      found === "history"
+                        ? asHistory.includes(path)
+                          ? null
+                          : true
+                        : found,
+                    ];
+                  }),
+                );
               }
               if (args.action === "default-folder")
                 return { path: "/Users/alex/Developer" };
@@ -562,20 +689,25 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                 return { matches: {}, catalog: [], ...options.reviewed };
               }
               if (args.action === "batch-sync") {
+                const channel = args.onConnectionConfirmed as
+                  { onmessage: (confirmed: boolean) => void } | undefined;
+                if (channel) control.connected = () => channel.onmessage(true);
                 if (!options.sync || !state.onboarding)
                   await new Promise(() => {});
-                else
-                  return Object.assign(
-                    state.onboarding.draft as object,
-                    options.sync,
-                  );
+                else {
+                  Object.assign(state.onboarding.draft as object, options.sync);
+                  keep();
+                  return state.onboarding.draft;
+                }
               }
               if (args.action === "progress")
                 return { ...state.onboarding?.draft, ...options.job };
-              if (args.action === "adjust")
-                return state.onboarding
-                  ? Object.assign(state.onboarding.draft as object, input)
-                  : {};
+              if (args.action === "adjust") {
+                if (!state.onboarding) return {};
+                Object.assign(state.onboarding.draft as object, input);
+                keep();
+                return state.onboarding.draft;
+              }
               if (args.action === "agents")
                 return {
                   hosted: {
@@ -651,6 +783,7 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
               if (args.action === "checkpoint") {
                 fail(options.checkpoint);
                 if (state.onboarding) state.onboarding.draft = input;
+                keep();
                 return input;
               }
               if (args.action === "complete") {
@@ -685,6 +818,7 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
       cloud,
       library: homeLibrary,
       acmeWeb: history.find((project) => project.name === "acme-web")!,
+      kept: keptDraft,
     },
   );
   await page.goto("/");

@@ -156,7 +156,7 @@ export function AgentsStep({
   onBack: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  useOnboardingStep("agents");
+  const step = useOnboardingStep("agents");
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
   }, []);
@@ -184,6 +184,7 @@ export function AgentsStep({
             className="ob-skip"
             onClick={() => {
               onboardingEvents.control("agents", "skip");
+              step.skipped();
               onSkip();
             }}
           >
@@ -194,6 +195,7 @@ export function AgentsStep({
             disabled={!ready}
             onClick={() => {
               onboardingEvents.control("agents", "continue");
+              step.completed();
               onContinue();
             }}
           >

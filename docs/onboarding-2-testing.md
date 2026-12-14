@@ -8,23 +8,23 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 
 ## The flow
 
-- [ ] A new account goes through 11 steps in order: Sign in, Profile, Setup choice, Pick a project, Select what to share, Connect agents, Try a prompt, Invite team, Welcome, Home with the setup checklist, Background sync modal.
+- [x] A new account goes through 11 steps in order: Sign in, Profile, Setup choice, Pick a project, Select what to share, Connect agents, Try a prompt, Invite team, Welcome, Home with the setup checklist, Background sync modal. `tests/ui/onboarding-walk.spec.ts` walks the team, “Just for me” and invited paths from sign-in to the background sync modal, pressing each main button.
 - [x] Choosing “Just for me” skips Invite team and nothing else. `tests/ui/onboarding-invite.spec.ts`: it finishes from Try a prompt and never asks who is invited.
-- [ ] Back returns to the previous step with every earlier choice still in place.
-- [ ] Quitting mid-flow and reopening resumes at the same step.
+- [x] Back returns to the previous step with every earlier choice still in place. `tests/ui/onboarding-walk.spec.ts`, on every step of the team path.
+- [x] Quitting mid-flow and reopening resumes at the same step. `tests/ui/onboarding-walk.spec.ts` reopens on every step from Profile to Welcome with the draft as saved. A setup saved by an older build opens on the step that replaced its own (`flow.test.ts`, `tests/ui/onboarding-legacy-drafts.spec.ts`).
 
-- [ ] There is no “Set up later” anywhere; the only skips are “Skip” on Connect agents and “Do this later” on Try a prompt.
-- [ ] Onboarding cannot be finished with no project picked or created.
+- [x] There is no “Set up later” anywhere; the only skips are “Skip” on Connect agents and “Do this later” on Try a prompt. `tests/ui/onboarding-walk.spec.ts` checks every control on all three paths; `tests/ui/onboarding-copy.spec.ts` checks every designed state.
+- [x] Onboarding cannot be finished with no project picked or created. `tests/ui/onboarding-walk.spec.ts`. A setup an older build put off reopens while the account has no project (native test).
 
 ## Window and layout
 
-- [ ] The window opens at 1160×800, split 660 (onboarding) and 500 (visual panel).
-- [ ] The window cannot be resized to 900×640. **(gap: new minimum not chosen)**
-- [ ] On every stacked screen the content starts 44px below the header, the heading is followed by content at 16px, and blocks are 12px apart.
+- [x] The window opens at 1160×800, split 660 (onboarding) and 500 (visual panel). `tests/ui/onboarding-layout.spec.ts`, on every split screen; `tests/window-size.test.ts` for the window.
+- [x] The window cannot be resized to 900×640. `tests/window-size.test.ts`: the Mac, Linux and Windows windows all have a 1160×800 minimum.
+- [x] On every stacked screen the content starts 44px below the header, the heading is followed by content at 16px, and blocks are 12px apart. `tests/ui/onboarding-layout.spec.ts`, on 12 screens. Labelled groups follow their frames: 20px on Profile and between per-project groups on Sharing, 12px between the invite groups on Setup, 24px above “Invited”.
 - [x] Startup and location screens are full-window with one centred block and no visual panel.
-- [ ] No content drifts or overlaps when a state changes; the footer buttons stay in the same place across steps.
-- [ ] Long lists scroll inside their block and fade at the bottom, never cut off mid-row.
-- [ ] Every right-panel visual is different from the others and shows none of the person’s real data.
+- [ ] No content drifts or overlaps when a state changes; the footer buttons stay in the same place across steps. Not met where the frames draw a change: the sync pill moves content 12px, a chosen Setup card grows 2px, and a toast lifts the footer buttons 1px. `tests/ui/onboarding-layout.spec.ts` checks every other change moves nothing, and that the footer buttons stay put. Copying a prompt on Try a prompt moved the rows below it and re-wrapped the prompt until 2026-12-11; it now moves nothing at either size. Overlap fixed in milestone 9: with three invites, Setup’s last card covered the footer.
+- [x] Long lists scroll inside their block and fade at the bottom, never cut off mid-row. `tests/ui/onboarding-layout.spec.ts`: projects, agents and the Invited list, at both sizes. The Invited list at 1160×800 cuts one row’s 1px divider just outside the fade.
+- [ ] Every right-panel visual is different from the others and shows none of the person’s real data. Not tested: no check compares the pictures with each other. They are fixed pictures with the sample names the frames draw, and none reads the person’s data.
 
 ## Startup and location
 
@@ -73,7 +73,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 - [x] Creating makes a real folder at the chosen place and a project with the same name, and the list shows it selected with “1 of 1 selected”. The folder is made by the native `create-folder` action (native test); the list is checked with a fixture. The project itself is made when sharing starts, as for any other folder.
 - [x] Cancelling the sheet returns to “No projects found” with nothing created.
 - [ ] A folder name that already exists, or a place that can’t be written to, shows the system’s own error and creates nothing. Nothing is created (native test). The message is Thencee’s own, in the footer toast, because the dialog replaced the macOS sheet.
-- [ ] A created project can be carried through sharing, agents and a first prompt like any other. Not yet checked: those steps arrive in milestones 4 to 6.
+- [x] A created project can be carried through sharing, agents and a first prompt like any other. Not yet checked: those steps arrive in milestones 4 to 6. `tests/ui/onboarding-walk.spec.ts`: the “Just for me” walk creates its project and finishes with `onboarding_finished:solo:created:c`.
 
 ## Sharing
 
@@ -99,7 +99,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 - [x] Clicking the pill during onboarding does nothing.
 - [x] No sync problem disables a main button on any step.
 - [x] The same pill, in the same state, is in the Home header after onboarding. It shows while the first sync runs or needs attention, and the header goes back to its usual status once that sync is done.
-- [ ] Every sync problem can be seen in detail and fixed from Home. **(gap: Home sync panel not designed)** Not designed. The Home pill opens the existing sync panel, which lists each problem with its own action; its “Resume” rows still open the old recovery screens until those go in milestone 9.
+- [ ] Every sync problem can be seen in detail and fixed from Home. **(gap: Home sync panel not designed)** Not designed. The Home pill opens the existing sync panel, which lists each problem with its own action. Since milestone 9 the “Resume” rows are gone; a changed folder connection and what was kept on this Mac have no detail or fix there.
 
 ## Connect agents
 
@@ -115,7 +115,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 
 ## Try a prompt
 
-- [x] Three prompts are listed, and “Copy” puts the exact text on the clipboard and shows “Copied” on that row only.
+- [x] Three prompts are listed, and “Copy” puts the exact text on the clipboard and shows “Copied” on that row only. Nothing moves and no prompt re-wraps when it is copied (`tests/ui/onboarding-layout.spec.ts`, at 1160×800 and 1440×900).
 - [x] The pill reads “Waiting for your agent” until an agent makes a call, then “Agent connected”. **(gap: no first-call signal today)** A local agent’s calls are seen on the Mac; a hosted agent’s need orka-api with the agent activity endpoint.
 - [x] After a wait with no call, the pill reads “No call yet” and “Do this later” appears. **(assumed: wait length not chosen)** The wait is one minute.
 - [x] An expired agent sign-in shows “Agent sign-in expired”. Shown when the only agent is a hosted one whose connection has expired.
@@ -153,24 +153,24 @@ Tests are in `tests/ui/onboarding-invite.spec.ts` unless a line names another.
 
 ## Full screen
 
-- [ ] Going full screen (1440×900 and above) on any step matches the 1440×900 design for that state: nothing stretches, overlaps or leaves the visual panel cut off.
-- [ ] Leaving full screen returns to the 1160×800 layout with no state lost.
+- [x] Going full screen (1440×900 and above) on any step matches the 1440×900 design for that state: nothing stretches, overlaps or leaves the visual panel cut off. `tests/ui/onboarding-layout.spec.ts`, on 14 screens and Welcome, at 1440×900 and 1728×1117.
+- [x] Leaving full screen returns to the 1160×800 layout with no state lost. `tests/ui/onboarding-layout.spec.ts`: Profile, project ticks, sharing choices, invite pills with a toast, and a connected agent.
 
 ## Errors
 
-- [ ] Every error shows as a toast at the bottom left of the onboarding side, with a warning icon; no red text appears under a field or beside a button.
-- [ ] A retryable failure (couldn’t save, couldn’t send, couldn’t save connection) has “Try again” in the toast, and pressing it retries.
-- [ ] A toast for a failed action leaves after a few seconds; a toast for bad input stays until the input is fixed. **(assumed)**
-- [ ] A second error replaces the first toast; they never stack. **(assumed)**
-- [ ] The toast is announced by VoiceOver and its action can be reached with the keyboard.
-- [ ] The toast never covers the main button or the back button, at 1160×800 or full screen.
-- [ ] The bad field or pill keeps its red outline while the toast shows.
+- [x] Every error shows as a toast at the bottom left of the onboarding side, with a warning icon; no red text appears under a field or beside a button. `tests/ui/onboarding-errors.spec.ts`, for all 22 errors.
+- [x] A retryable failure (couldn’t save, couldn’t send, couldn’t save connection) has “Try again” in the toast, and pressing it retries. `tests/ui/onboarding-errors.spec.ts`: Try again by Tab and Enter, and by Space, makes the call again. A failed agent connection keeps Retry on its row instead.
+- [x] A toast for a failed action that holds up the step stays until Try again works or something on the step changes: profile not saved, setup choice not saved, invite not joined, projects not checked, folder not made (decided 2026-12-11). Any other failed-action toast leaves after a few seconds; a toast for bad input stays until the input is fixed. `tests/ui/onboarding-errors.spec.ts`: each of the five stays past 30 seconds and a failed Try again, then leaves when Try again works and, separately, when something on the step changes. The other failed-action toasts leave after five seconds, and every bad-input toast stays until fixed (“Enter your name.” left on its own before milestone 9).
+- [x] A second error replaces the first toast; they never stack. **(assumed)** `tests/ui/onboarding-errors.spec.ts`, on Invite, Pick a project and Sign in.
+- [x] The toast is announced by VoiceOver and its action can be reached with the keyboard. `tests/ui/onboarding-errors.spec.ts`: an assertive live region that is in place before the error, and Try again by keyboard. Not heard with VoiceOver on this machine.
+- [x] The toast never covers the main button or the back button, at 1160×800 or full screen. `tests/ui/onboarding-errors.spec.ts`, all 22 errors at 1160×800 and 1440×900.
+- [x] The bad field or pill keeps its red outline while the toast shows. `tests/ui/onboarding-errors.spec.ts`, at both sizes: the sign-in email, the server address, Profile’s Name and the invite pills. The outline goes when the field is edited; the Name outline also goes when another choice clears its toast, and the server address outline when leaving the screen does. The server address and Name were given the outline on 2026-12-11; their frames draw none (see the gap ledger).
 
 ## Toast position
 
-- [ ] On steps with a back button, the toast sits in the footer row between the back button and the main button, and nothing moves when it appears.
+- [ ] On steps with a back button, the toast sits in the footer row between the back button and the main button, and nothing moves when it appears. It sits between them on all 13 such errors (`tests/ui/onboarding-errors.spec.ts`), and content does not move, but the footer buttons move up 1px, as the Profile frames draw.
 - [x] On Profile it sits at the left of the footer row; on Sign in and Location it sits at the bottom left, above the terms line.
-- [ ] A long message is shortened to fit the row; the toast is never taller than one line and never covers a list, a field or a button.
+- [x] A long message is shortened to fit the row; the toast is never taller than one line and never covers a list, a field or a button. `tests/ui/onboarding-errors.spec.ts`, at both sizes.
 
 ## Try a prompt · by scenario
 
@@ -207,28 +207,28 @@ The scenario table and the four prompt sets are in `onboarding-2-scope.md`, unde
 
 ## Telemetry
 
-- [ ] Every onboarding step sends “shown”, then “completed” or “skipped”, once each, in order, with time on step.
-- [ ] Every button, menu choice, toggle and selector on every onboarding screen and modal sends an event when used. Walk each screen and tick each control off against the event list.
-- [ ] Every toast sends an event with its error kind.
-- [ ] Finishing onboarding sends one “completed” event with the path taken (team, solo, invited; created or scanned project; prompt set).
-- [ ] No event carries an email, name, company, folder path, project name, prompt text, invite link, token or server address. Inspect the payloads, not the code.
-- [ ] Counts are sent as buckets (zero, one, several), never exact numbers.
-- [ ] Every event name the renderer sends is in `product-events.txt`; an unlisted name is rejected.
-- [ ] On a self-hosted server nothing is sent.
-- [ ] The old onboarding event names are gone from the catalogue and the code.
+- [x] Every onboarding step sends “shown”, then “completed” or “skipped”, once each, in order, with time on step. `tests/ui/onboarding-telemetry.spec.ts`, on all three paths. Fixed in milestone 9: most steps never sent “completed” or “skipped”, and Pick a project sent nothing.
+- [x] Every button, menu choice, toggle and selector on every onboarding screen and modal sends an event when used. Walk each screen and tick each control off against the event list. `tests/ui/onboarding-controls.spec.ts` presses every control on every screen and modal and checks each event against the catalogue. Four sent nothing before milestone 9. The “Goes to” pill and the invite project selector send on a choice, not on opening.
+- [x] Every toast sends an event with its error kind. `tests/ui/onboarding-controls.spec.ts`, every kind in the catalogue. A Terms or Privacy Policy link that would not open sent nothing before milestone 9.
+- [x] Finishing onboarding sends one “completed” event with the path taken (team, solo, invited; created or scanned project; prompt set). `tests/ui/onboarding-telemetry.spec.ts`: one `onboarding_finished` per path (team, solo, invited).
+- [x] No event carries an email, name, company, folder path, project name, prompt text, invite link, token or server address. Inspect the payloads, not the code. `tests/ui/onboarding-telemetry.spec.ts` reads every payload on all three paths.
+- [x] Counts are sent as buckets (zero, one, several), never exact numbers. `tests/ui/onboarding-telemetry.spec.ts`.
+- [x] Every event name the renderer sends is in `product-events.txt`; an unlisted name is rejected. `tests/ui/onboarding-telemetry.spec.ts` checks every event against the catalogue; the native tests reject unlisted names and private values.
+- [x] On a self-hosted server nothing is sent. `tests/ui/onboarding-telemetry.spec.ts` walks a self-hosted server and records no usage call; natively a self-hosted server turns usage off.
+- [x] The old onboarding event names are gone from the catalogue and the code. `tests/product-event-catalogue.test.ts` lists only the seven new onboarding events; a search of the code finds none of the old names.
 
 ## Removed with the old onboarding
 
 - [x] No password field, “Use a password” link or magic-link waiting screen exists anywhere.
 - [x] A server offering only passwords shows “No sign-in methods”, with the line about asking the admin for email code sign-in. _The line follows the frame: “This server has no sign-in methods turned on. Ask its admin, or change server.” It does not name email code sign-in._
-- [ ] There is no sync step, no “Start syncing” button, no “Set up later”, no “Resume setup” row in the sync panel, and no full-page “Background sync is off”. Not yet: the new flow never reaches them, but the old screens are still in the code for setups saved by older builds and go in milestone 9.
-- [ ] The window cannot be made smaller than 1160×800, in onboarding or after. Check the rest of the app still lays out at that minimum.
+- [x] There is no sync step, no “Start syncing” button, no “Set up later”, no “Resume setup” row in the sync panel, and no full-page “Background sync is off”. Removed in milestone 9. `tests/ui/onboarding-copy.spec.ts` checks every designed state for them, `sync-panel-model.test.ts` that a paused setup has no row, and a native test that the old setup actions are refused.
+- [x] The window cannot be made smaller than 1160×800, in onboarding or after. Check the rest of the app still lays out at that minimum. `tests/window-size.test.ts` for every platform. The rest of the app is checked at that size by the state gate, the rendered audit and the UI suite, which all run at 1160×800.
 - [x] An emailed invite opened by a different signed-in email joins the project; it is not refused. Proved on the server (orka-api#178: `TestDashboardJoinsThroughTheBridge`, `tests/project-invite.integration.ts`). Not run from the app against a real server.
 
 ## Pixel check
 
-- [ ] Every frame listed in `onboarding-2-frames.md` has a capture of the running app in that state, at 1160×800 and at 1440×900, compared with the Figma frame.
-- [ ] Differences in position, size, spacing, colour, radius, type size and weight, and copy are fixed. Font smoothing differences are the only ones allowed.
+- [x] Every frame listed in `onboarding-2-frames.md` has a capture of the running app in that state, at 1160×800 and at 1440×900, compared with the Figma frame. `tests/pixel/onboarding-2.spec.ts` captures and compares all 95 frames at both sizes.
+- [ ] Differences in position, size, spacing, colour, radius, type size and weight, and copy are fixed. Font smoothing differences are the only ones allowed. Not all: 83 of 95 frames match at 1160×800 and 85 at 1440×900. The rest differ where the frames are out of date or disagree with the app, each recorded in the gap ledger: the four Home frames (app shell and layout) and the six background sync frames (a third Home drawn under the modal), both out of date as decided on 2026-12-11; Welcome at 1160×800 (outlined “Welcome to”); and “01 Sign in · 09 Server · Invalid address” at 1160×800, whose frame does not draw the red outline decided on 2026-12-11. “02 Profile · 04 Name missing” matches at both sizes since its frame was redrawn on 2026-12-11.
 
 ## Home checklist and background sync
 
@@ -242,17 +242,17 @@ The scenario table and the four prompt sets are in `onboarding-2-scope.md`, unde
 
 ## Plans
 
-- [ ] No onboarding screen or copy mentions plans.
-- [ ] The onboarding PR works whether or not the Plans cleanup PR has landed.
+- [x] No onboarding screen or copy mentions plans. `tests/ui/onboarding-copy.spec.ts`. Home’s app shell shows Plans, as the Home frames draw it.
+- [ ] The onboarding PR works whether or not the Plans cleanup PR has landed. Not checked: that PR is not in this stack. Onboarding names no plans, but Home’s “Turn on sharing” still reads a project’s plan setting.
 
 ## Copy
 
-- [ ] The product is called Thencee everywhere; “Orka” appears nowhere in onboarding.
-- [ ] Step headings are questions; the sign-in headline is a statement.
-- [ ] Main buttons name the next step.
-- [ ] No “we” or “us”; “agent”, not “AI tool”; “teammate”, not “member”.
-- [ ] The destinations read “Private cloud” and “Team shared”.
-- [ ] All labels are sentence case.
+- [ ] The product is called Thencee everywhere; “Orka” appears nowhere in onboarding. `tests/ui/onboarding-copy.spec.ts` passes, apart from what the frames draw: the background sync modal’s picture shows a project called “Orka Public” to everyone. Left as drawn, with a question for design in the gap ledger.
+- [x] Step headings are questions; the sign-in headline is a statement. `tests/ui/onboarding-copy.spec.ts`. Welcome’s heading, “Welcome to Thencee”, is a statement, as drawn.
+- [x] Main buttons name the next step. `tests/ui/onboarding-walk.spec.ts` presses them by name: “Choose setup”, “Choose projects”, “Choose what to share”, “Connect agents”, “Try a prompt”, “Invite team”, “Finish setup”, “Open Thencee”.
+- [x] No “we” or “us”; “agent”, not “AI tool”; “teammate”, not “member”. `tests/ui/onboarding-copy.spec.ts`. Two prompts on Try a prompt are in the person’s own words (“our team’s review skill”, “what we just did”), as the scope’s prompt table has them.
+- [x] The destinations read “Private cloud” and “Team shared”. `tests/ui/onboarding-copy.spec.ts` and `tests/ui/onboarding-sharing.spec.ts`.
+- [x] All labels are sentence case. `tests/ui/onboarding-copy.spec.ts` checks every heading and button. “Privacy Policy” on sign-in is drawn that way.
 
 ## Not designed yet
 

@@ -1183,40 +1183,52 @@ describe("Needs you", () => {
     });
   });
 
-  test("setup and a failed action are workspace rows above the projects", () => {
-    const setup = (deferred: boolean, step = "review") =>
+  test("a failed setup project is a workspace row that retries with sync, and a paused setup has no row", () => {
+    const setup = (step: string, failed = false) =>
       ({
         step,
-        deferred,
         selected: ["/a", "/b", "/c"],
         projects: [
           { path: "/a", name: "Research", status: "synced" },
           { path: "/b", name: "Notes", status: "synced" },
-          { path: "/c", name: "Site", status: "pending" },
+          failed
+            ? {
+                path: "/c",
+                name: "Site",
+                status: "error",
+                error: "Folder unavailable",
+              }
+            : { path: "/c", name: "Site", status: "pending" },
+          { path: "/d", name: "Other", status: "error", error: "Unselected" },
         ],
       }) as unknown as NonNullable<Snapshot["onboarding"]>["setup"];
-    const paused = panel(
-      { onboarding: { setup: setup(false) } as Snapshot["onboarding"] },
+    const failed = panel(
+      {
+        onboarding: {
+          setup: setup("sync-error", true),
+        } as Snapshot["onboarding"],
+      },
       [],
       {
         actionError: { title: "Couldn’t save change", error: "No permission" },
       },
     );
     expect(
-      rows(paused).map((row) => [row.heading, row.reason, row.label]),
+      rows(failed).map((row) => [row.heading, row.reason, row.label]),
     ).toEqual([
       ["Couldn’t save change", "No permission", "Dismiss"],
-      ["Setup paused", "2 of 3 projects synced", "Resume"],
+      ["Site", "Setup failed · Folder unavailable", "Retry"],
     ]);
-    expect(paused.needsYou[0].projectId).toBeNull();
-    const saved = panel({
-      onboarding: { setup: setup(true) } as Snapshot["onboarding"],
-    });
-    expect(rows(saved).map((row) => row.heading)).toEqual(["Setup saved"]);
-    const running = panel({
-      onboarding: { setup: setup(false, "syncing") } as Snapshot["onboarding"],
-    });
-    expect(rows(running)).toEqual([]);
+    expect(failed.needsYou[0].projectId).toBeNull();
+    expect(rows(failed)[1].action).toEqual({ kind: "syncNow" });
+    for (const step of ["offline", "sync-error", "syncing", "retrying"])
+      expect(
+        rows(
+          panel({
+            onboarding: { setup: setup(step) } as Snapshot["onboarding"],
+          }),
+        ),
+      ).toEqual([]);
   });
 
   test("View details leads with the failed command even when a foreign upload has the same error", () => {

@@ -10,7 +10,7 @@ Decide before designing. Use the highest tier that applies and state it with the
 
 ## The checks
 
-Run `bun lint`, `bun test` and `bun run test:ui`. The [literal check](../../tests/design-literals.test.ts) covers values that should come from tokens. The [rendered audit](../../tests/ui/design-audit.spec.ts) and [state gate](../../tests/ui/state-gate.spec.ts) cover the listed fixtures at normal and minimum window sizes.
+Run `bun lint`, `bun test` and `bun run test:ui`. The [literal check](../../tests/design-literals.test.ts) covers values that should come from tokens. The [rendered audit](../../tests/ui/design-audit.spec.ts) and [state gate](../../tests/ui/state-gate.spec.ts) cover the listed fixtures at 1160 × 800, the default and minimum window size.
 
 ## The state list
 

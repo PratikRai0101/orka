@@ -44,10 +44,12 @@ const legal = {
 export function LegalLink({
   document,
   onOpen,
+  onFail,
   children,
 }: {
   document: keyof typeof legal;
   onOpen?: () => void;
+  onFail?: () => void;
   children: ReactNode;
 }) {
   const { notify } = useToasts();
@@ -55,12 +57,13 @@ export function LegalLink({
     if (event.button > 1 || !isTauri()) return;
     event.preventDefault();
     onOpen?.();
-    void invoke("open_legal_link", { document }).catch(() =>
+    void invoke("open_legal_link", { document }).catch(() => {
+      onFail?.();
       notify({
         kind: "error",
         title: "Couldn’t open the link in your browser.",
-      }),
-    );
+      });
+    });
   };
   return (
     <a

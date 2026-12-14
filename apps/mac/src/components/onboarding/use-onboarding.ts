@@ -7,7 +7,6 @@ import type { Snapshot } from "../../types.js";
 import { defaultSharing } from "../projects/project-sharing.js";
 import {
   destinationCandidates,
-  initialDraft,
   rankedProjects,
   readableSelection,
   type AccountProfile,
@@ -23,6 +22,7 @@ import {
   type OnboardingPlace,
   type ShareKind,
 } from "./model.js";
+import { resumedDraft } from "./flow.js";
 export const onboardingCommand = <T>(
   action: string,
   input: unknown = {},
@@ -129,16 +129,10 @@ export function useOnboarding(
     [],
   );
   const [draft, setDraft] = useState<OnboardingDraft>(() => {
-    const saved = state.onboarding?.draft;
-    const step =
-      state.onboarding?.location?.ok === false
-        ? "location"
-        : saved?.step === "scanning"
-          ? "discover"
-          : ["finish-setup", "claude", "codex"].includes(saved?.step ?? "")
-            ? "invite"
-            : (saved?.step ?? "profile");
-    return { ...initialDraft, ...saved, step };
+    const resumed = resumedDraft(state.onboarding?.draft);
+    return state.onboarding?.location?.ok === false
+      ? { ...resumed, step: "location" }
+      : resumed;
   });
   const [profile, setProfile] = useState<AccountProfile | null>(
     state.accountProfile ?? null,
@@ -228,7 +222,6 @@ export function useOnboarding(
       Pick<
         OnboardingDraft,
         | "selected"
-        | "sharing"
         | "choices"
         | "sourceChoices"
         | "share"
@@ -539,14 +532,6 @@ export function useOnboarding(
         step: discoveryStep(projects),
         reviewed: false,
       });
-      productAction()(
-        "onboarding_discovery_completed",
-        projects.length === 0
-          ? "zero"
-          : projects.length === 1
-            ? "one"
-            : "several",
-      );
     } catch (e) {
       try {
         await checkpoint({ step: "access-error", folder: paths?.[0] ?? "" });
@@ -580,7 +565,6 @@ export function useOnboarding(
     const review = await command<
       Pick<OnboardingDraft, "catalog" | "matches" | "privateCloud">
     >("review", { paths: selected });
-    productAction()("onboarding_selection_confirmed");
     const choices = Object.fromEntries(
       Object.entries(review.matches ?? {}).flatMap(([path, match]) => {
         const previous = current.current.choices?.[path];
@@ -640,54 +624,38 @@ export function useOnboarding(
       reviewed: false,
     });
   };
-  const proceed = () => void run(reviewSelection);
-  const sync = (retry = false) => {
-    const recordConnected = retry ? undefined : productAction();
+  const sync = () => {
+    const recordConnected = productAction();
     void run(async () => {
-      if (!retry) {
-        const selected = readableSelection(current.current).map(
-          (project) => project.path,
-        );
-        if (!selected.length) throw new Error("Choose at least one project.");
-        await checkpoint({
-          step: "syncing",
-          at: "agents",
-          selected,
-          reviewed: true,
-          sharing: current.current.sharing,
-        });
-      } else await checkpoint({ step: "retrying" });
-      let recorded = false;
-      const connected = recordConnected
-        ? new Channel<boolean>((confirmed) => {
-            if (!confirmed || recorded) return;
-            recorded = true;
-            recordConnected("source_connected");
-          })
-        : undefined;
-      const record = productAction();
-      record("onboarding_sync_started");
-      void command<OnboardingDraft>("batch-sync", { retry }, connected)
+      const selected = readableSelection(current.current).map(
+        (project) => project.path,
+      );
+      if (!selected.length) throw new Error("Choose at least one project.");
+      await checkpoint({
+        step: "syncing",
+        at: "agents",
+        selected,
+        reviewed: true,
+        sharing: current.current.sharing,
+      });
+      const connected = new Channel<boolean>((confirmed) => {
+        if (confirmed) recordConnected("source_connected");
+      });
+      void command<OnboardingDraft>("batch-sync", { retry: false }, connected)
         .then(async (next) => {
-          if (next.step === "ready") record("onboarding_sync_completed");
-          if (next.step === "sync-error" || next.step === "offline")
-            record("onboarding_sync_failed");
           if (active.current) {
             applyJob(next);
             await refresh();
           }
         })
         .catch((e) => {
-          record("onboarding_sync_failed");
           if (active.current) setError(String(e));
         });
     });
   };
-  const complete = (projectId?: string, defer = false) =>
+  const complete = (projectId?: string) =>
     void run(async () => {
-      const record = productAction();
-      await command("complete", { defer });
-      record(defer ? "onboarding_deferred" : "onboarding_completed");
+      await command("complete", {});
       if (!active.current) return;
       const connected = current.current.projects.find(
         (project) =>
@@ -695,21 +663,6 @@ export function useOnboarding(
       );
       if (projectId || connected?.projectId)
         onComplete(projectId ?? connected!.projectId!);
-      await refresh();
-    });
-  const background = (enabled: boolean) =>
-    void run(async () => {
-      try {
-        await invoke("background_agent", { enabled });
-      } catch (e) {
-        if (!enabled) throw e;
-        if (String(e).includes("Enable Orka in macOS Login Items")) {
-          await checkpoint({ step: "background-off" });
-          return;
-        }
-        throw e;
-      }
-      await checkpoint({ step: "invite" });
       await refresh();
     });
   return {
@@ -733,10 +686,6 @@ export function useOnboarding(
                 "",
             ) ?? "",
         },
-      })),
-    setSourceChoice: (path: string, id: string) =>
-      updateChoices((value) => ({
-        sourceChoices: { ...value.sourceChoices, [path]: id },
       })),
     setShare: (
       kind: ShareKind,
@@ -775,49 +724,12 @@ export function useOnboarding(
       at: OnboardingPlace,
       extra?: Pick<OnboardingDraft, "agentsSkipped">,
     ) => adjust({ ...extra, at }),
-    setSharing: (
-      kind: keyof Omit<OnboardingDraft["sharing"], "env">,
-      enabled: boolean,
-    ) =>
-      updateChoices((value) => ({
-        sharing: { ...value.sharing, [kind]: enabled },
-      })),
-    find: () => void run(() => find()),
-    chooseFolder,
     retryFolder: () =>
       void run(() =>
         find(current.current.folder ? [current.current.folder] : undefined),
       ),
-    restoreFolder: (path: string) =>
-      void run(async () => {
-        const chosen = await open({
-          directory: true,
-          multiple: false,
-          defaultPath: path,
-          title: "Give Orka access to this project folder",
-        });
-        if (!chosen) return;
-        await command("folder-access", {
-          path: chosen,
-          expectedPath: path,
-        });
-        await checkpoint({ step: "retrying" });
-        void command<OnboardingDraft>("batch-sync", { retry: true })
-          .then((next) => {
-            if (active.current) {
-              applyDraft(next);
-            }
-          })
-          .catch((e) => {
-            if (active.current) setError(String(e));
-          });
-      }),
-    proceed,
-    sync,
     complete: () => complete(),
-    defer: () => complete(undefined, true),
     completeProject: (id: string) => complete(id),
-    background,
     invites,
     saveProfile: (input: AccountProfile) =>
       attempt(async () => {
@@ -947,16 +859,6 @@ export function useOnboarding(
           ? value.selected.filter((p) => p !== path)
           : [...value.selected, path],
       })),
-    toggleVisible: (paths: string[]) =>
-      updateChoices((value) => {
-        const selected = new Set(value.selected);
-        if (paths.every((path) => selected.has(path))) {
-          for (const path of paths) selected.delete(path);
-        } else {
-          for (const path of paths) selected.add(path);
-        }
-        return { selected: [...selected] };
-      }),
     openSettings: () =>
       void run(() =>
         command("open-settings", {

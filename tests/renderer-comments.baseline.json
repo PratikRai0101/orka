@@ -13,7 +13,6 @@
   "apps/mac/src/components/library/resource-menu.tsx": 4,
   "apps/mac/src/components/library/use-local-resources.ts": 1,
   "apps/mac/src/components/onboarding/model.ts": 4,
-  "apps/mac/src/components/onboarding/onboarding.tsx": 2,
   "apps/mac/src/components/platform/use-deep-links.ts": 2,
   "apps/mac/src/components/projects/repository-picker.tsx": 1,
   "apps/mac/src/components/projects/use-project-setup.ts": 1,

@@ -216,6 +216,10 @@ const options = async (page: Page) => {
     .waitFor();
 };
 
+/** Stands in where the exported photo is absent, so the state still has a photo. */
+const plainPhoto =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
 /** The sample photo the Profile frames show; exported with the Figma references. */
 function samplePhoto() {
   const path = fileURLToPath(
@@ -226,7 +230,7 @@ function samplePhoto() {
   );
   return existsSync(path)
     ? `data:image/png;base64,${readFileSync(path).toString("base64")}`
-    : null;
+    : plainPhoto;
 }
 const alex = () => ({
   displayName: "Alex Levinson",

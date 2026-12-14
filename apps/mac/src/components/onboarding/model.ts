@@ -4,31 +4,19 @@ export { defaultSharing } from "../projects/project-sharing.js";
 export type OnboardingStep =
   | "location"
   | "profile"
+  | "setup"
   | "discover"
   | "scanning"
   | "empty"
   | "access-error"
-  | "folder"
   | "partial-access"
   | "select"
-  | "review"
+  | "sharing"
   | "syncing"
   | "retrying"
   | "ready"
   | "offline"
-  | "sync-error"
-  | "background"
-  | "background-off"
-  | "finish-setup"
-  | "invite"
-  | "claude"
-  | "codex"
-  | "setup"
-  | "projects"
-  | "sharing"
-  | "agents"
-  | "prompt"
-  | "welcome";
+  | "sync-error";
 export interface AccountProfile {
   displayName: string;
   email?: string;
@@ -128,7 +116,6 @@ export interface OnboardingDraft {
   at?: OnboardingPlace;
   reviewed?: boolean;
   completedAt?: string;
-  deferred?: boolean;
   setup?: "team" | "solo";
   joinedProjectId?: string;
   agentsSkipped?: boolean;
@@ -327,9 +314,12 @@ export function suggestedSource(
   return matches.length === 1 ? matches[0].id : undefined;
 }
 
+export type SavedDraft = Omit<Partial<OnboardingDraft>, "step"> & {
+  step?: string;
+};
 export interface OnboardingInfo {
   active: boolean;
-  draft?: OnboardingDraft | null;
+  draft?: SavedDraft | null;
   setup?: OnboardingDraft | null;
   home?: OnboardingDraft | null;
   location?: { ok: boolean; path: string; reason?: string };
@@ -363,27 +353,4 @@ export const initialDraft: OnboardingDraft = {
   selected: [],
   folder: "",
   sharing: defaultSharing,
-};
-export const frameForStep: Partial<Record<OnboardingStep, string>> = {
-  location: "716:3798",
-  profile: "706:4670",
-  discover: "704:4613",
-  scanning: "707:5488",
-  empty: "714:3292",
-  "access-error": "714:3048",
-  folder: "714:2949",
-  "partial-access": "714:3167",
-  select: "706:5279",
-  review: "706:5085",
-  syncing: "708:5763",
-  retrying: "708:5763",
-  ready: "708:5870",
-  offline: "715:3270",
-  "sync-error": "715:3418",
-  background: "734:6308",
-  "background-off": "716:3249",
-  "finish-setup": "716:3036",
-  invite: "709:5983",
-  claude: "716:3402",
-  codex: "716:3526",
 };

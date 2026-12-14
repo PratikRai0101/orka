@@ -14,6 +14,7 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import {
   countBucket,
   onboardingEvents,
+  useOnboardingStep,
 } from "../platform/onboarding-events.js";
 import type { IconGlyph } from "../ui/icons.js";
 import {
@@ -253,6 +254,7 @@ export function ProjectsStep({
   onBack: () => void;
 }) {
   const toast = useOnboardingToast();
+  const shown = useOnboardingStep("projects");
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("my-project");
   const [place, setPlace] = useState("");
@@ -262,7 +264,7 @@ export function ProjectsStep({
   const ready = projects.filter(
     (project) => project.readable !== false && chosen.has(project.path),
   ).length;
-  const listed = ["select", "partial-access", "projects"].includes(step);
+  const listed = step === "select" || step === "partial-access";
   const openCreate = async () => {
     onboardingEvents.control("projects", "create_project");
     toast.clear();
@@ -284,7 +286,13 @@ export function ProjectsStep({
       kind: "project_create",
       message: problemText[outcome],
       sticky: true,
-      action: { label: "Try again", onClick: () => setCreating(true) },
+      action: {
+        label: "Try again",
+        onClick: () => {
+          onboardingEvents.control("projects", "try_again");
+          setCreating(true);
+        },
+      },
     });
   };
   const addFolder = () => {
@@ -304,13 +312,16 @@ export function ProjectsStep({
       made === 0 ? "scanned" : made === picked.length ? "created" : "mixed",
     );
     toast.clear();
-    if (!(await onContinue()))
+    shown.completeOnLeave();
+    if (!(await onContinue())) {
+      shown.stay();
       toast.show({
         kind: "other",
         message: "Couldn’t check your projects.",
         sticky: true,
         action: { label: "Try again", onClick: () => void proceed() },
       });
+    }
   };
   return (
     <OnboardingShell

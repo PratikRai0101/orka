@@ -356,7 +356,7 @@ export function SharingStep({
   onBack: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  useOnboardingStep("sharing");
+  const step = useOnboardingStep("sharing");
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
   }, []);
@@ -406,6 +406,7 @@ export function SharingStep({
                       : "private",
                 );
               }
+              step.completed();
               onContinue();
             }}
           >

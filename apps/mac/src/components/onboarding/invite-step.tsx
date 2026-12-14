@@ -163,7 +163,7 @@ export function InviteStep({
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
   const [more, setMore] = useState(false);
-  useOnboardingStep("invite");
+  const step = useOnboardingStep("invite");
   useEffect(() => {
     (field.current ?? heading.current)?.focus({ preventScroll: true });
     return () => clearTimeout(timer.current);
@@ -328,6 +328,7 @@ export function InviteStep({
             disabled={busy}
             onClick={() => {
               onboardingEvents.control("invite", "continue");
+              step.completed();
               onFinish();
             }}
           >

@@ -34,6 +34,7 @@ import {
 import {
   OnboardingToastProvider,
   useOnboardingToast,
+  useOnboardingToastKind,
 } from "../ui/onboarding/toast.js";
 import type { IconGlyph } from "../ui/icons.js";
 import { LegalLink } from "../ui/web-link.js";
@@ -92,6 +93,7 @@ function Terms() {
       <LegalLink
         document="terms"
         onOpen={() => onboardingEvents.control("sign_in", "terms")}
+        onFail={() => onboardingEvents.toast("sign_in", "link_open")}
       >
         Terms
       </LegalLink>{" "}
@@ -99,6 +101,7 @@ function Terms() {
       <LegalLink
         document="privacy"
         onOpen={() => onboardingEvents.control("sign_in", "privacy")}
+        onFail={() => onboardingEvents.toast("sign_in", "link_open")}
       >
         Privacy Policy
       </LegalLink>
@@ -109,6 +112,7 @@ function Terms() {
 
 function SignInScreen({ account, run, error, invite }: SignInProps) {
   const toast = useOnboardingToast();
+  const serverInvalid = useOnboardingToastKind() === "invalid_server";
   const step = useOnboardingStep("sign_in");
   const [view, setView] = useState<"entry" | "server" | "unreachable">(
     account.mode === "self-hosted" && !account.configured ? "server" : "entry",
@@ -118,7 +122,6 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
   >(null);
   const [busy, setBusy] = useState(false);
   const [emailInvalid, setEmailInvalid] = useState(false);
-  const [serverInvalid, setServerInvalid] = useState(false);
   const [inviteDismissed, setInviteDismissed] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const methods = account.capabilities?.auth;
@@ -210,7 +213,13 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
     toast.show({
       kind: "save_connection",
       message: "Couldn’t save your connection.",
-      action: { label: "Try again", onClick: retry },
+      action: {
+        label: "Try again",
+        onClick: () => {
+          used("try_again");
+          retry();
+        },
+      },
     });
   const begin = (method: "github" | "magic-link") => {
     if (method === "magic-link" && !emailShape.test(account.email.trim())) {
@@ -287,7 +296,6 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
     try {
       normalizeServiceUrl(account.url.trim());
     } catch {
-      setServerInvalid(true);
       toast.show({
         kind: "invalid_server",
         message:
@@ -303,15 +311,14 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
       },
       (problem) => {
         if (problem === "unreachable") setView("unreachable");
-        else if (problem === "invalid_server") {
-          setServerInvalid(true);
+        else if (problem === "invalid_server")
           toast.show({
             kind: "invalid_server",
             message:
               "Enter a valid address, such as https://thencee.your-team.com.",
             sticky: true,
           });
-        } else saveFailed(connect);
+        else saveFailed(connect);
       },
     );
   };
@@ -428,6 +435,7 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
         <OnboardingGhost
           disabled={busy}
           onClick={() => {
+            used("join_cancel");
             setInviteDismissed(true);
             invite?.onCancel();
           }}
@@ -602,7 +610,6 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
               disabled={busy}
               onChange={(event) => {
                 account.setUrl(event.target.value);
-                setServerInvalid(false);
                 toast.clear("invalid_server");
               }}
             />

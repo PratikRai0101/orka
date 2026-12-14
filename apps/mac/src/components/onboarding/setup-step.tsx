@@ -141,6 +141,7 @@ export function SetupStep({
     if (busy || !choice) return;
     toast.clear();
     onboardingEvents.control("setup", "continue");
+    step.completeOnLeave();
     const done = invite
       ? await onJoin(invite.projectId)
       : await onChoose(choice === "solo" ? "solo" : "team");
@@ -149,8 +150,10 @@ export function SetupStep({
         "setup",
         invite ? "invited" : choice === "solo" ? "solo" : "team",
       );
-      step.completed();
-    } else if (active.current)
+      return;
+    }
+    step.stay();
+    if (active.current)
       toast.show({
         kind: invite ? "join" : "other",
         message: invite
@@ -254,7 +257,7 @@ export function SetupStep({
         >
           {invited ? (
             <>
-              <div className="ob-setup__section">
+              <div className="ob-setup__section ob-setup__section--invites">
                 <p>You’re invited</p>
                 <div className="ob-setup__cards">
                   {found.map((row) => (

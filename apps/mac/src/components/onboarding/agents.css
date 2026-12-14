@@ -258,6 +258,20 @@
   flex: 1 1 0;
   min-width: 0;
 }
+.ob-prompts__copy {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+}
+.ob-prompts__copy > .ob-agents__done {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: max-content;
+}
+.ob-prompts__copy[data-copied] > .ob-agents__button {
+  visibility: hidden;
+}
 .ob-prompts .ob-agents__logo > svg {
   display: block;
   width: 16px;

@@ -1193,8 +1193,7 @@
   .project-sharing-copy {
     @apply flex min-w-0 flex-1 flex-col;
   }
-  .project-sharing-choice .permission-select-trigger,
-  .onboarding-flow__sharing-row .permission-select-trigger {
+  .project-sharing-choice .permission-select-trigger {
     width: auto;
     min-width: 164px;
     flex-shrink: 0;

@@ -73,7 +73,6 @@ export type SyncPanelAction =
   | { kind: "copyPath"; path: string }
   | { kind: "retryUploads"; projectId: string }
   | { kind: "rescanProject"; projectId: string }
-  | { kind: "resumeSetup" }
   | { kind: "reconnect"; projectId: string; sourceId?: string; path?: string }
   | { kind: "open"; projectId: string; resourceId: string }
   | { kind: "review"; projectId: string; item: AttentionItem }
@@ -84,7 +83,6 @@ export type SyncPanelAction =
 
 const navigations = new Set<SyncPanelAction["kind"]>([
   "signIn",
-  "resumeSetup",
   "open",
   "review",
   "reviewUpload",
@@ -266,8 +264,6 @@ interface Subjects {
   issue: { projectId: string; item: AttentionItem; error: string };
   projectIssue: { projectId: string; heading: string; error: string };
   unindexedFile: { heading: string; reason: string; path?: string };
-  setupPaused: { synced: number; total: number };
-  setupSaved: Record<string, never>;
   setupError: { name: string; error: string };
   actionError: { title: string; error: string };
   refreshError: { error: string };
@@ -394,23 +390,10 @@ const rowKinds: {
     copy: ({ heading, reason }) => [heading, reason],
     action: ({ path }) => (path ? { kind: "copyPath", path } : null),
   },
-  setupPaused: {
-    label: "Resume",
-    copy: ({ synced, total }) => [
-      "Setup paused",
-      `${synced} of ${count(total, "project", "projects")} synced`,
-    ],
-    action: () => ({ kind: "resumeSetup" }),
-  },
-  setupSaved: {
-    label: "Resume",
-    copy: () => ["Setup saved", "Pick up where you left off"],
-    action: () => ({ kind: "resumeSetup" }),
-  },
   setupError: {
     label: "Retry",
     copy: ({ name, error }) => [name, `Setup failed · ${error}`],
-    action: () => ({ kind: "resumeSetup" }),
+    action: () => ({ kind: "syncNow" }),
   },
   actionError: {
     label: "Dismiss",
@@ -667,26 +650,16 @@ function folderRows(project: Project): NeedsYouRow[] {
 
 function setupRows(state: Snapshot): NeedsYouRow[] {
   const setup = state.onboarding?.setup;
-  if (!setup) return [];
-  if (setup.deferred) return [row("setup", "setupSaved", {})];
-  if (setup.step === "syncing" || setup.step === "retrying") return [];
-  const projects = setup.projects.filter((p) =>
-    setup.selected.includes(p.path),
-  );
-  const failed = projects.filter((p) => p.status === "error");
-  return failed.length
-    ? failed.map((p) =>
-        row(`setup:${p.path}`, "setupError", {
-          name: p.name,
-          error: p.error || "Couldn’t sync",
-        }),
-      )
-    : [
-        row("setup", "setupPaused", {
-          synced: projects.filter((p) => p.status === "synced").length,
-          total: projects.length,
-        }),
-      ];
+  if (!setup || setup.step === "syncing" || setup.step === "retrying")
+    return [];
+  return setup.projects
+    .filter((p) => setup.selected.includes(p.path) && p.status === "error")
+    .map((p) =>
+      row(`setup:${p.path}`, "setupError", {
+        name: p.name,
+        error: p.error || "Couldn’t sync",
+      }),
+    );
 }
 
 function resolveNow(
