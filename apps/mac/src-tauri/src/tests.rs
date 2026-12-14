@@ -4348,6 +4348,151 @@ fn uninstalled_skill_keeps_its_frozen_request_through_restore() {
     assert_eq!(f.outbox(), submitted);
 }
 
+#[test]
+fn invites_go_out_in_one_action_and_fall_back_to_one_at_a_time_on_an_older_service() {
+    let f = Fixture::new();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let service = format!("http://{}", listener.local_addr().unwrap());
+    let user = db::get(&f.db, "user").unwrap();
+    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
+    crate::test_support::install_memory_keychain();
+    crate::auth::test_session(
+        &json!({"user":{"id":user},"access_token":"fixture","refresh_token":"fixture"}),
+    )
+    .unwrap();
+    let context = json!({"user":user,"service":service});
+    let call = |action: &str, input: Value| {
+        runtime.block_on(crate::onboarding::onboarding_command(
+            action.into(),
+            input,
+            Some(context.clone()),
+        ))
+    };
+    call(
+        "checkpoint",
+        json!({"step":"syncing","at":"invite","reviewed":true,"selected":[f.root],
+            "projects":[{"path":f.root,"name":"test","status":"syncing"}]}),
+    )
+    .unwrap();
+    let current = json!({"email":true,"batch":1,"maxEmails":2,"maxProjects":20});
+    let instance = |invites: &Value| {
+        (
+            "GET /v2/instance",
+            Value::Null,
+            200,
+            json!({"version":1,"auth":{},"invites":invites}),
+        )
+    };
+    let server = runtime.spawn(crate::test_http::serve(
+        listener,
+        vec![
+            instance(&current),
+            (
+                "GET /v2/invites/sent?projectIds=web,api",
+                Value::Null,
+                200,
+                json!({"invites":[
+                    {"email":"kai@acme.com","status":"sent","projectIds":["web"]},
+                    {"email":"noor@acme.com","status":"failed","projectIds":["web","api"]},
+                ]}),
+            ),
+            instance(&current),
+            (
+                "POST /v2/invites/batch",
+                json!({"projectIds":["web","api"],"emails":["Maya@acme.com","sam@acme"]}),
+                422,
+                json!({"error":"refused","code":"invite_recipients_refused","recipients":[
+                    {"email":"sam@acme","reason":"invalid"},
+                    {"email":"maya@acme.com","reason":"already_member","projectIds":["api"]},
+                ]}),
+            ),
+            instance(&current),
+            (
+                "POST /v2/invites/batch",
+                json!({"projectIds":["web"],"emails":["Maya@acme.com","sam@acme.com"]}),
+                200,
+                json!({"invites":[
+                    {"email":"maya@acme.com","status":"sent"},
+                    {"email":"sam@acme.com","status":"failed"},
+                ]}),
+            ),
+            (
+                "POST /v2/invites/batch",
+                json!({"projectIds":["web"],"emails":["lee@acme.com"]}),
+                200,
+                json!({"invites":[{"email":"lee@acme.com","status":"sent"}]}),
+            ),
+            instance(&current),
+            (
+                "POST /v2/invites/link",
+                json!({"projectIds":["web","api"]}),
+                200,
+                json!({"token":"fixture","projectIds":["web","api"]}),
+            ),
+            instance(&json!({"email":true})),
+            instance(&json!({"email":true})),
+            (
+                "POST /v2/invites",
+                json!({"projectId":"web","email":"maya@acme.com"}),
+                200,
+                json!({"sent":true,"email":"maya@acme.com"}),
+            ),
+            (
+                "POST /v2/invites",
+                json!({"projectId":"api","email":"maya@acme.com"}),
+                200,
+                json!({"sent":true,"email":"maya@acme.com"}),
+            ),
+            instance(&json!({"email":false})),
+        ],
+    ));
+
+    assert_eq!(
+        call("invites", json!({"projectIds":["web","api"]})).unwrap(),
+        json!({"email":true,"batch":true,"invited":[{"email":"kai@acme.com","projectIds":["web"]}]})
+    );
+    assert_eq!(
+        call(
+            "invite-send",
+            json!({"projectIds":["web","api"],"emails":["Maya@acme.com","sam@acme"]})
+        )
+        .unwrap(),
+        json!({"sent":[],"failed":[],"problems":[
+            {"email":"sam@acme","reason":"invalid"},
+            {"email":"Maya@acme.com","reason":"invited"},
+        ]})
+    );
+    assert_eq!(
+        call(
+            "invite-send",
+            json!({"projectIds":["web"],"emails":["Maya@acme.com","sam@acme.com","lee@acme.com"]})
+        )
+        .unwrap(),
+        json!({"sent":["Maya@acme.com","lee@acme.com"],"problems":[],"failed":["sam@acme.com"]})
+    );
+    assert_eq!(
+        call("invite-link", json!({"projectIds":["web","api"]})).unwrap(),
+        json!({"url":format!("{service}/join/fixture")})
+    );
+    assert_eq!(
+        call("invites", json!({"projectIds":["web","api"]})).unwrap(),
+        json!({"email":true,"batch":false,"invited":[]})
+    );
+    assert_eq!(
+        call(
+            "invite-send",
+            json!({"projectIds":["web","api"],"emails":["Maya@acme.com"]})
+        )
+        .unwrap(),
+        json!({"sent":["Maya@acme.com"],"problems":[],"failed":[]})
+    );
+    assert!(call("invite-link", json!({"projectIds":["web","api"]})).is_err());
+    runtime.block_on(server).unwrap();
+}
+
 #[tokio::test]
 async fn sign_in_uses_advertised_self_hosted_password_and_stores_the_session() {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};

@@ -160,6 +160,40 @@ function prompting(
     await then(page);
   };
 }
+function inviting(
+  options: SignedOutOptions = {},
+  then: (page: Page) => Promise<unknown> = async () => {},
+): StateOpener {
+  return async (page) => {
+    const names = ["acme-web", "design-system", "mobile-app"];
+    await signedOut(page, {
+      step: "syncing",
+      draft: {
+        setup: "team",
+        at: "invite",
+        reviewed: true,
+        projects: names.map((name) => ({
+          ...history[0],
+          name,
+          path: folder(name),
+          projectId: name,
+        })),
+        selected: names.map(folder),
+        share: usual,
+      },
+      ...options,
+    });
+    await heading(page, "Who’s on your team?");
+    if (options.team?.invited?.length)
+      await page.getByRole("heading", { name: "Invited" }).waitFor();
+    await then(page);
+  };
+}
+const emails = (page: Page) => page.getByRole("textbox", { name: "Emails" });
+const rest = (page: Page) =>
+  page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+const pair = ["maya@acme.com", "sam@acme.com"];
+const trio = "maya@acme.com, sam@acme.com, lee@acme.com,";
 const pill = (name: string) => (page: Page) =>
   page.getByRole("status").filter({ hasText: name }).waitFor();
 
@@ -446,6 +480,114 @@ export const states: Record<string, StateOpener> = {
   "07 Try a prompt · 05 Agent sign-in expired": prompting(
     { hosted: { expired: ["claude"] } },
     pill("Agent sign-in expired"),
+  ),
+  "08 Invite team · 01 Empty · focused": inviting(),
+  "08 Invite team · 02 Typing": inviting({}, (page) =>
+    emails(page).fill("maya@acme"),
+  ),
+  "08 Invite team · 03 One email": inviting({}, (page) =>
+    emails(page).fill("maya@acme.com,"),
+  ),
+  "08 Invite team · 04 Several emails": inviting({}, (page) =>
+    emails(page).fill(trio),
+  ),
+  "08 Invite team · 05 Invalid email": inviting({}, async (page) => {
+    await emails(page).fill("maya@acme.com, sam@acme,");
+    await page.getByText("sam@acme isn’t a full email address.").waitFor();
+  }),
+  "08 Invite team · 06 Already invited": inviting(
+    { team: { invited: pair } },
+    async (page) => {
+      await emails(page).fill("maya@acme.com, lee@acme.com,");
+      await page.getByText("maya@acme.com is already invited.").waitFor();
+    },
+  ),
+  "08 Invite team · 07 Sending": inviting(
+    { team: { send: "pending" } },
+    async (page) => {
+      await emails(page).fill(trio);
+      await page.getByRole("button", { name: "Send 3 invites" }).click();
+      await page.getByText("Sending", { exact: true }).waitFor();
+    },
+  ),
+  "08 Invite team · 08 Invited": inviting({ team: { invited: pair } }, rest),
+  "08 Invite team · 09 Several invited": inviting(
+    {
+      team: {
+        invited: [
+          "kai@acme.com",
+          "noor@acme.com",
+          "priya@acme.com",
+          "lee@acme.com",
+          ...pair,
+        ],
+      },
+    },
+    rest,
+  ),
+  "08 Invite team · 10 Couldn’t send": inviting(
+    { team: { send: "fail" } },
+    async (page) => {
+      await emails(page).fill(trio);
+      await page.getByRole("button", { name: "Send 3 invites" }).click();
+      await page.getByText("Couldn’t send the invites.").waitFor();
+      await rest(page);
+    },
+  ),
+  "08 Invite team · 11 Project selector open": inviting(
+    { team: { invited: pair } },
+    async (page) => {
+      await page
+        .getByRole("button", { name: "Invite to all projects" })
+        .click();
+      await page.getByRole("menu").waitFor();
+      await rest(page);
+    },
+  ),
+  "08 Invite team · 12 One project": inviting(
+    {
+      team: {
+        invited: pair.map((email) => ({
+          email,
+          projectIds: ["design-system"],
+        })),
+      },
+    },
+    async (page) => {
+      await page
+        .getByRole("button", { name: "Invite to all projects" })
+        .click();
+      await page.getByRole("menuitemradio", { name: "acme-web" }).click();
+      await emails(page).fill("maya@acme.com,");
+    },
+  ),
+  "08 Invite team · 13 Link copied": inviting(
+    { team: { invited: pair } },
+    async (page) => {
+      await page.getByRole("button", { name: "Copy link" }).click();
+      await page.getByText("Link copied").waitFor();
+      await rest(page);
+    },
+  ),
+  "08 Invite team · 14 Couldn’t copy": inviting(
+    {
+      team: { invited: pair, link: "https://thencee.com/j/8fK2…" },
+      clipboard: false,
+    },
+    async (page) => {
+      await page.getByRole("button", { name: "Copy link" }).click();
+      await page.getByText("Couldn’t copy.").waitFor();
+      await rest(page);
+    },
+  ),
+  "08 Invite team · 15 Link only": inviting(
+    {
+      team: {
+        email: false,
+        link: "https://thencee.app/join?code=x7Kp2mQ4v9",
+      },
+    },
+    (page) => page.getByText("https://thencee.app/join").waitFor(),
   ),
   "06 Connect agents · Sync · 01 Syncing": agents("syncing", pill("Syncing")),
   "06 Connect agents · Sync · 02 Synced": agents("ready", pill("Synced")),

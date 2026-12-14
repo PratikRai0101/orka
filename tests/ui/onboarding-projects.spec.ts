@@ -254,6 +254,7 @@ test("creating a project makes the folder and lists it selected", async ({
   await expect(
     dialog.getByRole("button", { name: "Where Developer" }),
   ).toBeVisible();
+  await expect(dialog).toHaveCSS("opacity", "1");
   expect(
     (await new AxeBuilder({ page }).analyze()).violations.map(({ id }) => id),
   ).toEqual([]);

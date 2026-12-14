@@ -71,6 +71,22 @@ export interface SignedOutOptions {
     expired?: string[];
   };
   activity?: { call?: boolean; read?: boolean; write?: boolean };
+  /** The Invite step: who is invited, and what sending and linking answer. */
+  team?: {
+    email?: boolean;
+    /** false is a server that takes one project and one email at a time. */
+    batch?: boolean;
+    invited?: (string | { email: string; projectIds: string[] })[];
+    send?:
+      | "fail"
+      | "pending"
+      | {
+          sent?: string[];
+          problems?: { email: string; reason: "invalid" | "invited" }[];
+          failed?: string[];
+        };
+    link?: string | null;
+  };
   /** false refuses every copy. */
   clipboard?: false;
   /** Fails the next attempt to open a web page. */
@@ -360,6 +376,34 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                     ...options.activity,
                   },
                 };
+              if (args.action === "invites")
+                return {
+                  email: options.team?.email ?? true,
+                  batch: options.team?.batch ?? true,
+                  invited: (options.team?.invited ?? []).map((entry) =>
+                    typeof entry === "string"
+                      ? { email: entry, projectIds: input.projectIds }
+                      : entry,
+                  ),
+                };
+              if (args.action === "invite-send") {
+                const send = options.team?.send;
+                if (send === "pending") await new Promise(() => {});
+                if (send === "fail") throw new Error("problem:other");
+                return {
+                  sent: input.emails,
+                  problems: [],
+                  failed: [],
+                  ...(send as object),
+                };
+              }
+              if (args.action === "invite-link") {
+                if (options.team?.link === null)
+                  throw new Error("problem:other");
+                return {
+                  url: options.team?.link ?? "https://thencee.com/j/8fK2mQ4v9",
+                };
+              }
               if (args.action === "app-location")
                 return { ok: options.location === false };
               if (args.action === "profile") {

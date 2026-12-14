@@ -9,7 +9,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 ## The flow
 
 - [ ] A new account goes through 11 steps in order: Sign in, Profile, Setup choice, Pick a project, Select what to share, Connect agents, Try a prompt, Invite team, Welcome, Home with the setup checklist, Background sync modal.
-- [ ] Choosing “Just for me” skips Invite team and nothing else.
+- [x] Choosing “Just for me” skips Invite team and nothing else. `tests/ui/onboarding-invite.spec.ts`: it finishes from Try a prompt and never asks who is invited.
 - [ ] Back returns to the previous step with every earlier choice still in place.
 - [ ] Quitting mid-flow and reopening resumes at the same step.
 
@@ -124,29 +124,32 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 
 ## Invite team
 
-- [ ] The step is one block: an email area on top, and a bar with the project selector, “Copy link” and “Send invite”. No dialog opens and no link field shows. **(gap: dialog today)**
-- [ ] The email area has the keyboard focus as soon as the screen opens; typing works without a click.
-- [ ] Typing a comma after an email turns it into a pill with a cross; spaces around the comma don’t matter.
-- [ ] The cross removes that pill only, and Backspace in an empty line removes the last pill.
-- [ ] Pasting a comma-separated list makes one pill per email.
-- [ ] “Send invite” is dimmed and disabled with no email; with one complete email it becomes active in the light primary style, and goes back to dimmed if the last pill is removed.
-- [ ] With several emails the button counts them (“Send 3 invites”). **(assumed)**
-- [ ] An incomplete email shows as a red pill with a toast, “… isn’t a full email address.”, and nothing is sent. **(assumed)**
-- [ ] An already-invited email shows as a red pill with a toast, “… is already invited.”, and nothing is sent. **(assumed)**
-- [ ] The same email typed twice is invited once.
-- [ ] While sending, the button reads “Sending” and cannot be pressed twice.
-- [ ] Sent emails leave the field and appear at the top of “Invited”.
-- [ ] A failed send keeps the pills and shows “Couldn’t send the invites. Try again.”
-- [ ] The project selector menu lists “All projects” and each project, with a check on the current choice; the invite covers only what is selected. **(assumed; gap: one project per invite today)**
-- [ ] “Copy link” puts a working link on the clipboard and shows “Link copied” briefly.
-- [ ] If copying fails, the toast shows the link so it can be selected by hand.
-- [ ] On a server that cannot send email, the block shows the link with “One use · Expires in 24 hours” and has no “Send invite”.
-- [ ] A copied link works once and stops working after 24 hours.
-- [ ] “Finish setup” is enabled with nobody invited, and “Invite a teammate” then stays open on the Home checklist. **(assumed)**
-- [ ] Inviting someone here ticks “Invite a teammate” on the Home checklist.
-- [ ] With more invited than fit (four rows at 1160×800), the list scrolls inside its block and the footer stays put.
-- [ ] More pills than fit on one line wrap to the next, and the area scrolls before it pushes the bar down.
-- [ ] A “Just for me” account never sees this step.
+Tests are in `tests/ui/onboarding-invite.spec.ts` unless a line names another.
+
+- [x] The step is one block: an email area on top, and a bar with the project selector, “Copy link” and “Send invite”. No dialog opens and no link field shows.
+- [x] The email area has the keyboard focus as soon as the screen opens; typing works without a click.
+- [x] Typing a comma after an email turns it into a pill with a cross; spaces around the comma don’t matter. A semicolon, a space or Enter does the same.
+- [x] The cross removes that pill only, and Backspace in an empty line removes the last pill.
+- [x] Pasting a comma-separated list makes one pill per email.
+- [x] “Send invite” is dimmed and disabled with no email; with one complete email it becomes active in the light primary style, and goes back to dimmed if the last pill is removed.
+- [x] With several emails the button counts them (“Send 3 invites”). It counts the emails that can be sent, so a red pill is left out of the number, as frames 05 and 06 draw it.
+- [x] An incomplete email shows as a red pill with a toast, “… isn’t a full email address.”, and nothing is sent. The toast stays until the pill is removed.
+- [x] An already-invited email shows as a red pill with a toast, “… is already invited.”, and nothing is sent. “Already invited” is judged against the chosen projects: an email invited to another project is fine once that one project is not the choice. The server makes the same check and its refusal is shown the same way.
+- [x] The same email typed twice is invited once.
+- [x] While sending, the button reads “Sending” and cannot be pressed twice. The pills, the field and the project selector are locked too.
+- [x] Sent emails leave the field and appear at the top of “Invited”.
+- [x] A failed send keeps the pills and shows “Couldn’t send the invites.” with “Try again”. When only some deliveries fail, those pills stay and the rest move to “Invited”.
+- [x] The project selector menu lists “All projects” and each project, with a check on the current choice; the invite covers only what is selected. Needs orka-api with batch invites (orka-api#178). On a server without it the menu lists the projects only and one is always chosen.
+- [x] “Copy link” puts a link for the current project choice on the clipboard and shows “Link copied” for two seconds. Not verified against a real server: that the copied link opens and joins.
+- [x] If copying fails, the toast shows the link so it can be selected by hand. A real link is longer than the toast, so it is cut short there; see the gap ledger.
+- [x] On a server that cannot send email, the block shows the link with “One use · Expires in 24 hours” and has no “Send invite”.
+- [x] A copied link works once and stops working after 24 hours. Proved on the server, not in the app: `tests/invite-batch.integration.ts` in orka-api#178.
+- [x] “Finish setup” is enabled with nobody invited.
+- [ ] “Invite a teammate” then stays open on the Home checklist. Not yet: the Home checklist arrives in milestone 8.
+- [ ] Inviting someone here ticks “Invite a teammate” on the Home checklist. Not yet: milestone 8.
+- [x] With more invited than fit (four rows at 1160×800), the list scrolls inside its block and the footer stays put.
+- [x] More pills than fit on one line wrap to the next, and the area scrolls before it pushes the bar down.
+- [x] A “Just for me” account never sees this step.
 
 ## Full screen
 
@@ -220,7 +223,7 @@ The scenario table and the four prompt sets are in `onboarding-2-scope.md`, unde
 - [x] A server offering only passwords shows “No sign-in methods”, with the line about asking the admin for email code sign-in. _The line follows the frame: “This server has no sign-in methods turned on. Ask its admin, or change server.” It does not name email code sign-in._
 - [ ] There is no sync step, no “Start syncing” button, no “Set up later”, no “Resume setup” row in the sync panel, and no full-page “Background sync is off”.
 - [ ] The window cannot be made smaller than 1160×800, in onboarding or after. Check the rest of the app still lays out at that minimum.
-- [ ] An emailed invite opened by a different signed-in email joins the project; it is not refused.
+- [x] An emailed invite opened by a different signed-in email joins the project; it is not refused. Proved on the server (orka-api#178: `TestDashboardJoinsThroughTheBridge`, `tests/project-invite.integration.ts`). Not run from the app against a real server.
 
 ## Pixel check
 
