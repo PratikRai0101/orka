@@ -227,6 +227,8 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
               usageSignals.push(...(args.events ?? []));
               return;
             }
+            if (command === "snapshot" && w.failSnapshot)
+              throw new Error("Network unavailable");
             if (command === "snapshot")
               return {
                 user: me,
@@ -286,7 +288,8 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
                   };
                 case "catalog": {
                   w.catalogCalls = (w.catalogCalls ?? 0) + 1;
-                  if (scene.holdCatalog) await new Promise(() => {});
+                  if (scene.holdCatalog || w.holdCatalog)
+                    await new Promise(() => {});
                   if (w.failNextCatalog) {
                     w.failNextCatalog = false;
                     throw new Error("Network unavailable");

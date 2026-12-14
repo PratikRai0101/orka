@@ -5,7 +5,7 @@ import {
   UserMinusIcon,
   UsersIcon,
 } from "lucide-react";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import type { Project, Snapshot } from "../../types.js";
 import {
   ItemContextMenu,
@@ -21,7 +21,7 @@ import {
   accessNames,
   memberLabel,
   permissionSections,
-  type GovernanceCatalog,
+  useGovernanceCatalog,
   activationRules,
 } from "./project-permissions.js";
 import { projectLabel } from "../workspace/project-navigation.js";
@@ -85,10 +85,17 @@ export function MembersPage({
   onSection: (section: ManagementSection) => void;
   onRefresh: () => Promise<void>;
 }) {
-  const [catalog, setCatalog] = useState<GovernanceCatalog | null>(null);
+  const {
+    data: catalog,
+    error: loadError,
+    reload: load,
+  } = useGovernanceCatalog(project.id, project.policyRevision);
   const [member, setMember] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [actionError, setError] = useState("");
+  const error =
+    actionError ||
+    (loadError ? `Could not load members and permissions. ${loadError}` : "");
   const setMessage = useToastNotice();
   const [removing, setRemoving] = useState<string | null>(null);
   const call = useCallback(
@@ -96,28 +103,11 @@ export function MembersPage({
       governanceCall<T>(action, { projectId: project.id, ...input }),
     [project.id],
   );
-  const load = useCallback(async () => {
-    setCatalog(await call<GovernanceCatalog>("catalog"));
-  }, [call]);
   const refresh = async () => {
     await load();
     await onRefresh();
   };
-  useEffect(() => {
-    let active = true;
-    void call<GovernanceCatalog>("catalog")
-      .then((value) => {
-        if (active) setCatalog(value);
-      })
-      .catch((e) => {
-        if (active)
-          setError(`Could not load members and permissions. ${String(e)}`);
-      });
-    return () => {
-      active = false;
-    };
-  }, [call, project.policyRevision]);
-  const run = async (fn: () => Promise<void>) => {
+  const run = async (fn: () => Promise<unknown>) => {
     if (busy) return;
     setBusy(true);
     setError("");

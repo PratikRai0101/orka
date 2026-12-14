@@ -1283,6 +1283,82 @@ test("a failed sync refresh leaves a Retry button that restores the list", async
   ).toBeVisible();
   await expect(error).toHaveCount(0);
 });
+const leaveReviews = (page: Page) =>
+  page
+    .getByRole("button", { name: /^Skills/ })
+    .first()
+    .click();
+test("Retry keeps a failed load in view, and a later visit says it is loading", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as { failCatalog: boolean }).failCatalog = true;
+  });
+  await start(page, { requests: [req("skill-1", "release-checklist")] });
+  await toReviews(page);
+  const list = reviews(page);
+  await expect(list.getByRole("alert")).toContainText("Couldn’t load reviews");
+  await flag(page, { failCatalog: false, holdCatalog: true });
+  const retry = list.getByRole("button", { name: "Retry", exact: true });
+  await retry.click();
+  await expect(retry).toBeDisabled();
+  await expect(list.getByRole("alert")).toContainText("Couldn’t load reviews");
+
+  await leaveReviews(page);
+  await toReviews(page);
+  await expect(list.getByRole("status")).toContainText("Loading reviews");
+  await expect(list.getByRole("alert")).toHaveCount(0);
+});
+test("Retry reports a failed workspace refresh until the list is read again", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as { failCatalog: boolean }).failCatalog = true;
+  });
+  const pending = req("skill-1", "release-checklist");
+  await start(page, { requests: [pending] });
+  await toReviews(page);
+  const list = reviews(page);
+  const error = list.getByRole("alert");
+  await expect(error).toContainText("Couldn’t load reviews");
+
+  const retry = list.getByRole("button", { name: "Retry", exact: true });
+  const catalogCalls = () =>
+    page.evaluate(
+      () => (window as unknown as { catalogCalls: number }).catalogCalls,
+    );
+  const retryWithFailedRefresh = async () => {
+    await flag(page, { failCatalog: false, failSnapshot: true });
+    const before = await catalogCalls();
+    await retry.click();
+    await expect.poll(catalogCalls).toBeGreaterThan(before);
+    await expect(retry).toBeEnabled();
+    await expect(error).toHaveText("Couldn’t refresh reviews.");
+    await flag(page, { failSnapshot: false });
+  };
+  await retryWithFailedRefresh();
+  await expect(
+    list.getByRole("button", { name: "release-checklist" }),
+  ).toBeVisible();
+  await retry.click();
+  await expect(error).toHaveCount(0);
+
+  await flag(page, { failNextCatalog: true });
+  await setReviewRequests(page, [pending, req("skill-2", "pr-polish")]);
+  await expect(error).toHaveText("Couldn’t refresh reviews.", {
+    timeout: 8000,
+  });
+  await retryWithFailedRefresh();
+  await setReviewRequests(page, [
+    pending,
+    req("skill-2", "pr-polish"),
+    req("skill-3", "code-review"),
+  ]);
+  await expect(list.getByRole("button", { name: "code-review" })).toBeVisible({
+    timeout: 8000,
+  });
+  await expect(error).toHaveCount(0);
+});
 test("a policy conflict refreshes the review and keeps the explanation", async ({
   page,
 }) => {

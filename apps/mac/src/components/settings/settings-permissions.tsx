@@ -48,7 +48,7 @@ import {
   settingsScope,
   type SettingsEditor,
 } from "./settings-shared.js";
-import { useSettingsQuery } from "./use-settings-query.js";
+import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 import { SettingsPrivateSaving } from "./settings-private-saving.js";
 import {
   accessLabel,
@@ -236,7 +236,7 @@ export const SettingsPermissions = forwardRef<
       governanceCall<T>(action, { projectId, ...input }),
     [projectId],
   );
-  const load = useCallback(async () => {
+  const load = async () => {
     const [catalog, capabilities] = await Promise.all([
       call<GovernanceCatalog>("catalog"),
       invoke<{
@@ -256,8 +256,13 @@ export const SettingsPermissions = forwardRef<
       oneSpace: capabilities.oneSpace === 1,
       knowledgeRoles: capabilities.knowledgeRoles === 1,
     };
-  }, [call, user, service]);
-  const query = useSettingsQuery(load, null, project.policyRevision);
+  };
+  const query = useWorkspaceQuery(
+    ["permissions", projectId],
+    load,
+    null,
+    project.policyRevision,
+  );
   const [record, setRecord] = useState<PolicyDraft | null>(
     () => permissionDrafts.get(scope) ?? null,
   );

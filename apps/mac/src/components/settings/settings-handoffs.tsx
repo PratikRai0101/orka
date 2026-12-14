@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Snapshot } from "../../types.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import {
@@ -10,7 +10,7 @@ import { LoadingRegion } from "../ui/loading-region.js";
 import { Modal } from "../ui/modal.js";
 import { invoke } from "../platform/product-command.js";
 import { SettingsHeading } from "./settings-shared.js";
-import { useSettingsQuery } from "./use-settings-query.js";
+import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 
 export interface ActiveHandoff {
   id: string;
@@ -154,7 +154,7 @@ export function SettingsHandoffs({ state }: { state: Snapshot }) {
     setNotice("");
   }, [scopeKey]);
 
-  const load = useCallback(async (): Promise<ScopedHandoffs> => {
+  const load = async (): Promise<ScopedHandoffs> => {
     if (!user || !service) {
       return { scope: scopeKey, response: { supported: true, handoffs: [] } };
     }
@@ -171,9 +171,9 @@ export function SettingsHandoffs({ state }: { state: Snapshot }) {
       throw new Error("The service returned an invalid handoff list.");
     }
     return { scope: scopeKey, response };
-  }, [user, service, scopeKey]);
+  };
 
-  const query = useSettingsQuery<ScopedHandoffs>(load, null, scopeKey);
+  const query = useWorkspaceQuery(["handoffs"], load, null, scopeKey);
   const scoped = query.data?.scope === scopeKey ? query.data.response : null;
 
   const closeConfirm = () => {

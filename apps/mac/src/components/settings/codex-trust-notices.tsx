@@ -1,10 +1,10 @@
 import { productAction } from "../platform/desktop-usage.js";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "../platform/product-command.js";
 import type { Project } from "../../types.js";
 import { Button } from "../ui/button.js";
 import { useToastNotice } from "../ui/toasts.js";
-import { useSettingsQuery } from "./use-settings-query.js";
+import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 
 type TrustState =
   | "trusted"
@@ -73,16 +73,17 @@ export function CodexTrustNotices({
       folderState,
     ]),
   ]);
-  const load = useCallback(
+  const status = useWorkspaceQuery(
+    ["codex-trust", project.id],
     () =>
       invoke<Status>("settings_command", {
         action: "codex-trust",
         context: { user, service },
         input: { projectId: project.id },
       }),
-    [project.id, user, service],
+    null,
+    revision,
   );
-  const status = useSettingsQuery(load, null, revision);
   const { loading, refresh } = status;
   const recheckOnReturn =
     status.data?.state === "unavailable" ||
