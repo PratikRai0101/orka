@@ -24,6 +24,7 @@
   "apps/mac/src/components/sessions/session-view.tsx": 1,
   "apps/mac/src/components/sessions/use-session-messages.ts": 1,
   "apps/mac/src/components/sessions/use-session-titles.ts": 1,
+  "apps/mac/src/components/settings/connection-changes-model.ts": 1,
   "apps/mac/src/components/settings/settings-plugin-updates.tsx": 2,
   "apps/mac/src/components/sharing/request-review.tsx": 3,
   "apps/mac/src/components/sharing/review-decisions.ts": 1,

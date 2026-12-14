@@ -1,6 +1,7 @@
 import { createRequestId } from "../../lib/request-id.js";
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -40,11 +41,16 @@ import { SettingsProfile } from "./settings-profile.js";
 import { SettingsMembers } from "./settings-members.js";
 import { isConsumer } from "../access/knowledge-roles.js";
 import { SettingsPermissions } from "./settings-permissions.js";
-import { SettingsHeading, type SettingsEditor } from "./settings-shared.js";
+import {
+  RevertInFlight,
+  SettingsHeading,
+  type SettingsEditor,
+} from "./settings-shared.js";
 
 import { SettingsUpdates } from "./settings-updates.js";
 import { SettingsPrivateCloud } from "./settings-private-cloud.js";
 import { SettingsPluginConnections } from "./settings-plugin-connections.js";
+import { SettingsConnectionChanges } from "./settings-connection-changes.js";
 import type { DesktopUpdates } from "../updates/use-desktop-updates.js";
 
 export interface SettingsNavigationHandle {
@@ -155,6 +161,8 @@ export const SettingsModal = forwardRef<
   const [serviceDirty, setServiceDirty] = useState(false),
     [draftVersion, setDraftVersion] = useState(0);
   const [pending, setPending] = useState<Destination | null>(null);
+  const [leavingRevert, setLeavingRevert] = useState(false);
+  const revertInFlight = useRef(false);
   const [focusTarget, setFocusTarget] = useState<{
     section: SettingsSection;
   } | null>(() =>
@@ -206,11 +214,12 @@ export const SettingsModal = forwardRef<
     scheduleDirty ||
     sync.memoryNewestEditWins !== savedSync.memoryNewestEditWins;
   const dirty = () =>
-    section === "general"
+    revertInFlight.current ||
+    (section === "general"
       ? nameDirty
       : section === "sync"
         ? syncDirty
-        : serviceDirty || Boolean(editor.current?.dirty);
+        : serviceDirty || Boolean(editor.current?.dirty));
   const queued = state.outbox.filter(
     (item) => item.project === projectId,
   ).length;
@@ -353,6 +362,7 @@ export const SettingsModal = forwardRef<
     if (locked.current || pending || confirmation) return;
     if (dirty()) {
       guardCloseAutoFocus.current = onGuardClose;
+      setLeavingRevert(revertInFlight.current);
       setPending(() => destination);
     } else navigate(destination);
   };
@@ -384,8 +394,18 @@ export const SettingsModal = forwardRef<
       else if (next !== section) setFocusTarget({ section: next });
     },
   }));
-  const exitGuard = useRef({ dirty, request, close: onClose });
-  exitGuard.current = { dirty, request, close: onClose };
+  const settleRevert = () => {
+    if (!leavingRevert || pending === null) return;
+    setLeavingRevert(false);
+    if (!dirty()) navigate(pending);
+  };
+  const exitGuard = useRef({ dirty, request, close: onClose, settleRevert });
+  exitGuard.current = { dirty, request, close: onClose, settleRevert };
+  const markReverting = useCallback((reverting: boolean) => {
+    const finished = revertInFlight.current && !reverting;
+    revertInFlight.current = reverting;
+    if (finished) exitGuard.current.settleRevert();
+  }, []);
   useEffect(() => {
     const unload = (event: BeforeUnloadEvent) => {
       if (exitGuard.current.dirty()) {
@@ -720,7 +740,7 @@ export const SettingsModal = forwardRef<
       signout: "Sign out",
     }[confirmation.action];
   return (
-    <>
+    <RevertInFlight.Provider value={markReverting}>
       <section className="settings-workspace" aria-label="Settings">
         <DesktopUsageScreen screen="settings_viewed" />
         <DesktopUsageScreen
@@ -1135,6 +1155,10 @@ export const SettingsModal = forwardRef<
                       key={JSON.stringify([state.user, state.config?.apiUrl])}
                       state={state}
                     />
+                    <SettingsConnectionChanges
+                      key={`changes:${JSON.stringify([state.user, state.config?.apiUrl])}`}
+                      state={state}
+                    />
                   </>
                 )}
                 {section === "devices" && (
@@ -1220,7 +1244,13 @@ export const SettingsModal = forwardRef<
       </section>
       {pending !== null && (
         <Modal
-          title={serviceDirty ? "Discard service setup?" : "Save your changes?"}
+          title={
+            leavingRevert
+              ? "Leave before the revert finishes?"
+              : serviceDirty
+                ? "Discard service setup?"
+                : "Save your changes?"
+          }
           className="settings-confirm"
           onCloseAutoFocus={(event) => {
             const restore = guardCloseAutoFocus.current;
@@ -1247,16 +1277,16 @@ export const SettingsModal = forwardRef<
                 size="sm"
                 disabled={saving}
                 onClick={() => {
-                  if (!editor.current?.pendingSave)
+                  if (!leavingRevert && !editor.current?.pendingSave)
                     productAction()("settings_draft_discarded");
                   navigate(pending);
                 }}
               >
-                {editor.current?.pendingSave
+                {leavingRevert || editor.current?.pendingSave
                   ? "Leave and check later"
                   : "Discard"}
               </Button>
-              {!serviceDirty && (
+              {!serviceDirty && !leavingRevert && (
                 <Button
                   size="sm"
                   variant="primary"
@@ -1274,6 +1304,12 @@ export const SettingsModal = forwardRef<
             </>
           }
         >
+          {leavingRevert && (
+            <p>
+              Some changes may already be reverted. To check, review the
+              connection again.
+            </p>
+          )}
           {serviceDirty && <p>Your current service will stay connected.</p>}
           {editor.current?.pendingSave && (
             <p>
@@ -1347,6 +1383,6 @@ export const SettingsModal = forwardRef<
             : error && <p role="alert">{error}</p>}
         </Modal>
       )}
-    </>
+    </RevertInFlight.Provider>
   );
 });

@@ -25,7 +25,8 @@ import {
   existingAccessNames,
   readOnlyNotice,
 } from "./settings-permission-model.js";
-import { MemberIdentity, roleName } from "./settings-members.js";
+import { MemberIdentity } from "./member-identity.js";
+import { roleName } from "./settings-members.js";
 
 const roleOptions = (["contributor", "consumer"] as const).map((value) => ({
   value,

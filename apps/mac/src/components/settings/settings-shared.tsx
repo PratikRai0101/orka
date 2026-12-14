@@ -1,5 +1,9 @@
-import type { ReactNode, Ref } from "react";
+import { createContext, type ReactNode, type Ref } from "react";
 import type { Snapshot } from "../../types.js";
+
+export const RevertInFlight = createContext<(reverting: boolean) => void>(
+  () => undefined,
+);
 
 export interface SettingsEditor {
   dirty: boolean;

@@ -29,6 +29,11 @@ import {
   type SkillsScene,
 } from "./fixtures/skills-index.js";
 import { syncAttentionFixture } from "./fixtures/sync-attention.js";
+import {
+  connectionRevertFixture,
+  revertScene,
+  type RevertService,
+} from "./fixtures/connection-reverts.js";
 
 type Kind = "dialog" | "empty" | "error" | "loading" | "menu";
 type State = {
@@ -174,6 +179,58 @@ const inboxChartPreview = async (page: Page) => {
   await viewInboxChart(page).click();
   return page.getByRole("dialog", { name: inboxChart.name });
 };
+
+const connectionChanges = (page: Page) =>
+  page.getByRole("region", {
+    name: "Changes from cloud connections",
+    exact: true,
+  });
+const revertCursor = (page: Page) =>
+  connectionChanges(page)
+    .getByRole("listitem")
+    .filter({ hasText: "Orka, Website" })
+    .getByRole("button", { name: "Revert changes…" });
+const connectionReview = (page: Page) =>
+  page.getByRole("dialog", { name: "Revert connection changes" });
+async function openConnectionChanges(
+  page: Page,
+  service: RevertService,
+  section: "Connections" | "Members" = "Connections",
+) {
+  await connectionRevertFixture(page, service);
+  const settings = await settingsFixture(page);
+  await settings.getByRole("button", { name: section, exact: true }).click();
+  return connectionChanges(page);
+}
+async function reviewConnectionChanges(page: Page, service = revertScene()) {
+  await openConnectionChanges(page, service);
+  await revertCursor(page).click();
+  const dialog = connectionReview(page);
+  await expect(dialog.getByRole("status")).toContainText("can be reverted");
+  return dialog;
+}
+/** The same Settings page on a service without connection reverts. */
+async function settingsWithoutReverts(
+  page: Page,
+  section: "Connections" | "Members" = "Connections",
+) {
+  const settings = await settingsFixture(page);
+  await settings.getByRole("button", { name: section, exact: true }).click();
+  await expect(
+    section === "Connections"
+      ? settings.getByRole("heading", { name: "Connect or reconnect" })
+      : settings.getByText("Jamie Rivera").first(),
+  ).toBeVisible();
+  return settings;
+}
+async function confirmConnectionRevert(page: Page, service = revertScene()) {
+  const dialog = await reviewConnectionChanges(page, service);
+  await dialog.getByRole("button", { name: "Revert 5 changes…" }).click();
+  await expect(
+    dialog.getByRole("heading", { name: "Confirm revert" }),
+  ).toBeFocused();
+  return dialog;
+}
 
 const connectorConsent = async (page: Page) => {
   await page.emulateMedia({ colorScheme: "dark" });
@@ -1514,6 +1571,121 @@ const recentUploads = async (page: Page, receipts: "recent" | "empty") => {
 };
 
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
+  [
+    "settings: connection changes preview",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: revertCursor,
+      open: (page) => reviewConnectionChanges(page),
+    },
+  ],
+  [
+    "settings: connection changes confirm",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: revertCursor,
+      open: (page) => confirmConnectionRevert(page),
+    },
+  ],
+  [
+    "settings: connection changes revert unconfirmed",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: revertCursor,
+      open: async (page) => {
+        const dialog = await confirmConnectionRevert(
+          page,
+          revertScene({ loseFirstApply: true }),
+        );
+        await dialog
+          .getByRole("button", { name: "Revert 5 changes", exact: true })
+          .click();
+        await expect(dialog.getByRole("alert")).toContainText(
+          "Couldn’t confirm the revert",
+        );
+        return dialog;
+      },
+    },
+  ],
+  [
+    "settings: connection changes preview failed",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: revertCursor,
+      open: async (page) => {
+        await openConnectionChanges(
+          page,
+          revertScene({ previewError: "503: Service unavailable" }),
+        );
+        await revertCursor(page).click();
+        const dialog = connectionReview(page);
+        await expect(dialog.getByRole("alert")).toContainText(
+          "Couldn’t check the changes",
+        );
+        return dialog;
+      },
+    },
+  ],
+  [
+    "settings: no connection changes",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "empty",
+      open: async (page) => {
+        const section = await openConnectionChanges(
+          page,
+          revertScene({ connections: {} }),
+        );
+        await expect(section).toContainText(
+          "No cloud connections changed Team items in your projects.",
+        );
+        return section;
+      },
+    },
+  ],
+  [
+    "settings: connection changes check failed",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "error",
+      open: async (page) => {
+        const section = await openConnectionChanges(
+          page,
+          revertScene({ listError: "Service unavailable" }),
+        );
+        await expect(section.getByRole("alert")).toContainText(
+          "Couldn’t check cloud connections",
+        );
+        return section;
+      },
+    },
+  ],
+  [
+    "settings: no member connection changes",
+    (page) => settingsWithoutReverts(page, "Members"),
+    {
+      kind: "empty",
+      open: async (page) => {
+        const section = await openConnectionChanges(
+          page,
+          revertScene({ connections: {} }),
+          "Members",
+        );
+        await expect(section).toContainText(
+          "No cloud connections changed Team items in this project.",
+        );
+        return section;
+      },
+    },
+  ],
   [
     "sync menu: recent uploads",
     (page) => states["sync menu: needs you"].open(page),

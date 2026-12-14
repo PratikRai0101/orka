@@ -19,6 +19,8 @@ mod claude_memory_tests;
 mod codex_rollout_tests;
 #[path = "codex_trust_live_tests.rs"]
 mod codex_trust_live_tests;
+#[path = "connection_revert_tests.rs"]
+mod connection_revert_tests;
 #[path = "context_sharing_tests.rs"]
 mod context_sharing_tests;
 #[cfg(target_os = "macos")]

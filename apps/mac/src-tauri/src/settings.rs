@@ -4,8 +4,13 @@ use crate::{
     sync,
 };
 use serde_json::{json, Value};
+use std::collections::HashSet;
 
 pub(crate) const SESSION_FILES_NOTICE: &str = "automaticSessionFilesNotice";
+/// The most changes the service reverts in one request.
+const CONNECTION_REVERT_LIMIT: usize = 100;
+/// The highest revision the service accepts, JavaScript's largest exact integer.
+const LARGEST_REVISION: u64 = 9_007_199_254_740_991;
 
 pub(crate) fn automatic_session_files(db: &rusqlite::Connection, supported: bool) -> Result<bool> {
     if !supported {
@@ -94,11 +99,30 @@ pub async fn settings_command(
             input.as_ref(),
         )
         .await;
-        let current = db::open()?;
-        if db::get(&current, "user")? != owner || db::get(&current, "config")?["apiUrl"] != service
-        {
-            return Err("Account or service changed. Reopen Settings.".into());
-        }
+        unchanged(&owner, &service)?;
+        return result;
+    }
+    if action == "connection-revert" {
+        drop(db);
+        let body = connection_revert_request(input.as_ref().unwrap_or(&Value::Null))?;
+        let result = sync::api_at(
+            owner.as_str().ok_or("Sign in first")?,
+            service.as_str().ok_or("Choose a service")?,
+            "POST",
+            "/v2/connections/revert",
+            Some(&body),
+        )
+        .await
+        // Sync's wording describes queued uploads. A revert queues nothing,
+        // and the request may still have reached the service.
+        .map_err(|error| {
+            if error == "Cloud unavailable; local work stays queued" {
+                "The service didn’t answer".into()
+            } else {
+                error
+            }
+        });
+        unchanged(&owner, &service)?;
         return result;
     }
     if matches!(
@@ -142,12 +166,79 @@ pub async fn settings_command(
     };
     let mut result =
         sync::api_as(owner.as_str().ok_or("Sign in first")?, "GET", path, None).await?;
-    let current = db::open()?;
-    if db::get(&current, "user")? != owner || db::get(&current, "config")?["apiUrl"] != service {
-        return Err("Account or service changed. Reopen Settings.".into());
-    }
+    let current = unchanged(&owner, &service)?;
     if action == "devices" {
         result = crate::device_metadata::update_devices(&current, &result)?;
     }
     Ok(result)
+}
+
+/// Reopens local state, provided the account and service are still the ones
+/// Settings showed when the action started.
+fn unchanged(owner: &Value, service: &Value) -> Result<rusqlite::Connection> {
+    let current = db::open()?;
+    if db::get(&current, "user")? != *owner || db::get(&current, "config")?["apiUrl"] != *service {
+        return Err("Account or service changed. Reopen Settings.".into());
+    }
+    Ok(current)
+}
+
+/// Builds a request for `POST /v2/connections/revert` from only the fields
+/// its action takes: `list` pages through a project's connections, `preview`
+/// pages through one connection's changes, and `apply` reverts up to 100 of
+/// them under a retry ID.
+fn connection_revert_request(input: &Value) -> Result<Value> {
+    // The service accepts only the hyphenated form, which is 36 characters long.
+    let id = |value: &Value| {
+        value
+            .as_str()
+            .filter(|id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok())
+            .map(str::to_owned)
+    };
+    let action = input["action"].as_str().unwrap_or_default();
+    let fields: &[&str] = match action {
+        "list" => &["afterConnectionId"],
+        "preview" => &["connectionId", "afterResourceId"],
+        "apply" => &["connectionId", "requestId"],
+        _ => return Err("Unknown connection revert action".into()),
+    };
+    if input["projectId"].is_null() {
+        return Err("Choose a project".into());
+    }
+    let mut request = json!({
+        "projectId": id(&input["projectId"]).ok_or("Invalid connection revert request")?,
+        "action": action,
+    });
+    for field in fields {
+        if !input[*field].is_null() {
+            request[*field] = json!(id(&input[*field]).ok_or("Invalid connection revert request")?);
+        }
+    }
+    if action != "list" && request["connectionId"].is_null() {
+        return Err("Choose a connection".into());
+    }
+    if action == "apply" {
+        if request["requestId"].is_null() {
+            return Err("Invalid connection revert request".into());
+        }
+        let selected = input["items"]
+            .as_array()
+            .filter(|items| (1..=CONNECTION_REVERT_LIMIT).contains(&items.len()))
+            .ok_or("Choose 1 to 100 changes to revert")?;
+        let mut seen = HashSet::new();
+        let mut items = Vec::with_capacity(selected.len());
+        for item in selected {
+            let resource = id(&item["resourceId"]).ok_or("Invalid change")?;
+            let revision = item["expectedRevision"]
+                .as_u64()
+                .filter(|revision| (1..=LARGEST_REVISION).contains(revision))
+                .ok_or("Invalid change")?;
+            if !seen.insert(resource.to_ascii_lowercase()) {
+                return Err("Select each change only once".into());
+            }
+            items.push(json!({"resourceId": resource, "expectedRevision": revision}));
+        }
+        request["items"] = json!(items);
+    }
+    Ok(request)
 }

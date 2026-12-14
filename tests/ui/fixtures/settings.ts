@@ -1051,9 +1051,20 @@ export async function settingsFixture(
             return {
               auth: { password: true, github: true, magicLink: true },
               ...(options.privateCloudBulk && { privateCloudBulk: 1 }),
+              ...((window as any).connectionReverts && {
+                connectionReverts: 1,
+              }),
             };
           }
           if (command === "settings_command") {
+            if (args.action === "connection-revert") {
+              if (
+                args.context?.user !== state.user ||
+                args.context?.service !== state.config.apiUrl
+              )
+                throw "Account or service changed. Reopen Settings.";
+              return (window as any).connectionReverts.handle(args.input);
+            }
             if (args.action === "acknowledge-session-files-notice") {
               if (
                 options.failSessionFilesNotice ||
