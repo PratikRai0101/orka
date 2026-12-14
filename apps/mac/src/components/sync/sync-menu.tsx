@@ -29,6 +29,7 @@ import { useProductView } from "../platform/desktop-usage.js";
 import { IconButton } from "../ui/icon-button.js";
 import { Icon } from "../ui/icon.js";
 import type { IconGlyph } from "../ui/icons.js";
+import { UpdatedTime } from "../ui/updated-time.js";
 import { useMemberLabel } from "../access/member-names.js";
 import { memberLabel } from "../access/project-permissions.js";
 import { useQueuedUploadReview } from "../library/resource-menu.js";
@@ -44,9 +45,11 @@ import {
   resolveSyncPanel,
   type ChipIndicator,
   type PanelIcon,
+  type PanelRow,
   type SyncPanelAction,
   type SyncTab,
 } from "./sync-panel-model.js";
+import { receiptTitles } from "./sync-receipts.js";
 
 const glyphs: Record<Exclude<PanelIcon, "ring">, IconGlyph> = {
   upload: CircleFadingArrowUpIcon,
@@ -63,15 +66,24 @@ const glyphs: Record<Exclude<PanelIcon, "ring">, IconGlyph> = {
 const tabNames: Record<SyncTab, string> = {
   needsYou: "Needs you",
   upNext: "Up next",
+  recent: "Recent",
 };
 const expandedProjectLimit = 3;
 
-const fallbackFocus = (from: string | undefined) => [
-  ...(from === "now" ? [] : [".sync-next-cancel:not(:disabled)"]),
-  ".sync-needs-project",
-  ".sync-now-action:not(:disabled)",
-  "button[aria-label='Close sync status']",
-];
+const closeButton = "button[aria-label='Close sync status']";
+const fallbackFocus = (from: string | undefined) =>
+  from?.startsWith("queue:")
+    ? [
+        ".sync-next-cancel:not(:disabled)",
+        ".sync-needs-project",
+        ".sync-now-action:not(:disabled)",
+        closeButton,
+      ]
+    : [
+        ".sync-needs-project",
+        ".sync-now-action:not(:disabled):not([data-cancel])",
+        closeButton,
+      ];
 
 function PanelGlyph({ icon }: { icon: PanelIcon }) {
   return icon === "ring" ? (
@@ -165,7 +177,15 @@ export function SyncMenu({
     errors,
     reviewRequests,
     drafts,
+    receipts,
   } = state;
+  const receiptTitle = useMemo(
+    () =>
+      receipts
+        ? receiptTitles(receipts, { resources, outbox, drafts })
+        : undefined,
+    [receipts, resources, outbox, drafts],
+  );
   const attention = useMemo(
     () =>
       indexSyncPanelAttention({
@@ -211,10 +231,12 @@ export function SyncMenu({
           },
         },
         attention,
+        receiptTitle,
       ),
     [
       state,
       attention,
+      receiptTitle,
       projectId,
       queue,
       now,
@@ -240,18 +262,21 @@ export function SyncMenu({
   );
 
   const scrollOffsets = useRef<Partial<Record<SyncTab, number>>>({});
-  const [chosenTab, setChosenTab] = useState<SyncTab | null>(null);
+  const [shown, setShown] = useState<{ open: boolean; tab?: SyncTab }>({
+    open: false,
+  });
+  const kept = shown.open ? shown.tab : undefined;
   const tab =
-    chosenTab && panel.tabs.includes(chosenTab)
-      ? chosenTab
+    kept && panel.tabs.includes(kept)
+      ? kept
       : panel.tabs.includes(panel.defaultTab)
         ? panel.defaultTab
         : panel.tabs[0];
+  if (open ? !shown.open || shown.tab !== tab : shown.open)
+    setShown({ open, tab });
+  const chooseTab = (next: SyncTab) => setShown({ open: true, tab: next });
   const changeOpen = (next: boolean) => {
-    if (next) {
-      setChosenTab(null);
-      scrollOffsets.current = {};
-    }
+    if (next) scrollOffsets.current = {};
     setOpen(next);
   };
 
@@ -352,13 +377,51 @@ export function SyncMenu({
               : undefined;
     if (!next) return;
     event.preventDefault();
-    setChosenTab(next);
+    chooseTab(next);
     tabs.current[next]?.focus();
   };
   const counts: Record<SyncTab, number> = {
     needsYou: panel.needsYouCount,
     upNext: panel.upNext.length,
+    recent: 0,
   };
+  const actionRow = (row: PanelRow, reasonClassName?: string) => (
+    <li key={row.key} className="sync-needs-row">
+      <div className="sync-needs-copy">
+        <strong title={row.heading}>{row.heading}</strong>
+        <span title={row.reason} className={reasonClassName}>
+          {row.reason}
+          {row.decidedAt && (
+            <>
+              {" · "}
+              <UpdatedTime
+                value={row.decidedAt}
+                now={new Date(now)}
+                label="Decided"
+              />
+            </>
+          )}
+        </span>
+      </div>
+      {row.action && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="sync-row-action"
+          data-focus={row.key}
+          aria-label={
+            working(row.key)
+              ? undefined
+              : (row.accessibleLabel ?? `${row.label} ${row.heading}`)
+          }
+          disabled={busy}
+          onClick={() => run(row.key, row.action!)}
+        >
+          {working(row.key) ? "Working…" : row.label}
+        </Button>
+      )}
+    </li>
+  );
 
   const { chip } = panel;
   return (
@@ -478,6 +541,7 @@ export function SyncMenu({
                     working("now") ? undefined : view.action.accessibleLabel
                   }
                   data-focus="now"
+                  data-cancel={view.action.run?.kind === "cancel" || undefined}
                   disabled={busy || !view.action.run}
                   onClick={() => run("now", view.action!.run!)}
                 >
@@ -547,7 +611,7 @@ export function SyncMenu({
                     aria-controls="sync-tab-panel"
                     tabIndex={tab === name ? 0 : -1}
                     className="sync-tab"
-                    onClick={() => setChosenTab(name)}
+                    onClick={() => chooseTab(name)}
                     onKeyDown={(event) => moveTab(event, name)}
                   >
                     {tabNames[name]}
@@ -667,46 +731,13 @@ export function SyncMenu({
                                     />
                                   </li>
                                 ) : (
-                                  <li key={row.key} className="sync-needs-row">
-                                    <div className="sync-needs-copy">
-                                      <strong title={row.heading}>
-                                        {row.heading}
-                                      </strong>
-                                      <span
-                                        title={row.reason}
-                                        className={
-                                          row.kind === "actionError" ||
-                                          row.kind === "refreshError"
-                                            ? "sync-recovery-error"
-                                            : undefined
-                                        }
-                                      >
-                                        {row.reason}
-                                      </span>
-                                    </div>
-                                    {row.action && (
-                                      <Button
-                                        variant="secondary"
-                                        size="sm"
-                                        className="sync-row-action"
-                                        data-focus={row.key}
-                                        aria-label={
-                                          working(row.key)
-                                            ? undefined
-                                            : (row.accessibleLabel ??
-                                              `${row.label} ${row.heading}`)
-                                        }
-                                        disabled={busy}
-                                        onClick={() =>
-                                          run(row.key, row.action!)
-                                        }
-                                      >
-                                        {working(row.key)
-                                          ? "Working…"
-                                          : row.label}
-                                      </Button>
-                                    )}
-                                  </li>
+                                  actionRow(
+                                    row,
+                                    row.kind === "actionError" ||
+                                      row.kind === "refreshError"
+                                      ? "sync-recovery-error"
+                                      : undefined,
+                                  )
                                 ),
                               )}
                           </ul>
@@ -717,6 +748,20 @@ export function SyncMenu({
                     <p className="sync-empty">
                       <Icon icon={CircleCheckIcon} size="md" />
                       Nothing needs you
+                    </p>
+                  )
+                ) : tab === "recent" ? (
+                  panel.recent?.length ? (
+                    <ul
+                      className="sync-needs sync-recent"
+                      aria-label="Recent uploads"
+                    >
+                      {panel.recent.map((row) => actionRow(row))}
+                    </ul>
+                  ) : (
+                    <p className="sync-empty">
+                      <Icon icon={CircleFadingArrowUpIcon} size="md" />
+                      No recent uploads
                     </p>
                   )
                 ) : panel.upNext.length ? (

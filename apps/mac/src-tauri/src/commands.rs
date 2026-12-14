@@ -140,10 +140,16 @@ pub fn snapshot() -> Result<Value> {
     }
     crate::session_forks::annotate(&db, &mut resources)?;
     let outbox = snapshot_uploads(&db, &visible, &projects)?;
+    let config = db::get(&db, "config")?;
+    let receipts = crate::intake_receipts::recent(
+        &db,
+        config["apiUrl"].as_str().unwrap_or_default(),
+        &visible,
+    )?;
     Ok(json!({
         "profile":crate::profiles::current(), "onboarding":onboarding, "accountProfile":db::get(&db,"accountProfile")?,
         "platform":std::env::consts::OS,
-        "user":db::get(&db,"user")?, "config":db::get(&db,"config")?,
+        "user":db::get(&db,"user")?, "config":config,
         "projects":projects, "lastProjectId":db::get(&db,LAST_PROJECT_ID)?, "inactive":inactive, "deletedProjects":deleted_projects, "archivedProjects":archived_projects, "localSkills":local_skills,
         "privateItems":crate::private_cloud::saved(&db)?,
         "projectSelectionEpoch":PROJECT_SELECTION_EPOCH.fetch_add(1, Ordering::Relaxed) + 1,
@@ -153,7 +159,7 @@ pub fn snapshot() -> Result<Value> {
         "governance":db::rows(&db,&format!("SELECT json_object('projectId',substr(key,12),'catalog',json(value)) FROM meta WHERE key LIKE 'governance:%' AND substr(key,12) IN ({visible})"),&[])?,
         "reviewRequests":db::rows(&db,&format!("SELECT json_each.value FROM meta,json_each(meta.value) WHERE meta.key LIKE 'requests:%' AND json_each.type='object' AND substr(meta.key,10) IN ({visible})"),&[])?,
         "activity":db::rows(&db,&format!("SELECT value FROM activity WHERE json_extract(value,'$.resourceId') IN (SELECT id FROM resources WHERE project IN ({visible})) ORDER BY rowid DESC LIMIT 30"),&[])?,
-        "outbox":outbox,
+        "outbox":outbox, "receipts":receipts,
         "errors":db::rows(&db,&format!("SELECT json_object('source',source,'error',error) FROM errors WHERE source IN ({visible}) OR source NOT IN (SELECT id FROM projects)"),&[])?,
         "sync":db::get(&db,"sync")?, "syncProgress":sync::current_progress(&db,daemon["running"]==true)?,
         "daemon":daemon, "devices":crate::device_metadata::devices(&db,&db::get(&db,"devices")?)?, "deviceId":db::device(&db)?, "localHardwareFamily":crate::device_metadata::local_family(&db)?, "background":background,

@@ -354,6 +354,10 @@
   list-style: none;
 }
 
+.sync-needs.sync-recent {
+  padding: 8px 8px 0;
+}
+
 .sync-needs-row {
   display: flex;
   align-items: center;
@@ -362,7 +366,7 @@
   border-radius: var(--radius-control);
 }
 
-.sync-needs-row:hover {
+.sync-needs-row:has(.sync-row-action):hover {
   background: var(--state-pressed);
 }
 

@@ -109,6 +109,8 @@ function menu(
 
 const nowBlock = () => screen.getByRole("region", { name: "Current sync" });
 
+const decidedAt = new Date(Date.now() - 5 * 60_000).toISOString();
+
 beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -229,6 +231,80 @@ test("an empty tab is a quiet empty state", () => {
   render(menu(failedUpload));
   fireEvent.click(screen.getByRole("tab", { name: /Up next/ }));
   expect(screen.getByRole("tabpanel").textContent).toBe("Nothing queued");
+  expect(screen.queryByRole("tab", { name: "Recent" })).toBeNull();
+  cleanup();
+  render(menu({ ...failedUpload, receipts: [] }));
+  fireEvent.click(screen.getByRole("tab", { name: "Recent" }));
+  expect(screen.getByRole("tabpanel").textContent).toBe("No recent uploads");
+});
+
+test("Recent says what became of each upload, and a choice acts like its Needs you row", () => {
+  const onAction = vi.fn();
+  const refused: Snapshot = {
+    ...failedUpload,
+    outbox: [
+      {
+        id: "up",
+        project: "two",
+        resourceId: "guide",
+        error:
+          "409: Skill files changed in both versions; review the overlapping changes",
+      },
+    ],
+  };
+  const receipts: Snapshot["receipts"] = [
+    {
+      id: "kept",
+      projectId: "one",
+      resourceId: "notes",
+      kind: "memory",
+      outcome: "kept",
+      reason: null,
+      decidedAt,
+    },
+    {
+      id: "choice",
+      projectId: "two",
+      resourceId: "guide",
+      kind: "skill",
+      outcome: "rejected",
+      reason: "skill_merge_conflict",
+      decidedAt,
+    },
+  ];
+  render(menu({ ...refused, receipts }, [], onAction));
+  const needsYou = screen.getByRole("tab", { name: /Needs you/ });
+  expect(needsYou.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("tabpanel").textContent).toContain(
+    "Rejected by server · 409: Skill files changed in both versions",
+  );
+  fireEvent.keyDown(needsYou, { key: "End" });
+  const recent = screen.getByRole("tab", { name: "Recent" });
+  expect(recent.getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(recent);
+  const list = within(screen.getByRole("tabpanel")).getByRole("list", {
+    name: "Recent uploads",
+  });
+  expect(
+    within(list)
+      .getAllByRole("listitem")
+      .map((row) => row.textContent),
+  ).toEqual([
+    "MemoryKept · 5m ago",
+    "Docs · Writing guideNeeds your choice · 5m agoView",
+  ]);
+  const time = within(list).getAllByText("5m ago")[0];
+  expect(time.tagName).toBe("TIME");
+  expect(time.getAttribute("datetime")).toBe(decidedAt);
+  expect(time.getAttribute("title")).toMatch(/^Decided /);
+  fireEvent.click(
+    within(list).getByRole("button", { name: "View Writing guide in Docs" }),
+  );
+  expect(onAction).toHaveBeenCalledExactlyOnceWith({
+    kind: "open",
+    projectId: "two",
+    resourceId: "guide",
+  });
 });
 
 test("Cancel targets its project and focus moves on when the row leaves", () => {
@@ -286,6 +362,58 @@ test("Stop that stays disabled moves focus to Close, never to another project's 
   const stopping = [{ ...queue[0], cancelRequested: true }, queue[1]];
   view.rerender(menu(uploading, stopping, onAction, false));
   expect(nowBlock().textContent).toContain("Stopping…");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Close sync status" }),
+  );
+});
+
+test("the menu keeps the tab it opened on and marks lists that fill meanwhile", () => {
+  const receipts: Snapshot["receipts"] = [
+    {
+      id: "kept",
+      projectId: "one",
+      resourceId: "notes",
+      kind: "memory",
+      outcome: "kept",
+      reason: null,
+      decidedAt,
+    },
+  ];
+  const view = render(menu({ ...state, receipts }));
+  const selected = () => screen.getByRole("tab", { selected: true });
+  expect(selected().textContent).toBe("Recent");
+  const list = screen.getByRole("tabpanel");
+  list.focus();
+  view.rerender(menu({ ...failedUpload, receipts }, [entry("three")]));
+  expect(selected().textContent).toBe("Recent");
+  expect(screen.getByRole("tab", { name: /Needs you/ }).textContent).toBe(
+    "Needs you1",
+  );
+  expect(screen.getByRole("tab", { name: /Up next/ }).textContent).toBe(
+    "Up next1",
+  );
+  expect(document.activeElement).toBe(list);
+});
+
+test("focus moves onto Stop or Cancel only from another Cancel", () => {
+  const queue = [entry("one", { state: "running" }), entry("three")];
+  const view = render(
+    menu(
+      {
+        ...uploading,
+        resources: failedUpload.resources,
+        outbox: failedUpload.outbox,
+      },
+      queue,
+    ),
+  );
+  screen
+    .getByRole("button", { name: "Retry project uploads for Docs" })
+    .focus();
+  view.rerender(menu(uploading, queue));
+  expect(screen.getByRole("tab", { selected: true }).textContent).toBe(
+    "Needs you",
+  );
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Close sync status" }),
   );
@@ -361,4 +489,50 @@ test("the closed chip reuses attention across progress polls and updates after a
     screen.getByRole("button", { name: "Needs you, 1 item" }),
   ).toBeTruthy();
   expect(reads).toBeGreaterThan(initialReads);
+});
+
+test("progress polls reuse the receipts' titles", () => {
+  let reads = 0;
+  const resource = {
+    ...failedUpload.resources[0],
+    get title() {
+      reads++;
+      return "Writing guide";
+    },
+  };
+  const snapshot: Snapshot = {
+    ...state,
+    resources: [resource],
+    receipts: [
+      {
+        id: "kept",
+        projectId: "two",
+        resourceId: "guide",
+        kind: "skill",
+        outcome: "kept",
+        reason: null,
+        decidedAt,
+      },
+    ],
+  };
+  const props = {
+    projectId: "one",
+    busy: false,
+    open: true,
+    onAction: vi.fn(),
+    onSettings: vi.fn(),
+  };
+  const view = render(<SyncMenu {...props} state={snapshot} />);
+  expect(screen.getByRole("tabpanel").textContent).toBe(
+    "Docs · Writing guideKept · 5m ago",
+  );
+  const initialReads = reads;
+  view.rerender(
+    <SyncMenu
+      {...props}
+      state={{ ...snapshot, syncProgress: uploading.syncProgress }}
+    />,
+  );
+  expect(nowBlock().textContent).toContain("Uploading changes");
+  expect(reads).toBe(initialReads);
 });

@@ -177,13 +177,13 @@ On an upgraded server with a public service URL, **Invite member** copies a brow
 
 ## Sync
 
-Open the sync status in the workspace header to see current activity at the bottom
+Open the sync status in the workspace header to see current activity at the top
 of the Sync panel. Local checks show the project and file being checked without
 estimating a percentage. Upload and apply batches show a progress bar and completed
 item count when their total is known; counts apply to the current phase. Connecting,
 pulling updates, and other work without a known total show activity text instead.
-The footer updates while the panel is open, stays visible below scrolling issues,
-and clears when the pass finishes or fails. The header shows **Syncing…** during
+This block updates while the panel is open, stays in place above the lists as they
+scroll, and shows the result when the pass ends. The header shows **Syncing…** during
 active work, so you can close and reopen the panel without losing progress.
 
 **Needs you** groups notifications by project. Projects with missing source
@@ -198,6 +198,17 @@ requests awaiting your decision. Your submissions awaiting a reviewer appear
 under **Up next**. Completed request decisions and session-copy notices remain
 available in history. Upload retries apply to the selected project. A version
 conflict still needs review against the current shared version.
+
+**Recent** lists the latest upload of up to 20 items, newest first, with what
+the service did with it and when: for example kept, merged with a teammate’s
+edit, waiting on the team, or refused and why. While an item still needs your
+choice in **Needs you**, its Recent row says so and has the same button. Recent
+appears when the service records upload decisions, and it has no count.
+
+The panel opens on **Needs you** when anything needs you, otherwise on **Up
+next** when anything is waiting, and otherwise on **Recent** if it lists
+anything. It stays on that tab while it’s open: a list that fills in the
+meantime shows its count on its tab instead.
 
 Older local draft snapshots move to history only when the accepted revision and
 the current local files establish that the installed version is current, with no

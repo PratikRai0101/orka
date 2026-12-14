@@ -884,6 +884,10 @@ for (const size of [
       total: 12,
       direction: "download",
     });
+    await expect(chip(page)).toHaveAttribute(
+      "aria-label",
+      "Syncing, 24 items need you",
+    );
     const dialog = await openSync(page);
     await dialog.getByRole("button", { name: "Orka 24 notifications" }).click();
     const firstIssue = dialog.getByText("File 0 needs review before syncing", {

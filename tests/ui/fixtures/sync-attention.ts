@@ -1,5 +1,5 @@
 import type { Page } from "../support/test.js";
-import type { Snapshot } from "../../../apps/mac/src/types.js";
+import type { Snapshot, SyncReceipt } from "../../../apps/mac/src/types.js";
 
 declare global {
   interface Window {
@@ -25,6 +25,11 @@ export async function syncAttentionFixture(
     planUnavailable?: "deleted" | "missing";
     /** This user became a consumer in Product after queuing. */
     consumer?: boolean;
+    /**
+     * The service records receipts: the latest upload of each item, none yet,
+     * or the latest uploads while nothing else needs you or waits to sync.
+     */
+    receipts?: "recent" | "empty" | "idle";
   } = {},
 ) {
   await page.addInitScript((options) => {
@@ -334,6 +339,74 @@ export async function syncAttentionFixture(
         ],
       });
     }
+    if (options.receipts === "empty") fixture.state.receipts = [];
+    if (options.receipts === "recent" || options.receipts === "idle") {
+      // Updated before the fixture's other items, which Home lists first.
+      const uploaded = [
+        resource("notes", "Release notes", "memory"),
+        resource("conventions", "Team conventions", "memory"),
+        resource("deploy", "Deploy notes", "memory"),
+        resource("glossary", "Glossary", "memory"),
+        resource(
+          "handbook",
+          "Onboarding handbook for contributors joining the desktop, service and documentation teams",
+          "memory",
+        ),
+        resource("roadmap", "Quarterly roadmap", "plan", "two"),
+        resource("style", "API style guide", "memory"),
+        resource("changelog", "Changelog", "memory"),
+        resource("runbook", "Incident runbook", "memory"),
+        resource("release", "Release script", "skill"),
+        resource("checklist", "Onboarding checklist", "plan"),
+      ].map((item) => ({ ...item, updatedAt: "2026-10-01T10:00:00Z" }));
+      fixture.state.resources.push(...uploaded);
+      const items = new Map(
+        fixture.state.resources.map((r) => [r.resourceId, r]),
+      );
+      // Each item's latest upload, newest first, with its age in minutes.
+      const decided: [string, SyncReceipt["outcome"], string | null, number][] =
+        [
+          ["skill", "rejected", "skill_merge_conflict", 2],
+          ["session", "held", "conflict", 6],
+          ["notes", "merged", null, 12],
+          ["handbook", "held", "review", 20],
+          ["foreign-plan", "kept", null, 35],
+          ["plan", "kept", null, 50],
+          ["conventions", "held", "memory_hold", 60],
+          ["deploy", "rejected", "credential_detected", 2 * 60],
+          ["glossary", "dropped", "rejected_in_review", 3 * 60],
+          ["roadmap", "dropped", "stale_in_review", 5 * 60],
+          ["style", "dropped", "superseded", 8 * 60],
+          ["changelog", "dropped", "unchanged", 26 * 60],
+          ["runbook", "rejected", "intake_retries_exhausted", 50 * 60],
+          ["release", "rejected", "skill_merge_conflict", 74 * 60],
+          ["checklist", "rejected", "upload_conflict", 98 * 60],
+        ];
+      fixture.state.receipts = decided.map(
+        ([resourceId, outcome, reason, minutes], i) => {
+          const item = items.get(resourceId)!;
+          return {
+            id: `receipt-${i}`,
+            projectId: item.projectId,
+            resourceId,
+            kind: item.kind,
+            outcome,
+            reason,
+            decidedAt: new Date(Date.now() - minutes * 60_000).toISOString(),
+          };
+        },
+      );
+    }
+    if (options.receipts === "idle")
+      Object.assign(fixture.state, {
+        errors: [],
+        outbox: [],
+        conflicts: [],
+        bindings: [],
+        drafts: [],
+        reviewRequests: [],
+        activity: [],
+      });
     if (options.planUploadReview) fixture.state.outbox[0].reviewable = true;
     if (options.planUnavailable === "deleted") plan.deleted = true;
     if (options.planUnavailable === "missing")

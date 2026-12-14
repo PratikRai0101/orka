@@ -311,6 +311,8 @@ pub fn open_at(root: &Path) -> Result<Connection> {
          );
          CREATE INDEX IF NOT EXISTS intake_pending_acks ON intake_receipts(seen_at,id)
          WHERE ack_token IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS intake_receipts_decided
+         ON intake_receipts(coalesce(decided_at,seen_at*1000000),project);
          CREATE TRIGGER IF NOT EXISTS clear_intake_dispatch AFTER DELETE ON outbox BEGIN
             DELETE FROM meta WHERE key='intake-dispatch:'||OLD.id;
          END;
