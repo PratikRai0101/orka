@@ -89,18 +89,16 @@ await test("session upload reconciliation recovers original receipts and fences 
       (await api("/v2/projects/capabilities")).value.sessionUploadReconcile,
       1,
     );
+    const legacyBody =
+      '{"message":{"content":"Use sk-abcdefghijklmnopqrstuvwx"}}\n';
     const source: ResourceInput = {
       resourceId: randomUUID(),
       kind: "session",
       source: "claude",
       logicalPath: `claude/${randomUUID()}`,
-      title: "Use sk-abcdefghijklmnopqrstuvwx",
+      title: "Original conversation",
       deleted: false,
-      files: [
-        await upload(
-          '{"message":{"content":"Use sk-abcdefghijklmnopqrstuvwx"}}\n',
-        ),
-      ],
+      files: [await upload(legacyBody)],
     };
     const original: Change = {
       version: 2,
@@ -112,11 +110,11 @@ await test("session upload reconciliation recovers original receipts and fences 
     };
     const pushed = await api<Receipt>("/v2/sync/push", original);
     assert.equal(pushed.status, 200);
-    await upload(
-      '{"message":{"content":"Use sk-abcdefghijklmnopqrstuvwx"}}\n',
-      "session.jsonl",
-      member,
+    assert.equal(
+      pushed.value.event.resource.files[0].hash,
+      source.files[0].hash,
     );
+    await upload(legacyBody, "session.jsonl", member);
     const copy: SessionCopy = {
       version: 2,
       id: randomUUID(),
@@ -128,6 +126,10 @@ await test("session upload reconciliation recovers original receipts and fences 
     };
     const copied = await api<Receipt>("/v2/sessions/copy", copy, member);
     assert.equal(copied.status, 200);
+    assert.equal(
+      copied.value.event.resource.files[0].hash,
+      source.files[0].hash,
+    );
 
     const latestSource = {
       ...source,
@@ -232,16 +234,27 @@ await test("session upload reconciliation recovers original receipts and fences 
       ).rows[0].revision,
       before,
     );
-    const replacement = {
+    const redactedFile = await upload('{"message":{"content":"[REDACTED]"}}\n');
+    const replacement: Change = {
       ...pending,
       id: randomUUID(),
       resource: {
         ...pending.resource,
         title: "[REDACTED]",
-        files: [await upload('{"message":{"content":"[REDACTED]"}}\n')],
+        files: [redactedFile],
       },
     };
-    assert.equal((await api("/v2/sync/push", replacement)).status, 200);
+    const replaced = await api<Receipt>("/v2/sync/push", replacement);
+    assert.equal(replaced.status, 200);
+    assert.notEqual(redactedFile.hash, source.files[0].hash);
+    assert.equal(
+      replaced.value.event.resource.files[0].hash,
+      redactedFile.hash,
+    );
+    assert.deepEqual((await reconcile(replacement.id)).value, {
+      status: "accepted",
+      receipt: replaced.value,
+    });
     const cancelledCopy = {
       ...copy,
       id: randomUUID(),

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +25,9 @@ type HTTPError struct {
 	Status  int
 	Message string
 	Code    string
+	// Detail adds fields to the error body, such as the kind of secret that
+	// refused an upload.
+	Detail Object
 }
 
 func (e *HTTPError) Error() string { return e.Message }
@@ -168,6 +170,107 @@ func jsonBytes(v any) []byte {
 
 // Canonical matches JavaScript's recursively sorted JSON for the signed v2 values.
 func Canonical(v any) string {
+	var w canonicalWriter
+	w.writeValue(v)
+	return w.b.String()
+}
+
+type canonicalWriter struct {
+	b   strings.Builder
+	buf bytes.Buffer
+	enc *json.Encoder
+}
+
+func compareUTF16(a, b string) int {
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		if a[i] < utf8.RuneSelf && b[j] < utf8.RuneSelf {
+			if a[i] != b[j] {
+				if a[i] < b[j] {
+					return -1
+				}
+				return 1
+			}
+			i++
+			j++
+			continue
+		}
+		ra, sa := utf8.DecodeRuneInString(a[i:])
+		rb, sb := utf8.DecodeRuneInString(b[j:])
+		i += sa
+		j += sb
+		if ra == rb {
+			continue
+		}
+		var a1, a2, b1, b2 rune
+		if ra <= 0xFFFF {
+			a1 = ra
+		} else {
+			a1, a2 = utf16.EncodeRune(ra)
+		}
+		if rb <= 0xFFFF {
+			b1 = rb
+		} else {
+			b1, b2 = utf16.EncodeRune(rb)
+		}
+		if a1 != b1 {
+			if a1 < b1 {
+				return -1
+			}
+			return 1
+		}
+		if a2 != b2 {
+			if a2 < b2 {
+				return -1
+			}
+			return 1
+		}
+	}
+	if i < len(a) {
+		return 1
+	}
+	if j < len(b) {
+		return -1
+	}
+	return 0
+}
+
+func (w *canonicalWriter) writeString(s string) {
+	simple := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c == '"' || c == '\\' || c >= 0x80 {
+			simple = false
+			break
+		}
+	}
+	if simple {
+		w.b.WriteByte('"')
+		w.b.WriteString(s)
+		w.b.WriteByte('"')
+		return
+	}
+	if w.enc == nil {
+		w.enc = json.NewEncoder(&w.buf)
+		w.enc.SetEscapeHTML(false)
+	}
+	w.buf.Reset()
+	if w.enc.Encode(s) != nil {
+		w.b.WriteString("null")
+		return
+	}
+	encoded := bytes.TrimSuffix(w.buf.Bytes(), []byte("\n"))
+	if !bytes.Contains(encoded, []byte(`\u202`)) {
+		w.b.Write(encoded)
+		return
+	}
+	out := string(encoded)
+	out = strings.ReplaceAll(out, `\u2028`, "\u2028")
+	out = strings.ReplaceAll(out, `\u2029`, "\u2029")
+	w.b.WriteString(out)
+}
+
+func (w *canonicalWriter) writeValue(v any) {
 	switch x := v.(type) {
 	case map[string]any:
 		keys := make([]string, 0, len(x))
@@ -175,39 +278,49 @@ func Canonical(v any) string {
 			keys = append(keys, k)
 		}
 		sort.Slice(keys, func(i, j int) bool {
-			return slices.Compare(utf16.Encode([]rune(keys[i])), utf16.Encode([]rune(keys[j]))) < 0
+			return compareUTF16(keys[i], keys[j]) < 0
 		})
-		parts := make([]string, 0, len(keys))
-		for _, k := range keys {
-			parts = append(parts, Canonical(k)+":"+Canonical(x[k]))
+		w.b.WriteByte('{')
+		for i, k := range keys {
+			if i > 0 {
+				w.b.WriteByte(',')
+			}
+			w.writeString(k)
+			w.b.WriteByte(':')
+			w.writeValue(x[k])
 		}
-		return "{" + strings.Join(parts, ",") + "}"
+		w.b.WriteByte('}')
 	case []any:
-		parts := make([]string, len(x))
-		for i, v := range x {
-			parts[i] = Canonical(v)
+		w.b.WriteByte('[')
+		for i, elem := range x {
+			if i > 0 {
+				w.b.WriteByte(',')
+			}
+			w.writeValue(elem)
 		}
-		return "[" + strings.Join(parts, ",") + "]"
+		w.b.WriteByte(']')
 	case []string:
-		a := make([]any, len(x))
-		for i, v := range x {
-			a[i] = v
+		w.b.WriteByte('[')
+		for i, elem := range x {
+			if i > 0 {
+				w.b.WriteByte(',')
+			}
+			w.writeString(elem)
 		}
-		return Canonical(a)
+		w.b.WriteByte(']')
 	case string:
-		s := string(jsonBytes(x))
-		s = strings.ReplaceAll(s, `\u2028`, "\u2028")
-		s = strings.ReplaceAll(s, `\u2029`, "\u2029")
-		return s
+		w.writeString(x)
 	case json.Number:
 		f, err := strconv.ParseFloat(string(x), 64)
 		if err != nil {
-			return "null"
+			w.b.WriteString("null")
+			return
 		}
-		return Canonical(f)
+		w.writeValue(f)
 	case float64:
 		if x == 0 {
-			return "0"
+			w.b.WriteByte('0')
+			return
 		}
 		s := strconv.FormatFloat(x, 'f', -1, 64)
 		if (x >= 1e21 || x <= -1e21) || (x > 0 && x < 1e-6) || (x < 0 && x > -1e-6) {
@@ -215,9 +328,9 @@ func Canonical(v any) string {
 			s = strings.ReplaceAll(s, "e-0", "e-")
 			s = strings.ReplaceAll(s, "e+0", "e+")
 		}
-		return s
+		w.b.WriteString(s)
 	default:
-		return string(jsonBytes(v))
+		w.b.Write(jsonBytes(v))
 	}
 }
 func bytesHash(v []byte) string { h := sha256.Sum256(v); return hex.EncodeToString(h[:]) }

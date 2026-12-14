@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { desktopHandoffTools } from "../scripts/connector-catalog.mjs";
 
 const run = promisify(execFile);
 const historicalContextWarning =
@@ -262,10 +263,10 @@ await test("desktop shared-tool catalog matches the bundled service contract", a
   ) as { name: string; scope: string }[];
   const service = JSON.parse(
     await readFile("server/internal/server/mcp-tools.json", "utf8"),
-  );
+  ) as { name: string }[];
   assert.deepEqual(
     native.filter((tool) => tool.name !== "get_profile"),
-    service,
+    service.filter((tool) => !desktopHandoffTools.has(tool.name)),
   );
   assert.equal(native.length, 19);
   assert.equal(new Set(native.map((tool) => tool.name)).size, 19);

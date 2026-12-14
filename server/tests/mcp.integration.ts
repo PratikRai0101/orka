@@ -17,24 +17,28 @@ import { readSession } from "./bridge/mcp.js";
 import { addSources } from "./bridge/sources.js";
 import { acceptingMemoryResolver } from "./fixtures/memory-fixtures.js";
 
-await test("desktop feedback uses project-scoped storage and access", () => {
-  assert.ok(process.env.DATABASE_URL);
-  execFileSync(
-    "go",
-    [
-      "test",
-      "-race",
-      "-count=1",
-      "-run",
-      "^TestFeedbackConnectorAndDashboard$",
-      "./internal/server",
-    ],
-    {
-      env: { ...process.env, TEST_DATABASE_URL: process.env.DATABASE_URL },
-      stdio: "inherit",
-    },
-  );
-});
+await test(
+  "Hosted MCP and the connector enforce consent, inbox and feedback access",
+  { timeout: 120_000 },
+  () => {
+    assert.ok(process.env.DATABASE_URL);
+    execFileSync(
+      "go",
+      [
+        "test",
+        "-race",
+        "-count=1",
+        "-run",
+        "^Test(HostedMCP|SelfHostedMCP|InboxHTTP|FeedbackConnectorAndDashboard)",
+        "./internal/server",
+      ],
+      {
+        env: { ...process.env, TEST_DATABASE_URL: process.env.DATABASE_URL },
+        stdio: "inherit",
+      },
+    );
+  },
+);
 
 await test("Desktop connector API preserves project ACLs, teammate sessions, pagination and handoff", async () => {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });

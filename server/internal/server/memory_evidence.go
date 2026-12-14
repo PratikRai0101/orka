@@ -37,6 +37,8 @@ func (s *Store) memoryCitationEvidence(q *Queries, project string, target, propo
 }
 
 func (s *Store) inspectMemoryHold(q *Queries, project string, request, content Object) Object {
+	// The author's standing decides the evidence, whoever is asking.
+	defer q.asAccount()()
 	if !passiveMemory(request) || request["status"] == "reconciled" {
 		return request
 	}
@@ -86,6 +88,11 @@ func (s *Store) inspectMemoryHold(q *Queries, project string, request, content O
 		return request
 	}
 	q.Exec("update orka.review_requests set payload=payload || $3::jsonb where project_id=$1 and id=$2", project, request["id"], fields)
+	if proof != nil {
+		// Evidence decided the held upload: its receipt shows the version that holds now.
+		revision := number(s.resource(q, project, text(request["resourceId"]))["revision"])
+		settleIntake(q, user, project, text(request["id"]), memoryHoldOutcome(fields, text(request["id"]), revision))
+	}
 	return merge(request, fields)
 }
 

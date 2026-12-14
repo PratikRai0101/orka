@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { orkaTools } from "@portable/protocol/mcp";
 import { catalogEntry } from "../scripts/connector-catalog.mjs";
 
 const zodLike = (json: object) => ({ toJSONSchema: () => json });
@@ -39,4 +40,22 @@ await test("protocol output schemas are copied as outputSchema", () => {
     assert.deepEqual(entry.outputSchema, output);
     assert.deepEqual(entry.inputSchema, input);
   }
+});
+
+await test("only prepare_claude_handoff leaves its defaulted inputs optional, as the service's catalog does", () => {
+  const inputSchema = (name: string) =>
+    catalogEntry(orkaTools.find((tool) => tool.name === name)!).inputSchema as {
+      required: string[];
+      properties: Record<string, { required: string[] }>;
+    };
+  assert.deepEqual(inputSchema("prepare_claude_handoff").required, [
+    "projectId",
+    "goal",
+  ]);
+  // canShare defaults to false and stays required.
+  assert.ok(
+    inputSchema("update_permissions").properties.rule.required.includes(
+      "canShare",
+    ),
+  );
 });

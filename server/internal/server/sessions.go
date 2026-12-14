@@ -29,7 +29,11 @@ func contentText(v any) string {
 var setupPrefix = regexp.MustCompile(`^(# AGENTS\.md instructions|<environment_context|<local-command|<command-|<INSTRUCTIONS|<user_instructions|<turn_aborted|<task-notification|<external_codex_apps|This session is being continued|You are continuing a task)`)
 var setupBlocks = func() []*regexp.Regexp {
 	out := []*regexp.Regexp{}
-	for _, tag := range []string{"environment_context", "INSTRUCTIONS", "user_instructions", "system-reminder", "local-command-caveat", "in-app-browser-context", "external_codex_apps_open_page"} {
+	for _, tag := range []string{
+		"environment_context", "INSTRUCTIONS", "user_instructions", "system-reminder", "local-command-caveat",
+		"command-name", "command-message", "command-args", "local-command-stdout", "local-command-stderr",
+		"in-app-browser-context", "external_codex_apps_open_page",
+	} {
 		out = append(out, regexp.MustCompile(`(?s)<`+tag+`(?:\s[^>]*)?>.*?</`+tag+`>`))
 	}
 	return out
@@ -92,11 +96,13 @@ func SessionMessages(records []Object) []SessionMessage {
 		}
 		content := contentText(raw)
 		if role == "user" {
-			parts := strings.Split(content, "## My request:")
-			content = parts[len(parts)-1]
+			// Discard injected blocks first. A heading copied into browser or
+			// command context must never be treated as the start of the request.
 			for _, pattern := range setupBlocks {
 				content = pattern.ReplaceAllString(content, "")
 			}
+			parts := strings.Split(content, "## My request:")
+			content = parts[len(parts)-1]
 			content = trim(content)
 			if setupPrefix.MatchString(content) {
 				continue
@@ -143,6 +149,9 @@ func (s *Store) readSession(q *Queries, resource Object) []SessionMessage {
 	if !q.Require(text(resource["kind"]) == "session" && !flag(resource["deleted"]), 404, "Session unavailable") {
 		return nil
 	}
+	if resource["sessionFormat"] == cloudTranscriptFormat {
+		return s.readTeamSessionMessages(q, resource)
+	}
 	files := map[string]Object{}
 	total := int64(0)
 	for _, f := range array(resource["files"]) {
@@ -150,7 +159,7 @@ func (s *Store) readSession(q *Queries, resource Object) []SessionMessage {
 		files[text(file["path"])] = file
 		total += number(file["size"])
 	}
-	if !q.Require(total <= 32_000_000, 413, "Session exceeds the plugin's 32 MB reading limit. Open it in Orka.") {
+	if !q.RequireCode(total <= 32_000_000, 413, "session_too_large", "Session exceeds the plugin's 32 MB reading limit. Open it in Orka.") {
 		return nil
 	}
 	if nativeSnapshotSource(resource["source"]) {

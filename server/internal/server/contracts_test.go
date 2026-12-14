@@ -49,3 +49,24 @@ func TestCanonicalProtocolFixtures(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryProviderNamesSupportedAssistants(t *testing.T) {
+	const id = "12345678-1234-4123-8123-123456789012"
+	for provider, valid := range map[string]bool{
+		"codex": true, "claude": true, "pi": true, "opencode": true, "antigravity": true, "manual": true,
+		"cursor": false, "OpenCode": false, "shared": false, "": false,
+	} {
+		metadata := Object{"topic": "Runtime", "scope": "", "provider": provider}
+		resource := Object{"resourceId": id, "kind": "memory", "source": "shared", "logicalPath": "knowledge/" + id + ".md", "title": "Runtime", "deleted": false, "memory": metadata,
+			"files": []any{Object{"path": "content.md", "hash": Hash("fixture"), "size": 12, "executable": false}}}
+		for name, value := range map[string]any{
+			"memoryMetadata": metadata,
+			"resourceInput":  resource,
+			"change":         Object{"version": 2, "id": id, "projectId": id, "deviceId": id, "baseRevision": 0, "resource": resource},
+		} {
+			if _, err := ValidateContract(name, value); (err == nil) != valid {
+				t.Errorf("%s with provider %q: got %v, want valid=%v", name, provider, err, valid)
+			}
+		}
+	}
+}

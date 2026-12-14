@@ -28,7 +28,7 @@ func TestPullSucceedsEvenIfLastSyncUpdateFails(t *testing.T) {
 	owner := newID()
 	var project, trigger string
 	if _, err := store.transaction(t.Context(), func(q *Queries) any {
-		project = store.createProject(q, owner, "Last sync test", false, nil, nil, false)
+		project, _ = store.createProject(q, owner, "Last sync test", false, nil, nil, false)
 		trigger = "test_last_sync_" + strings.ReplaceAll(project, "-", "")
 		q.Exec(fmt.Sprintf(`create function orka.%s() returns trigger language plpgsql as $$
 			begin raise exception 'test last_sync_at update failure'; end;

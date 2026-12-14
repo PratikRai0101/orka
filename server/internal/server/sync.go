@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -10,19 +11,39 @@ import (
 type ChangeOptions struct {
 	Preview, Review, Exact, LegacyReview bool
 	memoryEdit                           memoryEditTime
+	MergeSkills                          bool
 	// A reviewed decision commits the selected bytes against the immutable original upload.
 	Original Object
+	// DropUnchanged answers an upload that would save only what the item
+	// already holds with a dropped receipt instead of a new revision. Intake
+	// clients ask for it; older apps need the event to move their cursor.
+	DropUnchanged bool
+	// ProcessingIntake is set only by the worker processing this receipt.
+	ProcessingIntake string
 }
 
-func (s *Store) beginChange(q *Queries, user string, input Object) (int64, Object, Object) {
+func (s *Store) beginChange(q *Queries, user string, input Object, processingIntake string) (int64, Object, Object) {
 	project := text(input["projectId"])
 	locked := q.One("select revision from orka.projects where id=$1 for update", project)
 	s.member(q, user, project)
 	s.checkDevice(q, user, text(input["deviceId"]))
-	prior := q.One(`select r.request_hash,r.payload,m.author as decision_author,m.request_hash as decision_hash,m.payload as decision
+	prior := q.One(`select r.request_hash,r.payload,m.author as decision_author,m.request_hash as decision_hash,m.payload as decision,
+		i.id as queued_receipt,i.status as queued_status
 		from (select 1) guard left join orka.receipts r on r.project_id=$1 and r.author=$2 and r.id=$3
-		left join orka.review_requests m on m.project_id=$1 and m.id=$3 and m.payload->>'decisionKind'=$4`, project, user, input["id"], memoryConflict)
+		left join orka.review_requests m on m.project_id=$1 and m.id=$3 and m.payload->>'decisionKind'=$4
+		left join orka.intake i on i.project_id=$1 and i.author=$2 and i.request_id=$3 and i.audience='team' and i.protocol is not null`, project, user, input["id"], memoryConflict)
+	if receipt := text(prior["queued_receipt"]); receipt != "" {
+		if prior["queued_status"] == intakeQueued && !q.RequireCode(receipt == processingIntake, 409, "upload_queued", "This request is already queued") {
+			return 0, nil, nil
+		}
+		if prior["queued_status"] != intakeQueued && !q.RequireCode(prior["payload"] != nil, 409, "upload_decided", "This queued request has already been decided") {
+			return 0, nil, nil
+		}
+	}
 	if prior["payload"] != nil {
+		if !q.Require(!flag(field(prior["payload"], "resourceErased")), 409, "Resource was permanently deleted") {
+			return 0, nil, nil
+		}
 		if !q.Require(!flag(field(prior["payload"], "sessionUploadCancelled")), 409, "Session upload request was cancelled") {
 			return 0, nil, nil
 		}
@@ -30,7 +51,20 @@ func (s *Store) beginChange(q *Queries, user string, input Object) (int64, Objec
 			return 0, nil, nil
 		}
 		receipt := clone(object(prior["payload"]))
-		event := s.visibleEvent(q, user, project, object(receipt["event"]))
+		originalEvent := object(receipt["event"])
+		resource := object(originalEvent["resource"])
+		current := s.resource(q, project, text(resource["resourceId"]))
+		if flag(current["deleted"]) && !flag(resource["deleted"]) {
+			// A retry must still acknowledge the original request and revision.
+			// Send today's tombstone in place of the earlier, now-hidden version.
+			event := s.visibleEvent(q, user, project, Object{"revision": originalEvent["revision"],
+				"resource": current, "conflicts": []any{}, "activity": nil})
+			if !q.Require(event != nil, 403, "Receipt access denied") {
+				return 0, nil, nil
+			}
+			return number(locked["revision"]), Object{"event": event, "conflict": false}, nil
+		}
+		event := s.visibleEvent(q, user, project, originalEvent)
 		if !q.Require(event != nil, 403, "Receipt access denied") {
 			return 0, nil, nil
 		}
@@ -76,11 +110,16 @@ func (s *Store) reconcileSessionUpload(q *Queries, user string, input Object) Ob
 		receipt["event"] = event
 		return Object{"status": "accepted", "receipt": receipt}
 	}
-	if !q.Require(q.One("select 1 from orka.review_requests where project_id=$1 and id=$2 and payload->>'decisionKind'=$3", project, input["id"], memoryConflict) == nil, 409, "Request is not a session upload") {
+	if !q.Require(q.One(`select 1 from orka.review_requests where project_id=$1 and id=$2
+		and (payload->>'decisionKind'=$3 or (author=$4 and content->'change'->'resource'->>'kind'='session'))`,
+		project, input["id"], memoryConflict, user) == nil, 409, "Request is not a session upload") {
 		return nil
 	}
-	tombstone := Object{"sessionUploadCancelled": true}
-	q.Exec("insert into orka.receipts values($1,$2,$3,$4,$5)", project, user, input["id"], Hash(tombstone), tombstone)
+	return cancelSessionUpload(q, project, user, text(input["id"]), Object{"sessionUploadCancelled": true})
+}
+
+func cancelSessionUpload(q *Queries, project, user, id string, tombstone Object) Object {
+	q.Exec("insert into orka.receipts values($1,$2,$3,$4,$5)", project, user, id, Hash(tombstone), tombstone)
 	return Object{"status": "cancelled"}
 }
 
@@ -104,14 +143,39 @@ func (s *Store) verifyFiles(q *Queries, project, user string, files []any) {
 		}
 	}
 }
-func (s *Store) saveChange(q *Queries, user string, input Object, revision int64, resource Object, conflicts []any, activity any, resolutions []any) Object {
-	if !s.requireActiveSource(q, text(input["projectId"]), resource["sourceId"]) {
+func (s *Store) saveChange(q *Queries, user string, input Object, revision int64, previous, resource Object, conflicts []any, activity any, resolutions []any) Object {
+	project, id := text(input["projectId"]), text(resource["resourceId"])
+	if !s.requireActiveSource(q, project, resource["sourceId"]) {
 		return nil
 	}
+	if flag(previous["deleted"]) && !allowDeletedResourceChange(q, project, id, flag(resource["deleted"])) {
+		return nil
+	}
+	if flag(resource["deleted"]) && previous != nil {
+		if !flag(previous["deleted"]) {
+			s.retainResource(q, project, user, previous)
+		}
+		// Keep the old sync acknowledgement and identity without distributing
+		// transcript files, conflict alternatives or a proposed deletion title.
+		resource = merge(previous, Object{"deleted": true, "files": []any{}, "revision": revision,
+			"updatedBy": user, "updatedAt": resource["updatedAt"]})
+		conflicts, resolutions = []any{}, nil
+	}
 	resource = merge(resource, Object{"hash": Hash(Object{"files": resource["files"], "deleted": resource["deleted"]})})
-	project := text(input["projectId"])
-	q.Exec("insert into orka.resources values($1,$2,$3,$4) on conflict(project_id,id) do update set revision=excluded.revision,payload=excluded.payload", project, resource["resourceId"], resource["revision"], resource)
+	var written int64
+	if previous == nil {
+		written = q.Exec(`insert into orka.resources(project_id,id,revision,payload) values($1,$2,$3,$4)
+			on conflict(project_id,id) do nothing`, project, id, resource["revision"], resource)
+	} else {
+		written = q.Exec("update orka.resources set revision=$3,payload=$4 where project_id=$1 and id=$2", project, id, resource["revision"], resource)
+	}
+	if !q.Require(written == 1, 409, "Resource ID is already in use or changed") {
+		return nil
+	}
 	s.saveSnapshot(q, project, resource)
+	if previous != nil && !slices.Equal(stringsOf(previous["contextSources"]), stringsOf(resource["contextSources"])) {
+		s.pruneArtifactLinks(q, project)
+	}
 	event := Object{"revision": revision, "resource": resource, "conflicts": conflicts, "activity": activity}
 	if proof := object(resource["memorySource"]); !flag(resource[memoryTimeDerived]) && proof["resourceId"] != nil && number(proof["revision"]) > 0 {
 		event["evidenceScore"], event["evidenceReason"] = 2, "verified_source_revision"
@@ -122,10 +186,29 @@ func (s *Store) saveChange(q *Queries, user string, input Object, revision int64
 	receipt := Object{"event": event, "conflict": len(conflicts) > 0}
 	q.Exec("update orka.projects set revision=$2 where id=$1", project, revision)
 	q.Exec("insert into orka.events values($1,$2,$3)", project, revision, event)
+	if len(conflicts) == 0 && resource["updatedBy"] == user {
+		s.recordConnectionWrite(q, user, project, previous, resource)
+	}
 	if policyClass(resource) == "memory" {
 		q.memoryChanges = append(q.memoryChanges, resource)
 	}
-	q.Exec("insert into orka.receipts values($1,$2,$3,$4,$5)", project, user, input["id"], Hash(input), receipt)
+	if input["id"] != nil {
+		q.Exec("insert into orka.receipts values($1,$2,$3,$4,$5)", project, user, input["id"], Hash(input), receipt)
+	}
+	if s.analytics != nil && len(conflicts) == 0 && !flag(resource["deleted"]) {
+		var name string
+		switch policyClass(resource) {
+		case "instructions":
+			name = "instruction_revision_published"
+		case "memory":
+			name = "memory_revision_published"
+		case "plan":
+			name = "plan_revision_published"
+		}
+		if name != "" {
+			q.productSignals = append(q.productSignals, committedSignal{user, name})
+		}
+	}
 	return receipt
 }
 func fileMap(resource Object) map[string]Object {
@@ -189,9 +272,19 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 	if options.Original != nil {
 		identity = options.Original
 	}
-	revision, prior, previous := s.beginChange(q, user, identity)
+	revision, prior, previous := s.beginChange(q, user, identity, options.ProcessingIntake)
 	if prior != nil || q.err != nil {
 		return prior
+	}
+	return s.changeAtRevision(q, user, input, options, revision, previous)
+}
+
+// changeAtRevision runs the mutation rules after its caller locks the project
+// and establishes the request's authority and revision.
+func (s *Store) changeAtRevision(q *Queries, user string, input Object, options ChangeOptions, revision int64, previous Object) Object {
+	identity := input
+	if options.Original != nil {
+		identity = options.Original
 	}
 	project := text(input["projectId"])
 	incoming := clone(object(input["resource"]))
@@ -226,11 +319,40 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 		access = s.requireAccess(q, user, project, target, mode, existing == nil)
 	}
 	p := s.projectAccess(q, project, user)
-	if p["rolePolicies"] != nil && flag(incoming["deleted"]) && !q.Require(flag(p["owner"]) || text(p["role"]) == "admin" && text(access["mode"]) == "publish", 403, "Only the Owner or an Admin with write access can delete shared content") {
+	if flag(incoming["deleted"]) && !q.Require(deleteAllowed(p, access), 403, "Only the Owner or an Admin with write access can delete shared content") {
+		return nil
+	}
+	republishing := false
+	if flag(existing["deleted"]) {
+		// The existing Only me sharing flow can deliberately publish fresh
+		// document bytes over the author's exact deletion revision. A stale
+		// queued file or another member cannot reactivate the deleted item.
+		if !flag(incoming["deleted"]) && incoming["kind"] != "session" && existing["owner"] == user && number(input["baseRevision"]) == number(existing["revision"]) {
+			republishing = q.One(`select 1 from orka.deleted_resources where project_id=$1 and resource_id=$2 and purge_after>clock_timestamp()`, project, id) != nil
+		}
+		if !republishing && !allowDeletedResourceChange(q, project, id, flag(incoming["deleted"])) {
+			return nil
+		}
+	}
+	if !s.validateTeamSessionPublication(q, user, input, existing, incoming, options.Review) {
 		return nil
 	}
 	s.verifyFiles(q, project, user, array(incoming["files"]))
-	s.sourcePermissions(q, user, project, incoming, existing, options.Preview)
+	mergeSkill := options.MergeSkills && !options.Exact && !options.Preview && !options.Review &&
+		existing["kind"] == "skill" && incoming["kind"] == "skill" && !flag(existing["deleted"]) && !flag(incoming["deleted"]) &&
+		number(input["baseRevision"]) < number(existing["revision"])
+	if mergeSkill {
+		if !q.Require(existing["sourceId"] == incoming["sourceId"] && existing["source"] == incoming["source"] && existing["logicalPath"] == incoming["logicalPath"], 409, "Resource identity cannot change") {
+			return nil
+		}
+		base := object(q.One("select payload from orka.snapshots where project_id=$1 and resource_id=$2 and revision=$3", project, id, input["baseRevision"])["payload"])
+		incoming = s.mergeSkill(q, user, project, base, existing, incoming)
+		s.verifyFiles(q, project, user, array(incoming["files"]))
+	}
+	s.refuseCredentials(q, project, incoming)
+	if !flag(incoming["deleted"]) {
+		s.sourcePermissions(q, user, project, incoming, existing, options.Preview)
+	}
 	var timeDerivedSource bool
 	if !flag(incoming["deleted"]) && text(field(incoming["memory"], "mirrorOf")) != "" {
 		source := s.memoryMirrorSource(q, user, project, existing, incoming)
@@ -245,9 +367,9 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 	if !s.validateNativeSnapshot(q, project, incoming) {
 		return nil
 	}
-	// A composed skill must come from a client that verified the package
-	// against the current revision. Generic text merging can break its steps.
-	exactVersion := text(existing["kind"]) == "skill" ||
+	// Traditional skill uploads and reviewed changes pin the whole package.
+	// Intake can combine independent files after validating the complete result.
+	exactVersion := text(existing["kind"]) == "skill" && !mergeSkill ||
 		flag(incoming["deleted"]) && text(incoming["kind"]) != "session" ||
 		flag(access["governed"]) && includes([]string{"instructions", "plan"}, policyClass(existing))
 	if existing != nil && exactVersion && !q.Require(number(input["baseRevision"]) == number(existing["revision"]), 409, "Resource changed; refresh and review the exact version again") {
@@ -268,13 +390,15 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 	if current == nil && !q.Require(number(input["baseRevision"]) == 0, 409, "Unknown base revision") {
 		return nil
 	}
-	s.checkSkillLinks(q, project, current, incoming)
+	if !mergeSkill {
+		s.checkSkillLinks(q, project, current, incoming)
+	}
 	if q.err != nil {
 		return nil
 	}
 	var base Object
 	if current != nil {
-		if number(input["baseRevision"]) == number(current["revision"]) {
+		if mergeSkill || number(input["baseRevision"]) == number(current["revision"]) {
 			base = current
 		} else if text(current["kind"]) == "session" {
 			// Sessions are append-oriented snapshots. A stale edit is retained as
@@ -295,8 +419,8 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 	}
 	revisionFields := Object{"projectId": project, "revision": revision, "owner": owner, "updatedBy": user, "updatedAt": stamp()}
 	resource := merge(incoming, merge(revisionFields, Object{"hash": Hash(Object{"files": incoming["files"], "deleted": incoming["deleted"]})}))
-	if text(current["kind"]) == "session" && user != text(current["owner"]) {
-		if !q.Require(p["rolePolicies"] != nil && flag(incoming["deleted"]) && (len(array(incoming["files"])) == 0 || Hash(incoming["files"]) == Hash(current["files"])), 403, "Copy a teammate session before editing it") {
+	if teammateSession(current, user) {
+		if !q.Require(sessionDeleteAllowed(p, current, user) && flag(incoming["deleted"]) && (len(array(incoming["files"])) == 0 || Hash(incoming["files"]) == Hash(current["files"])), 403, "Copy a teammate session before editing it") {
 			return nil
 		}
 		if !q.Require(number(input["baseRevision"]) == number(current["revision"]), 409, "Session changed; review the current version before deleting it") {
@@ -341,6 +465,11 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 		if jev, ok := resolver.(*JevResolver); ok && policyClass(resource) == "memory" {
 			resolver = jev.OwnerDecisions()
 		}
+		var capture *shadowCapture
+		if s.memoryShadow != nil && !options.Preview {
+			capture = &shadowCapture{authoritative: resolver, pilot: s.memoryShadow}
+			resolver = capture
+		}
 		merged, answers, err := planner(q.ctx, original, accepted, proposed, details, resolver)
 		var keepCurrent bool
 		if choice, ok := err.(*MemoryOwnerDecision); ok && policyClass(resource) == "memory" {
@@ -355,6 +484,10 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 		if !q.Check(err) {
 			return nil
 		}
+		if capture != nil && len(answers) != 0 {
+			capture.episode.key = Hash([]any{"memory_shadow_v1", project, user, input["id"]})
+			q.shadowEpisodes = append(q.shadowEpisodes, capture.episode)
+		}
 		if _, mirror := details["verifiedMirror"].(verifiedMemoryMirror); keepCurrent {
 			resource = merge(s.keepMemoryVersion(q, project, base, current, resource, merged), revisionFields)
 		} else if !mirror {
@@ -366,7 +499,7 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 		conflicts = append(conflicts, candidate)
 		q.Exec("insert into orka.conflicts(id,project_id,resource_id,payload) values($1,$2,$3,$4)", input["id"], project, id, candidate)
 		resource = merge(current, Object{"revision": revision})
-	} else if current != nil && text(current["kind"]) != "session" && !flag(resource["deleted"]) && !flag(current["deleted"]) && number(input["baseRevision"]) != number(current["revision"]) {
+	} else if current != nil && !mergeSkill && text(current["kind"]) != "session" && !flag(resource["deleted"]) && !flag(current["deleted"]) && number(input["baseRevision"]) != number(current["revision"]) {
 		if base == nil {
 			base = merge(current, Object{"files": []any{}})
 		}
@@ -384,15 +517,55 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 	}
 	options.memoryEdit.record(resource, current, incoming, winnerTime)
 	recordMemoryTimeProvenance(resource, current, identity, winnerTime != 0 || timeDerivedSource)
-	return s.saveChange(q, user, identity, revision, resource, conflicts, nil, resolutions)
+	if options.DropUnchanged && unchangedUpload(input, current, resource, conflicts, mergeSkill) {
+		return Object{"conflict": false, "outcome": intakeDropped, "reason": reasonUnchanged}
+	}
+	if (current == nil || flag(current["deleted"])) && !flag(resource["deleted"]) {
+		// The team now holds this item. A private copy saved later is left alone.
+		s.retirePublishedPrivateItem(q, user, project, resource, options.Review)
+	}
+	if republishing {
+		q.Exec("delete from orka.deleted_resources where project_id=$1 and resource_id=$2", project, id)
+		s.logResourceLifecycle(q, project, user, "resource.republished", id)
+	}
+	return s.saveChange(q, user, identity, revision, current, resource, conflicts, nil, resolutions)
+}
+
+// unchangedUpload reports whether saving resource would only repeat current:
+// the upload is based on the current revision, or is a skill merged with it,
+// no conflict is open, and every field it would store, including memory
+// provenance, is the same. Only the revision and who saved it when would
+// differ, and for a skill its operating-system metadata, which is no part of
+// it. So a stale upload that changes nothing since its base, or only its
+// metadata, publishes nothing over a teammate's newer revision.
+func unchangedUpload(input, current, resource Object, conflicts []any, merged bool) bool {
+	if current == nil || len(conflicts) > 0 || !merged && number(input["baseRevision"]) != number(current["revision"]) {
+		return false
+	}
+	stored := func(r Object) string {
+		r = clone(r)
+		for _, name := range []string{"revision", "updatedBy", "updatedAt"} {
+			delete(r, name)
+		}
+		if r["kind"] == "skill" {
+			// The hash is of the files and deletion, metadata included.
+			r["files"] = withoutOSMetadata(array(r["files"]))
+			delete(r, "hash")
+		}
+		return Canonical(r)
+	}
+	return stored(current) == stored(resource)
 }
 func (s *Store) resolve(q *Queries, user string, input Object) Object {
-	revision, prior, _ := s.beginChange(q, user, input)
+	revision, prior, _ := s.beginChange(q, user, input, "")
 	if prior != nil || q.err != nil {
 		return prior
 	}
 	project, id := text(input["projectId"]), text(input["resourceId"])
 	current := s.resource(q, project, id)
+	if flag(current["deleted"]) && !allowDeletedResourceChange(q, project, id, false) {
+		return nil
+	}
 	conflicts := s.conflicts(q, project, id)
 	var candidate Object
 	for _, raw := range conflicts {
@@ -419,6 +592,7 @@ func (s *Store) resolve(q *Queries, user string, input Object) Object {
 			return nil
 		}
 		q.Exec("update orka.conflicts set resolved=true where id=$1", candidate["id"])
+		settleConflicts(q, project, []any{candidate}, candidate["id"], text(input["selected"]), 0)
 		copyID := text(input["id"])
 		copy := merge(selected, Object{"resourceId": copyID, "logicalPath": sessionCopyPath(selected, copyID), "title": text(current["title"]) + " (copy)", "revision": revision, "owner": user, "updatedBy": user, "updatedAt": stamp()})
 		remaining := []any{}
@@ -432,7 +606,7 @@ func (s *Store) resolve(q *Queries, user string, input Object) Object {
 		s.saveSnapshot(q, project, updated)
 		copy["contextSources"] = unique(append(stringsOf(copy["contextSources"]), id))
 		s.sourcePermissions(q, user, project, copy, nil, false)
-		receipt := s.saveChange(q, user, input, revision, copy, []any{}, Object{"id": input["id"], "type": "session_copied", "resourceId": id, "copyId": copyID, "author": user, "notifyOwner": current["owner"]}, nil)
+		receipt := s.saveChange(q, user, input, revision, nil, copy, []any{}, Object{"id": input["id"], "type": "session_copied", "resourceId": id, "copyId": copyID, "author": user, "notifyOwner": current["owner"]}, nil)
 		payload := merge(object(receipt["event"]), Object{"related": []any{Object{"resource": updated, "conflicts": remaining}}})
 		q.Exec("update orka.events set payload=$3 where project_id=$1 and revision=$2", project, revision, payload)
 		result := merge(receipt, Object{"event": payload})
@@ -450,10 +624,24 @@ func (s *Store) resolve(q *Queries, user string, input Object) Object {
 		return nil
 	}
 	q.Exec("update orka.conflicts set resolved=true where project_id=$1 and resource_id=$2", project, id)
-	return s.saveChange(q, user, input, revision, merge(selected, Object{"revision": revision, "updatedBy": user, "updatedAt": stamp()}), []any{}, nil, nil)
+	settleConflicts(q, project, conflicts, candidate["id"], text(input["selected"]), revision)
+	return s.saveChange(q, user, input, revision, current, merge(selected, Object{"revision": revision, "updatedBy": user, "updatedAt": stamp()}), []any{}, nil, nil)
+}
+
+// settleConflicts records how resolving a session's conflict decided the
+// uploads it held. The chosen upload is kept when its version was selected.
+// Every other one gave way to the selected version.
+func settleConflicts(q *Queries, project string, conflicts []any, chosen any, selected string, revision int64) {
+	for _, raw := range conflicts {
+		outcome := intakeOutcome{status: intakeDropped, reason: reasonSuperseded}
+		if field(raw, "id") == chosen && selected == "candidate" {
+			outcome = intakeOutcome{status: intakeKept, revision: revision}
+		}
+		settleIntake(q, text(field(raw, "author")), project, text(field(raw, "id")), outcome)
+	}
 }
 func (s *Store) copySession(q *Queries, user string, input Object) Object {
-	revision, prior, _ := s.beginChange(q, user, input)
+	revision, prior, _ := s.beginChange(q, user, input, "")
 	if prior != nil || q.err != nil {
 		return prior
 	}
@@ -464,6 +652,10 @@ func (s *Store) copySession(q *Queries, user string, input Object) Object {
 	}
 	s.requireAccess(q, user, project, current, "read", false)
 	s.requireAccess(q, user, project, merge(current, Object{"resourceId": input["id"]}), "publish", true)
+	if !q.Require(current["sessionFormat"] != cloudTranscriptFormat && field(input["sourceSnapshot"], "sessionFormat") != cloudTranscriptFormat,
+		409, "Start a new session with this readable transcript") {
+		return nil
+	}
 	source := current
 	if snapshot := object(input["sourceSnapshot"]); snapshot != nil {
 		if !q.Require(snapshot["resourceId"] == current["resourceId"] && snapshot["kind"] == "session" && snapshot["sourceId"] == current["sourceId"] && snapshot["source"] == current["source"] && snapshot["logicalPath"] == current["logicalPath"] && !flag(snapshot["deleted"]), 409, "Cached session identity changed") {
@@ -487,7 +679,7 @@ func (s *Store) copySession(q *Queries, user string, input Object) Object {
 	if !s.validateNativeSnapshot(q, project, resource) {
 		return nil
 	}
-	return s.saveChange(q, user, input, revision, resource, []any{}, Object{"id": input["id"], "type": "session_copied", "resourceId": id, "copyId": copyID, "author": user, "notifyOwner": current["owner"]}, nil)
+	return s.saveChange(q, user, input, revision, nil, resource, []any{}, Object{"id": input["id"], "type": "session_copied", "resourceId": id, "copyId": copyID, "author": user, "notifyOwner": current["owner"]}, nil)
 }
 
 func sessionCopyPath(source Object, id string) string {

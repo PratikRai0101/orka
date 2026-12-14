@@ -85,6 +85,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     commit,
     "deploy/ec2",
     "deploy/cloud",
+    ...(process.env.INCLUDE_HOSTED_MCP_BACKFILL === "true"
+      ? ["scripts/enable-hosted-mcp-for-existing-projects.sh"]
+      : []),
   ]);
   writeFileSync(resolve(output, "image"), image);
   writeFileSync(resolve(output, "commit"), commit);

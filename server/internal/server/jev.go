@@ -16,10 +16,11 @@ const jevModel = "jev-1.13.0"
 const jevTimeout = 5 * time.Second
 
 type JevResolver struct {
-	Enabled bool
-	APIKey  string
-	URL     string
-	Client  *http.Client
+	shadowEnabled bool
+	Enabled       bool
+	APIKey        string
+	URL           string
+	Client        *http.Client
 }
 
 func realNumber(v any) float64 {
@@ -64,7 +65,7 @@ func (r *JevResolver) configured() error {
 }
 
 // choices validates the pinned provider response for either decision policy.
-func (r *JevResolver) choices(ctx context.Context, state, questions Object, choices []string, attempts int, ownerDecision bool) ([]Object, error) {
+func (r *JevResolver) choices(ctx context.Context, state, questions Object, choices []string, attempts int, shadow bool) ([]Object, error) {
 	endpoint := r.URL
 	if endpoint == "" {
 		endpoint = "https://api.typesafe.ai/v1/systemone"
@@ -163,11 +164,11 @@ func (r *JevResolver) choices(ctx context.Context, state, questions Object, choi
 			return nil, memoryUnavailable("jev_invalid_probabilities")
 		}
 		record := Object{"model": jevModel, "choice": choice, "probabilities": probabilities, "confidence": confidence}
-		if ownerDecision {
+		if shadow {
 			record["rawChoice"] = choice
 		}
 		if selected < 0.65 || selected-runner < 0.15 {
-			if !ownerDecision {
+			if !shadow {
 				return nil, memoryUnavailable("jev_uncertain")
 			}
 			record["choice"] = "ask"

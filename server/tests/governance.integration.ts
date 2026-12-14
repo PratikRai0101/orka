@@ -18,20 +18,21 @@ import { createApi } from "./bridge/main.js";
 import { Blobs, bytesHash } from "./fixtures/blobs.js";
 import { acceptingMemoryResolver } from "./fixtures/memory-fixtures.js";
 
-await test("governed pulls reuse permission reads in the locked transaction", () => {
+await test("governed pulls and skill publications enforce source permissions", () => {
   execFileSync(
     "go",
     [
       "test",
       "-count=1",
       "-run",
-      "^TestPullPermissionReads$",
+      "^Test(PullPermissionReads|SkillPublicationWithPreviouslyDerivedContext)$",
       "./internal/server",
     ],
     {
       env: {
         ...process.env,
         ORKA_PULL_TEST_DATABASE_URL: process.env.DATABASE_URL,
+        TEST_DATABASE_URL: process.env.DATABASE_URL,
       },
       stdio: "inherit",
     },
@@ -363,7 +364,10 @@ await test("governed HTTP exchange protects drafts, exact approvals, blobs, deri
       (
         await action(owner, "activate", {
           expectedPolicyRevision: 0,
-          rules: reviewRules,
+          rules: {
+            ...reviewRules,
+            env: { mode: "read", create: "suggest", canShare: false },
+          },
         })
       ).status,
       200,
@@ -961,6 +965,143 @@ await test("migration restarts preserve current policies and management logs", a
       before,
     );
   } finally {
+    await pool.query("delete from orka.projects where id=$1", [projectId]);
+    await pool.end();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+await test("governed reset pull paginates resources and batches conflicts", async () => {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const home = await mkdtemp(join(tmpdir(), "orka-reset-pagination-"));
+  const store = new Store(pool, new Blobs(home), acceptingMemoryResolver());
+  const owner = randomUUID();
+  const server = createApi(store, async (token) => token);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const projectId = await store.createProject(
+    owner,
+    "Reset Pagination Fixture",
+    true,
+  );
+  try {
+    let firstId = "";
+    let lastId = "";
+    for (let revision = 1; revision <= 250; revision++) {
+      const resourceId = randomUUID();
+      if (revision === 1) firstId = resourceId;
+      if (revision === 250) lastId = resourceId;
+      await pool.query("insert into orka.resources values($1,$2,$3,$4)", [
+        projectId,
+        resourceId,
+        revision,
+        {
+          resourceId,
+          projectId,
+          revision,
+          kind: "memory",
+          source: "shared",
+          logicalPath: `knowledge/reset-${resourceId}.md`,
+          title: "Reset pagination fixture",
+          files: [],
+          deleted: false,
+          owner,
+        },
+      ]);
+    }
+    for (const resourceId of [firstId, lastId]) {
+      const conflictId = randomUUID();
+      await pool.query(
+        "insert into orka.conflicts(id,project_id,resource_id,payload,resolved) values($1,$2,$3,$4,false)",
+        [
+          conflictId,
+          projectId,
+          resourceId,
+          { id: conflictId, resourceId, author: owner, revision: 250 },
+        ],
+      );
+    }
+    await pool.query("update orka.projects set revision=250 where id=$1", [
+      projectId,
+    ]);
+
+    const pull = async (
+      policyRevision: number,
+      resetCursor?: string,
+      paginate = true,
+    ) => {
+      const query = new URLSearchParams({
+        projectId,
+        cursor: "0",
+        governance: "1",
+        policyRevision: String(policyRevision),
+      });
+      if (paginate) query.set("resetPage", "1");
+      if (resetCursor) query.set("resetCursor", resetCursor);
+      const response = await fetch(`${origin}/v2/sync/pull?${query}`, {
+        headers: {
+          Authorization: `Bearer ${owner}`,
+          "X-Orka-Governance": "1",
+        },
+      });
+      return {
+        status: response.status,
+        value: (await response.json()) as {
+          reset: boolean;
+          hasMore: boolean;
+          cursor: number;
+          policyRevision: number;
+          resetCursor?: string;
+          events: { resource: { resourceId: string }; conflicts: unknown[] }[];
+        },
+      };
+    };
+
+    const invalid = await pull(0, "not-a-cursor", false);
+    assert.equal(invalid.status, 400);
+
+    const legacy = await pull(0, undefined, false);
+    assert.equal(legacy.status, 200);
+    assert.equal(legacy.value.reset, true);
+    assert.equal(legacy.value.events.length, 250);
+    assert.equal(legacy.value.hasMore, false);
+    assert.equal(legacy.value.resetCursor, undefined);
+
+    const first = await pull(0);
+    assert.equal(first.status, 200);
+    assert.equal(first.value.reset, true);
+    assert.equal(first.value.hasMore, true);
+    assert.equal(first.value.events.length, 200);
+    assert.ok(first.value.resetCursor);
+
+    const second = await pull(
+      first.value.policyRevision,
+      first.value.resetCursor,
+    );
+    assert.equal(second.status, 200);
+    assert.equal(second.value.reset, true);
+    assert.equal(second.value.hasMore, false);
+    assert.equal(second.value.resetCursor, undefined);
+    assert.equal(second.value.cursor, 250);
+    assert.equal(second.value.events.length, 50);
+
+    const seen = new Set<string>();
+    let conflictsSeen = 0;
+    for (const event of [...first.value.events, ...second.value.events]) {
+      const id = event.resource.resourceId;
+      assert.equal(seen.has(id), false);
+      seen.add(id);
+      if (id === firstId || id === lastId) {
+        assert.equal(event.conflicts.length, 1);
+        conflictsSeen++;
+      }
+    }
+    assert.equal(seen.size, 250);
+    assert.equal(conflictsSeen, 2);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     await pool.query("delete from orka.projects where id=$1", [projectId]);
     await pool.end();
     await rm(home, { recursive: true, force: true });

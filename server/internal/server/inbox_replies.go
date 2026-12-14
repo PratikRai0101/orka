@@ -2,13 +2,15 @@ package server
 
 import (
 	"context"
+	"net/http"
 	"strings"
 )
 
 type inboxReplyInput struct {
-	ID    string `json:"id"`
-	Body  string `json:"body"`
-	agent inboxAgentAttribution
+	ID     string            `json:"id"`
+	Body   string            `json:"body"`
+	Images []inboxImageInput `json:"images"`
+	agent  inboxAgentAttribution
 }
 
 const inboxReplyColumns = `r.id,r.message_id as "messageId",r.body,r.created_at as "createdAt",
@@ -16,7 +18,11 @@ const inboxReplyColumns = `r.id,r.message_id as "messageId",r.body,r.created_at 
 const inboxReplyAuthor = " left join orka.profiles author on author.user_id=r.author_id"
 
 func (access inboxAccess) replyColumns() string {
-	return inboxReplyColumns + access.agentColumns("r")
+	columns := inboxReplyColumns + access.agentColumns("r")
+	if access.images {
+		columns += inboxImageReply.columns("r.id")
+	}
+	return columns
 }
 
 func (access inboxAccess) replies(q *Queries, messageID, cursor string) Object {
@@ -38,6 +44,9 @@ func (access inboxAccess) replies(q *Queries, messageID, cursor string) Object {
 		rows = rows[:0]
 	}
 	items, next := inboxPage(rows)
+	for _, row := range items {
+		omitEmptyInboxImages(row)
+	}
 	return Object{"items": items, "nextCursor": next}
 }
 
@@ -48,6 +57,10 @@ func (a *API) replyToInboxMessage(ctx context.Context, access inboxAccess, messa
 	if !validInboxText(input.Body, inboxBodyLimit) {
 		return nil, bad("Enter a reply up to 8,000 characters")
 	}
+	if err := validateInboxImages(input.Images); err != nil {
+		return nil, err
+	}
+	access.images = access.images || len(input.Images) > 0
 	input.ID = strings.ToLower(input.ID)
 	return a.Store.transaction(ctx, func(q *Queries) any { return access.reply(q, messageID, input) })
 }
@@ -74,12 +87,19 @@ func (access inboxAccess) reply(q *Queries, messageID string, input inboxReplyIn
 	update orka.inbox_messages i set reply_count=reply_count+1,
 		last_reply_at=greatest(i.last_reply_at,i.created_at,reply.created_at)
 	from reply where i.id=$1 returning reply.id`, messageID, newID(), input.ID, access.user, input.Body, legacyAgent, extendedAgent, input.agent.fromConnection)
-	if saved == nil && q.Err() == nil {
+	created := saved != nil
+	const conflict = "This inbox reply request ID was already used for a different reply"
+	if !created && q.Err() == nil {
 		saved = q.One(`select id from orka.inbox_replies
 			where author_id=$1 and request_id=$2 and message_id=$3 and body=$4`, access.user, input.ID, messageID, input.Body)
-		q.Require(saved != nil, 409, "This inbox reply request ID was already used for a different reply")
+		q.Require(saved != nil, http.StatusConflict, conflict)
 	}
-	reply := q.One("select "+access.replyColumns()+" from orka.inbox_replies r"+inboxReplyAuthor+" where r.id=$1", text(saved["id"]))
+	id := text(saved["id"])
+	if q.Err() != nil || !inboxImageReply.save(q, id, created, input.Images, conflict) {
+		return nil
+	}
+	reply := q.One("select "+access.replyColumns()+" from orka.inbox_replies r"+inboxReplyAuthor+" where r.id=$1", id)
 	omitUnknownInboxSourceAgent(reply)
+	omitEmptyInboxImages(reply)
 	return reply
 }

@@ -1,0 +1,44 @@
+{
+  "request": {
+    "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+    "hashes": [
+      "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "ffa63583dfa6706b87d284b86b0d693a161e4840aad2c5cf6b5d27c3b9621f7d"
+    ]
+  },
+  "response": {
+    "links": [
+      {
+        "hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "size": 4,
+        "url": "https://api.example.test/v2/blobs/signed/c4ca4238-a0b9-4382-8dcc-509a6f75849b/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08?u=6f1ed002-ab56-4594-9d38-2c9a1e1f8a6b&exp=1797437700&sig=5-b6RaztjptqAJ1a3K8fPPSNZ6TtxUyymH91QT9gVlc",
+        "expiresAt": "2026-12-16T16:15:00.000Z"
+      }
+    ],
+    "missing": [
+      "ffa63583dfa6706b87d284b86b0d693a161e4840aad2c5cf6b5d27c3b9621f7d"
+    ]
+  },
+  "invalidRequests": [
+    { "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b", "hashes": [] },
+    {
+      "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+      "hashes": [
+        "9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08"
+      ]
+    },
+    {
+      "projectId": "project",
+      "hashes": [
+        "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      ]
+    },
+    {
+      "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+      "hashes": [
+        "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      ],
+      "userId": "6f1ed002-ab56-4594-9d38-2c9a1e1f8a6b"
+    }
+  ]
+}

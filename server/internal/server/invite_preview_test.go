@@ -7,13 +7,21 @@ import (
 	"testing"
 )
 
-func TestInvitePreviewUsableInviteReturnsNameAndExpiry(t *testing.T) {
-	result, err := (storedInvite{Found: true, Name: "Team", ExpiresAt: "2026-01-02T03:04:05.000Z"}).preview()
+func TestInvitePreviewUsableInviteReturnsProjectAndInviter(t *testing.T) {
+	project := newID()
+	result, err := (storedInvite{Found: true, Project: project, Name: "Team", InviterName: "Alice",
+		Email: "invitee@example.test", ExpiresAt: "2026-01-02T03:04:05.000Z"}).preview()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result) != 2 || result["projectName"] != "Team" || result["expiresAt"] != "2026-01-02T03:04:05.000Z" {
+	if len(result) != 5 || result["projectName"] != "Team" || result["projectId"] != project || result["inviterName"] != "Alice" ||
+		result["expiresAt"] != "2026-01-02T03:04:05.000Z" || result["knowledgeRole"] != nil {
 		t.Fatalf("preview = %v", result)
+	}
+	// The preview names the knowledge role the seat gets on joining.
+	result, err = (storedInvite{Found: true, Name: "Team", ExpiresAt: "2026-01-02T03:04:05.000Z", KnowledgeRole: "consumer"}).preview()
+	if err != nil || result["knowledgeRole"] != "consumer" {
+		t.Fatalf("preview = %v, %v", result, err)
 	}
 }
 

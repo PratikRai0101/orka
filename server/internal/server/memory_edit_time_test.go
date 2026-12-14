@@ -13,7 +13,7 @@ import (
 )
 
 func TestMemoryEditTimePostgres(t *testing.T) {
-	databaseURL := os.Getenv("ORKA_TEST_MEMORY_DECISION_DATABASE_URL")
+	databaseURL := os.Getenv("ORKA_TEST_MEMORY_SHADOW_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("requires disposable API integration database")
 	}
@@ -68,7 +68,7 @@ func TestMemoryEditTimePostgres(t *testing.T) {
 				return result
 			}
 			run(func(q *Queries) any {
-				project = store.createProject(q, user, "Clock fixture", tc.selected, nil, nil, false)
+				project, _ = store.createProject(q, user, "Clock fixture", tc.selected, nil, nil, false)
 				store.device(q, user, device, "Fixture", nil)
 				return nil
 			})
@@ -214,7 +214,7 @@ func TestMemoryEditTimePostgres(t *testing.T) {
 }
 
 func TestMemoryTimeProvenancePostgres(t *testing.T) {
-	databaseURL := os.Getenv("ORKA_TEST_MEMORY_DECISION_DATABASE_URL")
+	databaseURL := os.Getenv("ORKA_TEST_MEMORY_SHADOW_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("requires disposable API integration database")
 	}
@@ -249,7 +249,7 @@ func TestMemoryTimeProvenancePostgres(t *testing.T) {
 				return result
 			}
 			run(func(q *Queries) any {
-				project = store.createProject(q, user, "Memory provenance", false, nil, nil, false)
+				project, _ = store.createProject(q, user, "Memory provenance", false, nil, nil, false)
 				store.device(q, user, device, "Fixture", nil)
 				return nil
 			})

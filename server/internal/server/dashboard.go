@@ -7,6 +7,12 @@ import (
 )
 
 const dashboardBridgePrefix = "/internal/dashboard"
+const healthAdminPath = "/v2/health/admin"
+const metricsAdminPath = "/v2/metrics/admin"
+
+func unavailableHealthRoute() (any, bool, error) {
+	return nil, false, &HTTPError{Status: http.StatusNotFound, Message: "Not found"}
+}
 
 type dashboardContextKey struct{}
 
@@ -15,8 +21,12 @@ func fromDashboard(r *http.Request) bool {
 	return trusted
 }
 
+func (s AuthSettings) dashboardBridgeEnabled() bool {
+	return s.Mode == "cloud" && s.DashboardURL != "" && s.dashboardKey != ""
+}
+
 func (s AuthSettings) dashboardRequest(r *http.Request, path string) *http.Request {
-	if s.Mode != "cloud" || s.DashboardURL == "" || s.dashboardKey == "" ||
+	if !s.dashboardBridgeEnabled() ||
 		subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Orka-Dashboard-Key")), []byte(s.dashboardKey)) != 1 {
 		return nil
 	}
@@ -24,11 +34,11 @@ func (s AuthSettings) dashboardRequest(r *http.Request, path string) *http.Reque
 	allowed := false
 	switch r.Method {
 	case http.MethodGet:
-		allowed = includes([]string{"/v2/instance", "/auth/authorize", "/auth/callback", "/auth/verify", "/authorize", feedbackPath}, path) || invitePath.MatchString(path)
+		allowed = includes([]string{"/v2/instance", "/auth/authorize", "/auth/callback", "/auth/verify", "/authorize", dashboardAccessPath, desktopUpdatesAdminPath, healthAdminPath, metricsAdminPath, artifactsPath, artifactDetailPath, artifactPublicPath, artifactDownloadPath, artifactLinksPath, handoffPublicPath, handoffDownloadPath, handoffViewPath, handoffViewDownload, "/v2/hosted-mcp/authorization", "/v2/hosted-mcp/connections", feedbackPath, productFeedbackPath}, path) || invitePath.MatchString(path)
 	case http.MethodPost:
-		allowed = includes([]string{"/auth/otp", "/auth/token", "/auth/logout", "/mcp/connect"}, path)
+		allowed = includes([]string{"/auth/otp", "/auth/token", "/auth/logout", "/mcp/connect", dashboardAccessPath, desktopUpdatesAdminPath, healthAdminPath, artifactLinksPath, dashboardUsagePath, lifecyclePath, productFeedbackPath, "/v2/hosted-mcp/authorization", "/v2/hosted-mcp/connections", connectionRevertPath, "/v2/join"}, path)
 	}
-	if !allowed && !inboxDashboardRoute(r.Method, path) {
+	if !allowed && !privateCloudDashboardRoute(r.Method, path) && !inboxDashboardRoute(r.Method, path) {
 		return nil
 	}
 

@@ -10,7 +10,8 @@ import (
 
 // Native session snapshots that the service validates before accepting. Each
 // uses one non-executable session.jsonl under a logical path named after its
-// source. Claude and Codex keep their existing lineage-aware format.
+// source. Claude and Codex keep their existing lineage-aware format. Plans
+// from these sources are Markdown and are not decoded here.
 var nativeSnapshotSources = []string{"pi", "opencode", "antigravity"}
 
 var openCodeSessionID = regexp.MustCompile(`^ses_[A-Za-z0-9]{1,64}$`)
@@ -181,7 +182,7 @@ func (s *Store) readNativeSnapshot(q *Queries, project string, resource Object, 
 // validateNativeSnapshot rejects a Pi, OpenCode or Antigravity session whose
 // bytes the desktop and the reader could not decode.
 func (s *Store) validateNativeSnapshot(q *Queries, project string, resource Object) bool {
-	if q.Err() == nil && nativeSnapshotSource(resource["source"]) && !flag(resource["deleted"]) {
+	if q.Err() == nil && resource["kind"] == "session" && nativeSnapshotSource(resource["source"]) && resource["sessionFormat"] != cloudTranscriptFormat && !flag(resource["deleted"]) {
 		s.readNativeSnapshot(q, project, resource, false)
 	}
 	return q.Err() == nil

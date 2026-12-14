@@ -1529,6 +1529,97 @@ async fn desktop_mcp_browser_handoffs_require_separate_consent_and_dispatch_to_t
 }
 
 #[tokio::test]
+async fn claude_handoffs_need_only_a_project_and_a_goal() {
+    use crate::plugin_connection;
+    use crate::plugin_process::{AssistantApp, Peer, ProcessIdentity};
+    use uuid::Uuid;
+
+    let mut f = Fixture::new();
+    let project_id = f.project["id"].clone();
+    let source_id = Uuid::new_v4().to_string();
+    let decision_id = Uuid::new_v4().to_string();
+    let envelope = |content: Value| json!({"structuredContent":content,"content":[{"type":"text","text":content.to_string()}]});
+    let excerpt = crate::memory_context::format_decision("Keep the fixture.", "It is synthetic.");
+    let decision = json!({"id":decision_id,"sourceId":source_id,"kind":"memory","revision":1});
+    let mut item = decision.clone();
+    item["scope"] = json!("");
+    item["truncated"] = json!(false);
+    item["excerpt"] = json!(excerpt);
+    let decisions = envelope(json!({"items":[item],"nextCursor":null}));
+    let handoff = envelope(json!({"sources":[]}));
+    let decided = envelope(json!({"sources":[decision]}));
+    let mut capabilities = instance("http://localhost:3000");
+    capabilities.2["desktopConnector"] = json!(1);
+    let tools = "POST /v2/connector/tools";
+    let service = Service::start(
+        vec![
+            capabilities,
+            (tools.into(), 200, handoff.clone()),
+            (tools.into(), 200, decisions.clone()),
+            (tools.into(), 200, decided.clone()),
+            (tools.into(), 200, decisions),
+        ],
+        None,
+    )
+    .await;
+    signed_in(&mut f, &service.url);
+    let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
+    let peer = Peer {
+        helper: identity.clone(),
+        assistant: identity,
+    };
+    let (id, secret) = (Uuid::new_v4().to_string(), "d".repeat(64));
+    let request = plugin_connection::initialize_session(
+        &id,
+        &secret,
+        "Fixture",
+        &peer,
+        Some(AssistantApp::ClaudeCode),
+    )
+    .unwrap();
+    plugin_connection::plugin_authorization(
+        "approve".into(),
+        json!({"requestId":request["requestId"],"scopes":["orka.read"]}),
+    )
+    .await
+    .unwrap();
+
+    // The service defaults both selection lists to empty.
+    let minimal = json!({"projectId":project_id,"goal":"Continue the fixture."});
+    let result = crate::plugin_mcp::call_session(&id, &secret, "prepare_claude_handoff", &minimal)
+        .await
+        .unwrap();
+    assert_eq!(result, handoff);
+    // A decision source's decisions join the empty resource selection.
+    let mut with_decisions = minimal.clone();
+    with_decisions["decisionSourceId"] = json!(source_id);
+    let result =
+        crate::plugin_mcp::call_session(&id, &secret, "prepare_claude_handoff", &with_decisions)
+            .await
+            .unwrap();
+    assert_eq!(result, decided);
+    let calls: Vec<Value> = service
+        .raw_bodies(tools)
+        .iter()
+        .map(|body| serde_json::from_slice(body).unwrap())
+        .collect();
+    let mut selected = minimal.clone();
+    selected["resourceIds"] = json!([decision_id]);
+    assert_eq!(calls.len(), 4);
+    assert_eq!(
+        calls[0],
+        json!({"name":"prepare_claude_handoff","arguments":minimal})
+    );
+    assert_eq!(
+        calls[2],
+        json!({"name":"prepare_claude_handoff","arguments":selected})
+    );
+    for check in [&calls[1], &calls[3]] {
+        assert_eq!(check["name"], "get_project_context");
+    }
+}
+
+#[tokio::test]
 async fn create_handoff_requires_service_support_and_a_stable_account() {
     let mut f = Fixture::new();
     for instance_route in [

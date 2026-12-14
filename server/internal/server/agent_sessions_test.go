@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -106,5 +107,98 @@ func TestNativeSnapshotCopiesUseTheirSourcePath(t *testing.T) {
 	}
 	if !validNativeSnapshotPath("pi", "copies/"+id, id) || validNativeSnapshotPath("opencode", "copies/"+id, id) || validNativeSnapshotPath("antigravity", "pi/x", id) {
 		t.Fatal("native snapshot paths are not scoped to their source")
+	}
+}
+
+func TestNativeSourcesShareSessionsAndPlansOnly(t *testing.T) {
+	const id = "12345678-1234-4123-8123-123456789012"
+	file := func(path string, size int, executable bool) Object {
+		return Object{"path": path, "hash": strings.Repeat("a", 64), "size": size, "executable": executable}
+	}
+	content, snapshot := file("content.md", 12, false), file("session.jsonl", 12, false)
+	for _, source := range nativeSnapshotSources {
+		resource := func(kind, path string, files ...any) Object {
+			return Object{"resourceId": id, "kind": kind, "source": source, "logicalPath": path, "title": "Fixture", "files": append([]any{}, files...), "deleted": len(files) == 0}
+		}
+		plan, session := source+"/plans/feature.md", source+"/"+id
+		for _, tc := range []struct {
+			name     string
+			resource Object
+			valid    bool
+		}{
+			{"plan", resource("plan", plan, content), true},
+			{"plan with an uppercase extension", resource("plan", source+"/plans/FEATURE.MD", content), true},
+			{"deleted plan", resource("plan", plan), true},
+			{"session", resource("session", session, snapshot), true},
+			{"deleted session", resource("session", session), true},
+			{"plan under another source", resource("plan", "claude/plans/feature.md", content), false},
+			{"plan without a Markdown path", resource("plan", source+"/plans/feature.txt", content), false},
+			{"plan under the copy path", resource("plan", "copies/"+id, content), false},
+			{"plan with an extra file", resource("plan", plan, content, file("notes.md", 12, false)), false},
+			{"plan with another file name", resource("plan", plan, snapshot), false},
+			{"executable plan", resource("plan", plan, file("content.md", 12, true)), false},
+			{"oversized plan", resource("plan", plan, file("content.md", 1_000_001, false)), false},
+			{"memory", resource("memory", source+"/memory.md", content), false},
+			{"curated memory", merge(resource("memory", "knowledge/"+id+".md", content), Object{"memory": Object{"topic": "Runtime", "scope": "", "provider": source}}), false},
+			{"skill", resource("skill", "tool", file("SKILL.md", 12, false)), false},
+			{"session under another source", resource("session", "claude/"+id, snapshot), false},
+			{"session with lineage", resource("session", session, snapshot, file("lineage/older.jsonl", 12, false)), false},
+			{"executable session", resource("session", session, file("session.jsonl", 12, true)), false},
+			{"session without a snapshot", resource("session", session, content), false},
+		} {
+			if _, err := ValidateContract("resourceInput", tc.resource); (err == nil) != tc.valid {
+				t.Errorf("%s %s: got %v, want valid=%v", source, tc.name, err, tc.valid)
+			}
+		}
+	}
+}
+
+func TestNativeSnapshotValidationLeavesPlansAsMarkdown(t *testing.T) {
+	const project = "12345678-1234-4123-8123-123456789012"
+	data := []byte("# Plan\n\nShip it.\n")
+	store := &Store{Blobs: &Blobs{Root: t.TempDir()}}
+	hash, err := store.Blobs.Put(project, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range nativeSnapshotSources {
+		resource := func(kind, path string) Object {
+			return Object{"kind": kind, "source": source, "files": []any{Object{"path": path, "hash": hash, "size": len(data), "executable": false}}}
+		}
+		if q := (&Queries{}); !store.validateNativeSnapshot(q, project, resource("plan", "content.md")) {
+			t.Errorf("%s plan was decoded as a session: %v", source, q.Err())
+		}
+		q := &Queries{}
+		accepted := store.validateNativeSnapshot(q, project, resource("session", "session.jsonl"))
+		if e, ok := q.Err().(*HTTPError); accepted || !ok || e.Status != 422 {
+			t.Errorf("%s session with Markdown bytes was accepted: %v", source, q.Err())
+		}
+	}
+}
+
+func TestAssistantPlansCapabilityPostgres(t *testing.T) {
+	fixture := newTeamSessionFixture(t)
+	editions := map[bool]map[string]string{
+		false: {},
+		true:  {"PUBLIC_URL": "https://api.orka.example", "RESEND_API_KEY": "fixture", "RESEND_FROM": "login@example.test", "SEND_EMAIL_HOOK_SECRET": "fixture"},
+	}
+	for managed, base := range editions {
+		// The empty value stands for an unset variable.
+		for value, advertised := range map[string]bool{"": false, "false": false, "1": false, "true": true} {
+			env := cloneStrings(base)
+			if value != "" {
+				env["ORKA_ASSISTANT_PLANS"] = value
+			}
+			settings, err := SettingsFromEnv(env, managed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixture.api.Settings = settings
+			caps := fixture.request(t, http.MethodGet, "/v2/projects/capabilities", fixture.owner, nil, 200)
+			plans, present := caps["assistantPlans"]
+			if present != advertised || advertised && number(plans) != 1 || number(caps["assistantSources"]) != 1 {
+				t.Errorf("%s ORKA_ASSISTANT_PLANS=%q: assistantPlans=%v assistantSources=%v", settings.Mode, value, plans, caps["assistantSources"])
+			}
+		}
 	}
 }

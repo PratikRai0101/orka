@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,6 +12,29 @@ import { createApi } from "./bridge/main.js";
 import { authSettings } from "./bridge/auth.js";
 import { Blobs } from "./fixtures/blobs.js";
 import { acceptingMemoryResolver } from "./fixtures/memory-fixtures.js";
+
+await test(
+  "shared resource retention through HTTP and Hosted MCP",
+  { timeout: 120_000 },
+  () => {
+    assert.ok(process.env.DATABASE_URL);
+    execFileSync(
+      "go",
+      [
+        "test",
+        "-race",
+        "-count=1",
+        "-run",
+        "^TestSharedResourceRetention$",
+        "./internal/server",
+      ],
+      {
+        env: { ...process.env, TEST_DATABASE_URL: process.env.DATABASE_URL },
+        stdio: "inherit",
+      },
+    );
+  },
+);
 
 for (const mode of ["cloud", "self-hosted"]) {
   await test(`${mode} reviewed deletion protects newer resources and preserves authorization and retry identity`, async () => {

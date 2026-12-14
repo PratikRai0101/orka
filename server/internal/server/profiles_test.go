@@ -8,8 +8,8 @@ import (
 )
 
 func TestProfileInputsPreserveBoundsAndRejectPrivilegeFields(t *testing.T) {
-	profile, err := parseProfile(Object{"displayName": " Pratham ", "avatarUrl": "https://avatars.githubusercontent.com/u/123", "source": "github", "ifAbsent": true})
-	if err != nil || profile["displayName"] != "Pratham" {
+	profile, err := parseProfile(Object{"displayName": " Ada ", "avatarUrl": "https://avatars.githubusercontent.com/u/123", "source": "github", "ifAbsent": true})
+	if err != nil || profile["displayName"] != "Ada" {
 		t.Fatalf("profile normalization: %v %v", profile, err)
 	}
 	for _, avatar := range []string{"http://avatars.githubusercontent.com/u/1", "https://avatars.githubusercontent.com.evil.test/u/1", "https://user@avatars.githubusercontent.com/u/1", "https://avatars.githubusercontent.com:8443/u/1", "https://example.com/avatar"} {
@@ -31,6 +31,19 @@ func TestProfileInputsPreserveBoundsAndRejectPrivilegeFields(t *testing.T) {
 	profile, err = parseProfile(Object{"displayName": "Alex", "source": "user", "jobRole": " Designer ", "avatarData": photo})
 	if err != nil || profile["jobRole"] != "Designer" {
 		t.Fatalf("photo/job role rejected: %v", err)
+	}
+	profile, err = parseProfile(Object{"displayName": "Alex", "source": "user", "agents": []any{"claude-code", "codex"}, "company": " Acme Inc. "})
+	if err != nil || profile["company"] != "Acme Inc." || len(profile["agents"].([]any)) != 2 {
+		t.Fatalf("agents/company rejected: %v %v", profile, err)
+	}
+	eleven := make([]any, 11)
+	for i := range eleven {
+		eleven[i] = "codex"
+	}
+	for _, extra := range []Object{{"agents": []any{"not-an-agent"}}, {"agents": "codex"}, {"agents": eleven}, {"company": strings.Repeat("a", 81)}} {
+		if _, err := parseProfile(merge(Object{"displayName": "A", "source": "user"}, extra)); err == nil {
+			t.Fatalf("invalid profile field accepted: %v", extra)
+		}
 	}
 	large, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(photo, "data:image/png;base64,"))
 	binary.BigEndian.PutUint32(large[16:20], 513)

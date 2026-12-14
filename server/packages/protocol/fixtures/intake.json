@@ -1,0 +1,273 @@
+{
+  "receipts": {
+    "receipts": [
+      {
+        "id": "45c48cce-2e2d-4fbd-aa1a-fcf61e1d4a5b",
+        "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+        "audience": "team",
+        "resourceId": "d3d94468-02a4-4b6c-9a0e-7a3e1f6c2b8d",
+        "kind": "memory",
+        "outcome": "kept",
+        "reason": null,
+        "revision": 42,
+        "reviewRequestId": null,
+        "via": {
+          "kind": "device",
+          "id": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+          "client": "Studio"
+        },
+        "createdAt": "2026-12-10T10:00:00.000Z",
+        "decidedAt": "2026-12-10T10:00:00.000Z"
+      },
+      {
+        "id": "c51ce410-c124-4a10-8bb3-5e9f2d6a7c18",
+        "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+        "audience": "team",
+        "resourceId": "d3d94468-02a4-4b6c-9a0e-7a3e1f6c2b8d",
+        "kind": "memory",
+        "outcome": "dropped",
+        "reason": "unchanged",
+        "revision": null,
+        "reviewRequestId": null,
+        "via": {
+          "kind": "device",
+          "id": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+          "client": "Studio"
+        },
+        "createdAt": "2026-12-10T10:01:00.000Z",
+        "decidedAt": "2026-12-10T10:01:00.000Z"
+      },
+      {
+        "id": "aab32389-22bc-4c56-9a1d-0e7f3b8c5d26",
+        "projectId": null,
+        "audience": "personal",
+        "resourceId": "d3d94468-02a4-4b6c-9a0e-7a3e1f6c2b8d",
+        "kind": "session",
+        "outcome": "rejected",
+        "reason": "credential_detected",
+        "revision": null,
+        "reviewRequestId": null,
+        "via": {
+          "kind": "cli",
+          "id": "9bf31c7f-f062-4936-a0e5-3d2c1b8a7f69",
+          "client": "CLI agent"
+        },
+        "createdAt": "2026-12-10T10:02:00.000Z",
+        "decidedAt": "2026-12-10T10:02:00.000Z",
+        "secretKind": "bearer_token"
+      }
+    ]
+  },
+  "heartbeatResponse": {
+    "changed": [],
+    "joined": [],
+    "requests": [],
+    "receipts": [
+      {
+        "id": "6512bd43-d9ca-4a6e-9b3f-2c5d8e7a1f04",
+        "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+        "audience": "team",
+        "resourceId": "d3d94468-02a4-4b6c-9a0e-7a3e1f6c2b8d",
+        "kind": "skill",
+        "outcome": "held",
+        "reason": "review",
+        "revision": null,
+        "reviewRequestId": "6512bd43-d9ca-4a6e-9b3f-2c5d8e7a1f04",
+        "via": {
+          "kind": "mcp",
+          "id": "c20ad4d7-6fe9-4759-aa27-a0c99bff6710",
+          "client": "Claude Code"
+        },
+        "createdAt": "2026-12-10T10:00:00.000Z",
+        "decidedAt": "2026-12-10T10:00:00.000Z",
+        "ackToken": "22222222-2222-4222-8222-000000000001"
+      },
+      {
+        "id": "6512bd43-d9ca-4a6e-9b3f-2c5d8e7a1f04",
+        "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+        "audience": "team",
+        "resourceId": "d3d94468-02a4-4b6c-9a0e-7a3e1f6c2b8d",
+        "kind": "skill",
+        "outcome": "kept",
+        "reason": null,
+        "revision": 43,
+        "reviewRequestId": "6512bd43-d9ca-4a6e-9b3f-2c5d8e7a1f04",
+        "via": {
+          "kind": "mcp",
+          "id": "c20ad4d7-6fe9-4759-aa27-a0c99bff6710",
+          "client": "Claude Code"
+        },
+        "createdAt": "2026-12-10T10:00:00.000Z",
+        "decidedAt": "2026-12-10T10:05:00.000Z",
+        "ackToken": "22222222-2222-4222-8222-000000000002"
+      }
+    ],
+    "nextHeartbeatSeconds": 60
+  },
+  "summaries": [
+    {
+      "id": "45c48cce-2e2d-4fbd-aa1a-fcf61e1d4a5b",
+      "outcome": "kept",
+      "reason": null
+    },
+    {
+      "id": "6512bd43-d9ca-4a6e-9b3f-2c5d8e7a1f04",
+      "outcome": "held",
+      "reason": "memory_hold"
+    }
+  ],
+  "refusals": [
+    {
+      "error": "This item contains a GitHub token. Remove it, then try again.",
+      "code": "credential_detected",
+      "secretKind": "github_token"
+    },
+    {
+      "error": "Session contains unredacted credential material",
+      "code": "credential_detected",
+      "secretKind": "secret_assignment"
+    }
+  ],
+  "invalidReceipts": [
+    {
+      "id": "45c48cce-2e2d-4fbd-aa1a-fcf61e1d4a5b",
+      "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+      "audience": "team",
+      "resourceId": "d3d94468-02a4-4b6c-9a0e-7a3e1f6c2b8d",
+      "kind": "memory",
+      "outcome": "queued",
+      "reason": null,
+      "revision": 42,
+      "reviewRequestId": null,
+      "via": {
+        "kind": "device",
+        "id": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+        "client": "Studio"
+      },
+      "createdAt": "2026-12-10T10:00:00.000Z",
+      "decidedAt": "2026-12-10T10:00:00.000Z"
+    },
+    {
+      "id": "45c48cce-2e2d-4fbd-aa1a-fcf61e1d4a5b",
+      "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+      "audience": "team",
+      "resourceId": "d3d94468-02a4-4b6c-9a0e-7a3e1f6c2b8d",
+      "kind": "env",
+      "outcome": "kept",
+      "reason": null,
+      "revision": 42,
+      "reviewRequestId": null,
+      "via": {
+        "kind": "device",
+        "id": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+        "client": "Studio"
+      },
+      "createdAt": "2026-12-10T10:00:00.000Z",
+      "decidedAt": "2026-12-10T10:00:00.000Z"
+    },
+    {
+      "id": "45c48cce-2e2d-4fbd-aa1a-fcf61e1d4a5b",
+      "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+      "audience": "team",
+      "resourceId": "d3d94468-02a4-4b6c-9a0e-7a3e1f6c2b8d",
+      "kind": "memory",
+      "outcome": "kept",
+      "reason": null,
+      "revision": 0,
+      "reviewRequestId": null,
+      "via": {
+        "kind": "device",
+        "id": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+        "client": "Studio"
+      },
+      "createdAt": "2026-12-10T10:00:00.000Z",
+      "decidedAt": "2026-12-10T10:00:00.000Z"
+    },
+    {
+      "id": "45c48cce-2e2d-4fbd-aa1a-fcf61e1d4a5b",
+      "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+      "audience": "team",
+      "resourceId": "d3d94468-02a4-4b6c-9a0e-7a3e1f6c2b8d",
+      "kind": "memory",
+      "outcome": "kept",
+      "reason": null,
+      "revision": 42,
+      "reviewRequestId": null,
+      "via": {
+        "kind": "device",
+        "id": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+        "client": "Studio"
+      },
+      "createdAt": "2026-12-10T10:00:00.000Z",
+      "decidedAt": "2026-12-10T10:00:00.000Z",
+      "secretKind": "password"
+    },
+    {
+      "id": "45c48cce-2e2d-4fbd-aa1a-fcf61e1d4a5b",
+      "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+      "audience": "team",
+      "resourceId": "d3d94468-02a4-4b6c-9a0e-7a3e1f6c2b8d",
+      "kind": "memory",
+      "outcome": "kept",
+      "reason": null,
+      "revision": 42,
+      "reviewRequestId": null,
+      "via": {
+        "kind": "device",
+        "id": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+        "client": "Studio"
+      },
+      "createdAt": "2026-12-10T10:00:00.000Z",
+      "decidedAt": "2026-12-10T10:00:00.000Z",
+      "secret": "ghp_redacted"
+    },
+    {
+      "id": "45c48cce-2e2d-4fbd-aa1a-fcf61e1d4a5b",
+      "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+      "audience": "team",
+      "resourceId": "d3d94468-02a4-4b6c-9a0e-7a3e1f6c2b8d",
+      "kind": "memory",
+      "outcome": "kept",
+      "reason": null,
+      "revision": 42,
+      "reviewRequestId": null,
+      "createdAt": "2026-12-10T10:00:00.000Z",
+      "decidedAt": "2026-12-10T10:00:00.000Z"
+    },
+    {
+      "id": "45c48cce-2e2d-4fbd-aa1a-fcf61e1d4a5b",
+      "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+      "audience": "team",
+      "resourceId": "d3d94468-02a4-4b6c-9a0e-7a3e1f6c2b8d",
+      "kind": "memory",
+      "outcome": "kept",
+      "reason": null,
+      "revision": 42,
+      "reviewRequestId": null,
+      "via": {
+        "kind": "dashboard",
+        "id": null,
+        "client": null
+      },
+      "createdAt": "2026-12-10T10:00:00.000Z",
+      "decidedAt": "2026-12-10T10:00:00.000Z"
+    }
+  ],
+  "invalidRefusals": [
+    {
+      "error": "This item contains a credential.",
+      "code": "credential_detected"
+    },
+    {
+      "error": "This item contains a credential.",
+      "code": "credential_detected",
+      "secretKind": "password"
+    },
+    {
+      "error": "This item contains a credential.",
+      "code": "credential_detected",
+      "secretKind": "github_token",
+      "match": "ghp_redacted"
+    }
+  ]
+}

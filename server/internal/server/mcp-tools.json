@@ -1,5 +1,218 @@
 [
   {
+    "name": "list_handoffs",
+    "description": "List your personal browser handoffs and handoffs in projects this connection can access, newest first. Items include sign-in links and basic metadata. Follow nextCursor for more results. This tool reads no source sessions.",
+    "scope": "orka.handoffs.read",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "create_handoff",
+    "description": "Create a browser handoff only when the user explicitly requests sharing the supplied redacted content. A projectId makes the link available to current project members; otherwise anyone with the link can open it. Use a stable requestId to retry the same submission. Retrying a personal handoff replaces its previous link. Returns the ID, link and expiry.",
+    "scope": "orka.handoffs.create",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Stable retry ID. Reuse only with identical arguments."
+        },
+        "projectId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Exact project ID returned by list_projects."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex",
+            "pi",
+            "opencode",
+            "antigravity"
+          ]
+        },
+        "handoffNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "includeToolCalls": {
+          "type": "boolean"
+        },
+        "memories": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slug": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "shared"
+                ]
+              },
+              "content": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "slug",
+              "title",
+              "scope",
+              "content"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "skills": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slug": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "files": {
+                "minItems": 1,
+                "maxItems": 200,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "content": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "content"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "slug",
+              "title",
+              "files"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "turns": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "assistant"
+                ]
+              },
+              "text": {
+                "type": "string"
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "input": {
+                      "type": "string"
+                    },
+                    "output": {
+                      "type": "string"
+                    },
+                    "isError": {
+                      "type": "boolean"
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "input",
+                    "output",
+                    "isError",
+                    "truncated"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "role",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "requestId",
+        "title",
+        "source",
+        "includeToolCalls",
+        "memories",
+        "turns"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "get-feedback",
     "description": "Report a broken Orka tool, missing capability, blocker, or other product feedback to Orka administrators. Describe the problem and what you expected to happen. Include only a short, sanitized summary and never include credentials, private transcripts, or raw logs.",
     "scope": "orka.feedback",
@@ -46,7 +259,7 @@
   },
   {
     "name": "list_projects",
-    "description": "List the signed-in user's active Orka projects. Choose the correct project before reading context or teammate sessions.",
+    "description": "List the signed-in user's active Orka projects with the user's knowledge role in each: a contributor publishes to the team, a consumer only reads, and null means the project has not converted to knowledge roles. Choose the correct project before reading context or teammate sessions.",
     "scope": "orka.read",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -342,9 +555,7 @@
       },
       "required": [
         "projectId",
-        "goal",
-        "sessionIds",
-        "resourceIds"
+        "goal"
       ],
       "additionalProperties": false
     }
