@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "./support/test.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
+import { expectPreviewOf, listBody } from "./fixtures/preview-card.js";
 
 const rows = (page: Page) => page.locator(".index-table tbody tr");
 const pills = (page: Page) => page.locator(".index-status-pill");
@@ -476,10 +477,9 @@ test("several hundred sessions list without a pager and scroll under a fixed too
 
 const peekOf = async (page: Page, title: string) => {
   await page.mouse.move(0, 0);
-  await page.getByRole("button", { name: title, exact: true }).hover();
-  const peek = page.getByRole("tooltip");
-  await expect(peek).toBeVisible();
-  return peek;
+  const name = page.getByRole("button", { name: title, exact: true });
+  await name.hover();
+  return expectPreviewOf(page, name);
 };
 
 test("at 900 × 640 a long title truncates in its row and a long path's peek stays inside the list", async ({
@@ -528,23 +528,21 @@ test("at 900 × 640 a long title truncates in its row and a long path's peek sta
       body.scrollTo({ top: top + row.offsetHeight - (view.height - room) });
     }, room);
     await title.hover();
-    const peek = page.getByRole("tooltip");
+    const peek = await expectPreviewOf(page, title);
     await expect(peek).toHaveAttribute("data-side", side);
-    const fit = await peek.evaluate((element) => {
+    const list = (await listBody(page).boundingBox())!;
+    const fit = await peek.evaluate((element, list) => {
       const box = element.getBoundingClientRect();
-      const list = element
-        .closest(".resource-index-body")!
-        .getBoundingClientRect();
       const path = element.querySelector(".index-table-peek-path")!;
       return {
-        insideList: box.bottom <= list.bottom && box.top >= list.top,
+        insideList: box.bottom <= list.y + list.height && box.top >= list.y,
         insideWindow:
           box.left >= 0 &&
           box.right <= window.innerWidth &&
           box.bottom <= window.innerHeight,
         pathWhole: path.scrollWidth <= path.clientWidth,
       };
-    });
+    }, list);
     expect(fit).toEqual({
       insideList: true,
       insideWindow: true,
@@ -616,7 +614,7 @@ test("same-title session plans remain distinguishable at the minimum window", as
       await suffix.evaluate((element) => element.clientWidth),
     );
     await plan.hover();
-    const peek = page.locator(".index-table").getByRole("tooltip");
+    const peek = await expectPreviewOf(page, plan);
     await expect(peek).toContainText("From a session");
     await expect(peek).toContainText(path);
   }

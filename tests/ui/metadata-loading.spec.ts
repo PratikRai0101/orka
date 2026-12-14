@@ -5,6 +5,7 @@ import {
   metadataLoadingFixture,
   type MetadataWindow,
 } from "./fixtures/metadata-loading.js";
+import { expectPreviewOf } from "./fixtures/preview-card.js";
 
 async function expectFadingPlaceholder(placeholder: Locator) {
   await expect(placeholder).toHaveCSS("mask-image", /linear-gradient.*35%/);
@@ -77,6 +78,7 @@ for (const width of [1160, 900]) {
       table.locator("tbody tr", {
         has: page.locator(`[data-resource-id="${id}"]`),
       });
+    const name = (id: string) => table.locator(`[data-resource-id="${id}"]`);
     await expect(table.locator(".index-table-open")).toHaveText([
       "Review skill 1",
       "Review skill 2",
@@ -89,7 +91,7 @@ for (const width of [1160, 900]) {
       page.getByRole("button", { name: "Add skills", exact: true }),
     ).toBeEnabled();
     await row("skill-1").hover();
-    const peek = table.getByRole("tooltip");
+    const peek = await expectPreviewOf(page, name("skill-1"));
     await expectFadingPlaceholder(peek.locator(".loading-fade"));
     await page.screenshot({
       path: info.outputPath(`skills-loading-${width}.png`),
@@ -105,6 +107,7 @@ for (const width of [1160, 900]) {
       (window as unknown as MetadataWindow).metadata.finishes["skill-1"](),
     );
     await row("skill-1").hover();
+    await expectPreviewOf(page, name("skill-1"));
     await expect(peek).toContainText(
       "Review spacing, typography, and interaction states.",
     );
@@ -119,8 +122,10 @@ for (const width of [1160, 900]) {
         .violations,
     ).toEqual([]);
     await row("skill-2").hover();
+    await expectPreviewOf(page, name("skill-2"));
     await expect(peek).toHaveText("No description");
     await expect(table.locator(".loading-fade")).toHaveCount(0);
+    await expect(peek.locator(".loading-fade")).toHaveCount(0);
   });
 }
 

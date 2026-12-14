@@ -13,6 +13,7 @@ import {
   skillFixture,
   toast,
 } from "./fixtures/skill-detail.js";
+import { expectPreviewOf } from "./fixtures/preview-card.js";
 
 for (const width of [1160, 900]) {
   test(`skill rows keep the name clear of the more button and open a description peek at ${width}px`, async ({
@@ -36,9 +37,9 @@ for (const width of [1160, 900]) {
     expect(metrics.height).toBe(44);
     expect(metrics.titleRight).toBeLessThanOrEqual(metrics.menuLeft);
     await row.hover();
-    await expect(row.getByRole("tooltip")).toContainText(
-      "Act on an issue-investigate report",
-    );
+    await expect(
+      await expectPreviewOf(page, row.locator(".index-table-open")),
+    ).toContainText("Act on an issue-investigate report");
   });
 }
 
@@ -699,10 +700,11 @@ test("loading content keeps known metadata and disables content-dependent action
   page,
 }) => {
   await skillFixture(page, { open: false });
-  await page.locator(".index-table tbody tr").first().hover();
-  await expect(page.locator(".index-table").getByRole("tooltip")).toContainText(
-    "Act on an issue-investigate report",
-  );
+  const first = page.locator(".index-table tbody tr").first();
+  await first.hover();
+  await expect(
+    await expectPreviewOf(page, first.locator(".index-table-open")),
+  ).toContainText("Act on an issue-investigate report");
   await page.evaluate(() => {
     (window as any).slowInspect = "SKILL.md";
   });

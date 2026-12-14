@@ -710,3 +710,14 @@ export async function skillsIndexFixture(page: Page, scene: SkillsScene = {}) {
   await page.goto("/");
   await page.getByRole("button", { name: /^Skills/ }).click();
 }
+
+/** The Add skills button; at narrow widths only its title, "Add global skills", names it. */
+export const addSkillsButton = (page: Page) =>
+  page.getByRole("button", { name: /^Add (global )?skills$/i });
+export const addSkillsPopover = (page: Page) =>
+  page.getByRole("dialog", { name: "Add global skills", exact: true });
+export const addSkillsCheckbox = (page: Page, name: string) =>
+  addSkillsPopover(page).getByRole("checkbox", {
+    name: `Select skill: ${name}`,
+    exact: true,
+  });
