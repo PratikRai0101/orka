@@ -164,6 +164,11 @@ fn checkpoint(mut input: Value) -> Result<Value> {
         "offline",
         "retrying",
         "ready",
+        "projects",
+        "sharing",
+        "agents",
+        "prompt",
+        "welcome",
     ]
     .contains(&step)
         || input.to_string().len() > 1_000_000

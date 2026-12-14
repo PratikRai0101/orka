@@ -22,7 +22,13 @@ export type OnboardingStep =
   | "finish-setup"
   | "invite"
   | "claude"
-  | "codex";
+  | "codex"
+  | "setup"
+  | "projects"
+  | "sharing"
+  | "agents"
+  | "prompt"
+  | "welcome";
 export interface AccountProfile {
   displayName: string;
   email?: string;
@@ -103,6 +109,9 @@ export interface OnboardingDraft {
   reviewed?: boolean;
   completedAt?: string;
   deferred?: boolean;
+  setup?: "team" | "solo";
+  joinedProjectId?: string;
+  agentsSkipped?: boolean;
 }
 /** Unknown activity sorts last. External history can exceed the JavaScript Date range. */
 export function activityTime(value?: number): number {
@@ -164,7 +173,7 @@ export const initialDraft: OnboardingDraft = {
   folder: "",
   sharing: defaultSharing,
 };
-export const frameForStep: Record<OnboardingStep, string> = {
+export const frameForStep: Partial<Record<OnboardingStep, string>> = {
   location: "716:3798",
   profile: "706:4670",
   discover: "704:4613",

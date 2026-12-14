@@ -1,0 +1,59 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="Vector" filter="url(#filter0_din_0_4)">
+<use xlink:href="#stroke0_0_4" fill="url(#paint0_linear_0_4)"/>
+<mask id="stroke1_0_4" fill="white">
+<use xlink:href="#stroke0_0_4"/>
+</mask>
+<path d="M21 10H43C49.0755 10 54 14.9245 54 21V43C54 49.0755 49.0755 54 43 54H21C14.9245 54 10 49.0755 10 43V21C10 14.9245 14.9245 10 21 10ZM34.3571 32C33.0548 32 32 33.0548 32 34.3571V45.3571C32 46.6595 33.0548 47.7143 34.3571 47.7143H43C45.6027 47.7143 47.7143 45.6027 47.7143 43V38.9929C47.7143 37.5334 47.1348 36.1348 46.1036 35.1036L44.6107 33.6107C43.5795 32.5795 42.1809 32 40.7214 32H34.3571Z" stroke="url(#paint1_linear_0_4)" mask="url(#stroke1_0_4)"/>
+</g>
+<defs>
+<filter id="filter0_din_0_4" x="0" y="0" width="64" height="64" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset/>
+<feGaussianBlur stdDeviation="5"/>
+<feComposite in2="hardAlpha" operator="out"/>
+<feColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.21 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_0_4"/>
+<feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dy="3"/>
+<feGaussianBlur stdDeviation="2.45"/>
+<feComposite in2="hardAlpha" operator="arithmetic" k2="-1" k3="1"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.1 0"/>
+<feBlend mode="normal" in2="shape" result="effect2_innerShadow_0_4"/>
+<feTurbulence type="fractalNoise" baseFrequency="2 2" stitchTiles="stitch" numOctaves="3" result="noise" seed="6388" />
+<feColorMatrix in="noise" type="luminanceToAlpha" result="alphaNoise" />
+<feComponentTransfer in="alphaNoise" result="coloredNoise1">
+<feFuncA type="discrete" tableValues="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 "/>
+</feComponentTransfer>
+<feComposite operator="in" in2="effect2_innerShadow_0_4" in="coloredNoise1" result="noise1Clipped" />
+<feComponentTransfer in="alphaNoise" result="coloredNoise2">
+<feFuncA type="discrete" tableValues="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 "/>
+</feComponentTransfer>
+<feComposite operator="in" in2="effect2_innerShadow_0_4" in="coloredNoise2" result="noise2Clipped" />
+<feFlood flood-color="rgba(0, 0, 0, 0.2)" result="color1Flood" />
+<feComposite operator="in" in2="noise1Clipped" in="color1Flood" result="color1" />
+<feFlood flood-color="rgba(255, 255, 255, 0.1)" result="color2Flood" />
+<feComposite operator="in" in2="noise2Clipped" in="color2Flood" result="color2" />
+<feMerge result="effect3_noise_0_4">
+<feMergeNode in="effect2_innerShadow_0_4" />
+<feMergeNode in="color1" />
+<feMergeNode in="color2" />
+</feMerge>
+<feBlend mode="normal" in="effect3_noise_0_4" in2="effect1_dropShadow_0_4" result="effect3_noise_0_4"/>
+</filter>
+<linearGradient id="paint0_linear_0_4" x1="32" y1="10" x2="32" y2="54" gradientUnits="userSpaceOnUse">
+<stop offset="0.00637554" stop-color="#232222"/>
+<stop offset="0.212895" stop-color="#152623"/>
+<stop offset="0.451923" stop-color="#6F4E2E"/>
+<stop offset="0.716346" stop-color="#90674A"/>
+<stop offset="1" stop-color="#2F8D80"/>
+</linearGradient>
+<linearGradient id="paint1_linear_0_4" x1="32" y1="10" x2="32" y2="54" gradientUnits="userSpaceOnUse">
+<stop stop-color="#3D3D3D"/>
+<stop offset="0.457994" stop-opacity="0"/>
+</linearGradient>
+<path id="stroke0_0_4" d="M21 10H43C49.0755 10 54 14.9245 54 21V43C54 49.0755 49.0755 54 43 54H21C14.9245 54 10 49.0755 10 43V21C10 14.9245 14.9245 10 21 10ZM34.3571 32C33.0548 32 32 33.0548 32 34.3571V45.3571C32 46.6595 33.0548 47.7143 34.3571 47.7143H43C45.6027 47.7143 47.7143 45.6027 47.7143 43V38.9929C47.7143 37.5334 47.1348 36.1348 46.1036 35.1036L44.6107 33.6107C43.5795 32.5795 42.1809 32 40.7214 32H34.3571Z" fill-rule="evenodd" clip-rule="evenodd"/>
+</defs>
+</svg>

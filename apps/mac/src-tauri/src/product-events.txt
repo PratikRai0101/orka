@@ -15,6 +15,13 @@ desktop onboarding_sync_failed
 desktop onboarding_deferred
 desktop onboarding_resumed
 desktop onboarding_completed
+desktop onboarding_step_shown step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join
+desktop onboarding_step_completed step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join time=under_10s,under_30s,under_1m,under_3m,under_10m,over_10m
+desktop onboarding_step_skipped step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join time=under_10s,under_30s,under_1m,under_3m,under_10m,over_10m
+desktop onboarding_control_used step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join control=try_again,check_again,github,email_continue,connect_server,server_continue,server_back,resend_code,change_email,code_entered,terms,privacy,use_invite_service,keychain_retry,photo,role,agent_chip,continue,back,skip,later,setup_team,setup_solo,invite_option,find_projects,add_folder,create_project,create_confirm,create_cancel,create_location,project_toggle,give_access,type_toggle,destination,per_project,project_destination,agent_connect,agent_retry,agent_setup,prompt_copy,invite_send,invite_copy_link,invite_project,email_remove,open_home,background_on,background_not_now,open_system_settings,join,join_cancel,expired_back,toast_action detail=none,claude_local,codex_local,claude_hosted,codex_hosted,cursor,copilot,gemini,windsurf,cline,opencode,zed,other,sessions,skills,memories,developer,designer,product,founder,private,team_shared,on,off,all,one,first,second,third
+desktop onboarding_toast_shown step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join kind=invalid_email,code_incorrect,invalid_server,save_connection,still_not_found,name_missing,profile_save,project_create,folder_access,agent_connect,invite_invalid_email,invite_already_invited,invite_send,invite_copy,background_on,background_enabled,join,link_open,other
+desktop onboarding_choice_made choice=setup,project_count,project_origin,sharing_sessions,sharing_skills,sharing_memories,agent,agent_count,prompt_set,invite_count value=team,solo,invited,zero,one,several,created,scanned,mixed,off,private,team_shared,a,b,c,d,none,claude_local,codex_local,claude_hosted,codex_hosted,cursor,copilot,gemini,windsurf,cline,opencode,zed,other
+desktop onboarding_finished path=team,solo,invited project=created,scanned,mixed,none prompt_set=a,b,c,d,none
 desktop,dashboard project_list_viewed
 desktop,dashboard project_home_viewed
 desktop project_create_started

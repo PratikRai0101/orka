@@ -989,7 +989,7 @@
       }
     },
     {
-      "files": ["tests/ui/**/*.ts", "tests/e2e/**/*.ts"],
+      "files": ["tests/ui/**/*.ts", "tests/e2e/**/*.ts", "tests/pixel/**/*.ts"],
       "env": {
         "browser": true
       },

@@ -19,8 +19,8 @@
         "hiddenTitle": true,
         "width": 1160,
         "height": 800,
-        "minWidth": 900,
-        "minHeight": 640
+        "minWidth": 1160,
+        "minHeight": 800
       }
     ],
     "security": {

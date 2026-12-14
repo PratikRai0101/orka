@@ -105,13 +105,24 @@ fn valid_signal(origin: &str, wire: &str) -> bool {
     false
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum UsageSupport {
     Disabled,
     Standard,
     Expanded,
     Catalogue,
+    Onboarding,
 }
+
+const ONBOARDING_EVENTS: [&str; 7] = [
+    "onboarding_step_shown",
+    "onboarding_step_completed",
+    "onboarding_step_skipped",
+    "onboarding_control_used",
+    "onboarding_toast_shown",
+    "onboarding_choice_made",
+    "onboarding_finished",
+];
 
 impl UsageSupport {
     fn from_instance(value: &Value) -> Self {
@@ -121,6 +132,12 @@ impl UsageSupport {
             || value["desktopUsageAnalytics"] != 1
         {
             return Self::Disabled;
+        }
+        if value["desktopUsageEventSet"]
+            .as_u64()
+            .is_some_and(|set| set >= 4)
+        {
+            return Self::Onboarding;
         }
         if value["desktopUsageEventSet"]
             .as_u64()
@@ -156,7 +173,12 @@ impl UsageSupport {
                     | UsageEvent::MemoryShared
             ),
             Self::Expanded => !matches!(event, UsageEvent::Catalogue(_)),
-            Self::Catalogue => true,
+            Self::Catalogue => !matches!(
+                event,
+                UsageEvent::Catalogue(signal)
+                    if ONBOARDING_EVENTS.contains(&signal.0.split(':').next().unwrap_or_default())
+            ),
+            Self::Onboarding => true,
         }
     }
 }
@@ -289,7 +311,7 @@ async fn submit_usage(
         return false;
     };
     let support = transport.support(&service_origin).await;
-    if connector && support != UsageSupport::Catalogue {
+    if connector && support < UsageSupport::Catalogue {
         return false;
     }
     if matches!(support, UsageSupport::Standard | UsageSupport::Expanded) {
@@ -346,7 +368,7 @@ pub(crate) fn lifecycle(config: &Value, event: &'static str) {
         let Ok(mut transport) = TRANSPORT.try_lock() else {
             return;
         };
-        if transport.support(&origin).await != UsageSupport::Catalogue {
+        if transport.support(&origin).await < UsageSupport::Catalogue {
             return;
         }
         if let Some(client) = CLIENT.as_ref() {
@@ -629,6 +651,36 @@ mod tests {
             serde_json::to_value(UsageEvent::Catalogue(CatalogueSignal(tool.into()))).unwrap(),
             json!(tool)
         );
+    }
+
+    #[test]
+    fn onboarding_events_wait_for_a_server_that_lists_them_and_carry_fixed_words_only() {
+        let instance = |set: u64| {
+            UsageSupport::from_instance(
+                &json!({"version":1,"auth":{},"mode":"cloud","desktopUsageAnalytics":1,"desktopUsageEventSet":set}),
+            )
+        };
+        let events: Vec<UsageEvent> = serde_json::from_value(json!([
+            "onboarding_step_shown:projects",
+            "onboarding_step_completed:projects:under_30s",
+            "onboarding_control_used:agents:agent_connect:claude_local",
+            "onboarding_toast_shown:invite:invite_send",
+            "onboarding_choice_made:project_count:several",
+            "onboarding_finished:team:scanned:a"
+        ]))
+        .unwrap();
+        assert!(events.iter().all(|event| !instance(3).accepts(event)));
+        assert!(events.iter().all(|event| instance(4).accepts(event)));
+        let earlier: UsageEvent = serde_json::from_value(json!("project_home_viewed")).unwrap();
+        assert!(instance(3).accepts(&earlier));
+        for private in [
+            "onboarding_control_used:invite:invite_send:maya@acme.test",
+            "onboarding_choice_made:project_count:7",
+            "onboarding_step_completed:projects:42",
+            "onboarding_toast_shown:sign_in:Could not reach https://orka.acme.test",
+        ] {
+            assert!(serde_json::from_value::<UsageEvent>(json!(private)).is_err());
+        }
     }
 
     #[test]

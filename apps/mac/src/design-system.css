@@ -191,6 +191,57 @@
     --label-2xs-line-height: var(--body-2xs-line-height);
     --label-2xs-font-weight: var(--font-weight-medium);
     --label-2xs-letter-spacing: var(--body-2xs-letter-spacing);
+
+    --brand-accent: #5dafa4;
+    --onboarding-font-family:
+      "Orka Display Inter", "Inter Variable", sans-serif;
+    --onboarding-radius-pill: 28px;
+    --onboarding-radius-panel: 20px;
+    --onboarding-radius-block: 16px;
+    --onboarding-radius-toast: 12px;
+    --onboarding-radius-tile: 9.231px;
+    --onboarding-radius-check: 5px;
+    --onboarding-scrim: rgb(0 0 0 / 55%);
+    --onboarding-shadow-toast: 0 8px 24px rgb(0 0 0 / 50%);
+    --onboarding-shadow-modal: 0 16px 48px rgb(0 0 0 / 60%);
+    --onboarding-panel-wash: linear-gradient(
+      180deg,
+      rgb(18 18 18 / 60%) 25.178%,
+      rgb(15 27 25 / 60%) 51.724%,
+      rgb(24 42 58 / 60%) 79.945%,
+      rgb(26 54 50 / 60%) 100%
+    );
+    --onboarding-headline-wash: linear-gradient(
+      0deg,
+      rgb(18 18 18 / 60%) 25.178%,
+      rgb(15 27 25 / 60%) 51.724%,
+      rgb(24 42 58 / 60%) 79.945%,
+      rgb(26 54 50 / 60%) 100%
+    );
+    --onboarding-title-font-size: 28px;
+    --onboarding-title-line-height: 40px;
+    --onboarding-title-letter-spacing: -0.28px;
+    --onboarding-centred-title-font-size: 24px;
+    --onboarding-centred-title-line-height: 30px;
+    --onboarding-centred-title-letter-spacing: -0.24px;
+    --onboarding-modal-title-font-size: 18px;
+    --onboarding-modal-title-line-height: 30px;
+    --onboarding-modal-title-letter-spacing: -0.09px;
+    --onboarding-item-font-size: 16px;
+    --onboarding-item-line-height: 20px;
+    --onboarding-item-letter-spacing: -0.08px;
+    --onboarding-body-font-size: 14px;
+    --onboarding-body-line-height: 20px;
+    --onboarding-body-letter-spacing: -0.07px;
+    --onboarding-small-font-size: 12px;
+    --onboarding-small-line-height: 20px;
+    --onboarding-pill-letter-spacing: -0.06px;
+    --onboarding-small-letter-spacing: 0;
+    --onboarding-headline-font-size: 32px;
+    --onboarding-headline-large-font-size: 40px;
+    --onboarding-headline-letter-spacing: -0.16px;
+    --onboarding-spin-duration: 1.1s;
+    --onboarding-shimmer-duration: 1.6s;
   }
 }
 
