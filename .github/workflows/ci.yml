@@ -415,14 +415,16 @@ jobs:
         id: rust
         with:
           components: rustfmt, clippy
+      # Build scripts record absolute paths under the checkout, so outputs
+      # from another checkout path, such as before a repository rename, fail
+      # the build. The workspace path keeps those caches apart.
       - name: Restore Cargo dependencies and build outputs
         id: cargo
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          key: ${{ runner.os }}-${{ runner.arch }}-native-desktop-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/mac/src-tauri/Cargo.lock', 'apps/mac/src-tauri/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-native-desktop-${{ github.workspace }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/mac/src-tauri/Cargo.lock', 'apps/mac/src-tauri/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-native-desktop-${{ steps.rust.outputs.cachekey }}-
-            ${{ runner.os }}-${{ runner.arch }}-native-checks-${{ steps.rust.outputs.cachekey }}-
+            ${{ runner.os }}-${{ runner.arch }}-native-desktop-${{ github.workspace }}-${{ steps.rust.outputs.cachekey }}-
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
@@ -434,6 +436,7 @@ jobs:
       # thencee's engine companion, which the CLI release builds without the
       # desktop feature, in its own target directory.
       - name: Run macOS Rust, recovery, and license checks
+        id: native-checks
         shell: bash
         run: |
           (
@@ -475,8 +478,10 @@ jobs:
         run: bun scripts/profile-e2e.ts
       - run: bun run test:repository-access
       - run: bun run test:source-pin
+      # Seed even when a budget or packaging step failed, so that one slow
+      # run on main does not leave every later run without a cache.
       - name: Seed the Cargo cache from main
-        if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.native-checks.outcome == 'success' && github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           key: ${{ steps.cargo.outputs.cache-primary-key }}

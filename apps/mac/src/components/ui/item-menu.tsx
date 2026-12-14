@@ -145,7 +145,6 @@ function fadeOutClosedOverlays(records: MutationRecord[]) {
       for (const element of copy.querySelectorAll("[id]"))
         element.removeAttribute("id");
       if (!("inert" in HTMLElement.prototype)) {
-        // The fade is visual only, including on older WebKit without inert.
         for (const element of copy.querySelectorAll<HTMLElement>(
           "[tabindex], [autofocus], [contenteditable], a[href], button, input, select, textarea",
         )) {
