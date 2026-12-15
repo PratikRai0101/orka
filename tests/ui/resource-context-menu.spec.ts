@@ -1968,6 +1968,133 @@ test("read-only shared skills retain copy and export but omit sharing and deleti
   ).toBeVisible();
 });
 
+test("a Codex session can continue in Antigravity from the launcher menu", async ({
+  page,
+}) => {
+  await menuFixture(page);
+  await page.evaluate(() => {
+    const host = window as unknown as MenuWindow;
+    const original = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = async (command, args = {}) => {
+      if (command === "session_launch_options")
+        return [
+          {
+            tool: "codex",
+            destination: "desktop",
+            label: "Codex",
+            available: true,
+            reason: null,
+            isDefault: true,
+            mode: "resume",
+          },
+          {
+            tool: "codex",
+            destination: "terminal",
+            label: "Terminal",
+            available: true,
+            reason: null,
+            isDefault: false,
+            mode: "resume",
+          },
+          {
+            tool: "antigravity",
+            destination: "terminal",
+            label: "Terminal",
+            available: true,
+            reason: null,
+            isDefault: false,
+            mode: "handoff",
+          },
+        ] satisfies SessionLaunchOption[];
+      if (command === "resume_session") {
+        host.library.calls.push({ command, args });
+        return {
+          opened: false,
+          launchRequested: true,
+          manualCommand: null,
+          destinationLabel: "Terminal",
+          handoff: "/tmp/handoff.md",
+          instruction:
+            "Requested a new Antigravity conversation in Terminal. Check the terminal for startup or errors.",
+        };
+      }
+      return original(command, args);
+    };
+  });
+  await collection(page, "Sessions");
+  await resourceMenu(page, "My shared session", "Continue or fork in…");
+  const launcher = page.getByRole("dialog", {
+    name: "Continue or fork session",
+  });
+  await launcher
+    .getByRole("button", { name: "Choose how to open session", exact: true })
+    .click();
+  const option = page
+    .getByRole("menu", { name: "Open session", exact: true })
+    .getByRole("menuitem", { name: "Continue in Antigravity…", exact: true });
+  await expect(option).toBeVisible();
+  await option.click();
+  await expect(launcher.getByRole("status")).toContainText(
+    "Requested a new Antigravity conversation in Terminal.",
+  );
+  const calls = await page.evaluate(() =>
+    (window as unknown as MenuWindow).library.calls
+      .filter((call) => call.command === "resume_session")
+      .map((call) => call.args),
+  );
+  expect(calls).toEqual([
+    { id: "session-own", tool: "antigravity", destination: "terminal" },
+  ]);
+});
+
+test("Antigravity is the primary action for a session when it is the only option", async ({
+  page,
+}) => {
+  await menuFixture(page);
+  await page.evaluate(() => {
+    const host = window as unknown as MenuWindow;
+    const original = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = async (command, args = {}) => {
+      if (command === "session_launch_options")
+        return [
+          {
+            tool: "antigravity",
+            destination: "terminal",
+            label: "Terminal",
+            available: true,
+            reason: null,
+            isDefault: true,
+            mode: "handoff",
+          },
+        ] satisfies SessionLaunchOption[];
+      if (command === "resume_session") {
+        host.library.calls.push({ command, args });
+        return { opened: false, launchRequested: true };
+      }
+      return original(command, args);
+    };
+  });
+  await collection(page, "Sessions");
+  await resourceMenu(page, "My shared session", "Continue or fork in…");
+  const launcher = page.getByRole("dialog", {
+    name: "Continue or fork session",
+  });
+  const primary = launcher.getByRole("button", {
+    name: "Start in Antigravity",
+    exact: true,
+  });
+  await expect(primary).toBeVisible();
+  await primary.click();
+  const calls = await page.evaluate(() =>
+    (window as unknown as MenuWindow).library.calls
+      .filter((call) => call.command === "resume_session")
+      .map((call) => call.args),
+  );
+  expect(calls).toEqual([
+    { id: "session-own", tool: "antigravity", destination: "terminal" },
+  ]);
+});
+
 test("Antigravity launcher describes a new conversation when the CLI is missing", async ({
   page,
 }) => {

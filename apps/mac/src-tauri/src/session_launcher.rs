@@ -844,7 +844,7 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
     } else {
         [false, true]
     };
-    let providers = if compact && matches!(session.tool, Tool::Pi | Tool::OpenCode) {
+    let mut providers: Vec<_> = if compact && matches!(session.tool, Tool::Pi | Tool::OpenCode) {
         let mut providers = vec![Tool::Codex, Tool::Claude];
         if existing.is_some() {
             providers.insert(0, session.tool);
@@ -857,6 +857,12 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
             .chain(session.tool.other())
             .collect()
     };
+    if session.tool != Tool::Antigravity
+        && (!session.tool.terminal_only() || compact)
+        && !providers.contains(&Tool::Antigravity)
+    {
+        providers.push(Tool::Antigravity);
+    }
     for (tool, is_desktop) in providers
         .into_iter()
         .flat_map(|tool| surfaces.map(|is_desktop| (tool, is_desktop)))
@@ -1551,18 +1557,31 @@ fn launch_checked(
         authorize(&session.resource)
     };
     let compact = crate::team_compact_session::compact(&session.resource);
-    if (!compact && session.tool.terminal_only() || tool.terminal_only())
+    let cross_tool_antigravity = tool == Tool::Antigravity
+        && tool != session.tool
+        && destination != Destination::Desktop
+        && (!session.tool.terminal_only() || compact);
+    if !cross_tool_antigravity
+        && (!compact && session.tool.terminal_only() || tool.terminal_only())
         && (session.tool != tool || destination == Destination::Desktop)
     {
-        let only = if session.tool.terminal_only() {
-            session.tool
-        } else {
-            tool
-        };
+        if !compact && session.tool.terminal_only() {
+            return Err(format!(
+                "{} sessions can only be opened in {} in a terminal.",
+                session.tool.label(),
+                session.tool.label()
+            ));
+        }
+        if destination == Destination::Desktop {
+            return Err(format!(
+                "{} can only be opened in a terminal.",
+                tool.label()
+            ));
+        }
         return Err(format!(
             "{} sessions can only be opened in {} in a terminal.",
-            only.label(),
-            only.label()
+            tool.label(),
+            tool.label()
         ));
     }
     let _lock = projects::launch_lock()?;

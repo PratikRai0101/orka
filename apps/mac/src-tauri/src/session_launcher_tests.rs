@@ -218,7 +218,7 @@ fn session(f: &Fixture, source: &str, teammate: bool) -> Value {
 }
 
 #[test]
-fn compact_opencode_snapshot_can_continue_in_codex_and_claude() {
+fn compact_opencode_snapshot_can_continue_in_codex_claude_and_antigravity() {
     let f = Fixture::new();
     let mut resource = session(&f, "opencode", true);
     let records = crate::opencode_sessions::records(&json!({
@@ -250,6 +250,22 @@ fn compact_opencode_snapshot_can_continue_in_codex_and_claude() {
     assert!(options
         .iter()
         .any(|option| option["tool"] == "opencode" && option["available"] == false));
+    assert!(options.iter().any(|option| {
+        option["tool"] == "antigravity"
+            && option["destination"] == "terminal"
+            && option["mode"] == "handoff"
+            && option["available"] == true
+    }));
+    let opened =
+        session_launcher::resume_with(id, Tool::Antigravity, Destination::Terminal, &host).unwrap();
+    assert_eq!(opened["launchRequested"], true);
+    assert_eq!(host.calls.borrow().last().unwrap()["tool"], "antigravity");
+    assert_eq!(
+        session_launcher::resume_with(id, Tool::Antigravity, Destination::Desktop, &host)
+            .unwrap_err(),
+        "Antigravity can only be opened in a terminal."
+    );
+    assert!(host.forks.borrow().is_empty());
 }
 
 #[test]
@@ -1832,7 +1848,12 @@ fn capability_reads_do_not_write_or_queue_and_hide_absent_terminals() {
     };
     let binding = indexer::binding(&f.db, id).unwrap();
     let options = serde_json::to_value(session_launcher::options_with(id, &host).unwrap()).unwrap();
-    assert_eq!(options.as_array().unwrap().len(), 6);
+    assert_eq!(options.as_array().unwrap().len(), 8);
+    assert!(options
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|option| option["tool"] == "antigravity" && option["destination"] == "terminal"));
     assert_eq!(options[0]["tool"], "codex");
     assert_eq!(options[0]["destination"], "desktop");
     assert_eq!(options[0]["available"], true);
@@ -3420,6 +3441,135 @@ fn own_opencode_session_resumes_in_its_folder_and_forks_import_a_new_copy() {
     assert_eq!(reopened["forked"], false);
     assert_eq!(reopened["nativeId"], json!(new_id));
     assert!(!fixtures.join("import-1.json").exists());
+}
+
+#[test]
+fn compact_pi_snapshot_can_continue_in_antigravity() {
+    let f = Fixture::new();
+    let mut resource = session(&f, "pi", true);
+    let records = crate::history::resource_records(&resource).unwrap();
+    crate::team_compact_session::prepare(&mut resource, &records, false, None).unwrap();
+    let id = resource["resourceId"].as_str().unwrap();
+    db::upsert(
+        &f.db,
+        "resources",
+        id,
+        f.project["id"].as_str().unwrap(),
+        &resource,
+    )
+    .unwrap();
+    let host = FakeHost::default();
+    let options = json!(session_launcher::options_with(id, &host).unwrap());
+    assert!(options.as_array().unwrap().iter().any(|option| {
+        option["tool"] == "antigravity"
+            && option["destination"] == "terminal"
+            && option["mode"] == "handoff"
+            && option["available"] == true
+    }));
+    let opened =
+        session_launcher::resume_with(id, Tool::Antigravity, Destination::Terminal, &host).unwrap();
+    assert_eq!(opened["launchRequested"], true);
+    assert_eq!(host.calls.borrow().last().unwrap()["tool"], "antigravity");
+    assert_eq!(
+        session_launcher::resume_with(id, Tool::Antigravity, Destination::Desktop, &host)
+            .unwrap_err(),
+        "Antigravity can only be opened in a terminal."
+    );
+    assert!(host.forks.borrow().is_empty());
+}
+
+#[test]
+fn antigravity_stays_hidden_for_non_compact_terminal_only_sessions() {
+    let f = Fixture::new();
+    for source in ["pi", "opencode"] {
+        let resource = session(&f, source, false);
+        let id = resource["resourceId"].as_str().unwrap();
+        let host = FakeHost::default();
+        let options = json!(session_launcher::options_with(id, &host).unwrap());
+        assert!(options
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|option| option["tool"] != "antigravity"));
+        let error =
+            session_launcher::resume_with(id, Tool::Antigravity, Destination::Terminal, &host)
+                .unwrap_err();
+        assert!(error.contains(&format!(
+            "{} sessions can only be opened in {} in a terminal.",
+            if source == "pi" { "Pi" } else { "OpenCode" },
+            if source == "pi" { "Pi" } else { "OpenCode" }
+        )));
+        assert!(host.calls.borrow().is_empty());
+    }
+}
+
+#[test]
+fn codex_and_claude_sessions_continue_in_antigravity_through_a_terminal_handoff() {
+    let f = Fixture::new();
+    for source in ["codex", "claude"] {
+        let resource = session(&f, source, false);
+        let id = resource["resourceId"].as_str().unwrap();
+        let host = FakeHost::default();
+        let options = json!(session_launcher::options_with(id, &host).unwrap());
+        let antigravity = options
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|option| option["tool"] == "antigravity")
+            .collect::<Vec<_>>();
+        assert!(!antigravity.is_empty(), "{source}: {options}");
+        assert!(antigravity
+            .iter()
+            .all(|option| option["destination"] != "desktop"
+                && option["mode"] == "handoff"
+                && option["forkAvailable"] == false
+                && option["available"] == true));
+        assert!(antigravity
+            .iter()
+            .any(|option| option["destination"] == "terminal"));
+
+        let opened =
+            session_launcher::resume_with(id, Tool::Antigravity, Destination::Terminal, &host)
+                .unwrap();
+        assert_eq!(opened["opened"], false);
+        assert_eq!(opened["launchRequested"], true);
+        let handoff = PathBuf::from(opened["handoff"].as_str().unwrap());
+        assert!(handoff.starts_with(f.root.join(".orka/handoffs")));
+        let context = fs::read_to_string(&handoff).unwrap();
+        assert!(context.contains("Continue this task"));
+        let call = host.calls.borrow().last().cloned().unwrap();
+        assert_eq!(call["tool"], "antigravity");
+        assert_eq!(call["destination"], "terminal");
+        assert_eq!(
+            PathBuf::from(call["root"].as_str().unwrap())
+                .canonicalize()
+                .unwrap(),
+            f.root.canonicalize().unwrap()
+        );
+        assert!(call["prompt"]
+            .as_str()
+            .unwrap()
+            .contains(&handoff.display().to_string()));
+        assert!(host.forks.borrow().is_empty());
+        let desktop_error =
+            session_launcher::resume_with(id, Tool::Antigravity, Destination::Desktop, &host)
+                .unwrap_err();
+        assert_eq!(
+            desktop_error,
+            "Antigravity can only be opened in a terminal."
+        );
+
+        let missing = FakeHost {
+            missing_cli: Some(Tool::Antigravity),
+            ..FakeHost::default()
+        };
+        let options = json!(session_launcher::options_with(id, &missing).unwrap());
+        assert!(options
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|option| option["tool"] != "antigravity"));
+    }
 }
 
 #[test]

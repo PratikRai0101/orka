@@ -236,7 +236,7 @@ export function SessionLauncher({
         >
           <AppIcon option={option} tool={option.tool} />
           <span className="session-launcher-option-text">
-            {option.tool === "antigravity"
+            {option.tool === "antigravity" && tool === "antigravity"
               ? "Start in Antigravity"
               : handoff
                 ? `Continue in ${targetLabel(option)}…`
