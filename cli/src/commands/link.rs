@@ -64,7 +64,14 @@ pub fn link(project: Option<String>) -> Result<Output> {
             }
         }
     };
-    let matched = sources::matching_source_or_mismatch(chosen, &root, &remotes.keys)?;
+    let matched = if project.is_some() {
+        sources::matching_source_or_mismatch(chosen, &root, &remotes.keys)?
+    } else {
+        sources::SourceMatch {
+            source: sources::matching_source(chosen, &root, &remotes.keys)?,
+            remote_mismatch: false,
+        }
+    };
     let source = matched.source;
     let checkout_binding = git::checkout_fingerprint(&root)
         .ok()
@@ -95,12 +102,19 @@ pub fn link(project: Option<String>) -> Result<Output> {
         .as_deref()
         .map(|name| format!(" (repository “{}”)", one_line(name)))
         .unwrap_or_default();
+    let no_remotes = remotes.keys.as_ref().is_ok_and(Vec::is_empty);
     let mismatch_warning = if link.remote_mismatch {
-        format!(
-            "Warning: this checkout's Git remote doesn't match the repository saved for {} in {}.\n",
-            one_line(link.source_name.as_deref().unwrap_or("this source")),
-            one_line(&link.project_name)
-        )
+        let source_label = one_line(link.source_name.as_deref().unwrap_or("this source"));
+        let project_label = one_line(&link.project_name);
+        if no_remotes {
+            format!(
+                "Warning: this checkout has no Git remote to match the repository saved for {source_label} in {project_label}.\n"
+            )
+        } else {
+            format!(
+                "Warning: this checkout's Git remote doesn't match the repository saved for {source_label} in {project_label}.\n"
+            )
+        }
     } else {
         String::new()
     };
