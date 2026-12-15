@@ -9,7 +9,8 @@ import type { DesktopUpdates } from "../updates/use-desktop-updates.js";
 import { SettingsHeading } from "./settings-shared.js";
 
 export function SettingsUpdates({ updates }: { updates: DesktopUpdates }) {
-  const { status, checking, installing, checkedAt, error } = updates;
+  const { status, checking, preparing, ready, installing, checkedAt, error } =
+    updates;
   const release = status?.update ?? status?.release;
   const unsupported = status?.supported === false;
   const title = checking
@@ -19,7 +20,9 @@ export function SettingsUpdates({ updates }: { updates: DesktopUpdates }) {
       : unsupported
         ? "Updates are unavailable for this build"
         : status?.update
-          ? `Orka ${status.update.version} is available`
+          ? ready
+            ? `Orka ${status.update.version} is ready to install`
+            : `Orka ${status.update.version} is available`
           : checkedAt
             ? "Orka is up to date"
             : "Check for the latest version";
@@ -55,7 +58,9 @@ export function SettingsUpdates({ updates }: { updates: DesktopUpdates }) {
           </div>
         </div>
         <div className="settings-update-status">
-          <strong role={installing ? undefined : "status"}>{title}</strong>
+          <strong role={installing || preparing ? undefined : "status"}>
+            {title}
+          </strong>
           {error ? (
             <p role="alert">{error}</p>
           ) : unsupported ? (
@@ -63,8 +68,16 @@ export function SettingsUpdates({ updates }: { updates: DesktopUpdates }) {
           ) : status?.update ? (
             <p>
               {status.updateAudience === "early"
-                ? "Early access update. Orka will restart to finish updating."
-                : "Ready when you are. Orka will restart to finish updating."}
+                ? ready
+                  ? "Early access update is downloaded. Restart Orka to finish updating."
+                  : preparing
+                    ? "Downloading early access update in the background."
+                    : "Early access update. Orka will restart to finish updating."
+                : ready
+                  ? "Downloaded and verified. Restart Orka to finish updating."
+                  : preparing
+                    ? "Downloading update in the background."
+                    : "Ready when you are. Orka will restart to finish updating."}
             </p>
           ) : (
             <p>Orka checks when it opens and every four hours while running.</p>
@@ -85,7 +98,7 @@ export function SettingsUpdates({ updates }: { updates: DesktopUpdates }) {
           {status?.update && <UpdateInstallation updates={updates} />}
           <Button
             className="settings-update-check"
-            disabled={checking || installing || unsupported}
+            disabled={checking || preparing || installing || unsupported}
             onClick={() => void updates.check(true)}
           >
             {checking && <ActivityIndicator />}

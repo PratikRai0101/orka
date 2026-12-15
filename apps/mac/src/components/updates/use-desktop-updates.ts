@@ -14,6 +14,7 @@ interface UpdateStatus {
   installedVersion: string;
   update?: DesktopRelease;
   updateAudience?: "early" | "public";
+  stagedVersion?: string;
   release?: DesktopRelease;
   message?: string;
   supported?: boolean;
@@ -35,22 +36,41 @@ export function useDesktopUpdates(scope: string, owner: string | null) {
   const checkedAt = result?.scope === scope ? result.checkedAt : undefined;
   const [checking, setChecking] = useState(isTauri);
   const [error, setError] = useState("");
+  const [preparing, setPreparing] = useState(false);
+  const [stagedKey, setStagedKey] = useState<string>();
   const [installing, setInstalling] = useState(false);
   const [progress, setProgress] = useState<UpdateProgress>();
   const [actionError, setActionError] = useState("");
   const checkingRef = useRef<{ scope: string } | null>(null);
+  const prepareRequestRef = useRef<{ key: string } | null>(null);
+  const attemptedPrepareRef = useRef<string | null>(null);
   const installingRef = useRef(false);
   const active = useRef(true);
+
+  const updateVersion = status?.update?.version;
+  const updateSha256 = status?.update?.sha256;
+  const updateKey =
+    updateVersion && updateSha256
+      ? `${scope}:${updateVersion}:${updateSha256}`
+      : undefined;
+  const ready = Boolean(
+    updateVersion &&
+    (status.stagedVersion === updateVersion || stagedKey === updateKey),
+  );
 
   const check = useCallback(
     async (manual = false) => {
       if (
         !isTauri() ||
         checkingRef.current?.scope === scope ||
-        installingRef.current
+        installingRef.current ||
+        prepareRequestRef.current
       )
         return;
-      if (manual) productAction()("desktop_update_check_requested");
+      if (manual) {
+        attemptedPrepareRef.current = null;
+        productAction()("desktop_update_check_requested");
+      }
       const request = { scope };
       checkingRef.current = request;
       setChecking(true);
@@ -70,6 +90,9 @@ export function useDesktopUpdates(scope: string, owner: string | null) {
               : { scope, status: next },
           );
         } else {
+          if (next.stagedVersion !== next.update?.version) {
+            setStagedKey(undefined);
+          }
           setResult({
             scope,
             status: next,
@@ -114,18 +137,104 @@ export function useDesktopUpdates(scope: string, owner: string | null) {
       return;
     }
     setActionError("");
+    setPreparing(false);
+    prepareRequestRef.current = null;
+    attemptedPrepareRef.current = null;
     void check();
     const timer = window.setInterval(() => void check(), 4 * 60 * 60 * 1000);
     return () => {
       active.current = false;
       checkingRef.current = null;
+      prepareRequestRef.current = null;
       window.clearInterval(timer);
     };
   }, [check, scope]);
 
+  useEffect(() => {
+    if (
+      !isTauri() ||
+      !updateVersion ||
+      !updateSha256 ||
+      !updateKey ||
+      ready ||
+      installingRef.current ||
+      prepareRequestRef.current ||
+      attemptedPrepareRef.current === updateKey
+    ) {
+      return;
+    }
+    const request = { key: updateKey };
+    attemptedPrepareRef.current = updateKey;
+    prepareRequestRef.current = request;
+    setPreparing(true);
+    setProgress(undefined);
+    setActionError("");
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      try {
+        unlisten = await listen<UpdateProgress>(
+          "desktop-update-prepare-progress",
+          ({ payload }) => {
+            if (
+              active.current &&
+              !cancelled &&
+              prepareRequestRef.current === request
+            ) {
+              setProgress(payload);
+            }
+          },
+        );
+        if (cancelled) return;
+        const prepared = await invoke("update_prepare", {
+          version: updateVersion,
+          sha256: updateSha256,
+          owner,
+        }).then(
+          () => true,
+          () => false,
+        );
+        if (
+          prepared &&
+          active.current &&
+          !cancelled &&
+          prepareRequestRef.current === request
+        ) {
+          setStagedKey(updateKey);
+        }
+      } finally {
+        unlisten?.();
+        if (prepareRequestRef.current === request) {
+          prepareRequestRef.current = null;
+          if (active.current) {
+            setPreparing(false);
+            if (!installingRef.current) setProgress(undefined);
+          }
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      unlisten?.();
+      if (prepareRequestRef.current === request) {
+        prepareRequestRef.current = null;
+        if (active.current) {
+          setPreparing(false);
+          if (!installingRef.current) setProgress(undefined);
+        }
+      }
+    };
+  }, [owner, ready, updateKey, updateSha256, updateVersion]);
+
   const install = async () => {
     const update = status?.update;
-    if (!update || installingRef.current || checkingRef.current) return;
+    if (
+      !update ||
+      installingRef.current ||
+      checkingRef.current ||
+      prepareRequestRef.current
+    )
+      return;
     const record = productAction();
     record("desktop_update_install_started");
     installingRef.current = true;
@@ -176,6 +285,8 @@ export function useDesktopUpdates(scope: string, owner: string | null) {
     checkedAt,
     error,
     check,
+    preparing,
+    ready,
     installing,
     progress,
     actionError,

@@ -10,7 +10,8 @@ export { useDesktopUpdates } from "./use-desktop-updates.js";
 import type { DesktopUpdates } from "./use-desktop-updates.js";
 
 export function UpdateInstallation({ updates }: { updates: DesktopUpdates }) {
-  const { installing, progress, actionError } = updates;
+  const { preparing, ready, installing, progress, actionError } = updates;
+  const active = preparing || installing;
   const percent =
     progress?.phase === "downloading" && progress.totalBytes
       ? Math.min(
@@ -27,23 +28,32 @@ export function UpdateInstallation({ updates }: { updates: DesktopUpdates }) {
         ? "Verifying update…"
         : progress?.phase === "restarting"
           ? "Restarting Orka…"
-          : "Preparing update…";
+          : preparing
+            ? "Downloading update…"
+            : "Preparing update…";
+  const buttonLabel = installing
+    ? "Updating…"
+    : preparing
+      ? "Downloading…"
+      : ready
+        ? "Restart to Update"
+        : "Update and Restart";
   return (
     <>
       {actionError && <p role="alert">{actionError}</p>}
-      {installing && (
+      {active && (
         <div className="sidebar-update-progress">
-          <p role="status">{label}</p>
+          <p role={installing ? "status" : undefined}>{label}</p>
           <progress aria-label="Update progress" max={100} value={percent} />
         </div>
       )}
       <Button
         variant="primary"
         size="sm"
-        disabled={installing || updates.checking}
+        disabled={active || updates.checking}
         onClick={() => void updates.install()}
       >
-        {installing ? "Updating…" : "Update and Restart"}
+        {buttonLabel}
       </Button>
     </>
   );
@@ -90,7 +100,19 @@ export function SidebarUpdate({
     update?.version,
   );
   if (!update) return null;
-  const { installing } = updates;
+  const { installing, preparing, ready } = updates;
+  const summary =
+    updates.status?.updateAudience === "early"
+      ? ready
+        ? "Early access update ready to install."
+        : preparing
+          ? "Downloading early access update in the background."
+          : "Early access update"
+      : ready
+        ? "Update ready. Restart to finish updating."
+        : preparing
+          ? "Downloading update in the background."
+          : "Hurray! An update is available.";
   const close = (
     <IconButton
       icon={XIcon}
@@ -117,11 +139,7 @@ export function SidebarUpdate({
         <strong>Orka v{update.version}</strong>
         {collapsed ? <Popover.Close asChild>{close}</Popover.Close> : close}
       </div>
-      <p>
-        {updates.status?.updateAudience === "early"
-          ? "Early access update"
-          : "Hurray! An update is available."}
-      </p>
+      <p>{summary}</p>
       <UpdateInstallation updates={updates} />
       <UpdateChangelog version={update.version} updates={updates} />
     </>

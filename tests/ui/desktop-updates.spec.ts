@@ -55,8 +55,11 @@ test("the expanded sidebar shows the compact update card in Settings and across 
   await expect(review).toBeVisible();
   await expect(review.getByText("Orka v0.3.1", { exact: true })).toBeVisible();
   await expect(
-    review.getByText("Hurray! An update is available."),
+    review.getByText("Update ready. Restart to finish updating."),
   ).toBeVisible();
+  await expect(
+    review.getByRole("button", { name: "Restart to Update" }),
+  ).toBeEnabled();
   await expect(review).not.toContainText(available.update.notes);
   await expect(review).not.toContainText("Installed 0.3.0");
   await expect(
@@ -123,12 +126,12 @@ test("the collapsed sidebar anchors the review beside its icon and shows install
     path: info.outputPath("sidebar-update-collapsed.png"),
     animations: "disabled",
   });
-  await review.getByRole("button", { name: "Update and Restart" }).click();
+  await review.getByRole("button", { name: "Restart to Update" }).click();
   await expect(review.getByRole("alert")).toHaveText(
     "The download could not be verified.",
   );
   await expect(
-    review.getByRole("button", { name: "Update and Restart" }),
+    review.getByRole("button", { name: "Restart to Update" }),
   ).toBeEnabled();
   const installCalls = (await settingsCalls(page)).filter(
     ({ command }) => command === "update_install",
@@ -158,7 +161,7 @@ test("an update shows download progress, verification, restart, and a retry afte
       "Quit Orka and finish any running sync, then try again.",
   });
   const review = page.getByRole("region", { name: "Available update" });
-  await review.getByRole("button", { name: "Update and Restart" }).click();
+  await review.getByRole("button", { name: "Restart to Update" }).click();
   await expect(review.getByRole("status")).toHaveText("Preparing update…");
   await expect(
     review.getByRole("button", { name: "Updating…" }),
@@ -197,7 +200,7 @@ test("an update shows download progress, verification, restart, and a retry afte
     "Quit Orka and finish any running sync, then try again.",
   );
   await expect(popover.getByRole("progressbar")).toHaveCount(0);
-  await popover.getByRole("button", { name: "Update and Restart" }).click();
+  await popover.getByRole("button", { name: "Restart to Update" }).click();
   await expect(popover.getByRole("status")).toHaveText("Preparing update…");
 });
 
@@ -259,7 +262,7 @@ test("available release notes are collapsed, keyboard expandable, and link to th
   await settings.getByRole("button", { name: "Updates", exact: true }).click();
   const panel = updatesPanel(page);
   await expect(
-    panel.getByText("Orka 0.3.1 is available", { exact: true }),
+    panel.getByText("Orka 0.3.1 is ready to install", { exact: true }),
   ).toBeVisible();
   await expect(panel.getByText("Version 0.3.0", { exact: true })).toBeVisible();
   const notes = panel.locator("details");
@@ -313,7 +316,7 @@ test("early access is labeled and cleared when the release is no longer offered"
   const review = page.getByRole("region", { name: "Available update" });
   const panel = updatesPanel(page);
   await expect(
-    review.getByText("Early access update", { exact: true }),
+    review.getByText("Early access update ready to install.", { exact: true }),
   ).toBeVisible();
   await expect(panel.getByText(/^Early access update/)).toBeVisible();
   await page.screenshot({
@@ -383,7 +386,7 @@ for (const failure of ["native status", "bridge rejection"] as const)
       .getByRole("button", { name: "Check for Updates", exact: true })
       .click();
     await expect(
-      panel.getByText("Orka 0.3.1 is available", { exact: true }),
+      panel.getByText("Orka 0.3.1 is ready to install", { exact: true }),
     ).toBeVisible();
     await expect(panel.getByRole("alert")).toHaveCount(0);
     await expect(
@@ -424,7 +427,9 @@ test("the app-menu action opens Updates and checks immediately from the workspac
   await emitMenuCheck(page);
   await expect(updatesPanel(page)).toBeVisible();
   await expect(
-    updatesPanel(page).getByText("Orka 0.3.1 is available", { exact: true }),
+    updatesPanel(page).getByText("Orka 0.3.1 is ready to install", {
+      exact: true,
+    }),
   ).toBeVisible();
   await expect
     .poll(() =>
@@ -454,7 +459,7 @@ test("the app-menu action can check before signing in", async ({ page }) => {
     updates.getByText("Version 0.3.0", { exact: true }),
   ).toBeVisible();
   await expect(
-    updates.getByText("Orka 0.3.1 is available", { exact: true }),
+    updates.getByText("Orka 0.3.1 is ready to install", { exact: true }),
   ).toBeVisible();
   await expect
     .poll(() =>
@@ -508,7 +513,7 @@ test("Settings and sidebar share installation progress across navigation", async
   await settings.getByRole("button", { name: "Updates", exact: true }).click();
   const panel = updatesPanel(page);
   await panel
-    .getByRole("button", { name: "Update and Restart", exact: true })
+    .getByRole("button", { name: "Restart to Update", exact: true })
     .click();
   await expect(
     panel.getByRole("button", { name: "Updating…", exact: true }),
@@ -578,4 +583,133 @@ test("Updates and expanded notes fit a compact window with accessible controls",
     .include('.settings-panel[data-section="updates"]')
     .analyze();
   expect(accessibility.violations).toEqual([]);
+});
+
+test("available updates download automatically in the background and prompt to restart", async ({
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await settingsFixture(page, {
+    update: { installedVersion: "0.3.0" },
+    updatePrepareDelay: 1500,
+  });
+  await page.evaluate((update) => {
+    (window as any).settingsControls.update = update;
+  }, available);
+  await emitMenuCheck(page);
+  const review = page.getByRole("region", { name: "Available update" });
+  const panel = updatesPanel(page);
+  await expect(review.getByText("Downloading update…")).toBeVisible();
+  await expect(
+    panel.getByText("Downloading update in the background."),
+  ).toBeVisible();
+  await expect(
+    review.getByRole("button", { name: "Downloading…" }),
+  ).toBeDisabled();
+  await expect(
+    panel.getByRole("button", { name: "Check for Updates", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    review.getByRole("button", { name: "Close update" }),
+  ).toBeEnabled();
+  await emitMenuCheck(page);
+  await page.evaluate(() => {
+    (window as any).settingsEmit("desktop-update-prepare-progress", {
+      phase: "downloading",
+      downloadedBytes: 600,
+      totalBytes: 1000,
+    });
+  });
+  await expect(review.getByText("Downloading… 60%")).toBeVisible();
+  const preparingAccessibility = await new AxeBuilder({ page })
+    .include('.settings-panel[data-section="updates"]')
+    .analyze();
+  expect(preparingAccessibility.violations).toEqual([]);
+  await page.screenshot({
+    path: info.outputPath("sidebar-update-downloading.png"),
+    animations: "disabled",
+  });
+  await expect(
+    review.getByRole("button", { name: "Restart to Update" }),
+  ).toBeEnabled();
+  await expect(
+    review.getByText("Update ready. Restart to finish updating."),
+  ).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath("sidebar-update-ready-to-restart.png"),
+    animations: "disabled",
+  });
+  const calls = await settingsCalls(page);
+  expect(calls.filter(({ command }) => command === "update_prepare")).toEqual([
+    {
+      command: "update_prepare",
+      args: {
+        version: available.update.version,
+        sha256: available.update.sha256,
+        owner: "owner",
+      },
+    },
+  ]);
+  expect(calls.some(({ command }) => command === "update_install")).toBe(false);
+});
+
+test("background prepare failure falls back cleanly to manual Update and Restart", async ({
+  page,
+}) => {
+  await settingsFixture(page, {
+    update: available,
+    updatePrepareError: "Temporary network error.",
+  });
+  const review = page.getByRole("region", { name: "Available update" });
+  await expect(
+    review.getByRole("button", { name: "Update and Restart" }),
+  ).toBeEnabled();
+  await expect(review.getByRole("alert")).toHaveCount(0);
+  await review.getByRole("button", { name: "Update and Restart" }).click();
+  await expect
+    .poll(async () =>
+      (await settingsCalls(page)).some(
+        ({ command }) => command === "update_install",
+      ),
+    )
+    .toBe(true);
+});
+
+test("an already-staged update skips background prepare and offers Restart to Update", async ({
+  page,
+}) => {
+  await settingsFixture(page, {
+    update: { ...available, stagedVersion: available.update.version },
+  });
+  const review = page.getByRole("region", { name: "Available update" });
+  await expect(
+    review.getByRole("button", { name: "Restart to Update" }),
+  ).toBeEnabled();
+  const calls = await settingsCalls(page);
+  expect(calls.some(({ command }) => command === "update_prepare")).toBe(false);
+});
+
+test("clearing stagedVersion on a subsequent check re-stages the update", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, { update: available });
+  await settings.getByRole("button", { name: "Updates", exact: true }).click();
+  const panel = updatesPanel(page);
+  await expect(
+    panel.getByRole("button", { name: "Restart to Update", exact: true }),
+  ).toBeEnabled();
+  await page.evaluate((update) => {
+    (window as any).settingsControls.update = update;
+  }, available);
+  await panel
+    .getByRole("button", { name: "Check for Updates", exact: true })
+    .click();
+  await expect
+    .poll(
+      async () =>
+        (await settingsCalls(page)).filter(
+          ({ command }) => command === "update_prepare",
+        ).length,
+    )
+    .toBe(2);
 });

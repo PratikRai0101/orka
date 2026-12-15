@@ -7,6 +7,7 @@ interface UpdateStatus {
   installedVersion: string;
   update?: { version: string; notes: string; sha256: string };
   updateAudience?: "early" | "public";
+  stagedVersion?: string;
   release?: { version: string; notes: string; sha256: string };
   message?: string;
   supported?: boolean;
@@ -83,6 +84,8 @@ export async function settingsFixture(
     update?: UpdateStatus;
     updateError?: string;
     updateDelay?: number;
+    updatePrepareError?: string;
+    updatePrepareDelay?: number;
     updateInstallError?: string;
     updateInstallDelay?: number;
     pluginDelay?: number;
@@ -901,6 +904,16 @@ export async function settingsFixture(
             await wait(controls.updateDelay);
             if (error) throw error;
             return update;
+          }
+          if (command === "update_prepare") {
+            await wait(options.updatePrepareDelay ?? 0);
+            if (options.updatePrepareError) throw options.updatePrepareError;
+            if (controls.update.update?.version === args.version) {
+              controls.update = {
+                ...controls.update,
+                stagedVersion: args.version,
+              };
+            }
           }
           if (command === "update_install") {
             await wait(options.updateInstallDelay ?? 0);
