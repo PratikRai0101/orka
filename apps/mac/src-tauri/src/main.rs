@@ -138,8 +138,14 @@ impl host::Host for DesktopHost {
     fn account_changed(&self) {
         transcript::close_all();
     }
-    fn record_usage(&self, account: &str, origin: &str, name: &'static str) {
-        desktop_usage::native_event(account, origin, name);
+    fn record_usage(
+        &self,
+        account: &str,
+        origin: &str,
+        names: &[&str],
+        limited: Option<host::LimitedSignal>,
+    ) {
+        desktop_usage::native_events(account, origin, names, limited);
     }
     fn update_pending(&self) -> bool {
         updates::installation_pending()

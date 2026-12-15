@@ -496,8 +496,21 @@ pub(crate) async fn finish_context() {
 }
 
 pub(crate) fn native_event(account: &str, origin: &str, name: &'static str) {
+    native_events(account, origin, &[name], None);
+}
+
+/// Sends `names` in one batch, since separate sends race for the transport and
+/// the loser is dropped. `limited` joins the batch while its key is due, and its
+/// key is held for the window only once the batch is delivered.
+pub(crate) fn native_events(
+    account: &str,
+    origin: &str,
+    names: &[&str],
+    limited: Option<crate::host::LimitedSignal>,
+) {
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-    if !valid_signal("desktop", name) {
+    let (events, hold) = native_batch(account, origin, names, limited);
+    if events.is_empty() {
         return;
     }
     let Ok(slot) = SLOTS.try_acquire() else {
@@ -506,36 +519,63 @@ pub(crate) fn native_event(account: &str, origin: &str, name: &'static str) {
     let (account, origin) = (account.to_owned(), origin.to_owned());
     tauri::async_runtime::spawn(async move {
         let _slot = slot;
-        submit_usage(
-            vec![UsageEvent::Catalogue(CatalogueSignal(name.into()))],
-            account,
-            origin,
-            false,
-        )
-        .await;
+        if submit_usage(events, account.clone(), origin.clone(), false).await {
+            if let Some((key, window)) = hold {
+                due(&account, &origin, &key, Some(window));
+            }
+        }
     });
 }
 
-pub(crate) fn connector_result(account: &str, origin: &str, tool: &str, success: bool) {
+fn native_batch(
+    account: &str,
+    origin: &str,
+    names: &[&str],
+    limited: Option<crate::host::LimitedSignal>,
+) -> (Vec<UsageEvent>, Option<(String, Duration)>) {
+    let limited = limited
+        .filter(|(name, key, _)| valid_signal("desktop", name) && due(account, origin, key, None));
+    let mut events: Vec<_> = names
+        .iter()
+        .filter(|name| valid_signal("desktop", name))
+        .map(|name| UsageEvent::Catalogue(CatalogueSignal((*name).to_owned())))
+        .collect();
+    let hold = limited.map(|(name, key, window)| {
+        events.push(UsageEvent::Catalogue(CatalogueSignal(name)));
+        (key, window)
+    });
+    (events, hold)
+}
+
+/// Whether an account's limited `key` may go out now. With `hold`, it then waits
+/// that long. A full table drops the signal.
+fn due(account: &str, origin: &str, key: &str, hold: Option<Duration>) -> bool {
     use std::collections::HashMap;
     type Recent = HashMap<(String, String, String), Instant>;
     static RECENT: LazyLock<std::sync::Mutex<Recent>> = LazyLock::new(Default::default);
-    let outcome = if success { "completed" } else { "failed" };
-    let wire = format!("connector_tool_{outcome}:{tool}");
-    if !valid_signal("connector", &wire) {
-        return;
-    }
-    let Ok(mut recent) = RECENT.try_lock() else {
-        return;
+    let Ok(mut recent) = RECENT.lock() else {
+        return false;
     };
     let now = Instant::now();
-    recent.retain(|_, at| now.duration_since(*at) < Duration::from_secs(300));
-    let key = (account.to_owned(), origin.to_owned(), wire.clone());
+    recent.retain(|_, until| *until > now);
+    let key = (account.to_owned(), origin.to_owned(), key.to_owned());
     if recent.len() >= 256 || recent.contains_key(&key) {
+        return false;
+    }
+    if let Some(hold) = hold {
+        recent.insert(key, now + hold);
+    }
+    true
+}
+
+pub(crate) fn connector_result(account: &str, origin: &str, tool: &str, success: bool) {
+    let outcome = if success { "completed" } else { "failed" };
+    let wire = format!("connector_tool_{outcome}:{tool}");
+    if !valid_signal("connector", &wire)
+        || !due(account, origin, &wire, Some(Duration::from_secs(300)))
+    {
         return;
     }
-    recent.insert(key, now);
-    drop(recent);
     let (account, origin) = (account.to_owned(), origin.to_owned());
     tokio::spawn(async move {
         let semantic = match wire.as_str() {
@@ -842,6 +882,30 @@ mod tests {
         }
         let unmapped: UsageEvent = serde_json::from_value(json!("project_renamed")).unwrap();
         assert!(legacy_event(unmapped).is_none());
+    fn a_limited_signal_shares_a_batch_and_waits_only_once_it_was_delivered() {
+        let (origin, hour) = ("https://api.test", Duration::from_secs(3_600));
+        let retry = "sync_retry_requested";
+        let batch = |account: &str| {
+            let (events, hold) = native_batch(
+                account,
+                origin,
+                &["sync_manual_completed", "screen:private"],
+                Some((retry.into(), retry.into(), hour)),
+            );
+            (serde_json::to_value(events).unwrap(), hold)
+        };
+        let both = (
+            json!(["sync_manual_completed", retry]),
+            Some((retry.to_owned(), hour)),
+        );
+        assert_eq!(batch("limit-a"), both);
+        assert_eq!(batch("limit-a"), both, "an undelivered batch keeps it due");
+
+        assert!(due("limit-a", origin, retry, Some(hour)));
+        assert_eq!(batch("limit-a"), (json!(["sync_manual_completed"]), None));
+        assert!(!due("limit-a", origin, retry, Some(hour)));
+        assert_eq!(batch("limit-b"), both, "each account has its own window");
+        assert!(due("limit-a", origin, "sync_manual_failed", None));
     }
 
     #[test]

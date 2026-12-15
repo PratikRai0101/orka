@@ -472,8 +472,14 @@ impl crate::host::Host for Updates {
     fn account_changed(&self) {
         crate::test_host().account_changed();
     }
-    fn record_usage(&self, account: &str, origin: &str, name: &'static str) {
-        crate::test_host().record_usage(account, origin, name);
+    fn record_usage(
+        &self,
+        account: &str,
+        origin: &str,
+        names: &[&str],
+        limited: Option<crate::host::LimitedSignal>,
+    ) {
+        crate::test_host().record_usage(account, origin, names, limited);
     }
     fn update_pending(&self) -> bool {
         let pending = self.installing.load(Ordering::Relaxed);

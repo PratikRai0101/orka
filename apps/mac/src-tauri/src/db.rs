@@ -198,7 +198,7 @@ impl CacheScope {
 
     pub(crate) fn record_usage(&self, name: &'static str) {
         if self.account != "guest" && !self.origin.is_empty() {
-            crate::host::get().record_usage(&self.account, &self.origin, name);
+            crate::host::get().record_usage(&self.account, &self.origin, &[name], None);
         }
     }
 

@@ -611,7 +611,7 @@ impl host::Host for StandaloneHost {
         Ok(())
     }
     fn account_changed(&self) {}
-    fn record_usage(&self, _: &str, _: &str, _: &'static str) {}
+    fn record_usage(&self, _: &str, _: &str, _: &[&str], _: Option<host::LimitedSignal>) {}
     fn update_pending(&self) -> bool {
         self.pinned.changed()
     }
