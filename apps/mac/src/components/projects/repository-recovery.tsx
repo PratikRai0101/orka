@@ -156,7 +156,10 @@ export function RepositoryRecovery({
   }
 
   const remoteMismatch =
-    state === "different" && !matching && !verification?.message;
+    state === "different" &&
+    !matching &&
+    !verification?.message &&
+    (!source.path || path === source.path);
   const canConnect =
     state === "verified" || repairable || Boolean(matching) || remoteMismatch;
   const canCheck = Boolean(path) && (state !== "different" || repairDetails);
@@ -194,7 +197,9 @@ export function RepositoryRecovery({
             : "Confirm the original repository to link it for the project and keep shared history."
           : state === "different"
             ? (verification?.message ??
-              "This folder's Git remote doesn't match the team's repository. You can still connect it, and the mismatch will be shown as a warning.")
+              (remoteMismatch
+                ? "This folder’s Git remote doesn’t match the team’s repository. You can still connect it, and the mismatch will be shown as a warning."
+                : "This folder belongs to a different repository."))
             : needsOwner
               ? copied
                 ? "Request copied. Send it to a project owner, then check again after they verify the repository."

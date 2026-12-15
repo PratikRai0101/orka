@@ -531,7 +531,7 @@ test("a member can connect a folder with a different Git remote with a warning",
   await dialog.getByRole("button", { name: "Choose folder" }).click();
   await expect(dialog.getByText("member/fork")).toBeVisible();
   await expect(dialog.getByRole("status")).toContainText(
-    "This folder's Git remote doesn't match the team's repository.",
+    "This folder’s Git remote doesn’t match the team’s repository.",
   );
   await dialog.getByRole("button", { name: "Connect anyway" }).click();
   await expect(dialog).toBeHidden();
@@ -552,15 +552,24 @@ test("a member can connect a folder with a different Git remote with a warning",
   ]);
 });
 
-test("owners see a member's Git remote mismatch warning in Members", async ({
+test("owners and admins see a member's Git remote mismatch warning in Members while other members do not", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page, {
-    role: "owner",
+  const adminSettings = await settingsFixture(page, {
+    role: "admin",
     memberRemoteMismatches: true,
   });
-  await settings.getByRole("button", { name: "Members" }).click();
+  await adminSettings.getByRole("button", { name: "Members" }).click();
   await expect(
-    settings.getByText("Git remote mismatch (desktop)"),
+    adminSettings.getByText("Git remote mismatch (desktop)"),
+  ).toBeVisible();
+
+  const memberSettings = await settingsFixture(page, {
+    role: "member",
+    memberRemoteMismatches: true,
+  });
+  await memberSettings.getByRole("button", { name: "Members" }).click();
+  await expect(
+    memberSettings.getByText("Git remote mismatch (desktop)"),
   ).toBeVisible();
 });

@@ -69,6 +69,7 @@ export function MemberRows({
   owner,
   roleEditable = owner,
   admin,
+  showRemoteMismatches = owner || admin,
   busy,
   onRole,
   onRemove,
@@ -80,6 +81,7 @@ export function MemberRows({
   owner: boolean;
   roleEditable?: boolean;
   admin: boolean;
+  showRemoteMismatches?: boolean;
   busy: string;
   onRole: (id: string, role: string) => void;
   onRemove: (member: ProjectMember) => void;
@@ -140,21 +142,21 @@ export function MemberRows({
               />
               {busy === member.id && <ActivityIndicator />}
               <div className="settings-member-controls">
-                {(owner || admin || member.id === user) &&
+                {(showRemoteMismatches || member.id === user) &&
                   member.remoteMismatches &&
                   member.remoteMismatches.length > 0 && (
                     <span
-                      className="settings-folder-hint"
+                      className="settings-folder-hint truncate max-w-48"
                       title={member.remoteMismatches
                         .map((item) =>
                           item.checkoutRemote
-                            ? `${item.sourceName ?? item.sourceId}: ${item.checkoutRemote}`
-                            : (item.sourceName ?? item.sourceId),
+                            ? `${item.sourceName || item.sourceId}: ${item.checkoutRemote}`
+                            : item.sourceName || item.sourceId,
                         )
                         .join(", ")}
                     >
                       {member.remoteMismatches.length === 1
-                        ? `Git remote mismatch (${member.remoteMismatches[0].sourceName ?? "source"})`
+                        ? `Git remote mismatch (${member.remoteMismatches[0].sourceName || member.remoteMismatches[0].sourceId || "source"})`
                         : `Git remote mismatch (${member.remoteMismatches.length} sources)`}
                     </span>
                   )}
@@ -401,6 +403,12 @@ export function SettingsMembers({
             owner={owner || (!members && project.role === "owner")}
             roleEditable={owner && Boolean(query.data?.rolePolicies)}
             admin={admin}
+            showRemoteMismatches={
+              owner ||
+              admin ||
+              project.role === "owner" ||
+              project.role === "admin"
+            }
             busy={busy || (staleAuthority ? "refresh" : "")}
             onRole={(userId, role) =>
               void mutate(
