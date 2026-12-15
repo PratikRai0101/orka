@@ -708,7 +708,10 @@ fn an_update_after_a_failed_remove_registers_the_connector_again() {
     assert!(s.calls()[2].contains("|mcp add orka "));
     assert_eq!(
         pi.registered(),
-        Some(Some(vec![ORKA.into(), "--orka-plugin".into()]))
+        Some(Some(Connector::Local(vec![
+            ORKA.into(),
+            "--orka-plugin".into()
+        ])))
     );
     assert_eq!(s.sidecar()["connected"], true);
     assert_eq!(pi.inspect(None).status, Status::UpToDate);
@@ -739,7 +742,10 @@ fn a_connector_pi_removed_before_failing_is_registered_again() {
     assert_eq!(pi.check_or_update(true, None).status, Status::Updated);
     assert_eq!(
         pi.registered(),
-        Some(Some(vec![ORKA.into(), "--orka-plugin".into()]))
+        Some(Some(Connector::Local(vec![
+            ORKA.into(),
+            "--orka-plugin".into()
+        ])))
     );
 }
 

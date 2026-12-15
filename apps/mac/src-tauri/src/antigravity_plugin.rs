@@ -22,8 +22,8 @@
 //! where Antigravity keeps whether a plugin is turned on. Update and Remove act
 //! only on files the sidecar records, with the rules in `global_setup.rs`.
 use super::{
-    global::{self, bundled_files, jsonc, Assistant, PluginFolder, Problem, Words},
-    HostStatus,
+    global::{self, bundled_files, jsonc, Assistant, Connector, PluginFolder, Problem, Words},
+    HostStatus, Transport,
 };
 use crate::{
     db::{self, Result},
@@ -162,10 +162,13 @@ impl Antigravity {
                 profile: profile.to_owned(),
                 version,
                 files,
+                // Orka connects Antigravity only through its local connector
+                // so far.
+                transport: Transport::Local,
             },
             shared_connector: false,
         };
-        let command = antigravity.connector_command();
+        let command = antigravity.local_command();
         antigravity.shared_connector = connector(&global) == Some(Some(command.clone()));
         if !antigravity.shared_connector {
             let server =
@@ -195,18 +198,24 @@ impl Assistant for Antigravity {
         &self.setup
     }
 
+    /// Orka sets up only the local connector for Antigravity. A global `orka`
+    /// server that runs this app is one too.
+    fn reported_transport(&self) -> Option<Transport> {
+        Some(Transport::Local)
+    }
+
     /// The `orka` server Antigravity loads: the person's own in the global
     /// configuration, which Orka never changes, or the plugin's.
-    fn registered(&self) -> Option<Option<Vec<String>>> {
+    fn registered(&self) -> Option<Option<Connector>> {
         if self.shared_connector {
             return Some(None);
         }
-        connector(&self.setup.folder.join(CONNECTOR))
+        connector(&self.setup.folder.join(CONNECTOR)).map(|entry| entry.map(Connector::Local))
     }
 
     /// The plugin's `mcp_config.json` is one of the files an install writes,
     /// so there is nothing to register.
-    fn register(&self, _: &Path, _: &[String]) -> std::result::Result<(), Problem> {
+    fn register(&self, _: &Path, _: &Connector) -> std::result::Result<(), Problem> {
         Ok(())
     }
 

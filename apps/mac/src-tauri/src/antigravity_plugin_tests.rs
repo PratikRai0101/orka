@@ -171,7 +171,10 @@ fn a_global_server_for_this_orka_gets_no_second_connector_and_is_never_written()
     ));
     fs::write(&path, &config).unwrap();
     let antigravity = s.antigravity(ORKA);
-    assert_eq!(antigravity.install(None).status, Status::Installed);
+    let installed = antigravity.install(None);
+    assert_eq!(installed.status, Status::Installed);
+    // The person's server runs this app, so Antigravity connects locally.
+    assert_eq!(installed.transport, Some(Transport::Local));
     assert!(!s.plugin("mcp_config.json").exists());
     assert_eq!(
         antigravity.check_or_update(true, None).status,

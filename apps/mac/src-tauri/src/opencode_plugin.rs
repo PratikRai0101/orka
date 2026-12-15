@@ -7,19 +7,25 @@
 //! - the plugin package's workflow skills as `skills/<name>/`, OpenCode's own
 //!   global skills folder (not `~/.agents/skills`, which Codex also reads).
 //!
-//! It registers Orka's connector with the found CLI's own `mcp add --global`.
-//! Orka reads OpenCode's JSON configuration to find that entry but never edits
-//! it, and never reads OpenCode's data. Update and Remove act only on files the
-//! sidecar records, with the rules in `global_setup.rs`. OpenCode has no
-//! command that removes an MCP server, so Remove leaves the connector
-//! registration in place, and once the person deletes it Orka doesn't add it
-//! back.
-use super::global::{self, bundled_files, jsonc, Assistant, Problem, Words};
+//! It registers Orka's `orka` connector with the found CLI's own
+//! `mcp add --global`: a remote server at the service's Hosted MCP URL where
+//! the service accepts OpenCode, or else this app as a local server. Orka
+//! reads OpenCode's JSON configuration to find that entry, and any other server
+//! already at the Hosted MCP URL, but never edits it, and never reads
+//! OpenCode's data. Update and Remove act only on files the sidecar records,
+//! with the rules in `global_setup.rs`. OpenCode has no command that removes
+//! an MCP server, so Remove leaves the connector registration in place, and
+//! once the person deletes it Orka doesn't add it back.
+use super::{
+    global::{self, bundled_files, jsonc, Assistant, Connector, Problem, Words},
+    Transport,
+};
 use crate::{
     db::{self, Result},
     native, opencode_sessions, profiles,
     session_launcher::{self, Tool},
 };
+use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -39,6 +45,52 @@ const CONFIGS: [&str; 4] = [
     ".opencode/opencode.json",
     ".opencode/opencode.jsonc",
 ];
+
+/// The Hosted MCP URL Orka registered as OpenCode's connector, once Orka has
+/// moved OpenCode to Hosted MCP, while OpenCode's `orka` server is still that
+/// remote server.
+pub(super) fn hosted_url() -> Option<reqwest::Url> {
+    let folder = config_dir().ok()?;
+    let url = global::hosted_url(&folder.join(SIDECAR))?;
+    (entry(&folder) == Some(Some(Connector::Hosted(url.clone())))).then_some(url)
+}
+
+/// OpenCode's global configuration files in `folder` that Orka can read, in
+/// the order of `CONFIGS`.
+fn configs(folder: &Path) -> impl Iterator<Item = Value> + '_ {
+    CONFIGS
+        .iter()
+        .filter_map(|name| jsonc(&fs::read_to_string(folder.join(name)).ok()?))
+}
+
+/// The `orka` entry in OpenCode's global configuration in `folder`, if any:
+/// a local server's command, or a remote server's URL. The configuration is
+/// only read.
+fn entry(folder: &Path) -> Option<Option<Connector>> {
+    configs(folder).find_map(|config| {
+        let mcp = &config["mcp"];
+        // `mcp.<name>` is the shape OpenCode 1.x wrote, which 2.4 still reads.
+        let entry = [&mcp["servers"][SERVER], &mcp[SERVER]]
+            .into_iter()
+            .find(|entry| entry.is_object())?;
+        Some(if entry["type"] == "remote" {
+            entry["url"]
+                .as_str()
+                .and_then(|url| reqwest::Url::parse(url).ok())
+                .map(Connector::Hosted)
+        } else {
+            entry["command"]
+                .as_array()
+                .and_then(|parts| {
+                    parts
+                        .iter()
+                        .map(|part| part.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .map(Connector::Local)
+        })
+    })
+}
 
 /// OpenCode's global configuration folder for this environment.
 pub(super) fn config_dir() -> Result<PathBuf> {
@@ -66,7 +118,8 @@ pub(super) struct OpenCode {
 }
 
 impl OpenCode {
-    pub(super) fn current() -> Result<Self> {
+    /// OpenCode's setup with the connector `transport` asks for.
+    pub(super) fn current(transport: Transport) -> Result<Self> {
         let executable = crate::updates::executable()
             .map_err(|_| "Orka couldn’t find its own app. Reopen Orka and try again.")?;
         let command = executable.to_str().ok_or(
@@ -78,6 +131,7 @@ impl OpenCode {
             config_dir()?,
             command,
             profiles::current(),
+            transport,
         )
     }
 
@@ -87,6 +141,7 @@ impl OpenCode {
         config: PathBuf,
         command: &str,
         profile: &str,
+        transport: Transport,
     ) -> Result<Self> {
         let (mut archive, version) = super::bundle()?;
         Ok(Self {
@@ -99,6 +154,7 @@ impl OpenCode {
                 version,
                 files: bundled_files(&mut archive, BUNDLED_PLUGIN, PLUGIN_FILE)
                     .map_err(|problem| problem.explain(&Self::WORDS, false))?,
+                transport,
             },
         })
     }
@@ -117,32 +173,46 @@ impl Assistant for OpenCode {
         &self.setup
     }
 
-    /// Orka's connector entry in OpenCode's global configuration, if any, as
-    /// its command. The configuration is only read.
-    fn registered(&self) -> Option<Option<Vec<String>>> {
-        CONFIGS.iter().find_map(|name| {
-            let text = fs::read_to_string(self.setup.folder.join(name)).ok()?;
-            let config = jsonc(&text)?;
-            let mcp = &config["mcp"];
-            // `mcp.<name>` is the shape OpenCode 1.x wrote, which 2.4 still reads.
-            let entry = [&mcp["servers"][SERVER], &mcp[SERVER]]
-                .into_iter()
-                .find(|entry| entry.is_object())?;
-            Some(entry["command"].as_array().and_then(|parts| {
-                parts
-                    .iter()
-                    .map(|part| part.as_str().map(str::to_owned))
-                    .collect()
-            }))
-        })
+    fn registered(&self) -> Option<Option<Connector>> {
+        entry(&self.setup.folder)
     }
 
-    fn register(&self, cli: &Path, command: &[String]) -> std::result::Result<(), Problem> {
+    /// Every turned-on remote server but `orka`, in either shape, in every
+    /// global configuration file.
+    fn remote_servers(&self) -> Vec<(String, String)> {
+        let mut servers = Vec::new();
+        for config in configs(&self.setup.folder) {
+            let mcp = &config["mcp"];
+            let current = mcp["servers"].as_object().into_iter().flatten();
+            let legacy = mcp.as_object().into_iter().flatten();
+            for (name, entry) in current.chain(legacy.filter(|(name, _)| *name != "servers")) {
+                match entry["url"].as_str() {
+                    Some(url) if name != SERVER && entry["enabled"] != false => {
+                        servers.push((name.clone(), url.to_owned()))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        servers
+    }
+
+    /// Adds the `orka` server, or replaces it, which `mcp add` does without
+    /// asking. Every OpenCode that Orka supports (`opencode_sessions::supported`)
+    /// can add a remote one, so Hosted MCP needs no version floor of its own:
+    /// 2.2.0, the earliest 2.x release on GitHub, has `mcp add --url` and the
+    /// `mcp auth` sign-in, and 2.2.0, 2.3.0, 2.4.0 and 2.5.1 each signed in to
+    /// a self-hosted Orka service's Hosted MCP. OpenCode 1.x, which Orka
+    /// doesn't support, has a different `mcp add`.
+    fn register(&self, cli: &Path, connector: &Connector) -> std::result::Result<(), Problem> {
         let config_home = self.setup.folder.parent().ok_or(Problem::Register)?;
         let mut process = Command::new(cli);
+        process.args(["mcp", "add", "--global", SERVER]);
+        match connector {
+            Connector::Local(command) => process.arg("--").args(command),
+            Connector::Hosted(url) => process.args(["--url", url.as_str()]),
+        };
         process
-            .args(["mcp", "add", "--global", SERVER, "--"])
-            .args(command)
             // The same folders Orka reads, so OpenCode writes the file Orka
             // checks. OpenCode prefers `OPENCODE_CONFIG_DIR` to both.
             .env("XDG_CONFIG_HOME", config_home)

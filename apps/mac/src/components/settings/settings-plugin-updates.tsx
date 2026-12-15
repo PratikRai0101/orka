@@ -267,11 +267,18 @@ async function run(action: "check" | "update", service?: string) {
       const old = previous?.hosts.find((entry) => entry.host === host.host);
       // Keep the reopen guidance while the native check confirms the same version.
       if (
-        (host.status === "up_to_date" &&
-          (old?.status === "updated" || old?.status === "installed") &&
-          old.installedVersion === host.installedVersion) ||
-        (host.status === "not_installed" && old?.status === "install_error")
+        host.status === "up_to_date" &&
+        (old?.status === "updated" || old?.status === "installed") &&
+        old.installedVersion === host.installedVersion
       ) {
+        return {
+          ...old,
+          transport: host.transport,
+          transportChanged:
+            old.transportChanged && old.transport === host.transport,
+        };
+      }
+      if (host.status === "not_installed" && old?.status === "install_error") {
         return old;
       }
       return host;

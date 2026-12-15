@@ -60,12 +60,14 @@ enum Transport {
     Hosted(reqwest::Url),
 }
 
-/// The transport of each host that reads the shared plugin package. Each
-/// reads its own MCP manifest from it.
+/// The transport of each assistant that Orka can connect to Hosted MCP.
+/// Codex and Claude Code read the shared plugin package, each its own MCP
+/// manifest. OpenCode's CLI registers its `orka` server.
 #[derive(Clone, Debug, PartialEq)]
 struct Transports {
     codex: Transport,
     claude: Transport,
+    opencode: Transport,
 }
 
 /// `hostedMcpServer` in `GET /v2/instance`.
@@ -81,14 +83,20 @@ struct HostedMcpServer {
 pub(crate) const USE_HOSTED: &str =
     "This Orka service uses Hosted MCP. Update the Orka plugin in Settings → Connections, then reconnect in your assistant.";
 
+/// What a local OpenCode session hears once Orka has moved OpenCode to Hosted
+/// MCP, such as one left open during the update.
+pub(crate) const OPENCODE_USE_HOSTED: &str =
+    "Orka moved OpenCode to this service’s Hosted MCP. Reopen OpenCode, then run `opencode mcp auth orka` to sign in.";
+
 /// Uses Hosted MCP only for an assistant the service accepts, so that it never
 /// replaces a working local connector with one the assistant can't sign in to.
 fn advertised_transport(instance: &Value, tool: Tool) -> Transport {
     let name = match tool {
         Tool::Codex => "codex",
         Tool::Claude => "claude_code",
+        Tool::OpenCode => "opencode",
         // Orka sets up only the local connector for the others.
-        Tool::Pi | Tool::OpenCode | Tool::Antigravity => return Transport::Local,
+        Tool::Pi | Tool::Antigravity => return Transport::Local,
     };
     let Ok(server) = HostedMcpServer::deserialize(&instance["hostedMcpServer"]) else {
         return Transport::Local;
@@ -97,8 +105,9 @@ fn advertised_transport(instance: &Value, tool: Tool) -> Transport {
         Some(listed) => listed.iter().any(|assistant| assistant == name),
         // Without the list, only Orka Cloud accepts the random loopback
         // callbacks these CLIs sign in with. A self-hosted server's redirect
-        // allowlist refuses them.
-        None => instance["mode"] == "cloud",
+        // allowlist refuses them. Only Codex and Claude Code were connected
+        // to Hosted MCP before the list.
+        None => instance["mode"] == "cloud" && matches!(tool, Tool::Codex | Tool::Claude),
     };
     match db::validate_url(&server.url) {
         Ok(url) if accepted && url.host_str().is_some() && url.path() != "/" => {
@@ -125,13 +134,20 @@ async fn current_transports() -> Result<(db::CacheScope, Transports)> {
 }
 
 /// Refuses the local connector to a verified assistant that Orka sets up with
-/// Hosted MCP on this service.
+/// Hosted MCP on this service. For OpenCode, only while its `orka` server is
+/// the one Orka moved it to on this service's Hosted MCP, so that OpenCode
+/// keeps its local connector until the person updates Orka's plugin, or once
+/// they put a local one back.
 pub(crate) async fn require_legacy_connector(
     binding: &crate::plugin_connection::Binding,
 ) -> Result<()> {
-    let tool = match binding.assistant_app {
-        Some(AssistantApp::Codex) => Tool::Codex,
-        Some(AssistantApp::ClaudeCode) => Tool::Claude,
+    let (tool, moved) = match binding.assistant_app {
+        Some(AssistantApp::Codex) => (Tool::Codex, None),
+        Some(AssistantApp::ClaudeCode) => (Tool::Claude, None),
+        Some(AssistantApp::OpenCode) => match opencode::hosted_url() {
+            Some(url) => (Tool::OpenCode, Some(url)),
+            None => return Ok(()),
+        },
         // Orka sets up only the local connector for the others.
         _ => return Ok(()),
     };
@@ -139,9 +155,10 @@ pub(crate) async fn require_legacy_connector(
         .capabilities(binding.service_origin.clone())
         .await?;
     binding.check_current()?;
-    match advertised_transport(&instance, tool) {
-        Transport::Local => Ok(()),
-        Transport::Hosted(_) => Err(USE_HOSTED.into()),
+    match (advertised_transport(&instance, tool), moved) {
+        (Transport::Hosted(_), None) => Err(USE_HOSTED.into()),
+        (Transport::Hosted(url), Some(moved)) if moved == url => Err(OPENCODE_USE_HOSTED.into()),
+        _ => Ok(()),
     }
 }
 
@@ -180,6 +197,7 @@ impl Transports {
         Self {
             codex: advertised_transport(instance, Tool::Codex),
             claude: advertised_transport(instance, Tool::Claude),
+            opencode: advertised_transport(instance, Tool::OpenCode),
         }
     }
 
@@ -187,7 +205,8 @@ impl Transports {
         match tool {
             Tool::Codex => &self.codex,
             Tool::Claude => &self.claude,
-            Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
+            // OpenCode's setup reports its own transport.
+            Tool::OpenCode | Tool::Pi | Tool::Antigravity => unreachable!(),
         }
     }
 
@@ -279,8 +298,7 @@ impl HostStatus {
             status,
             installed_version,
             // Orka sets up only the local connector for these assistants.
-            transport: matches!(host, Tool::Pi | Tool::OpenCode | Tool::Antigravity)
-                .then_some(Transport::Local),
+            transport: matches!(host, Tool::Pi | Tool::Antigravity).then_some(Transport::Local),
             transport_changed: false,
             switch_held: false,
             enabled_for_update: true,
@@ -1251,6 +1269,13 @@ fn plugin_updates(update: bool, transports: Option<&Transports>) -> Result<Plugi
             binary: native::binary(binary).ok(),
         });
     let blocked = packaged_install_blocked();
+    // Without the service, Orka can't tell which connector these assistants
+    // should have.
+    let disconnected = |tool| {
+        let mut host = HostStatus::new(tool, Status::Unavailable, None);
+        host.message = Some("Connect to your Orka service and try again.".into());
+        host
+    };
     let mut updates = match transports {
         Some(transports) => check_or_update(
             &root,
@@ -1263,17 +1288,25 @@ fn plugin_updates(update: bool, transports: Option<&Transports>) -> Result<Plugi
             bundled_version: bundle()?.1.to_string(),
             hosts: assistants
                 .iter()
-                .map(|assistant| {
-                    let mut host = HostStatus::new(assistant.tool, Status::Unavailable, None);
-                    host.message = Some("Connect to your Orka service and try again.".into());
-                    host
-                })
+                .map(|assistant| disconnected(assistant.tool))
                 .collect(),
         },
     };
-    updates.hosts.push(match opencode::OpenCode::current() {
-        Ok(opencode) => opencode.check_or_update(update, blocked),
-        Err(_) => HostStatus::new(Tool::OpenCode, Status::Unavailable, None),
+    updates.hosts.push(match transports {
+        Some(transports) => match opencode::OpenCode::current(transports.opencode.clone()) {
+            Ok(opencode) => opencode.check_or_update(update, blocked),
+            Err(_) => HostStatus::new(Tool::OpenCode, Status::Unavailable, None),
+        },
+        // Removing Orka's setup needs no service.
+        None => {
+            let mut host = disconnected(Tool::OpenCode);
+            if let Ok(opencode) = opencode::OpenCode::current(Transport::Local) {
+                let found = opencode.inspect(None);
+                host.installed_version = found.installed_version;
+                host.removable = found.removable;
+            }
+            host
+        }
     });
     updates.hosts.push(match pi::Pi::current() {
         Ok(pi) => pi.check_or_update(update, blocked),
@@ -1323,15 +1356,11 @@ pub async fn update_orka_plugins() -> Result<PluginUpdates> {
 #[tauri::command]
 pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
     let binary = match host {
-        Tool::Codex => "codex",
-        Tool::Claude => "claude",
-        Tool::OpenCode => {
-            return tauri::async_runtime::spawn_blocking(|| {
-                Ok(opencode::OpenCode::current()?.install(packaged_install_blocked()))
-            })
-            .await
-            .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
-        }
+        Tool::Codex => Some("codex"),
+        Tool::Claude => Some("claude"),
+        // OpenCode finds its own CLI, and its connector depends on the
+        // service like the plugin package's.
+        Tool::OpenCode => None,
         Tool::Pi => {
             return tauri::async_runtime::spawn_blocking(|| {
                 Ok(pi::Pi::current()?.install(packaged_install_blocked()))
@@ -1355,6 +1384,10 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
                 "The Orka account or service changed. Reopen Connections and try again.".into(),
             );
         }
+        let Some(binary) = binary else {
+            return Ok(opencode::OpenCode::current(transports.opencode.clone())?
+                .install(packaged_install_blocked()));
+        };
         let assistant = Assistant {
             tool: host,
             binary: native::binary(binary).ok(),
@@ -1382,24 +1415,32 @@ pub async fn remove_orka_plugin(host: Tool) -> Result<HostStatus> {
         match host {
             Tool::Pi => pi::Pi::current()?.remove(),
             Tool::Antigravity => antigravity::Antigravity::current()?.remove(),
-            _ => opencode::OpenCode::current()?.remove(),
+            // Removal is the same whichever connector Orka registered.
+            _ => opencode::OpenCode::current(Transport::Local)?.remove(),
         }
     })
     .await
     .map_err(|_| "Couldn’t remove the Orka plugin. Try again.")?
 }
 
-/// Runs an OpenCode setup operation as Settings does, without the packaged
-/// app checks, for acceptance runs of a debug build in an isolated home.
+/// Runs an OpenCode setup operation as Settings does, with the connector the
+/// configured service asks for, without the packaged app checks, for
+/// acceptance runs of a debug build in an isolated home.
 #[cfg(debug_assertions)]
 pub fn test_opencode(operation: &str) -> Result<Value> {
-    let opencode = opencode::OpenCode::current()?;
-    let status = match operation {
-        "status" => opencode.inspect(None),
-        "install" => opencode.install(None),
-        "update" => opencode.check_or_update(true, None),
-        "remove" => opencode.remove()?,
-        _ => return Err("Unknown OpenCode operation".into()),
+    let status = if operation == "remove" {
+        opencode::OpenCode::current(Transport::Local)?.remove()?
+    } else {
+        let (_, transports) = tokio::runtime::Runtime::new()
+            .map_err(|e| e.to_string())?
+            .block_on(current_transports())?;
+        let opencode = opencode::OpenCode::current(transports.opencode.clone())?;
+        match operation {
+            "status" => opencode.inspect(None),
+            "install" => opencode.install(None),
+            "update" => opencode.check_or_update(true, None),
+            _ => return Err("Unknown OpenCode operation".into()),
+        }
     };
     serde_json::to_value(status).map_err(|e| e.to_string())
 }

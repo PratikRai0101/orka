@@ -264,6 +264,51 @@ test("a switch from another service's report doesn't carry over", async () => {
   expect(screen.queryByText(/now connects/)).toBeNull();
 });
 
+test("a check at the same version keeps the update's guidance and shows the current mode", async () => {
+  const checks = [
+    report("0.5.0", {
+      host: "opencode",
+      status: "update_available",
+      transport: "hosted",
+    }),
+    report("0.5.0", {
+      host: "opencode",
+      status: "up_to_date",
+      transport: "local",
+    }),
+  ];
+  native.invoke.mockImplementation(async (command: string) => {
+    if (command === "plugin_update_status") return checks.shift();
+    if (command === "update_orka_plugins")
+      return report("0.5.0", {
+        host: "opencode",
+        status: "updated",
+        transport: "hosted",
+        transportChanged: true,
+      });
+    throw new Error(`Unexpected command ${command}`);
+  });
+  const card = () => (
+    <LoadingProvider scope="plugin-updates">
+      <SettingsPluginUpdates />
+    </LoadingProvider>
+  );
+  const view = render(card());
+  await screen.findByText("Version 0.5.0 included with Orka");
+  fireEvent.click(screen.getByRole("button", { name: "Update Orka Plugin" }));
+  await screen.findByText(/^OpenCode now connects to Orka directly/);
+  // Settings checks again each time it opens.
+  view.unmount();
+  render(card());
+  expect(
+    await within(await row("OpenCode")).findByText(
+      "Local connector · Approve its request here",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText("Reopen OpenCode to use the update.")).toBeTruthy();
+  expect(screen.queryByText(/now connects/)).toBeNull();
+});
+
 test("an update that moves assistants to Hosted MCP says what to do next", async () => {
   await mount(
     report(
