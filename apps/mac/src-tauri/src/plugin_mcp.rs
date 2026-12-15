@@ -283,7 +283,9 @@ pub(crate) async fn call_session(
             return handoff_tools::run(&binding, name, arguments).await;
         }
         if shared.iter().any(|t| t["name"] == name) {
-            let _operation = crate::projects::lock()?;
+            // The service answers these, so they hold no lock: checking the
+            // binding around each request keeps an answer from reaching an
+            // assistant after the account or service changes.
             binding.check_current()?;
             let checked = CAPABILITIES
                 .lock()

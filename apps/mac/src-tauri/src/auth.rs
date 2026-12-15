@@ -144,6 +144,7 @@ fn save_or_hold(value: &Value, config: &Value) -> Result<()> {
 }
 pub fn retry_storage() -> Result<Value> {
     let _lock = crate::projects::lock()?;
+    let _refresh = refresh_lock()?;
     let mut pending = UNSAVED.lock().map_err(|_| "Sign-in recovery unavailable")?;
     let Some(saved) = pending.as_ref() else {
         return Ok(json!({"signedIn":false}));
@@ -254,6 +255,7 @@ pub async fn sign_in(email: String, password: String) -> Result<Value> {
         json!({"email":email.trim(),"password":password}),
     )
     .await?;
+    let _refresh = refresh_lock_async().await?;
     save_or_hold(&value, &config)?;
     cancel()?;
     Ok(json!({"signedIn":true}))
@@ -480,6 +482,7 @@ pub async fn complete(callback: Option<String>, code: Option<String>) -> Result<
         )
         .await?
     };
+    let _refresh = refresh_lock_async().await?;
     save_or_hold(&value, &config)?;
     cancel()?;
     Ok(json!({"signedIn":true}))
@@ -516,19 +519,7 @@ pub async fn token_for_service(owner: &str, base: &str) -> Result<String> {
     }
     // The desktop and daemon share one rotating refresh token. The loser of
     // the lock must reread the session instead of rotating the old token again.
-    let _refresh = tokio::task::spawn_blocking(|| -> Result<std::fs::File> {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(db::root()?.join("auth-refresh.lock"))
-            .map_err(|e| e.to_string())?;
-        fs2::FileExt::lock_exclusive(&file).map_err(|e| e.to_string())?;
-        Ok(file)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let _refresh = refresh_lock_async().await?;
     let (value, config) = session_for_service(owner, base)?;
     if let Some(token) = fresh_access_token(&value)? {
         return Ok(token);
@@ -565,7 +556,30 @@ impl crate::host::TokenSource for SessionTokens {
     }
 }
 
+/// Held from reading the session for a token refresh until saving the
+/// refreshed one. Signing in or out holds it too: a refresh that read the
+/// session before either would otherwise save its session over the result.
+fn refresh_lock() -> Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(db::root()?.join("auth-refresh.lock"))
+        .map_err(|e| e.to_string())?;
+    fs2::FileExt::lock_exclusive(&file).map_err(|e| e.to_string())?;
+    Ok(file)
+}
+
+/// [`refresh_lock`] off the async runtime.
+async fn refresh_lock_async() -> Result<std::fs::File> {
+    tokio::task::spawn_blocking(refresh_lock)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 pub fn sign_out() -> Result<()> {
+    let _refresh = refresh_lock()?;
     cancel()?;
     remove("supabase-session")?;
     db::guest()

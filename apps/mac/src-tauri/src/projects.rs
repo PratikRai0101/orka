@@ -213,6 +213,34 @@ pub(crate) fn queued_resource_kind<'a>(path: &str, resource: &'a Value) -> &'a s
     }
 }
 
+// Orka's file locks, in the order an operation takes them. Nothing waits for a
+// lock while it holds one later in this list, so the app, the sync worker and
+// assistants' tools can't deadlock. Each is in the profile's data folder,
+// except the sync slot, which all profiles share.
+//
+// 1. `sync-slot.lock`: the one sync that runs at a time, across profiles.
+// 2. `workspace-waiters.lock`: held shared by one of the app's own operations
+//    while it waits for the whole workspace, by [`wait_for_lock`], so that
+//    syncs yield to it. Assistants' tools and connector registrations wait
+//    without it, so a running sync doesn't stop for them.
+// 3. `workspace.lock`: exclusive for work on the whole workspace, such as an
+//    account-wide sync or an account or service change. Shared for work that
+//    needs the account and service to stay the same, such as one project's
+//    sync or a connector registration.
+// 4. `project-<digest>.lock`: one project's sync or local work, taken only
+//    with the workspace held shared, by [`try_lock_scope`].
+// 5. `auth-refresh.lock`: a token refresh, and the Keychain session changes
+//    that must not land in the middle of one.
+// 6. `plugin-connection.lock`: connector sessions and approvals.
+//
+// SQLite's write lock comes last. Work that holds only its project keeps its
+// write transactions short, since other projects' syncs wait for them.
+//
+// Outside syncs, an operation holds no lock across a request to the service
+// when it can read what it needs first and check the binding or account again
+// afterwards. Work that records what the service answers keeps its lock while
+// it waits. A share, for one, keeps its project, or the sync it requested
+// could send the same item too.
 fn lock_file(name: &str) -> Result<File> {
     OpenOptions::new()
         .read(true)
@@ -347,6 +375,42 @@ pub(crate) fn wait_for_shared_lock(timeout: Duration) -> Result<Option<File>> {
 /// [`wait_for_shared_lock`] off the async runtime, and busy when it gives up.
 pub(crate) async fn wait_for_shared_lock_async(timeout: Duration) -> Result<File> {
     tokio::task::spawn_blocking(move || wait_for_shared_lock(timeout))
+        .await
+        .map_err(|error| error.to_string())??
+        .ok_or_else(|| LOCK_BUSY.into())
+}
+
+/// How long an assistant's local tool waits for the locks its work needs
+/// before it answers busy.
+pub(crate) const TOOL_WAIT: Duration = Duration::from_secs(5);
+
+/// Waits up to `timeout` for [`try_lock_scope`]: one project's lock, or the
+/// whole workspace without a project. `None` when a sync or another operation
+/// still holds it. Like [`wait_for_shared_lock`], it doesn't ask syncs to
+/// yield.
+pub(crate) fn wait_for_scope(
+    project: Option<&str>,
+    timeout: Duration,
+) -> Result<Option<OperationLock>> {
+    let start = Instant::now();
+    loop {
+        if let Some(lock) = try_lock_scope(project)? {
+            return Ok(Some(lock));
+        }
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(50)));
+    }
+}
+
+/// [`wait_for_scope`] off the async runtime, and busy when it gives up.
+pub(crate) async fn wait_for_scope_async(
+    project: Option<String>,
+    timeout: Duration,
+) -> Result<OperationLock> {
+    tokio::task::spawn_blocking(move || wait_for_scope(project.as_deref(), timeout))
         .await
         .map_err(|error| error.to_string())??
         .ok_or_else(|| LOCK_BUSY.into())

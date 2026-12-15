@@ -4882,26 +4882,34 @@ impl Presence {
 
     async fn send(bodies: Vec<Value>, post: impl AsyncFn(Value) -> Result<()>) -> Result<()> {
         for body in bodies {
-            if crate::projects::foreground_waiting()? {
-                break;
-            }
             let _ = post(body).await;
         }
         Ok(())
     }
 }
 
+/// Tells the service which projects and sessions are active on this Mac. It
+/// reads them with the workspace held shared, beside project syncs, and
+/// sends them holding no lock: each request is for the account and service
+/// it read them for, and none is sent once either changes.
 async fn heartbeat() -> Result<()> {
     if crate::projects::foreground_waiting()? {
         return Ok(());
     }
-    let _lock = crate::projects::lock()?;
-    let db = db::open()?;
-    let user = db::get(&db, "user")?;
-    let owner = user.as_str().ok_or("Sign in required")?;
-    let bodies = Presence::bodies(&db)?;
+    let (owner, origin, bodies) = {
+        let _lock = crate::projects::wait_for_shared_lock(Duration::ZERO)?
+            .ok_or("A sync or account change is in progress")?;
+        let db = db::open()?;
+        let owner = db::get(&db, "user")?;
+        let owner = owner.as_str().ok_or("Sign in required")?.to_owned();
+        let origin = db::get(&db, "config")?["apiUrl"]
+            .as_str()
+            .ok_or("Configure the service")?
+            .to_owned();
+        (owner, origin, Presence::bodies(&db)?)
+    };
     Presence::send(bodies, async |body| {
-        api_as(owner, "POST", "/v2/presence", Some(&body))
+        api_at(&owner, &origin, "POST", "/v2/presence", Some(&body))
             .await
             .map(|_| ())
     })
@@ -5529,6 +5537,61 @@ mod queue_tests {
         .await
         .unwrap();
         assert_eq!(*seen.lock().unwrap(), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn the_presence_heartbeat_runs_beside_syncs_and_holds_no_lock_while_it_posts() {
+        let _guard = crate::tests::SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(verify_presence_locks());
+    }
+
+    async fn verify_presence_locks() {
+        use crate::test_http::{read_request, respond};
+
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        crate::test_support::install_memory_keychain();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let owner = uuid::Uuid::new_v4().to_string();
+        db::set(&db::open().unwrap(), "config", &json!({"apiUrl":origin})).unwrap();
+        crate::auth::test_session(
+            &json!({"user":{"id":owner},"access_token":"fixture","refresh_token":"fixture"}),
+        )
+        .unwrap();
+        db::upsert(
+            &db::open().unwrap(),
+            "projects",
+            "a",
+            "",
+            &json!({"id":"a"}),
+        )
+        .unwrap();
+        // A project's sync holds the workspace shared and its project.
+        let sync = crate::projects::try_lock_scope(Some("a")).unwrap().unwrap();
+        let service = async {
+            let (socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .expect("No presence during a project's sync")
+                .unwrap();
+            drop(sync);
+            let mut socket = tokio::io::BufReader::new(socket);
+            let (route, body) = read_request(&mut socket).await;
+            assert_eq!(route, "POST /v2/presence");
+            assert_eq!(body["projectId"], "a");
+            // While the service answers, an account-wide sync or an account
+            // change can start.
+            assert!(crate::projects::try_lock_scope(None).unwrap().is_some());
+            respond(socket, 200, &json!({})).await;
+        };
+        let (beat, ()) = tokio::join!(heartbeat(), service);
+        beat.unwrap();
     }
 
     #[tokio::test]

@@ -38,6 +38,8 @@ Orka remembers the selected access for Codex, Claude Code, Claude, OpenCode and 
 
 `get_connection_status` works before approval and reports if Orka is closed or busy, without exposing project content. Background project syncs don't delay registration. Registration waits a few seconds for an account-wide sync, a retry of a single project, an account change or another operation on the whole workspace. While Orka is closed or still busy, the status is `unavailable` or `busy` and has no `connection`. The connector keeps retrying and connects on a later call, without restarting the assistant.
 
+Tools that the Orka service answers, and `get_sync_status`, don't wait for syncs. `share_selected`, and listing, previewing and installing a project's skills, run beside other projects' syncs. While that project syncs, or Orka works on the whole workspace, they wait up to a few seconds, then report that Orka is busy. Listing or previewing memories, sessions and plans, a consumer's preview or share, installing a skill into an assistant's own skills folder, `retry_sync` and `repair_sync` need the whole workspace, so any sync makes them wait the same way.
+
 ### Update from Orka desktop
 
 Open **Settings → Connections** and select **Update Orka Plugin** when an update is available. Orka applies the package bundled with your desktop build to existing Codex and user-scope Claude Code installs from Orka’s local `orka-production` marketplace, and to the OpenCode, Pi and Antigravity setups it installed. This works wherever Orka is installed and requires the assistant’s plugin-management CLI to be available. Packages up to 0.3.3 that point at `/Applications/Orka.app` are updated to the bundled resolver.

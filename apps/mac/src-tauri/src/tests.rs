@@ -421,6 +421,8 @@ mod session_snapshot_tests;
 mod sharing_tests;
 #[path = "source_tests.rs"]
 mod source_tests;
+#[path = "tools_during_sync_tests.rs"]
+mod tools_during_sync_tests;
 #[path = "updates_tests.rs"]
 mod updates_tests;
 #[path = "upload_review_tests.rs"]
@@ -543,6 +545,48 @@ fn shared_workspace_wait_runs_beside_project_syncs_and_gives_up_on_exclusive_hol
     }
     assert!(!waiter.join().unwrap().unwrap());
     drop(exclusive);
+}
+
+#[test]
+fn scope_wait_runs_beside_other_projects_syncs_and_gives_up_busy() {
+    let f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let other_sync = crate::projects::try_lock_scope(Some("other"))
+        .unwrap()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let lock =
+        crate::projects::wait_for_scope(Some(&project), std::time::Duration::from_secs(5)).unwrap();
+    assert!(lock.is_some() && started.elapsed() < std::time::Duration::from_secs(1));
+    drop(lock);
+    // The whole workspace waits for every sync, and a project for its own.
+    // Neither asks the sync to yield.
+    let project_sync = crate::projects::try_lock_scope(Some(&project))
+        .unwrap()
+        .unwrap();
+    for scope in [None, Some(project.clone())] {
+        let started = std::time::Instant::now();
+        let waiter = std::thread::spawn(move || {
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(crate::projects::wait_for_scope_async(
+                    scope,
+                    std::time::Duration::from_millis(300),
+                ))
+                .err()
+        });
+        while !waiter.is_finished() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(5));
+            assert!(!crate::projects::foreground_waiting().unwrap());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(started.elapsed() >= std::time::Duration::from_millis(300));
+        assert!(waiter
+            .join()
+            .unwrap()
+            .is_some_and(|error| error.starts_with("A sync or project operation is in progress")));
+    }
+    drop((project_sync, other_sync));
 }
 
 #[test]

@@ -382,7 +382,8 @@ pub fn configure(config: Value) -> Result<()> {
     db::set(&db, "config", &next)?;
     SyncQueue::request(&db, WORKSPACE, Priority::User, "service")
 }
-#[tauri::command]
+/// Runs off the main thread: signing out waits for a token refresh under way.
+#[tauri::command(async)]
 pub fn switch_service(config: Value) -> Result<()> {
     let _lock = projects::lock()?;
     let next = service_config(&config)?;
@@ -446,7 +447,9 @@ pub fn cancel_sign_in() -> Result<()> {
     }
     Ok(())
 }
-#[tauri::command]
+/// Runs off the main thread: saving the session waits for a token refresh
+/// under way.
+#[tauri::command(async)]
 pub fn retry_sign_in_storage() -> Result<Value> {
     let value = auth::retry_storage()?;
     if value["signedIn"] == true {
@@ -466,7 +469,8 @@ pub async fn sign_in(email: String, password: String) -> Result<Value> {
     }
     Ok(r)
 }
-#[tauri::command]
+/// Runs off the main thread: signing out waits for a token refresh under way.
+#[tauri::command(async)]
 pub fn sign_out() -> Result<()> {
     let _lock = projects::lock()?;
     let config = db::open().ok().and_then(|db| {
