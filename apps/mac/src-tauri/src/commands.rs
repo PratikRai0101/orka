@@ -29,7 +29,7 @@ const LEGACY_PENDING_PUBLICATIONS: &str =
       AND json_extract(value,'$.sourceRemoval') IS NULL
       AND json_extract(value,'$.header.manifest.projectId')=projects.id)";
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn snapshot() -> Result<Value> {
     let db = db::open()?;
     let mut daemon = db::get(&db, "daemon")?;
@@ -310,7 +310,7 @@ fn upload_source_ready(project: &Value, source_id: &Value) -> bool {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sync_progress() -> Result<Value> {
     let db = db::open()?;
     let running = db::daemon_running()?;
@@ -553,7 +553,7 @@ fn start_registered_agent() -> bool {
 pub fn cancel_sync(project_id: String) -> Result<()> {
     SyncQueue::cancel(&db::open()?, &project_id)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sync_queue_state() -> Result<Value> {
     SyncQueue::states(&db::open()?, SyncQueue::now())
 }
