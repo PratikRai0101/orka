@@ -292,6 +292,9 @@ async fn a_share_and_its_projects_sync_take_turns() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let request = previewed_skill(local_project(&mut f, &origin)).await;
+    // The account opts out of usage analytics, so the sync's timing signal
+    // doesn't probe this service while it answers the share.
+    db::set(&f.db, crate::settings::OPT_OUT, &json!(true)).unwrap();
     let project = f.project["id"].as_str().unwrap().to_owned();
     let interval = Interval::from_config(&json!({}));
     let mut queue = SyncQueue::new(0);

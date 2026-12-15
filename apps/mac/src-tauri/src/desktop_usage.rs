@@ -147,7 +147,10 @@ impl UsageSupport {
         {
             return Self::Disabled;
         }
-        if value["desktopUsageEventSet"].as_u64().is_some_and(|set| set >= 5) {
+        if value["desktopUsageEventSet"]
+            .as_u64()
+            .is_some_and(|set| set >= 5)
+        {
             return Self::Surfaces;
         }
         if value["desktopUsageEventSet"]
@@ -198,31 +201,6 @@ impl UsageSupport {
             Self::Onboarding | Self::Surfaces => true,
         }
     }
-    fn translate(self, events: Vec<UsageEvent>) -> Vec<UsageEvent> {
-        events
-            .into_iter()
-            .map(|event| {
-                if self < Self::Surfaces {
-                    if let UsageEvent::Catalogue(signal) = &event {
-                        let name = signal.0.split(':').next().unwrap_or_default();
-                        if SURFACE_DIMENSIONS.contains(&name) {
-                            return UsageEvent::Catalogue(CatalogueSignal(name.to_owned()));
-                        }
-                    }
-                }
-                event
-            })
-            .filter_map(|event| {
-                if self < Self::Catalogue {
-                    legacy_event(event)
-                } else {
-                    Some(event)
-                }
-            })
-            .filter(|event| self.accepts(event))
-            .collect()
-    }
-
 
     /// Rewrites a batch into what this service accepts.
     fn translate(self, events: Vec<UsageEvent>) -> Vec<UsageEvent> {
@@ -241,31 +219,11 @@ impl UsageSupport {
                 } else {
                     &signal.0
                 };
+                let event = UsageEvent::Catalogue(CatalogueSignal(wire.to_owned()));
                 if self >= Self::Catalogue {
-                    return Some(UsageEvent::Catalogue(CatalogueSignal(wire.to_owned())));
+                    return Some(event);
                 }
-                Some(match wire {
-                    "project_home_viewed" | "project_list_viewed" => UsageEvent::Projects,
-                    "resource_list_viewed:session" => UsageEvent::Sessions,
-                    "resource_list_viewed:memory" => UsageEvent::Memories,
-                    "resource_list_viewed:plan" => UsageEvent::Plans,
-                    "resource_list_viewed:skill" => UsageEvent::Skills,
-                    "review_list_viewed" => UsageEvent::Reviews,
-                    "settings_section_viewed:members" | "member_list_viewed" => UsageEvent::Members,
-                    "settings_section_viewed:account" => UsageEvent::Settings,
-                    "project_logs_viewed" => UsageEvent::Logs,
-                    "env_list_viewed" => UsageEvent::Envs,
-                    "review_approved" | "review_rejected" => UsageEvent::ReviewDecided,
-                    "session_resumed" => UsageEvent::SessionResumed,
-                    "session_forked" => UsageEvent::SessionForked,
-                    value
-                        if value.starts_with("settings_")
-                            && (value.contains("_changed") || value.ends_with("_saved")) =>
-                    {
-                        UsageEvent::SettingsSaved
-                    }
-                    _ => return None,
-                })
+                legacy_event(event)
             })
             .filter(|event| self.accepts(event))
             .collect()
@@ -889,6 +847,34 @@ mod tests {
             "perf_sync_cycle:background:1234",
         ] {
             assert!(serde_json::from_value::<UsageEvent>(json!(private)).is_err());
+        }
+    }
+
+    #[test]
+    fn shares_downgrade_below_set_three_and_onboarding_events_wait_for_set_four() {
+        let batch = || {
+            serde_json::from_value::<Vec<UsageEvent>>(json!([
+                "memory_shared",
+                "skill_shared",
+                "onboarding_step_shown:projects"
+            ]))
+            .unwrap()
+        };
+        for (support, sent) in [
+            (UsageSupport::Disabled, json!([])),
+            (UsageSupport::Standard, json!(["feature:memory_shared"])),
+            (
+                UsageSupport::Expanded,
+                json!(["feature:memory_shared", "feature:skill_shared"]),
+            ),
+            (
+                UsageSupport::Catalogue,
+                json!(["memory_shared", "skill_shared"]),
+            ),
+            (UsageSupport::Onboarding, json!(batch())),
+            (UsageSupport::Surfaces, json!(batch())),
+        ] {
+            assert_eq!(json!(support.translate(batch())), sent, "{support:?}");
         }
     }
 
