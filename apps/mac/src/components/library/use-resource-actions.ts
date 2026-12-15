@@ -62,7 +62,7 @@ export function useResourceActions({
   scope: string;
   sessionSelection?: SessionSnapshotSelection | null;
 }) {
-  const { resourceId: id, source, owner, title, kind } = resource;
+  const { resourceId: id, owner, title, kind } = resource;
   const commandKey = JSON.stringify([
     scope,
     id,
