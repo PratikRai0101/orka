@@ -35,7 +35,7 @@ try {
         "download",
         tag,
         "--repo",
-        "quaylabshq/orka-api",
+        "quaylabshq/thencee-api",
         "--dir",
         temporary,
         "--pattern",
@@ -50,6 +50,7 @@ try {
   );
   assert.ok(
     [
+      "https://github.com/quaylabshq/thencee-api",
       "https://github.com/quaylabshq/orka-api",
       "https://github.com/whysosaket/orka-api",
     ].includes(manifest.repository),
