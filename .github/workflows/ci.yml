@@ -164,7 +164,7 @@ jobs:
           key: ui-map-${{ github.sha }}
           restore-keys: ui-map-
           path: artifacts/ui-map.json
-      - name: Stage one map for all six shards
+      - name: Stage one map for every shard
         run: |
           input="$RUNNER_TEMP/ui-shard-input"
           map=artifacts/ui-map.json
@@ -188,7 +188,7 @@ jobs:
           retention-days: 3
           if-no-files-found: error
   frontend-ui-1:
-    name: Frontend Chromium (1/6)
+    name: Frontend Chromium (1/8)
     needs: frontend-ui-input
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -223,7 +223,7 @@ jobs:
             git fetch --no-tags --filter=blob:none --depth=1 origin "$(jq -r .commit "$map")"
           fi
           mkdir -p artifacts/ui-plan
-          bun scripts/ui-plan.ts --shards 6 --shard "$SHARD" --map "$map" $changed --out "$RUNNER_TEMP/tests.txt" --summary artifacts/ui-plan/plan.json
+          bun scripts/ui-plan.ts --shards 8 --shard "$SHARD" --map "$map" $changed --out "$RUNNER_TEMP/tests.txt" --summary artifacts/ui-plan/plan.json
           echo "tests=$(grep -c . "$RUNNER_TEMP/tests.txt")" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/playwright
         if: steps.plan.outputs.tests != '0'
@@ -268,7 +268,7 @@ jobs:
         with:
           seconds: ${{ github.ref == 'refs/heads/main' && 1080 || 720 }}
   frontend-ui-2:
-    name: Frontend Chromium (2/6)
+    name: Frontend Chromium (2/8)
     needs: frontend-ui-input
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -276,7 +276,7 @@ jobs:
       SHARD: 2
     steps: *chromium-steps
   frontend-ui-3:
-    name: Frontend Chromium (3/6)
+    name: Frontend Chromium (3/8)
     needs: frontend-ui-input
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -284,7 +284,7 @@ jobs:
       SHARD: 3
     steps: *chromium-steps
   frontend-ui-4:
-    name: Frontend Chromium (4/6)
+    name: Frontend Chromium (4/8)
     needs: frontend-ui-input
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -292,7 +292,7 @@ jobs:
       SHARD: 4
     steps: *chromium-steps
   frontend-ui-5:
-    name: Frontend Chromium (5/6)
+    name: Frontend Chromium (5/8)
     needs: frontend-ui-input
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -300,12 +300,28 @@ jobs:
       SHARD: 5
     steps: *chromium-steps
   frontend-ui-6:
-    name: Frontend Chromium (6/6)
+    name: Frontend Chromium (6/8)
     needs: frontend-ui-input
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       SHARD: 6
+    steps: *chromium-steps
+  frontend-ui-7:
+    name: Frontend Chromium (7/8)
+    needs: frontend-ui-input
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SHARD: 7
+    steps: *chromium-steps
+  frontend-ui-8:
+    name: Frontend Chromium (8/8)
+    needs: frontend-ui-input
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SHARD: 8
     steps: *chromium-steps
   frontend:
     # Require each shard directly because a matrix result can hide a runner cancellation.
@@ -319,6 +335,8 @@ jobs:
       - frontend-ui-4
       - frontend-ui-5
       - frontend-ui-6
+      - frontend-ui-7
+      - frontend-ui-8
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -332,7 +350,7 @@ jobs:
             ."pull-request-description".result ==
               (if $event == "pull_request" then "success" else "skipped" end)
             and
-              (del(."pull-request-description") | length == 8 and all(.[]; .result == "success"))
+              (del(."pull-request-description") | length == 10 and all(.[]; .result == "success"))
           ' <<< "$NEEDS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -345,7 +363,7 @@ jobs:
           pattern: ui-plan-*
           path: ${{ runner.temp }}/ui-plan
       - name: Prove the shards together ran every planned test
-        run: bun scripts/ui-plan.ts --shards 6 --verify "$RUNNER_TEMP/ui-plan"
+        run: bun scripts/ui-plan.ts --shards 8 --verify "$RUNNER_TEMP/ui-plan"
   ui-map:
     name: Record which tests run which code
     # A manual run on main exercises the same coverage checks as a push.
@@ -358,6 +376,8 @@ jobs:
         frontend-ui-4,
         frontend-ui-5,
         frontend-ui-6,
+        frontend-ui-7,
+        frontend-ui-8,
       ]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
