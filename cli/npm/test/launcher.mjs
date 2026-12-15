@@ -230,6 +230,16 @@ void test("arguments, output and exit codes pass through", unix, (t) => {
   assert.equal(result.status, 3);
 });
 
+void test("the launcher tells the binary that npm started it", unix, (t) => {
+  const { folder, run } = install(
+    '#!/bin/sh\nprintf "%s" "$THENCEE_LAUNCHER"\n',
+  );
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const result = run("status");
+  assert.equal(result.stdout, "npm");
+  assert.equal(result.status, 0, result.stderr);
+});
+
 void test(
   "a binary stopped by a signal stops the launcher the same way",
   unix,

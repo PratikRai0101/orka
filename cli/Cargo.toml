@@ -62,6 +62,11 @@ keyring = { version = "3", features = [
 # Read an unlocked credential without asking Secret Service to unlock it.
 secret-service = { version = "4", features = ["rt-async-io-crypto-rust"] }
 
+# The tests pin debug builds of thencee, up to 140 MB on Linux, and hash
+# them. Unoptimized SHA-256 made each pin take over a second.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release]
 strip = true
 lto = true

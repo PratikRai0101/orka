@@ -12,6 +12,9 @@ pub enum Kind {
     DesktopSignIn,
     DesktopUpdate,
     DesktopBusy,
+    /// Background sync stopped because another thencee was pinned, so the
+    /// scheduler starts it again on that one.
+    Updated,
 }
 
 impl Kind {
@@ -23,6 +26,7 @@ impl Kind {
             Kind::Desktop | Kind::DesktopMismatch | Kind::DesktopSignIn => 4,
             Kind::DesktopUpdate => 5,
             Kind::DesktopBusy => 6,
+            Kind::Updated => 7,
         }
     }
 
@@ -36,6 +40,7 @@ impl Kind {
             Kind::DesktopSignIn => "desktop_not_signed_in",
             Kind::DesktopUpdate => "update_in_progress",
             Kind::DesktopBusy => "busy",
+            Kind::Updated => "updated",
         }
     }
 }

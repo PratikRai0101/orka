@@ -7,6 +7,7 @@ use crate::credentials::{self, Origin, SIGN_IN};
 use crate::desktop::{self, Found};
 use crate::error::{Error, Kind, Result};
 use crate::paths::display;
+use crate::pin;
 use reqwest::Method;
 use serde_json::{json, Value};
 
@@ -208,7 +209,12 @@ pub fn status() -> Result<Output> {
     })
 }
 
-fn finish(mut lines: Vec<String>, json: Value, links: &[Link], desktop: Option<&Found>) -> Output {
+fn finish(
+    mut lines: Vec<String>,
+    mut json: Value,
+    links: &[Link],
+    desktop: Option<&Found>,
+) -> Output {
     if links.is_empty() {
         lines.push("Linked checkouts: none".into());
     } else {
@@ -240,7 +246,75 @@ fn finish(mut lines: Vec<String>, json: Value, links: &[Link], desktop: Option<&
         ),
         None => format!("{app}: not installed"),
     });
+    let (line, pinned) = pinned();
+    lines.push(line);
+    json["pinned"] = pinned;
     let mut text = lines.join("\n");
     text.push('\n');
     Output::new(text, json)
+}
+
+/// The copy of thencee that prompt hooks and background sync run, whether
+/// it is whole, and whether this thencee is newer.
+fn pinned() -> (String, Value) {
+    let status = match pin::status() {
+        Ok(Some(status)) => status,
+        Ok(None) => {
+            return (
+                "Pinned copy: none. thencee install, hook install and daemon enable pin one in ~/.thencee/bin.".into(),
+                Value::Null,
+            )
+        }
+        Err(error) => {
+            return (
+                format!("Pinned copy: {}", error.message),
+                json!({"error":error.message}),
+            )
+        }
+    };
+    let path = display(&status.binary);
+    let version = status
+        .record
+        .as_ref()
+        .map(|record| record.thencee.version.as_str());
+    let running = &status.running;
+    let engine = status
+        .record
+        .as_ref()
+        .and_then(|record| record.engine.as_ref())
+        .map(|engine| engine.version.as_str());
+    let with_engine = engine.map_or_else(String::new, |engine| {
+        format!(", with the engine from thencee {engine}")
+    });
+    let at_least = |version: &str| pin::compare(running, version) != Some(std::cmp::Ordering::Less);
+    let line = match (version, status.intact, engine) {
+        (None, ..) => {
+            format!("Pinned copy: at {path}, with no record of its version. Run thencee install.")
+        }
+        (Some(version), false, _) if at_least(version) => {
+            format!("Pinned copy: thencee {version} at {path}, damaged. Run thencee install.")
+        }
+        (Some(version), false, _) => format!(
+            "Pinned copy: thencee {version} at {path}, damaged. Run thencee install with thencee {version} or later, or thencee install --force."
+        ),
+        // Only `@thencee/full` brings an engine.
+        (Some(version), true, Some(engine)) if !status.engine_intact => format!(
+            "Pinned copy: thencee {version} at {path}, with a damaged engine. Run thencee-full install with thencee {engine} or later, or thencee-full install --force."
+        ),
+        (Some(version), true, _) if status.outdated => format!(
+            "Pinned copy: thencee {version} at {path}{with_engine}. Run thencee install to update it to {running}."
+        ),
+        (Some(version), true, _) => {
+            format!("Pinned copy: thencee {version} at {path}{with_engine}")
+        }
+    };
+    let json = json!({
+        "path":path,
+        "version":version,
+        "engine":engine,
+        "intact":status.intact && status.engine_intact,
+        "running":running,
+        "outdated":status.outdated,
+    });
+    (line, json)
 }

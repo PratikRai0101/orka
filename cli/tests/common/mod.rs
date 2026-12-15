@@ -245,8 +245,33 @@ pub struct Home {
     _folder: tempfile::TempDir,
 }
 
+/// Stops each test before it runs anything when the thencee under test would
+/// register background sync with the real launchd, systemd or Task Scheduler
+/// and use your real home folder, as a release build or an older one does.
+fn check_test_support() {
+    static CHECKED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    CHECKED.get_or_init(|| {
+        let home = tempfile::tempdir().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_thencee"))
+            .args(["daemon", "status", "--json"])
+            .env("THENCEE_TEST_HOME", home.path())
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join(".config"))
+            .env_remove("THENCEE_LAUNCHER")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let status: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+        assert_eq!(
+            status["scheduler"], "recorded",
+            "This thencee doesn't keep background sync in the test home: it would register it with your service manager. Run the tests with a debug build of this code.\n{output:?}"
+        );
+    });
+}
+
 impl Home {
     pub fn new() -> Self {
+        check_test_support();
         let folder = tempfile::tempdir().unwrap();
         Self {
             path: canonical(folder.path()),
@@ -278,7 +303,23 @@ impl Home {
     /// thencee with `args` in `cwd`, with this home and none of your
     /// settings, and the `variables` set.
     pub fn command(&self, cwd: &Path, args: &[&str], variables: &[(&str, &str)]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_thencee"));
+        self.program(
+            Path::new(env!("CARGO_BIN_EXE_thencee")),
+            cwd,
+            args,
+            variables,
+        )
+    }
+
+    /// As `command`, for another copy of thencee, such as the pinned one.
+    pub fn program(
+        &self,
+        program: &Path,
+        cwd: &Path,
+        args: &[&str],
+        variables: &[(&str, &str)],
+    ) -> Command {
+        let mut command = Command::new(program);
         command
             .args(args)
             .current_dir(cwd)
@@ -290,6 +331,8 @@ impl Home {
             .env_remove("THENCEE_TEST_LOCK_ERROR")
             .env_remove("THENCEE_TEST_STOP")
             .env_remove("THENCEE_TEST_MOVE")
+            .env_remove("THENCEE_TEST_VERSION")
+            .env_remove("THENCEE_LAUNCHER")
             .env_remove("CODEX_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_PROJECT_DIR_NAME");
@@ -354,39 +397,21 @@ impl Home {
     }
 
     pub fn run_with(&self, cwd: &Path, args: &[&str], variables: &[(&str, &str)]) -> Run {
-        let mut command = self.command(cwd, args, variables);
-        // A run that blocks fails its test instead of hanging the suite.
-        let mut child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let read = |mut pipe: Box<dyn Read + Send>| {
-            thread::spawn(move || {
-                let mut text = Vec::new();
-                pipe.read_to_end(&mut text).unwrap();
-                String::from_utf8_lossy(&text).into_owned()
-            })
-        };
-        let stdout = read(Box::new(child.stdout.take().unwrap()));
-        let stderr = read(Box::new(child.stderr.take().unwrap()));
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if Instant::now() > deadline {
-                child.kill().unwrap();
-                panic!("thencee {args:?} didn't finish within a minute");
-            }
-            thread::sleep(Duration::from_millis(10));
-        };
-        Run {
-            code: status.code().unwrap_or(-1),
-            stdout: stdout.join().unwrap(),
-            stderr: stderr.join().unwrap(),
-        }
+        finish(self.command(cwd, args, variables), args)
+    }
+
+    /// Runs `program`, another copy of thencee, as `run_with` runs thencee.
+    pub fn run_program(&self, program: &Path, args: &[&str], variables: &[(&str, &str)]) -> Run {
+        finish(self.program(program, &self.path, args, variables), args)
+    }
+
+    /// The pinned copy of thencee in this home.
+    pub fn pinned(&self) -> PathBuf {
+        self.state("bin").join(if cfg!(windows) {
+            "thencee.exe"
+        } else {
+            "thencee"
+        })
     }
 
     pub fn state(&self, name: &str) -> PathBuf {
@@ -428,6 +453,42 @@ impl Home {
     /// Makes the desktop app look installed.
     pub fn install_desktop(&self) {
         fs::create_dir_all(self.path.join("data/com.orka.v1")).unwrap();
+    }
+}
+
+/// Waits for `command`, a run of thencee with `args`, and collects what it
+/// printed. A run that blocks fails its test instead of hanging the suite.
+fn finish(mut command: Command, args: &[&str]) -> Run {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let read = |mut pipe: Box<dyn Read + Send>| {
+        thread::spawn(move || {
+            let mut text = Vec::new();
+            pipe.read_to_end(&mut text).unwrap();
+            String::from_utf8_lossy(&text).into_owned()
+        })
+    };
+    let stdout = read(Box::new(child.stdout.take().unwrap()));
+    let stderr = read(Box::new(child.stderr.take().unwrap()));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            child.kill().unwrap();
+            panic!("thencee {args:?} didn't finish within a minute");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    Run {
+        code: status.code().unwrap_or(-1),
+        stdout: stdout.join().unwrap(),
+        stderr: stderr.join().unwrap(),
     }
 }
 

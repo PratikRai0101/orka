@@ -26,6 +26,16 @@ const PROJECT_GRANT_REMOVED: u8 = 2;
 const MEMORY_GRANT_REMOVED: u8 = 3;
 const CLI_LOGIN_DISABLED: u8 = 4;
 const CREDENTIAL_DENIED: u8 = 5;
+const THENCEE: &str = if cfg!(windows) {
+    "thencee.exe"
+} else {
+    "thencee"
+};
+const ENGINE: &str = if cfg!(windows) {
+    "thencee-engine.exe"
+} else {
+    "thencee-engine"
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -160,6 +170,7 @@ fn execute(input: Input, refused: Arc<AtomicU8>) -> db::Result<Value> {
         input.binding
     ]);
     let key = db::digest(state.to_string().as_bytes());
+    let pinned = Pinned::watch(&home, std::env::current_exe().ok().as_deref());
     let host = Box::leak(Box::new(StandaloneHost {
         bearer: input.bearer,
         account: input.account,
@@ -169,6 +180,7 @@ fn execute(input: Input, refused: Arc<AtomicU8>) -> db::Result<Value> {
         binding: input.binding.clone(),
         primary_remote: input.primary_remote.clone(),
         refused,
+        pinned,
     }));
     host::register(host);
     tokio::runtime::Runtime::new()
@@ -470,6 +482,56 @@ struct StandaloneHost {
     binding: String,
     primary_remote: Option<String>,
     refused: Arc<AtomicU8>,
+    pinned: Pinned,
+}
+
+/// The copy of thencee pinned in `~/.thencee/bin` for prompt hooks and
+/// background sync, as this engine found it. thencee pins its engine beside
+/// it, and replaces both when a newer one lands.
+struct Pinned {
+    /// The pinned thencee, as thencee names it.
+    binary: PathBuf,
+    /// `version.json`, which thencee writes once a copy is in place, and what
+    /// it held as this engine started.
+    record: PathBuf,
+    seen: Option<Vec<u8>>,
+    /// Whether this engine is the pinned one.
+    here: bool,
+}
+
+impl Pinned {
+    fn watch(home: &Path, engine: Option<&Path>) -> Self {
+        let folder = home.join(".thencee").join("bin");
+        let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
+        let record = folder.join("version.json");
+        Self {
+            here: engine
+                .and_then(|engine| std::fs::canonicalize(engine).ok())
+                .is_some_and(|engine| engine == folder.join(ENGINE)),
+            seen: std::fs::read(&record).ok(),
+            binary: folder.join(THENCEE),
+            record,
+        }
+    }
+
+    /// The program that hooks and agents run to call back: the pinned
+    /// thencee, which stays where it is when npm moves its own copy. Without
+    /// one, the thencee that `engine` came with, or `engine` itself.
+    fn executable(&self, engine: &Path) -> PathBuf {
+        let beside = engine.with_file_name(THENCEE);
+        let found = [&self.binary, &beside]
+            .into_iter()
+            .find(|path| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()))
+            .cloned();
+        found.unwrap_or_else(|| engine.to_owned())
+    }
+
+    /// Whether thencee pinned another copy since this engine, the pinned
+    /// one, started. Its scheduler then starts the new one. A copy that was
+    /// removed doesn't count: there is no new one to start.
+    fn changed(&self) -> bool {
+        self.here && std::fs::read(&self.record).is_ok_and(|now| self.seen.as_ref() != Some(&now))
+    }
 }
 
 impl StandaloneHost {
@@ -551,13 +613,13 @@ impl host::Host for StandaloneHost {
     fn account_changed(&self) {}
     fn record_usage(&self, _: &str, _: &str, _: &'static str) {}
     fn update_pending(&self) -> bool {
-        false
+        self.pinned.changed()
     }
     fn profile(&self) -> &str {
         "thencee"
     }
     fn executable(&self) -> std::io::Result<PathBuf> {
-        std::env::current_exe()
+        Ok(self.pinned.executable(&std::env::current_exe()?))
     }
     fn capabilities(&self, origin: String) -> host::CapabilitiesFuture<'_> {
         Box::pin(
@@ -568,4 +630,82 @@ impl host::Host for StandaloneHost {
         Ok(json!({"id":self.account}))
     }
     fn record_outcome(&self, _: &str, _: &str, _: &'static str) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::Host;
+    use std::fs;
+
+    /// The host `execute` makes for the engine at `engine`.
+    fn host(home: &Path, engine: &Path) -> StandaloneHost {
+        StandaloneHost {
+            bearer: String::new(),
+            account: String::new(),
+            project: String::new(),
+            origin: String::new(),
+            checkout: PathBuf::new(),
+            binding: String::new(),
+            primary_remote: None,
+            refused: Arc::default(),
+            pinned: Pinned::watch(home, Some(engine)),
+        }
+    }
+
+    fn write(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn the_engine_calls_back_into_the_pinned_thencee_and_stops_waiting_once_another_lands() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(folder.path()).unwrap();
+        let pinned = home.join(".thencee/bin");
+        write(&pinned.join(THENCEE), "thencee");
+        write(&pinned.join(ENGINE), "engine");
+        write(&pinned.join("version.json"), "first");
+        let npm = home.join("npm").join(ENGINE);
+        write(&npm, "engine");
+        write(&npm.with_file_name(THENCEE), "thencee");
+
+        let engine = host(&home, &pinned.join(ENGINE));
+        let other = host(&home, &npm);
+        // Hooks name the copy that stays where it is, whichever engine runs.
+        for host in [&engine, &other] {
+            assert_eq!(host.executable().unwrap(), pinned.join(THENCEE));
+            assert!(!host.update_pending());
+        }
+        write(&pinned.join("version.json"), "second");
+        assert!(engine.update_pending());
+        // An engine npm runs isn't the one that was replaced.
+        assert!(!other.update_pending());
+        // A copy that was removed has nothing to start instead.
+        fs::remove_file(pinned.join("version.json")).unwrap();
+        assert!(!engine.update_pending());
+    }
+
+    #[test]
+    fn without_a_pinned_thencee_hooks_call_the_thencee_the_engine_came_with() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(folder.path()).unwrap();
+        let npm = home.join("npm").join(ENGINE);
+        write(&npm, "engine");
+        let nothing = Pinned::watch(&home, Some(&npm));
+        assert!(!nothing.here);
+        assert_eq!(nothing.executable(&npm), npm);
+        write(&npm.with_file_name(THENCEE), "thencee");
+        assert_eq!(nothing.executable(&npm), npm.with_file_name(THENCEE));
+        // Something that isn't a file, such as a folder, isn't a thencee.
+        fs::create_dir_all(home.join(".thencee/bin").join(THENCEE)).unwrap();
+        let folder = Pinned::watch(&home, Some(&npm));
+        assert_eq!(folder.executable(&npm), npm.with_file_name(THENCEE));
+        // With no record yet, the first copy pinned counts as another.
+        write(&home.join(".thencee/bin").join(ENGINE), "engine");
+        let unrecorded = Pinned::watch(&home, Some(&home.join(".thencee/bin").join(ENGINE)));
+        assert!(unrecorded.here && !unrecorded.changed());
+        write(&home.join(".thencee/bin/version.json"), "first");
+        assert!(unrecorded.changed());
+    }
 }

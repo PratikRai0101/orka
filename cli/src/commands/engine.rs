@@ -291,7 +291,7 @@ pub(super) fn verify_companion() -> Result<Companion> {
     check_companion(companion()?)
 }
 
-fn check_companion(binary: PathBuf) -> Result<Companion> {
+pub(super) fn check_companion(binary: PathBuf) -> Result<Companion> {
     let output = sanitized_command(&binary)
         .arg("--thencee-engine-version")
         .output()
