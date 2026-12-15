@@ -134,6 +134,7 @@ export function RepositoryRecovery({
         projectId,
         sourceId: matching?.id ?? source.id,
         path,
+        ...(remoteMismatch && { allowRemoteMismatch: true }),
       });
     }
     onConnected();
@@ -154,7 +155,10 @@ export function RepositoryRecovery({
     }
   }
 
-  const canConnect = state === "verified" || repairable || Boolean(matching);
+  const remoteMismatch =
+    state === "different" && !matching && !verification?.message;
+  const canConnect =
+    state === "verified" || repairable || Boolean(matching) || remoteMismatch;
   const canCheck = Boolean(path) && (state !== "different" || repairDetails);
   const primary = alreadyConnected
     ? "Done"
@@ -162,15 +166,17 @@ export function RepositoryRecovery({
       ? "Repair and connect"
       : matching
         ? "Connect matching source"
-        : canConnect
-          ? "Connect folder"
-          : needsOwner
-            ? "Copy request for owner"
-            : !canCheck
-              ? "Choose folder"
-              : state === "unavailable"
-                ? "Retry"
-                : "Check folder";
+        : remoteMismatch
+          ? "Connect anyway"
+          : canConnect
+            ? "Connect folder"
+            : needsOwner
+              ? "Copy request for owner"
+              : !canCheck
+                ? "Choose folder"
+                : state === "unavailable"
+                  ? "Retry"
+                  : "Check folder";
   const originalRemote = verification?.previousRemote ?? previousRemote.trim();
   const movedRemote =
     repairable &&
@@ -188,7 +194,7 @@ export function RepositoryRecovery({
             : "Confirm the original repository to link it for the project and keep shared history."
           : state === "different"
             ? (verification?.message ??
-              "This folder belongs to a different repository.")
+              "This folder's Git remote doesn't match the team's repository. You can still connect it, and the mismatch will be shown as a warning.")
             : needsOwner
               ? copied
                 ? "Request copied. Send it to a project owner, then check again after they verify the repository."

@@ -140,6 +140,24 @@ export function MemberRows({
               />
               {busy === member.id && <ActivityIndicator />}
               <div className="settings-member-controls">
+                {(owner || admin || member.id === user) &&
+                  member.remoteMismatches &&
+                  member.remoteMismatches.length > 0 && (
+                    <span
+                      className="settings-folder-hint"
+                      title={member.remoteMismatches
+                        .map((item) =>
+                          item.checkoutRemote
+                            ? `${item.sourceName ?? item.sourceId}: ${item.checkoutRemote}`
+                            : (item.sourceName ?? item.sourceId),
+                        )
+                        .join(", ")}
+                    >
+                      {member.remoteMismatches.length === 1
+                        ? `Git remote mismatch (${member.remoteMismatches[0].sourceName ?? "source"})`
+                        : `Git remote mismatch (${member.remoteMismatches.length} sources)`}
+                    </span>
+                  )}
                 {member.knowledgeRole && (
                   <span className="settings-seat-role">
                     {knowledgeRoleNames[member.knowledgeRole]}

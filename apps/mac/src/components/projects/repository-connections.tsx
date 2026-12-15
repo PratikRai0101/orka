@@ -555,8 +555,12 @@ export function RepositoryConnections({
                         ? job.message
                         : conflict
                           ? "Sync paused · Git repository mismatch"
-                          : connected
-                            ? "Connected on this Mac"
+                          : connected && source.remoteMismatch
+                            ? source.checkoutRemote
+                              ? `Connected · Git remote mismatch (${source.checkoutRemote})`
+                              : "Connected · Git remote mismatch"
+                            : connected
+                              ? "Connected on this Mac"
                             : source.folderState === "reconnect"
                               ? "Folder needs reconnecting"
                               : "Not connected on this Mac"}

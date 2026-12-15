@@ -52,6 +52,12 @@ export interface ProjectMember {
   avatarData?: string | null;
   // Adapted from the knowledge roles API contract; the next protocol vendor update replaces this field.
   knowledgeRole?: KnowledgeRole | null;
+  // Adapted from the remote-mismatch admin visibility contract; populated when orka-api reports member mismatches.
+  remoteMismatches?: {
+    sourceId: string;
+    sourceName?: string | null;
+    checkoutRemote?: string | null;
+  }[];
 }
 export interface Project {
   id: string;
@@ -68,6 +74,8 @@ export interface Project {
     remoteKey?: string;
     queuedChanges?: number;
     gitRepository?: boolean;
+    remoteMismatch?: boolean;
+    checkoutRemote?: string | null;
     syncStartsAt?: string | null;
     repository?: RepositoryBinding | null;
     repositoryRevision?: number;

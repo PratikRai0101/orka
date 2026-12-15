@@ -187,11 +187,13 @@ export async function settingsFixture(
       | "retry"
       | "owner-verification"
       | "matching-source"
+      | "remote-mismatch"
       | "already-connected"
       | "reuse-default-connection"
       | "folder-selection"
       | "folder-overlap"
       | "folder-overlap-after-review";
+    memberRemoteMismatches?: boolean;
     failFolderReviewAfterFirst?: boolean;
     cancelPicker?: boolean;
     folderState?: "connected" | "reconnect" | "locate";
@@ -285,6 +287,15 @@ export async function settingsFixture(
         name: "Jamie Rivera",
         email: "jamie@example.com",
         role: "member",
+        ...(options.memberRemoteMismatches && {
+          remoteMismatches: [
+            {
+              sourceId: "desktop",
+              sourceName: "desktop",
+              checkoutRemote: "member/fork",
+            },
+          ],
+        }),
       },
       ...(options.manySeats
         ? [
@@ -998,10 +1009,20 @@ export async function settingsFixture(
                 Object.assign(source, {
                   path: input.path,
                   folderState: "connected",
+                  ...(input.allowRemoteMismatch && {
+                    remoteMismatch: true,
+                    checkoutRemote: "member/fork",
+                  }),
                 });
               return true;
             }
             if (action === "verify-source-folder") {
+              if (options.repositoryRecovery === "remote-mismatch") {
+                return {
+                  state: "different",
+                  checkoutRemote: "member/fork",
+                };
+              }
               if (options.repositoryRecovery === "owner-verification") {
                 return input.path === "/Projects/desktop"
                   ? { state: "needs-owner", checkoutRemote: "example/desktop" }
