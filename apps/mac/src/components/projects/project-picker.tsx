@@ -148,7 +148,7 @@ export function ProjectPicker({
         <div
           className="project-picker__list"
           data-scrollable={busy || visible.some(isSelectable) || undefined}
-          inert={busy || undefined}
+          aria-hidden={busy || undefined}
         >
           {visible.length === 0 ? (
             <p className="project-picker__empty">

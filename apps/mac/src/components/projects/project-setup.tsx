@@ -111,7 +111,11 @@ export function ProjectSetupDialog({
       onClose={() => dismiss?.()}
       title={title}
       size="wide"
-      className="create-project-modal"
+      className={
+        showLocalPicker
+          ? "create-project-modal create-project-modal--discovery"
+          : "create-project-modal"
+      }
       closeLabel={
         connectingFolders
           ? "Close project folder setup"
