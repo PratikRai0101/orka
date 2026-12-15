@@ -96,7 +96,8 @@ pub fn daemon_lock() -> Result<fs::File> {
 pub fn daemon_running() -> Result<bool> {
     use fs2::FileExt;
     let lock = daemon_lock()?;
-    match lock.try_lock_exclusive() {
+    // Polling commands can probe together. Only the worker holds an exclusive lock.
+    match FileExt::try_lock_shared(&lock) {
         Ok(()) => {
             FileExt::unlock(&lock).map_err(|e| e.to_string())?;
             Ok(false)
