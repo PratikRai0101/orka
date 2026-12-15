@@ -38,12 +38,13 @@ npx thencee login --server https://api.thencee.com --ticket thencee_ticket_…
 - thencee gets the access of the assistant's connection: the same projects, and read-only unless the connection allows "Save changes from the thencee CLI".
 - `--label <text>` names this sign-in in the connection settings, up to 64 characters.
 - thencee keeps one sign-in. Signing in to another server or account needs `--replace`; the earlier credential is then revoked.
+- A sign-in to Orka Cloud keeps its address when you sign in again, even when the command names Orka Cloud's other address: `https://api.thencee.com`, or the former `https://api.tryorka.ai`. To move it to the other address, add `--replace` to a command that names it with `--server` or `THENCEE_SERVER`. Checkouts linked on the old address then need `thencee link` again.
 
-`thencee logout` revokes the credential on the server and removes it from this machine. Linked checkouts stay linked.
+`thencee logout` revokes the credential on the server and removes it from this machine. Linked checkouts stay linked; after a new sign-in at Orka Cloud's other address, they need `thencee link` again.
 
 ## Cloud sandboxes and CI
 
-Set `THENCEE_TOKEN` to a credential (`thencee_cli_…`) and, for any server other than Orka Cloud, `THENCEE_SERVER` to its origin. The variable takes precedence over the stored sign-in, and `logout` doesn't revoke it. Without `THENCEE_SERVER`, thencee refuses the token when this machine is signed in to another server or the checkout is linked on one. When nothing on this machine names a server, the token goes to Orka Cloud, and thencee says so on stderr; set `THENCEE_SERVER` for a credential from a self-hosted server.
+Set `THENCEE_TOKEN` to a credential (`thencee_cli_…`) and, for any server other than Orka Cloud, `THENCEE_SERVER` to its origin. The variable takes precedence over the stored sign-in, and `logout` doesn't revoke it. Without `THENCEE_SERVER`, thencee refuses the token when this machine is signed in to another server or the checkout is linked on one. Orka Cloud's former address, `https://api.tryorka.ai`, doesn't count as another server here: the token goes to the Orka Cloud address that the checkout, or else the sign-in, uses. When nothing on this machine names a server, the token goes to Orka Cloud, and thencee says so on stderr; set `THENCEE_SERVER` for a credential from a self-hosted server.
 
 thencee never prints a credential. In a sandbox an assistant can also run `thencee login` itself; without a keychain the credential is kept in `~/.thencee/credentials.json` for that sandbox.
 

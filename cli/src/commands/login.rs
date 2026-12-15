@@ -41,9 +41,9 @@ pub fn login(
             "That isn't a thencee ticket. Tickets start with thencee_ticket_; ask your assistant for one.",
         ));
     }
-    let server = match server {
-        Some(raw) => config::server(&raw)?,
-        None => credentials::server_variable()?.unwrap_or_else(|| config::DEFAULT_SERVER.into()),
+    let named = match server {
+        Some(raw) => Some(config::server(&raw)?),
+        None => credentials::server_variable()?,
     };
     let label = label.map(|label| label.trim().to_owned());
     if label
@@ -53,6 +53,17 @@ pub fn login(
         return Err(Error::usage("--label can be at most 64 characters."));
     }
     let mut config = config::load()?;
+    // Orka Cloud at either address is one service, so a sign-in there keeps
+    // its address, the former one included, unless --replace comes with
+    // --server or THENCEE_SERVER.
+    let moving = replace && named.is_some();
+    let wanted = named.unwrap_or_else(|| config::DEFAULT_SERVER.into());
+    let server = match &config.session {
+        Some(current) if !moving && config::same_service(&current.server, &wanted) => {
+            current.server.clone()
+        }
+        _ => wanted,
+    };
     if let Some(current) = &config.session {
         if current.server != server && !replace {
             return Err(Error::failed(format!(
@@ -126,7 +137,7 @@ pub fn login(
         if current.server == server && current.account_id != account && !replace {
             revoke_new();
             return Err(Error::failed(format!(
-                "thencee is signed in to {server} as account {} already, and this ticket was for account {account}. thencee signed the new sign-in out, so the ticket is used up. To switch accounts, ask your assistant for a new ticket and run `thencee login --ticket <ticket> --replace`.",
+                "thencee is signed in to {server} as account {} already, and this ticket was for account {account}. thencee signed the new sign-in out, so the ticket is used up. To switch accounts, ask your assistant for a new ticket and run `thencee login --ticket <ticket> --server {server} --replace`.",
                 current.account_id
             )));
         }

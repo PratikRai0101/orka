@@ -319,6 +319,38 @@ fn standalone_rejects_a_different_account_before_the_feed_is_read() {
     assert!(server.find("GET", "/v2/sync/pull").is_empty());
 }
 
+/// Orka Cloud's former address is still Orka Cloud: a sync the assistant asks
+/// for on one address runs with the sign-in at the other.
+#[test]
+fn a_sync_for_orka_cloud_takes_the_sign_in_at_either_address() {
+    let (former, current) = ("https://api.tryorka.ai", "https://api.thencee.com");
+    for (signed_in, requested) in [(former, current), (current, former)] {
+        let home = Home::new();
+        home.sign_in(signed_in, json!({"projectIds":[PROJECT]}));
+        let checkout = Checkout::new("work", None);
+        std::fs::write(
+            home.state("links.json"),
+            json!({"links":[{"root":checkout.root,"server":signed_in,"accountId":ACCOUNT,"projectId":PROJECT,"projectName":"Work","linkedAt":"2026-12-09T00:00:00Z"}]})
+                .to_string(),
+        )
+        .unwrap();
+        // The error names the address the sync went to.
+        let run = home.run_with(
+            &checkout.root,
+            &[
+                "sync",
+                "--json",
+                "--server",
+                requested,
+                "--account",
+                ACCOUNT,
+            ],
+            &CLOSED_PROXY,
+        );
+        run.fails_with("failed", &format!("Can't reach {signed_in}."));
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_terminal_can_approve_the_reported_exact_desktop_version_once() {

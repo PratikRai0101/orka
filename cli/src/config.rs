@@ -169,6 +169,19 @@ pub fn server(raw: &str) -> Result<String> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
+/// Whether `server` is Orka Cloud, at its address or its former one, as the
+/// desktop app's `db::is_managed_origin` decides. Sign-ins and checkouts saved
+/// on the former address keep it.
+pub fn is_cloud(server: &str) -> bool {
+    matches!(server, DEFAULT_SERVER | "https://api.tryorka.ai")
+}
+
+/// Whether two servers are one service: the same address, or Orka Cloud at
+/// either of its addresses.
+pub fn same_service(left: &str, right: &str) -> bool {
+    left == right || (is_cloud(left) && is_cloud(right))
+}
+
 /// One checkout bound to a project.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -264,6 +277,17 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn orka_cloud_is_one_service_at_either_address() {
+        const FORMER: &str = "https://api.tryorka.ai";
+        const OTHER: &str = "https://orka.example.com";
+        assert!(is_cloud(DEFAULT_SERVER) && is_cloud(FORMER));
+        assert!(!is_cloud(OTHER) && !is_cloud("https://app.thencee.com"));
+        assert!(same_service(FORMER, DEFAULT_SERVER));
+        assert!(same_service(OTHER, OTHER));
+        assert!(!same_service(OTHER, DEFAULT_SERVER) && !same_service(FORMER, OTHER));
     }
 
     #[test]

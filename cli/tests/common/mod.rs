@@ -230,6 +230,16 @@ pub fn canonical(path: &Path) -> PathBuf {
     }
 }
 
+/// Variables that send every HTTPS request to a closed port on this machine,
+/// so a run that reaches for Orka Cloud fails naming the address it tried,
+/// and never leaves the machine.
+pub const CLOSED_PROXY: [(&str, &str); 4] = [
+    ("HTTPS_PROXY", "http://127.0.0.1:9"),
+    ("https_proxy", "http://127.0.0.1:9"),
+    ("NO_PROXY", ""),
+    ("no_proxy", ""),
+];
+
 /// Keeps your proxy from a run of thencee, where it would stand between
 /// thencee and the test's servers on this machine.
 pub fn without_proxy(command: &mut Command) -> &mut Command {

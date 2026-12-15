@@ -152,7 +152,7 @@ pub(super) fn scope(signed: &mut Signed, options: &SyncOptions) -> Result<(Strin
     if options
         .server
         .as_ref()
-        .is_some_and(|wanted| wanted != &server)
+        .is_some_and(|wanted| !config::same_service(wanted, &server))
     {
         return Err(mismatch(
             "Thencee is signed in to a different server. Switch to the requested server first.",
