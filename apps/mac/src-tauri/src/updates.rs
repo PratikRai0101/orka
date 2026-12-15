@@ -362,7 +362,7 @@ pub fn open_update_changelog(version: String) -> Result<()> {
     }
     let status = Command::new("/usr/bin/open")
         .arg(format!(
-            "https://github.com/whysosaket/orka/releases/tag/v{version}"
+            "https://github.com/quaylabshq/thencee/releases/tag/v{version}"
         ))
         .status()
         .map_err(|error| error.to_string())?;

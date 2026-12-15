@@ -180,7 +180,7 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          ORKA_UPDATE_FEED_URL: ${{ vars.ORKA_UPDATE_FEED_URL || 'https://raw.githubusercontent.com/whysosaket/orka/desktop-updates/macos.json' }}
+          ORKA_UPDATE_FEED_URL: ${{ vars.ORKA_UPDATE_FEED_URL || 'https://raw.githubusercontent.com/quaylabshq/thencee/desktop-updates/macos.json' }}
           ORKA_UPDATE_PUBLIC_KEY: ${{ vars.ORKA_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail

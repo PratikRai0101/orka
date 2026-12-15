@@ -4,7 +4,7 @@ The public repository owns its desktop checks and builds. Checks and Security ch
 
 ## Build from GitHub
 
-1. Open [On-demand macOS build](https://github.com/whysosaket/orka/actions/workflows/release.yml).
+1. Open [On-demand macOS build](https://github.com/quaylabshq/thencee/actions/workflows/release.yml).
 2. Click **Run workflow** on `main`.
 3. Choose Apple Silicon (`aarch64-apple-darwin`), Intel (`x86_64-apple-darwin`), or universal, then select the signing mode.
 4. Download the artifact from the completed run.
@@ -12,10 +12,10 @@ The public repository owns its desktop checks and builds. Checks and Security ch
 The default development mode needs no Apple credentials. It produces an unsigned DMG containing an ad-hoc signed app. Downloads contain a DMG, `Orka.app.tar.gz` preserving modes and symlinks, `build.json` recording the source and options, and `SHA256SUMS`. Artifacts expire after seven days; no GitHub Release is published automatically.
 
 ```sh
-gh workflow run release.yml --repo whysosaket/orka --ref main \
+gh workflow run release.yml --repo quaylabshq/thencee --ref main \
   -f target=aarch64-apple-darwin -f signing=development
-gh run list --repo whysosaket/orka --workflow release.yml --limit 5
-gh run download RUN_ID --repo whysosaket/orka
+gh run list --repo quaylabshq/thencee --workflow release.yml --limit 5
+gh run download RUN_ID --repo quaylabshq/thencee
 ```
 
 The workflow runs only from `main`, allows one active build, caches dependencies, and has a 60-minute timeout. Development builds use the `macos-development` environment. `ORKA_CLOUD_URL` defaults to `https://api.tryorka.ai` and must be an HTTPS URL without credentials, query, or fragment.

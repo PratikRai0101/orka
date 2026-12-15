@@ -25,8 +25,10 @@ on:
         type: string
 permissions: {}
 jobs:
+  # Match the repository by ID, which survives renames. 1440041279 is
+  # quaylabshq/thencee, formerly quaylabshq/orka.
   dispatch-stage:
-    if: github.event_name == 'release' && github.repository == 'quaylabshq/orka'
+    if: github.event_name == 'release' && github.repository_id == '1440041279'
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -109,9 +111,14 @@ jobs:
                 Buffer.from(releaseBody.trim()).subarray(0, 4000), { stream: true }
               ).trimEnd()
             : '';
+          // The managed API accepts update archives only under the repository's
+          // earlier name, which GitHub redirects here. That holds while nobody
+          // creates a new quaylabshq/orka. Promotion compares this address with
+          // the staged one, so switch to this repository's name only once the
+          // API accepts both names and no staged release waits for promotion.
           writeFileSync('release.json', JSON.stringify({
             version, notes,
-            url: `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/v${version}/Orka-update.zip`,
+            url: `https://github.com/quaylabshq/orka/releases/download/v${version}/Orka-update.zip`,
             sha256: createHash('sha256').update(archive).digest('hex'), size: archive.length,
             architectures: ['arm64', 'x86_64'], minimumMacOS: process.env.ORKA_MIN_MACOS + (process.env.ORKA_MIN_MACOS.split('.').length === 2 ? '.0' : ''),
             dataEpoch: Number(process.env.ORKA_EPOCH)
@@ -180,7 +187,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: Submit signed draft to Releases
-        if: inputs.operation == 'stage' && github.repository == 'quaylabshq/orka'
+        if: inputs.operation == 'stage' && github.repository_id == '1440041279'
         run: |
           set -euo pipefail
           if ! token=$(curl --fail --silent --show-error --max-time 15 \
@@ -198,6 +205,10 @@ jobs:
             --data-binary "@$RUNNER_TEMP/desktop-release/Orka-update-manifest.json" \
             'https://api.tryorka.ai/v2/desktop-updates/automation/stage'); then
             echo '::error::The managed release API could not be reached. The signed manifest is available in this run. Re-run staging when the API is reachable.'
+            exit 1
+          fi
+          if [[ "$status" == 401 || "$status" == 403 ]]; then
+            echo "::error::The managed release API refused this repository's staging token (HTTP $status). Until the API accepts quaylabshq/thencee, import this run's signed manifest under Releases in the Dashboard."
             exit 1
           fi
           if [[ "$status" != 2[0-9][0-9] ]]; then
