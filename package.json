@@ -11,7 +11,7 @@
     "dev:profile": "bun scripts/dev-profile.ts",
     "build": "bun run --cwd apps/mac build",
     "native:test": "cargo test --manifest-path apps/mac/src-tauri/Cargo.toml -- --test-threads=1",
-    "package:local": "bun run mac -- --debug --bundles app --config src-tauri/tauri.test.conf.json && mkdir -p artifacts && scripts/make-installer.sh apps/mac/src-tauri/target/debug/bundle/macos/Orka.app artifacts/Portable-Workspace-local.dmg",
+    "package:local": "bun run mac -- --debug --bundles app --config src-tauri/tauri.test.conf.json && mkdir -p artifacts && scripts/make-installer.sh apps/mac/src-tauri/target/debug/bundle/macos/Thencee.app artifacts/Thencee-local.dmg",
     "mac": "bun run --cwd apps/mac tauri build",
     "test:native-smoke": "bun scripts/native-smoke.ts",
     "test:profiles": "cargo build --manifest-path apps/mac/src-tauri/Cargo.toml && bun scripts/profile-e2e.ts",

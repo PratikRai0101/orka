@@ -141,7 +141,7 @@ export function shareStatus(facts: ShareFacts): ShareStatus {
     case "queued":
       return phase.unsupported
         ? status(
-            "Waiting for Orka update",
+            "Waiting for Thencee update",
             "Not supported yet",
             "warning",
             "warning",

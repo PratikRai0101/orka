@@ -28,7 +28,7 @@ const TEAM_ITEM: &str = "The team already has this item.";
 /// A skill Orka installed from Only me items stays theirs: saving it here would
 /// copy it into whichever account is signed in.
 const DELIVERED: &str =
-    "Orka installed this skill from Only me items saved on another Mac, so it isn’t saved again from here.";
+    "Thencee installed this skill from Only me items saved on another Mac, so it isn’t saved again from here.";
 /// The next sync publishes the item for the first time, and the team's copy
 /// then replaces an Only me copy saved now.
 const WAITING: &str =
@@ -345,7 +345,7 @@ fn one_space(capabilities: &Value) -> bool {
 
 fn outdated(sources: &str) -> String {
     format!(
-        "This Orka service doesn’t support Only me copies of {sources} sessions yet. Update the service and try again."
+        "This Thencee service doesn’t support Only me copies of {sources} sessions yet. Update the service and try again."
     )
 }
 

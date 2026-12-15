@@ -82,7 +82,7 @@ export function ProjectSharingChoices({
       {context === "setup" && <legend>Share from this Mac</legend>}
       {context === "setup" && (
         <p id={`${id}-help`} className="project-sharing-help">
-          Share individual snapshots from an item’s menu or with the Orka
+          Share individual snapshots from an item’s menu or with the Thencee
           plugin.
         </p>
       )}
@@ -116,7 +116,7 @@ export function ProjectSharingChoices({
           role="status"
         >
           Automatic sharing is off. Only snapshots you explicitly share from
-          Orka or through the plugin will be sent.
+          Thencee or through the plugin will be sent.
         </p>
       )}
     </fieldset>

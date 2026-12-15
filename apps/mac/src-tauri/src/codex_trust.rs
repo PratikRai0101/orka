@@ -134,7 +134,7 @@ pub fn classify(root: &Path, listed: &Value, config: &Value) -> Trust {
             }) {
                 Trust::Trusted
             } else {
-                Trust::Unknown("Codex did not load every Orka hook event".into())
+                Trust::Unknown("Codex did not load every Thencee hook event".into())
             }
         } else {
             Trust::Unknown("Codex reported an unrecognized hook trust status".into())
@@ -143,7 +143,7 @@ pub fn classify(root: &Path, listed: &Value, config: &Value) -> Trust {
     match folder_trust(root, config) {
         Some("untrusted") => Trust::FolderUntrusted,
         Some("trusted") => {
-            Trust::Unknown("Codex trusts this folder but did not load Orka's hooks".into())
+            Trust::Unknown("Codex trusts this folder but did not load Thencee's hooks".into())
         }
         _ => Trust::FolderNotTrusted,
     }
@@ -280,7 +280,7 @@ fn source_folder(
         .find(|(source, _)| {
             source["sourceId"].as_str().or(source["id"].as_str()) == Some(source_id)
         })
-        .ok_or("Reconnect this folder in Orka before setting up its Codex hooks")?;
+        .ok_or("Reconnect this folder in Thencee before setting up its Codex hooks")?;
     if folder_token(&root)? != token {
         return Err(
             "The connected folder changed. Review the folder in Settings and try again.".into(),
@@ -321,7 +321,7 @@ pub fn approve_hooks(
         match approve(&mut rpc, &root, &original, &executable, &verify_folder) {
             Err(Write::Conflict) if attempt == 0 => continue,
             Err(Write::Conflict) => {
-                return Err("Codex settings changed while Orka was saving. Try again.".into())
+                return Err("Codex settings changed while Thencee was saving. Try again.".into())
             }
             Err(Write::Failed(error)) => return Err(error),
             Ok(trust) => return Ok(trust.to_json()),
@@ -364,7 +364,7 @@ impl From<&str> for Write {
     }
 }
 
-const MANUAL: &str = "This Codex version can't be updated by Orka. Update Codex, or run codex in this folder, trust it, and approve Orka's hooks in /hooks.";
+const MANUAL: &str = "This Codex version can't be updated by Thencee. Update Codex, or run codex in this folder, trust it, and approve Thencee's hooks in /hooks.";
 
 fn approve(
     rpc: &mut native::Rpc,
@@ -422,7 +422,8 @@ fn refuse_untrusted(
 ) -> std::result::Result<(), Write> {
     if explicitly_untrusted(root, original, config) {
         return Err(
-            "This folder or a parent is marked untrusted in Codex. Orka won't change that.".into(),
+            "This folder or a parent is marked untrusted in Codex. Thencee won't change that."
+                .into(),
         );
     }
     Ok(())

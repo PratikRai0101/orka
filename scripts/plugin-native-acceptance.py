@@ -45,6 +45,8 @@ decision_source, unrelated_source, root_decision, folder_decision, selected_memo
 )
 handoff_mode = "available"
 handoff_prepared = False
+# The assistants /v2/instance offers Hosted MCP for, while a check sets them.
+hosted_assistants = None
 if service_fixture:
     uid = service_fixture["accounts"][0]["id"]
     pid = service_fixture["projectId"]
@@ -323,7 +325,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 self.respond(message)
         elif self.path == "/v2/instance":
-            self.respond({"desktopConnector": desktop_connector_capability, "inbox": 1, "productFeedback": feedback_capability})
+            instance = {"desktopConnector": desktop_connector_capability, "inbox": 1, "productFeedback": feedback_capability}
+            if hosted_assistants is not None:
+                instance.update(
+                    version=1, auth={}, mode="self-hosted", hostedMcp=1,
+                    hostedMcpServer={"url": origin + "/mcp/hosted", "localAssistants": hosted_assistants},
+                )
+            self.respond(instance)
         elif self.path == "/v2/projects/capabilities":
             self.respond({"deviceHardware": 0, "selectedSharing": 1})
         elif self.path == "/v2/devices":
@@ -737,6 +745,72 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             entry = registered["mcp"]["servers"]["orka"]
             assert entry == {"type": "local", "command": bridge}, registered
             print("OpenCode registered the native bridge")
+
+            # Orka's own install and update, as Settings runs them, with this CLI.
+            def opencode_setup(operation):
+                result = subprocess.run(
+                    [str(BINARY), "--orka-test"],
+                    input=compact({"action": "opencode-plugin", "operation": operation}),
+                    text=True, capture_output=True, timeout=120,
+                    env=dict(env, **cli_env, ORKA_TEST_OPENCODE=str(options.opencode.absolute())),
+                )
+                assert result.returncode == 0, (operation, result.stdout, result.stderr)
+                return json.loads(result.stdout)
+
+            def opencode_servers():
+                return json.loads((config / "opencode/opencode.json").read_text())["mcp"]["servers"]
+
+            hosted = origin + "/mcp/hosted"
+            sidecar = config / "opencode/plugins/orka/orka-hook.json"
+            remote = {"type": "remote", "url": hosted}
+            # The service offers Hosted MCP for OpenCode: Install moves the local
+            # bridge above, which runs this Orka, to the remote server.
+            hosted_assistants = ["opencode"]
+            status = opencode_setup("install")
+            assert (status["status"], status.get("transport")) == ("installed", "hosted"), status
+            assert opencode_servers()["orka"] == remote, opencode_servers()
+            assert json.loads(sidecar.read_text())["url"] == hosted
+            assert opencode_setup("status")["status"] == "up_to_date"
+            # Settings says how OpenCode connects only while its `orka` server is
+            # Orka's, so not once the person deletes it.
+            opencode_json = config / "opencode/opencode.json"
+            opencode_json.write_text(json.dumps({"mcp": {"servers": {}}}))
+            status = opencode_setup("status")
+            assert status["status"] == "up_to_date" and "transport" not in status, status
+            opencode_json.write_text(json.dumps({"mcp": {"servers": {"orka": remote}}}))
+            assert opencode_setup("status").get("transport") == "hosted"
+            # Another server at the same URL, then the service stops offering it.
+            result = subprocess.run(
+                [str(options.opencode.absolute()), "mcp", "add", "--global", "thencee", "--url", hosted],
+                cwd=project, text=True, capture_output=True, timeout=60, env=cli_env,
+            )
+            assert result.returncode == 0, (result.stdout, result.stderr)
+            hosted_assistants = ["codex"]
+            status = opencode_setup("update")
+            moved = (status["status"], status.get("transport"), status.get("transportChanged"))
+            assert moved == ("updated", "local", True), status
+            assert opencode_servers() == {"orka": entry, "thencee": remote}, opencode_servers()
+            assert "url" not in json.loads(sidecar.read_text())
+            # It offers it again, but `thencee` already reaches it.
+            hosted_assistants = ["opencode"]
+            status = opencode_setup("update")
+            assert status["status"] == "error" and "“thencee”" in status["message"], status
+            assert opencode_servers() == {"orka": entry, "thencee": remote}, opencode_servers()
+            # Without `thencee`, Orka moves it. After Remove, which OpenCode can't
+            # take the server away for, Orka has no record of adding it, so an
+            # install for a service that no longer offers it stops there.
+            opencode_json.write_text(json.dumps({"mcp": {"servers": {"orka": entry}}}))
+            status = opencode_setup("update")
+            assert (status["status"], status.get("transportChanged")) == ("updated", True), status
+            assert opencode_setup("remove")["status"] == "not_installed"
+            hosted_assistants = ["codex"]
+            left = opencode_json.read_text()
+            status = opencode_setup("install")
+            assert status["status"] == "install_error" and "“orka”" in status["message"], status
+            assert opencode_json.read_text() == left and json.loads(left)["mcp"]["servers"]["orka"] == remote
+            assert not sidecar.exists()
+            hosted_assistants = None
+            print("Orka moved OpenCode between Hosted MCP and the native bridge with its CLI")
         if options.agy:
             result = subprocess.run(
                 [str(options.agy.absolute()), "mcp", "add", "orka", *bridge],

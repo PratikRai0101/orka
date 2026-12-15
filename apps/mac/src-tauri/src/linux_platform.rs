@@ -35,7 +35,7 @@ pub(crate) mod background {
     pub(crate) fn configure(enabled: bool) -> Result<()> {
         if !package_installed() {
             return if enabled {
-                Err("Install the Orka package to enable background sync.".into())
+                Err("Install the Thencee package to enable background sync.".into())
             } else {
                 Ok(())
             };
@@ -45,7 +45,7 @@ pub(crate) mod background {
             return systemctl(&["disable", "--now", &unit])
                 .then_some(())
                 .ok_or_else(|| {
-                    "Couldn’t disable Orka background sync for this login session.".into()
+                    "Couldn’t disable Thencee background sync for this login session.".into()
                 });
         }
         if !systemctl(&["is-active", "--quiet", SESSION]) {
@@ -58,7 +58,7 @@ pub(crate) mod background {
         if !was_enabled {
             let _ = systemctl(&["disable", "--now", &unit]);
         }
-        Err("Couldn’t start Orka background sync in this login session.".into())
+        Err("Couldn’t start Thencee background sync in this login session.".into())
     }
 
     pub(crate) fn start_registered() -> bool {

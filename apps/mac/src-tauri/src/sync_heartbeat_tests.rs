@@ -1204,12 +1204,12 @@ fn a_failing_heartbeat_is_noted_once_with_only_how_it_failed() {
     assert_eq!(
         noted.map(|line| line.unwrap_or_default()),
         [
-            "Orka sync heartbeat failed: the service answered 400",
+            "Thencee sync heartbeat failed: the service answered 400",
             "",
-            "Orka sync heartbeat failed: this Mac is offline",
+            "Thencee sync heartbeat failed: this Mac is offline",
             "",
-            "Orka sync heartbeat failed: on this Mac",
-            "Orka sync heartbeat: sent again",
+            "Thencee sync heartbeat failed: on this Mac",
+            "Thencee sync heartbeat: sent again",
             "",
         ]
     );

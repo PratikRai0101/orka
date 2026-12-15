@@ -64,7 +64,7 @@ const RECORD_FILE: &str = "copies.json";
 /// lose the copies other profiles recorded. The error goes on to say where the
 /// record is.
 pub(crate) const UNREADABLE_RECORD: &str =
-    "Orka can’t read its record of the Only me skills in this folder, so it holds back the skills there.";
+    "Thencee can’t read its record of the Only me skills in this folder, so it holds back the skills there.";
 
 /// `UNREADABLE_RECORD` for the record at `location`: its file, or the `.git`
 /// of a checkout whose Git folder can't be found.
@@ -382,17 +382,17 @@ pub(crate) fn failed_skill(source: &str) -> Option<&str> {
 /// Why a listed skill didn't arrive, as a person reads it.
 fn didnt_arrive(error: &str) -> String {
     if let Some(location) = error.strip_prefix(UNREADABLE_RECORD) {
-        return format!("Orka can’t read its record of the Only me skills in this folder, so it doesn’t install this one.{location}");
+        return format!("Thencee can’t read its record of the Only me skills in this folder, so it doesn’t install this one.{location}");
     }
     match error {
-        "Skill exceeds size limits" => "This Only me skill is larger than Orka can install.",
+        "Skill exceeds size limits" => "This Only me skill is larger than Thencee can install.",
         "Skill is missing SKILL.md" => {
-            "This Only me skill has no SKILL.md, so Orka can’t install it."
+            "This Only me skill has no SKILL.md, so Thencee can’t install it."
         }
         error if error == packages::env_file_error() => {
-            "This Only me skill holds a secrets file, which Orka doesn’t install."
+            "This Only me skill holds a secrets file, which Thencee doesn’t install."
         }
-        _ => "Orka couldn’t install this Only me skill on this Mac.",
+        _ => "Thencee couldn’t install this Only me skill on this Mac.",
     }
     .to_owned()
 }
@@ -448,7 +448,7 @@ async fn deliver_skills(
                 if ledger.contains_key(id) {
                     kept.insert(id.to_owned());
                 }
-                eprintln!("Orka Only me delivery: {error}");
+                eprintln!("Thencee Only me delivery: {error}");
                 failures.push((source, didnt_arrive(&error)));
             }
         }
@@ -798,7 +798,7 @@ fn exclude_copies(ledger: &Map<String, Value>) {
             continue;
         }
         if let Err(error) = exclude(root, &copies) {
-            eprintln!("Orka Only me delivery: {}: {error}", root.display());
+            eprintln!("Thencee Only me delivery: {}: {error}", root.display());
         }
     }
 }
@@ -817,13 +817,13 @@ pub(crate) fn protect_copies() {
         let _held = hold()?;
         let ledger = read_ledger()?;
         for (root, error) in write_records(&ledger, &ledger)? {
-            eprintln!("Orka Only me delivery: {}: {error}", root.display());
+            eprintln!("Thencee Only me delivery: {}: {error}", root.display());
         }
         exclude_copies(&ledger);
         Ok(())
     });
     if let Err(error) = protected {
-        eprintln!("Orka Only me delivery: {error}");
+        eprintln!("Thencee Only me delivery: {error}");
     }
 }
 
@@ -959,7 +959,7 @@ fn known_copies() -> std::sync::Arc<Map<String, Value>> {
         }
     }
     let ledger = std::sync::Arc::new(ledger_file().unwrap_or_else(|error| {
-        eprintln!("Orka Only me delivery: {error}; treating it as empty");
+        eprintln!("Thencee Only me delivery: {error}; treating it as empty");
         Map::new()
     }));
     *last = Some((stamp, ledger.clone()));
@@ -972,7 +972,7 @@ fn known_copies() -> std::sync::Arc<Map<String, Value>> {
 /// record holds back what it named, and no copy goes there.
 fn write_ledger(previous: &Map<String, Value>, ledger: &Map<String, Value>) -> Result<()> {
     for (root, error) in write_records(previous, ledger)? {
-        eprintln!("Orka Only me delivery: {}: {error}", root.display());
+        eprintln!("Thencee Only me delivery: {}: {error}", root.display());
     }
     save_ledger(ledger)
 }

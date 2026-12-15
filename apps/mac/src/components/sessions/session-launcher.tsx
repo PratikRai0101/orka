@@ -2,6 +2,7 @@ import { productAction } from "../platform/desktop-usage.js";
 import React, {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -98,6 +99,7 @@ export function SessionLauncher({
   ]);
   const [state, setState] = useState<{
     key: string;
+    refresh: number;
     options?: SessionLaunchOption[];
     error?: string;
   } | null>(null);
@@ -112,8 +114,11 @@ export function SessionLauncher({
   } | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const restoreMenuFocus = useRef(false);
   const hints = useId();
   const current = state?.key === key ? state : null;
+  const checking = current?.refresh !== refresh;
   const options = current?.options ?? [];
   const defaultOption =
     options.find((option) => option.isDefault) ?? options[0];
@@ -187,21 +192,34 @@ export function SessionLauncher({
       id: resource.resourceId,
     }).then(
       (options) => {
-        if (!cancelled)
+        if (!cancelled) {
+          restoreMenuFocus.current =
+            Array.isArray(options) &&
+            document.activeElement === retryRef.current;
           setState(
             Array.isArray(options)
-              ? { key, options }
-              : { key, error: "Invalid launch options" },
+              ? { key, refresh, options }
+              : { key, refresh, error: "Invalid launch options" },
           );
+        }
       },
       (error) => {
-        if (!cancelled) setState({ key, error: String(error) });
+        if (!cancelled) setState({ key, refresh, error: String(error) });
       },
     );
     return () => {
       cancelled = true;
     };
   }, [key, resource.resourceId, refresh, tool]);
+
+  useLayoutEffect(() => {
+    if (!restoreMenuFocus.current) return;
+    restoreMenuFocus.current = false;
+    const target = menu.current?.querySelector<HTMLButtonElement>(
+      '[role="menuitem"]:not(:disabled)',
+    );
+    (target ?? triggerRef.current)?.focus();
+  }, [state]);
 
   const antigravityHint = (destination: SessionDestination) =>
     destination === "iterm2"
@@ -291,7 +309,7 @@ export function SessionLauncher({
         className="session-launcher-popover"
         onOpenChange={(open) => {
           if (open) productAction()("session_launcher_opened");
-          if (open && current) setRefresh((value) => value + 1);
+          if (open && current && !checking) setRefresh((value) => value + 1);
         }}
         trigger={
           <IconButton
@@ -348,7 +366,31 @@ export function SessionLauncher({
                 />
               ))}
             </div>
-          ) : current.error ? null : (
+          ) : current.error ? (
+            <>
+              <p
+                className="session-launcher-status"
+                role={checking ? "status" : "alert"}
+              >
+                {checking
+                  ? "Checking compatible apps…"
+                  : "Couldn’t check compatible apps."}
+              </p>
+              <Button
+                ref={retryRef}
+                variant="tertiary"
+                size="sm"
+                role="menuitem"
+                aria-disabled={checking || undefined}
+                data-keep-open
+                onClick={() => {
+                  if (!checking) setRefresh((value) => value + 1);
+                }}
+              >
+                Retry checking apps
+              </Button>
+            </>
+          ) : (
             <>
               {visibleOptions.map(renderOption)}
               {forkOptions.length > 0 && (

@@ -388,7 +388,7 @@ fn install_explains_what_stops_it_and_writes_nothing() {
     assert_eq!(
         message(&s),
         format!(
-            "Pi already has an extension at {} that Orka didn’t install. Move it away, then try again.",
+            "Pi already has an extension at {} that Thencee didn’t install. Move it away, then try again.",
             extension.display()
         )
     );
@@ -407,7 +407,7 @@ fn install_explains_what_stops_it_and_writes_nothing() {
     assert_eq!(
         message(&s),
         format!(
-            "Orka won’t write into {}, because it’s a link or a file, not a folder. Move it away, then try again.",
+            "Thencee won’t write into {}, because it’s a link or a file, not a folder. Move it away, then try again.",
             s.agent.join("extensions/orka").display()
         )
     );
@@ -476,7 +476,7 @@ fn linked_skills_and_extensions_folders_are_followed_only_to_the_persons_folders
         assert_eq!(
             result.message.unwrap(),
             format!(
-                "Orka won’t write into {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
+                "Thencee won’t write into {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
                 s.agent.join("extensions").display()
             )
         );
@@ -628,7 +628,7 @@ fn remove_deletes_only_unchanged_files_and_the_connector_orka_registered() {
     let failing = Pi::new(Some(broken), false, s.agent.clone(), ORKA, "default").unwrap();
     assert_eq!(
         failing.remove().err().as_deref(),
-        Some("Pi couldn’t remove Orka’s connector. Check that Pi opens, then try again.")
+        Some("Pi couldn’t remove Thencee’s connector. Check that Pi opens, then try again.")
     );
     assert!(s.agent.join(SIDECAR).is_file());
     assert_eq!(s.sidecar()["connected"], true);
@@ -655,7 +655,7 @@ fn remove_fails_with_its_reason_when_the_extension_folder_became_a_link() {
     assert_eq!(
         pi.remove().err().unwrap(),
         format!(
-            "Orka won’t delete files in {}, because it’s a link or a file, not a folder. Move it away, then try again.",
+            "Thencee won’t delete files in {}, because it’s a link or a file, not a folder. Move it away, then try again.",
             s.agent.join("extensions/orka").display()
         )
     );
@@ -708,7 +708,10 @@ fn an_update_after_a_failed_remove_registers_the_connector_again() {
     assert!(s.calls()[2].contains("|mcp add orka "));
     assert_eq!(
         pi.registered(),
-        Some(Some(vec![ORKA.into(), "--orka-plugin".into()]))
+        Some(Some(Connector::Local(vec![
+            ORKA.into(),
+            "--orka-plugin".into()
+        ])))
     );
     assert_eq!(s.sidecar()["connected"], true);
     assert_eq!(pi.inspect(None).status, Status::UpToDate);
@@ -731,7 +734,7 @@ fn a_connector_pi_removed_before_failing_is_registered_again() {
 
     assert_eq!(
         removed.err().as_deref(),
-        Some("Pi couldn’t remove Orka’s connector. Check that Pi opens, then try again.")
+        Some("Pi couldn’t remove Thencee’s connector. Check that Pi opens, then try again.")
     );
     assert_eq!(pi.registered(), None);
     assert_ne!(s.sidecar()["connected"], true);
@@ -739,7 +742,10 @@ fn a_connector_pi_removed_before_failing_is_registered_again() {
     assert_eq!(pi.check_or_update(true, None).status, Status::Updated);
     assert_eq!(
         pi.registered(),
-        Some(Some(vec![ORKA.into(), "--orka-plugin".into()]))
+        Some(Some(Connector::Local(vec![
+            ORKA.into(),
+            "--orka-plugin".into()
+        ])))
     );
 }
 
@@ -829,7 +835,7 @@ fn a_linked_folder_never_leads_into_another_assistants_folder() {
         assert_eq!(
             result.message.unwrap(),
             format!(
-                "Orka won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
+                "Thencee won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
                 link.display()
             )
         );

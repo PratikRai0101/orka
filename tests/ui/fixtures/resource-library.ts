@@ -491,7 +491,7 @@ export async function resourceLibraryFixture(
               options.privateCloudOutdated &&
               input.resourceId === "session-opencode"
             )
-              throw "This Orka service doesn’t support Only me copies of OpenCode sessions yet. Update the service and try again.";
+              throw "This Thencee service doesn’t support Only me copies of OpenCode sessions yet. Update the service and try again.";
             return {
               title: "Private session notes",
               snapshotHash: input.includeToolCalls ? "with-tools" : "no-tools",

@@ -209,7 +209,7 @@ test("loads candidates, preselects recommended memories, toggles bulk actions, a
   const copyBtn = screen.getByRole("button", { name: "Copy link" });
   await waitFor(() => expect(document.activeElement).toBe(copyBtn));
   expect(screen.getByRole("status").textContent).toBe(
-    "Copy this link before closing. Orka cannot show it again.",
+    "Copy this link before closing. Thencee cannot show it again.",
   );
 
   expect(
@@ -256,7 +256,7 @@ test("reuses exact requestId on UNCONFIRMED retry and mints a fresh requestId af
       attempt += 1;
       if (attempt <= 2) {
         throw new Error(
-          "Your Orka service didn’t confirm this handoff. Try again to get its link.",
+          "Your Thencee service didn’t confirm this handoff. Try again to get its link.",
         );
       }
       return defaultReceipt(String(input.requestId));
@@ -305,7 +305,7 @@ test("shares current skill versions by default and creates a new request after c
       createInputs.push(input);
       if (createInputs.length === 1)
         throw {
-          message: "Your Orka service didn’t confirm this handoff.",
+          message: "Your Thencee service didn’t confirm this handoff.",
           preserveRequestId: true,
         };
       return defaultReceipt(String(input.requestId), { skillCount: 0 });
@@ -334,7 +334,7 @@ test("shares current skill versions by default and creates a new request after c
     expect.objectContaining({ includeSkills: true }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
-  await screen.findByText("Your Orka service didn’t confirm this handoff.");
+  await screen.findByText("Your Thencee service didn’t confirm this handoff.");
   expect(createInputs[0].skillVersions).toEqual({
     "skill-a": "webhooks-version",
     "skill-b": "delivery-version",
@@ -414,7 +414,7 @@ test("renders distinct secret-blocked alert for HANDOFF_SECRET errors", async ()
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "handoff_candidates") return defaultCandidates;
     if (command === "create_handoff") {
-      throw "HANDOFF_SECRET: Orka found a secret it couldn’t remove from this handoff, so nothing was sent.";
+      throw "HANDOFF_SECRET: Thencee found a secret it couldn’t remove from this handoff, so nothing was sent.";
     }
     return {};
   });
@@ -511,7 +511,7 @@ test("handles an empty handoff after retrying the load", async () => {
 
 test("hands off an OpenCode session without claiming it has no tool calls", async () => {
   const outdated =
-    "This Orka service doesn’t support browser handoffs from OpenCode sessions yet. Update the service and try again.";
+    "This Thencee service doesn’t support browser handoffs from OpenCode sessions yet. Update the service and try again.";
   const seenRequestIds: string[] = [];
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "handoff_candidates")
@@ -871,7 +871,7 @@ test("reuses requestId if memory is toggled off and back on, but mints fresh req
       attempt += 1;
       if (attempt === 1) {
         throw new Error(
-          "Your Orka service didn’t confirm this handoff. Try again to get its link.",
+          "Your Thencee service didn’t confirm this handoff. Try again to get its link.",
         );
       }
       if (attempt === 2) {
@@ -1079,7 +1079,7 @@ test("uses explicit bridge retry disposition and preserves requestId for retryab
         throw {
           kind: "general",
           message:
-            "The Orka service returned an unexpected handoff link. Nothing was opened.",
+            "The Thencee service returned an unexpected handoff link. Nothing was opened.",
           preserveRequestId: true,
         };
       }
@@ -1087,7 +1087,7 @@ test("uses explicit bridge retry disposition and preserves requestId for retryab
         throw "You reached the hourly limit for new handoffs. Try again later.";
       }
       if (attempt === 4) {
-        throw "The Orka service returned an unexpected handoff link. Nothing was opened.";
+        throw "The Thencee service returned an unexpected handoff link. Nothing was opened.";
       }
       if (attempt === 5) {
         // Invalid client receipt URL after invoke resolves must also preserve requestId
@@ -1180,7 +1180,7 @@ test("classifies legacy stripped 400 strings and plain message objects without r
       if (attempt === 4) {
         throw {
           message:
-            "The Orka service returned an unexpected handoff link. Nothing was opened.",
+            "The Thencee service returned an unexpected handoff link. Nothing was opened.",
         };
       }
       return defaultReceipt(input.requestId);

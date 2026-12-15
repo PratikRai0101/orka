@@ -1171,14 +1171,14 @@ fn private_file(path: &Path, content: &[u8], mode: u32) -> Result<()> {
 pub(crate) fn warp_tab_config(script: &Path, root: &Path) -> String {
     let quoted = |value: String| Value::String(value).to_string();
     format!(
-        "name = \"Orka session\"\n\n[[panes]]\nid = \"main\"\ntype = \"terminal\"\ndirectory = {}\ncommands = [{}]\n",
+        "name = \"Thencee session\"\n\n[[panes]]\nid = \"main\"\ntype = \"terminal\"\ndirectory = {}\ncommands = [{}]\n",
         quoted(root.to_string_lossy().into_owned()),
         quoted(format!("/bin/sh {}", shell_quote(&script.to_string_lossy()))),
     )
 }
 
 pub(crate) fn warp_config(name: &str, script: &Path, root: &Path) -> String {
-    json!({"name":name,"windows":[{"tabs":[{"title":"Orka session","layout":{"cwd":root,"commands":[{"exec":format!("/bin/sh {}",shell_quote(&script.to_string_lossy()))}]}}]}]}).to_string()
+    json!({"name":name,"windows":[{"tabs":[{"title":"Thencee session","layout":{"cwd":root,"commands":[{"exec":format!("/bin/sh {}",shell_quote(&script.to_string_lossy()))}]}}]}]}).to_string()
 }
 
 fn warp_url(name: &str) -> Result<String> {
@@ -1508,7 +1508,7 @@ pub(crate) fn open_from_plugin(
         }
         if !input["expectedRevision"].is_null() && resource["revision"] != input["expectedRevision"]
         {
-            return Err("The session changed or this Mac has an older snapshot. Refresh it in Orka and try again.".into());
+            return Err("The session changed or this Mac has an older snapshot. Refresh it in Thencee and try again.".into());
         }
         binding.check_current()
     })

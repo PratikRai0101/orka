@@ -34,20 +34,20 @@ const ROOT_INSTRUCTIONS: [&str; 4] = [
 ];
 pub(crate) const SCOPE_CHANGED: &str = "Account or service changed. Open the handoff again.";
 pub(crate) const UNSUPPORTED: &str =
-    "This Orka service doesn’t support browser handoffs yet. Update the service and try again.";
-const UNREACHABLE: &str = "Couldn’t reach your Orka service. Reconnect and try again.";
+    "This Thencee service doesn’t support browser handoffs yet. Update the service and try again.";
+const UNREACHABLE: &str = "Couldn’t reach your Thencee service. Reconnect and try again.";
 /// Only for failures before the handoff itself was sent.
 pub(crate) const NOT_SENT: &str =
-    "Couldn’t reach your Orka service. Nothing was shared. Reconnect and try again.";
+    "Couldn’t reach your Thencee service. Nothing was shared. Reconnect and try again.";
 /// The handoff may have reached the service; retrying the same request ID
 /// recovers its link without creating another.
 pub(crate) const UNCONFIRMED: &str =
-    "Your Orka service didn’t confirm this handoff. Try again to get its link.";
+    "Your Thencee service didn’t confirm this handoff. Try again to get its link.";
 pub(crate) const TOO_LARGE: &str =
-    "This handoff is too large for your Orka service. Turn off tool calls or attach fewer memories or skills. Nothing was shared.";
+    "This handoff is too large for your Thencee service. Turn off tool calls or attach fewer memories or skills. Nothing was shared.";
 /// The same, for a session whose tool calls Orka doesn't read.
 pub(crate) const TOO_LARGE_WITHOUT_TOOLS: &str =
-    "This handoff is too large for your Orka service. Attach fewer memories or skills. Nothing was shared.";
+    "This handoff is too large for your Thencee service. Attach fewer memories or skills. Nothing was shared.";
 /// A consumer in a project with knowledge roles can't add a handoff to it.
 /// The handoff dialog gives the same reason.
 pub(crate) const CONSUMER_PROJECT_HANDOFF: &str =
@@ -181,7 +181,7 @@ impl Scope {
 }
 
 pub(crate) fn browser_origin(instance: &Value) -> Result<reqwest::Url> {
-    let invalid = "The Orka service returned an invalid browser address for handoffs.";
+    let invalid = "The Thencee service returned an invalid browser address for handoffs.";
     let raw = instance["auth"]["browserOrigin"].as_str().ok_or(invalid)?;
     let url = db::validate_url(raw).map_err(|_| invalid)?;
     if url.path() != "/" || url.host_str().is_none() {
@@ -197,7 +197,7 @@ pub(crate) fn checked_link(
     browser: &reqwest::Url,
     authenticated_handoff_id: Option<&str>,
 ) -> Result<String> {
-    let invalid = "The Orka service returned an unexpected handoff link. Nothing was opened.";
+    let invalid = "The Thencee service returned an unexpected handoff link. Nothing was opened.";
     let url = reqwest::Url::parse(raw).map_err(|_| invalid)?;
     let token = url.path().strip_prefix("/handoff/").unwrap_or("");
     let valid_key = match authenticated_handoff_id {
@@ -323,7 +323,7 @@ fn create_error(status: u16, body: &Value, source: &str) -> String {
         400 if message == Some("Invalid handoff skill file") =>
             "A selected skill has a file that can’t go in the ZIP. Uncheck the skill or clear the selected skills and try again.".to_owned(),
         400..=499 => message
-            .unwrap_or("The Orka service rejected this handoff.")
+            .unwrap_or("The Thencee service rejected this handoff.")
             .to_owned(),
         _ => UNCONFIRMED.to_owned(),
     }
@@ -1362,7 +1362,7 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
     // Check the whole body and, like the service, every field on its own.
     if SessionRedactor::check_upload(&bytes).is_err() || !clean_strings(&body) {
         return Err(format!(
-            "{SECRET_CODE}: Orka found a secret it couldn’t remove from this handoff, so nothing was sent."
+            "{SECRET_CODE}: Thencee found a secret it couldn’t remove from this handoff, so nothing was sent."
         ));
     }
     Ok(Prepared {
@@ -1399,7 +1399,7 @@ impl CreateHandoffError {
             let message = detail.trim();
             return Self {
                 message: if message.is_empty() {
-                    "Orka found a secret it couldn’t remove from this handoff, so nothing was sent."
+                    "Thencee found a secret it couldn’t remove from this handoff, so nothing was sent."
                         .to_owned()
                 } else {
                     message.to_owned()
@@ -1517,7 +1517,7 @@ async fn create_in(
         Ok(true) => {}
         Ok(false) => {
             let message = format!(
-                "This Orka service doesn’t support browser handoffs from {} sessions yet. Update the service and try again.",
+                "This Thencee service doesn’t support browser handoffs from {} sessions yet. Update the service and try again.",
                 crate::agent_sessions::name(source)
             );
             return Err((message, earlier));
@@ -1601,13 +1601,15 @@ async fn create_in(
         .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or_else(|| {
             (
-                "The Orka service returned an unexpected handoff. Nothing was opened.".to_owned(),
+                "The Thencee service returned an unexpected handoff. Nothing was opened."
+                    .to_owned(),
                 true,
             )
         })?;
     let raw_url = receipt["url"].as_str().ok_or_else(|| {
         (
-            "The Orka service returned an unexpected handoff link. Nothing was opened.".to_owned(),
+            "The Thencee service returned an unexpected handoff link. Nothing was opened."
+                .to_owned(),
             true,
         )
     })?;
@@ -1644,7 +1646,7 @@ async fn list(scope: Scope) -> Result<Value> {
         .await
         .map_err(service_error)?;
     let invalid =
-        "The Orka service returned an invalid list of active handoffs. Refresh to try again.";
+        "The Thencee service returned an invalid list of active handoffs. Refresh to try again.";
     let items = value["items"].as_array().ok_or(invalid)?;
     let mut handoffs = Vec::with_capacity(items.len());
     for handoff in items {

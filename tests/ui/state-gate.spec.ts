@@ -239,7 +239,7 @@ const connectorConsent = async (page: Page) => {
     pluginRequestId: "fixture-request",
     pluginFirstConnection: true,
   });
-  const dialog = page.getByRole("dialog", { name: "Connect to Orka" });
+  const dialog = page.getByRole("dialog", { name: "Connect to Thencee" });
   await expect(
     dialog.getByRole("button", { name: "Advanced permissions" }),
   ).toBeVisible();
@@ -345,7 +345,7 @@ const states: Record<string, State> = {
             throw {
               kind: "general",
               message:
-                "This Orka service doesn’t support browser handoffs from Antigravity sessions yet. Update the service and try again.",
+                "This Thencee service doesn’t support browser handoffs from Antigravity sessions yet. Update the service and try again.",
               preserveRequestId: false,
             };
           return original(command, args);
@@ -901,11 +901,11 @@ const states: Record<string, State> = {
         .getByRole("button", { name: "Connections", exact: true })
         .click();
       const surface = page.getByRole("region", {
-        name: "Orka plugin",
+        name: "Thencee plugin",
         exact: true,
       });
       await surface
-        .getByRole("button", { name: /^Install Orka plugin for/ })
+        .getByRole("button", { name: /^Install Thencee plugin for/ })
         .click();
       await expect(surface.getByRole("alert")).toHaveText("Couldn’t install");
       await surface
@@ -938,12 +938,12 @@ const states: Record<string, State> = {
         .getByRole("button", { name: "Connections", exact: true })
         .click();
       const surface = page.getByRole("region", {
-        name: "Orka plugin",
+        name: "Thencee plugin",
         exact: true,
       });
       await surface
         .getByRole("button", {
-          name: "Install Orka plugin for OpenCode",
+          name: "Install Thencee plugin for OpenCode",
           exact: true,
         })
         .click();
@@ -980,16 +980,16 @@ const states: Record<string, State> = {
         .getByRole("button", { name: "Connections", exact: true })
         .click();
       const surface = page.getByRole("region", {
-        name: "Orka plugin",
+        name: "Thencee plugin",
         exact: true,
       });
       const remove = surface.getByRole("button", {
-        name: "Remove Orka plugin from OpenCode",
+        name: "Remove Thencee plugin from OpenCode",
         exact: true,
       });
       await remove.click();
       await expect(surface.getByRole("alert")).toHaveText(
-        "Couldn’t remove the Orka plugin from OpenCode.",
+        "Couldn’t remove the Thencee plugin from OpenCode.",
       );
       await remove.click({ trial: true });
       return surface;
@@ -1036,7 +1036,7 @@ const states: Record<string, State> = {
     kind: "error",
     open: async (page) => {
       const message =
-        "Antigravity already has a plugin at ~/.gemini/config/plugins/orka that Orka didn’t install. Move it away, then try again.";
+        "Antigravity already has a plugin at ~/.gemini/config/plugins/orka that Thencee didn’t install. Move it away, then try again.";
       const settings = await settingsFixture(page, {
         pluginUpdates: {
           status: {
@@ -1056,12 +1056,12 @@ const states: Record<string, State> = {
         .getByRole("button", { name: "Connections", exact: true })
         .click();
       const surface = page.getByRole("region", {
-        name: "Orka plugin",
+        name: "Thencee plugin",
         exact: true,
       });
       await surface
         .getByRole("button", {
-          name: "Install Orka plugin for Antigravity",
+          name: "Install Thencee plugin for Antigravity",
           exact: true,
         })
         .click();
@@ -1079,7 +1079,7 @@ const states: Record<string, State> = {
     kind: "error",
     open: async (page) => {
       const reason =
-        "Orka won’t delete files in ~/.gemini/config/plugins/orka/skills, because it’s a link or a file, not a folder. Move it away, then try again.";
+        "Thencee won’t delete files in ~/.gemini/config/plugins/orka/skills, because it’s a link or a file, not a folder. Move it away, then try again.";
       const settings = await settingsFixture(page, {
         pluginUpdates: {
           status: {
@@ -1100,11 +1100,11 @@ const states: Record<string, State> = {
         .getByRole("button", { name: "Connections", exact: true })
         .click();
       const surface = page.getByRole("region", {
-        name: "Orka plugin",
+        name: "Thencee plugin",
         exact: true,
       });
       const remove = surface.getByRole("button", {
-        name: "Remove Orka plugin from Antigravity",
+        name: "Remove Thencee plugin from Antigravity",
         exact: true,
       });
       await remove.click();
@@ -1336,7 +1336,7 @@ const states: Record<string, State> = {
             {
               source:
                 "one:only-me-skill:6f1c2b9e-8d4a-5e3f-9b7c-2a1d0e4f5c6b:deploy-notarized-release-builds-and-publish-the-changelog",
-              error: "Orka couldn’t install this Only me skill on this Mac.",
+              error: "Thencee couldn’t install this Only me skill on this Mac.",
             },
           ],
           onlyMeHeld: [
@@ -1629,7 +1629,39 @@ const recentUploads = async (page: Page, receipts: "recent" | "empty") => {
   return dialog;
 };
 
+const sessionLauncher = (page: Page) =>
+  page.getByRole("button", { name: "Choose how to open session" });
+async function openSessionLauncher(page: Page, failed = false) {
+  await detailGalleryFixture(page, {
+    kind: "session",
+    launch: failed ? "error" : undefined,
+  });
+  await sessionLauncher(page).click();
+  const menu = page.getByRole("menu", { name: "Open session" });
+  await expect(menu.locator(".session-launcher-skeleton")).toHaveCount(0);
+  return menu;
+}
+
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
+  [
+    "session launcher: app discovery failed",
+    (page) => openSessionLauncher(page),
+    {
+      kind: "menu",
+      opener: sessionLauncher,
+      open: async (page) => {
+        const menu = await openSessionLauncher(page, true);
+        await expect(menu.getByRole("alert")).toHaveText(
+          "Couldn’t check compatible apps.",
+        );
+        await page.keyboard.press("Home");
+        await expect(
+          menu.getByRole("menuitem", { name: "Retry checking apps" }),
+        ).toBeFocused();
+        return menu;
+      },
+    },
+  ],
   [
     "sessions: partial discovery",
     async (page) => {
