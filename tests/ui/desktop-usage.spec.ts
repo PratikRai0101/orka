@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test.js";
 import {
   resourceLibraryFixture,
   type LibraryWindow,
@@ -40,7 +40,7 @@ test("records the desktop screens and a successful session launch from real navi
     .getByRole("button", { name: "Private Pi session", exact: true })
     .click();
   await page.getByRole("button", { name: "Open in Pi", exact: true }).click();
-  await expectEvent("feature:session_resumed");
+  await expectEvent("session_resumed:pi:terminal");
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expectEvent("settings_section_viewed:account");

@@ -1,5 +1,4 @@
 import React from "react";
-import { ENV_ENABLED } from "../../lib/features.js";
 import { Button } from "../ui/button.js";
 import type { GovernanceCatalog } from "../access/project-permissions.js";
 
@@ -39,8 +38,6 @@ export function PermissionSetup({
           Authorized skills install automatically into connected folders. Local
           edits are preserved. Project instructions need local review before
           installation.
-          {ENV_ENABLED &&
-            " ENV sets keep their encrypted recipient and trusted device requirements."}
         </p>
       </details>
       {catalog.owner ? (

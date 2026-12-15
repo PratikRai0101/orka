@@ -19,6 +19,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// Acceptance tests send the welcome email from placeholders, never from Orka
+// Cloud's staff details.
+func init() {
+	welcomeFrom, welcomeReplyTo, welcomeCallURL = "Orka <welcome@example.com>", "welcome@example.com", "https://example.com/call"
+	welcomeSenderName, welcomeCofounderName = "Sender", "Cofounder"
+}
+
 // This adapter is compiled only into the acceptance-test executable. The normal
 // server has neither the control endpoint nor callback authentication.
 type bridgeResolver struct {
@@ -184,10 +191,21 @@ func RunTestBridge() error {
 		case "pid":
 			result, err = store.read(r.Context(), func(q *Queries) any { return q.One("select pg_backend_pid() as pid")["pid"] })
 		case "migrate":
-			err = store.Migrate(r.Context(), flag(args["resetLedger"]))
+			if flag(args["managed"]) {
+				err = store.migrateManaged(r.Context())
+			} else {
+				err = store.Migrate(r.Context(), flag(args["resetLedger"]))
+			}
+		case "checkManagedMigrations":
+			err = store.checkManagedMigrations(r.Context())
 		case "accountAuthenticate":
 			native := NewAPI(store, AuthSettings{}, text(args["authUrl"]))
+			if welcome := object(args["welcome"]); welcome != nil {
+				native.Settings = AuthSettings{Mode: "cloud", EmailProvider: "resend"}
+				native.Environment = map[string]string{"RESEND_API_KEY": text(welcome["apiKey"]), "RESEND_API_URL": text(welcome["apiUrl"])}
+			}
 			result, err = native.accountAuthenticate(r.Context(), text(args["token"]))
+			native.welcomes.Wait()
 		case "member":
 			result, err = store.read(ctx, func(q *Queries) any { store.member(q, user, text(args["project"])); return nil })
 		case "device":
@@ -197,7 +215,8 @@ func RunTestBridge() error {
 			})
 		case "createProject":
 			result, err = store.transaction(ctx, func(q *Queries) any {
-				return store.createProject(q, user, text(args["name"]), flag(args["governed"]), args["remoteKey"], args["requestId"], flag(args["roles"]))
+				id, _ := store.createProject(q, user, text(args["name"]), flag(args["governed"]), args["remoteKey"], args["requestId"], flag(args["roles"]))
+				return id
 			})
 		case "addSources":
 			result, err = store.transaction(ctx, func(q *Queries) any { return store.addSources(q, user, object(args["input"])) })

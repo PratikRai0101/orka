@@ -1,44 +1,6 @@
 use super::*;
 use crate::memory_upload_review::{CONTEXT_LIMIT, LOCAL_REVIEW};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-
-/// One real HTTP exchange per expected queue operation. A repeat of a pending
-/// push or a changed request body fails at the transport boundary.
-async fn serve(
-    listener: tokio::net::TcpListener,
-    expected: Vec<(&'static str, Value, u16, Value)>,
-) {
-    for (route, expected_body, status, response) in expected {
-        let (socket, _) = listener.accept().await.unwrap();
-        let mut socket = BufReader::new(socket);
-        let mut line = String::new();
-        socket.read_line(&mut line).await.unwrap();
-        assert_eq!(line.trim_end(), format!("{route} HTTP/1.1"));
-        let mut length = 0;
-        loop {
-            line.clear();
-            assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
-            if line == "\r\n" {
-                break;
-            }
-            if let Some((name, value)) = line.split_once(':') {
-                if name.eq_ignore_ascii_case("content-length") {
-                    length = value.trim().parse().unwrap();
-                }
-            }
-        }
-        let mut bytes = vec![0; length];
-        socket.read_exact(&mut bytes).await.unwrap();
-        let actual = if bytes.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&bytes).unwrap()
-        };
-        assert_eq!(actual, expected_body);
-        let body = response.to_string();
-        socket.write_all(format!("HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
-    }
-}
+use crate::test_http::serve;
 
 #[test]
 fn learned_memory_sync_keeps_frozen_request_across_restart_permissions_and_owner_decision() {
@@ -55,12 +17,12 @@ fn learned_memory_sync_keeps_frozen_request_across_restart_permissions_and_owner
 async fn verify_memory_sync() {
     let home = tempfile::tempdir().unwrap();
     std::env::set_var("ORKA_TEST_HOME", home.path());
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let owner = uuid::Uuid::new_v4().to_string();
     db::set(&db::open().unwrap(), "config", &json!({"apiUrl":origin})).unwrap();
-    auth::test_session(
+    crate::auth::test_session(
         &json!({"user":{"id":owner},"access_token":"fixture","refresh_token":"fixture"}),
     )
     .unwrap();

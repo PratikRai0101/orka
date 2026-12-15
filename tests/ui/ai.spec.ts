@@ -1,5 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
-import { ENV_ENABLED } from "../../apps/mac/src/lib/features.js";
+import { test, expect, type Page } from "./support/test.js";
 
 async function expectRemovedFeatures(page: Page) {
   await expect(
@@ -88,13 +87,16 @@ for (const noProject of [false, true]) {
       await fixture(page, noProject);
       await expectRemovedFeatures(page);
       const navigation = page.getByRole("navigation", {
-        name: noProject ? "Project resources" : "Orka resources",
+        name: "Sidebar navigation",
       });
-      await expect(navigation.getByRole("button")).toHaveText(
-        ["Home", "Memories0", "Skills0", "Sessions0", "Plans0", "ENVs"].filter(
-          (name) => ENV_ENABLED || name !== "ENVs",
-        ),
-      );
+      await expect(navigation.getByRole("button")).toHaveText([
+        "Home",
+        "Inbox",
+        "Memories0",
+        "Skills0",
+        "Sessions0",
+        "Plans0",
+      ]);
       if (noProject) {
         await expect(
           page.getByRole("heading", { name: "Your projects", exact: true }),
@@ -102,15 +104,17 @@ for (const noProject of [false, true]) {
         await expect(
           navigation.getByRole("button", { name: "Home" }),
         ).toBeDisabled();
+        await expect(
+          navigation.getByRole("button", { name: "Inbox" }),
+        ).toBeEnabled();
       } else {
         for (const name of [
           "Memories",
           "Skills",
           "Sessions",
           "Plans",
-          "ENVs",
           "Home",
-        ].filter((name) => ENV_ENABLED || name !== "ENVs")) {
+        ]) {
           await navigation
             .getByRole("button", { name: new RegExp(`^${name}`) })
             .click();

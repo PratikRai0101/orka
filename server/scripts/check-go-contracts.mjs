@@ -40,12 +40,14 @@ const strings = [
   "4242",
   "owner/repo",
   "deadbee",
+  "thencee_ticket_" + "a".repeat(43),
+  "thencee_cli_" + "a".repeat(43),
 ];
 function example(doc) {
   if ("const" in doc) return doc.const;
   if ("default" in doc) return structuredClone(doc.default);
   if (doc.enum) return doc.enum[0];
-  if (doc.anyOf) return example(doc.anyOf[0]);
+  if (doc.anyOf || doc.oneOf) return example((doc.anyOf ?? doc.oneOf)[0]);
   if (doc.type === "object")
     return Object.fromEntries(
       (doc.required ?? []).map((key) => [key, example(doc.properties[key])]),
@@ -145,8 +147,8 @@ function visit(name, root, doc, path = []) {
       at(root, path, value),
       `${path.join(".") || "root"}: ${JSON.stringify(value)}`,
     );
-  if (doc.anyOf) {
-    visit(name, root, doc.anyOf[0], path);
+  if (doc.anyOf || doc.oneOf) {
+    visit(name, root, (doc.anyOf ?? doc.oneOf)[0], path);
     return;
   }
   if (doc.type === "string" && doc.maxLength && doc.maxLength <= 4096) {

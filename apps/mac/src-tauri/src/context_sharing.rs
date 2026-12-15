@@ -44,8 +44,8 @@ pub(crate) fn reconcile_skill_requests(db: &Connection, project: &str) -> Result
                  AND json_extract(o.value,'$.reviewRequired') IS NOT 1) OR
                 json_extract(o.value,'$.automaticSkillMerge')=1 OR
                 (json_extract(d.value,'$.automaticMergeRequestId')=o.id AND
-                 (json_extract(d.value,'$.submission') IS NULL OR o.error IN (?3,?4))))",
-        &[&project, &crate::global_skills::IMPORT_PATH, &crate::sync::EXACT_REVISION_CONFLICT, &crate::sync::PUBLISH_DENIED])?;
+                 (json_extract(d.value,'$.submission') IS NULL OR o.error IN (?3,?4,?5))))",
+        &[&project, &crate::global_skills::IMPORT_PATH, &crate::sync::EXACT_REVISION_CONFLICT, &crate::sync::PUBLISH_DENIED, &crate::sync::CONSUMER_PUBLISH_DENIED])?;
     for mut row in rows {
         let id = row["id"]
             .as_str()
@@ -114,7 +114,8 @@ pub(crate) fn reconcile_skill_requests(db: &Connection, project: &str) -> Result
                 &row,
                 crate::sync::EXACT_REVISION_CONFLICT,
             )?;
-        } else if row["error"] == crate::sync::PUBLISH_DENIED
+        } else if (row["error"] == crate::sync::PUBLISH_DENIED
+            || row["error"] == crate::sync::CONSUMER_PUBLISH_DENIED)
             && row["value"]["reviewRequired"] != true
             && check_automatic_skill_upload(db, &row).is_ok()
         {
@@ -122,12 +123,7 @@ pub(crate) fn reconcile_skill_requests(db: &Connection, project: &str) -> Result
             // Retry exactly the original publication after publish access returns.
             db.execute(
                 "UPDATE outbox SET error=NULL WHERE project=?1 AND id=?2 AND error=?3 AND value=?4",
-                rusqlite::params![
-                    project,
-                    id,
-                    crate::sync::PUBLISH_DENIED,
-                    row["value"].to_string()
-                ],
+                rusqlite::params![project, id, row["error"].as_str(), row["value"].to_string()],
             )
             .map_err(|error| error.to_string())?;
         }
@@ -299,6 +295,10 @@ pub fn publication_mode(db: &Connection, project: &str, resource: &Value) -> Res
     Ok(known_publication_mode(db, project, resource)?.unwrap_or_else(|| "hidden".into()))
 }
 
+/// A stored policy revision that makes the next sync read every item's access
+/// again. Until then, the access stored with each item is unknown.
+pub(crate) const STALE_POLICY_REVISION: i64 = -1;
+
 pub(crate) fn known_publication_mode(
     db: &Connection,
     project: &str,
@@ -315,6 +315,9 @@ pub(crate) fn known_publication_mode(
         &[&resource["resourceId"].as_str(), &project],
     )?;
     if let Some(existing) = existing.first() {
+        if db::get(db, &format!("policyRevision:{project}"))? == json!(STALE_POLICY_REVISION) {
+            return Ok(None);
+        }
         return Ok(existing["access"]["mode"].as_str().map(str::to_owned));
     }
     let category = if governance::protected(&resource) && resource["kind"] == "memory" {
@@ -742,7 +745,11 @@ pub async fn share(
         match crate::memory_upload_review::push(db, owner, origin, &change, memory_decisions).await
         {
             Ok(receipt) => return Ok(Some(receipt)),
-            Err(error) if error.starts_with("403:") && !automatic_merge => {
+            Err(error)
+                if error.starts_with("403:")
+                    && !error.starts_with("403: knowledge_role_consumer:")
+                    && !automatic_merge =>
+            {
                 // Persist the route before submitting, so a lost response retries
                 // the same approval request even if permissions later change.
                 let mut value = queued["value"].clone();

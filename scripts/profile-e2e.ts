@@ -107,6 +107,29 @@ try {
     snapshots.map((s) => s.profile),
     names,
   );
+  const rememberProject = {
+    action: "remember-project",
+    projectId: "archived-fixture",
+    accountId: user,
+    serviceOrigin: "http://127.0.0.1:59998",
+    selectionOrder: [returning.projectSelectionEpoch, 1],
+  };
+  assert.equal(returning.lastProjectId, null);
+  for (const change of [
+    { projectId: "missing-fixture" },
+    { serviceOrigin: "http://127.0.0.1:59999" },
+    { accountId: randomUUID() },
+  ]) {
+    rpc("default", { ...rememberProject, ...change });
+    assert.equal(rpc("default", { action: "snapshot" }).lastProjectId, null);
+  }
+  rpc("default", rememberProject);
+  // Each RPC starts a new process using the same local profile.
+  assert.equal(
+    rpc("default", { action: "snapshot" }).lastProjectId,
+    rememberProject.projectId,
+  );
+  assert.equal(rpc("alice", { action: "snapshot" }).lastProjectId, null);
   rpc("alice", { action: "sign-out" });
   assert.equal(rpc("alice", { action: "snapshot" }).user, null);
   assert.equal(

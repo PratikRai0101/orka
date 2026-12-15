@@ -1,0 +1,237 @@
+.modal.toast-host-modal.ui-modal.plugin-authorization {
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+}
+
+.modal.toast-host-modal.ui-modal.plugin-authorization--consent {
+  width: min(440px, calc(100vw - 48px));
+  height: min(456px, calc(100vh - 48px));
+  --consent-tile: var(--consent-dark-tile);
+  --consent-brand-tile: var(--consent-dark-brand-tile);
+  --consent-art-scrim: var(--consent-dark-art-scrim);
+  --consent-tile-shadow: var(--shadow-consent-tile-dark);
+}
+
+@media (prefers-color-scheme: light) {
+  .plugin-authorization {
+    color-scheme: light;
+    --surface-secondary: var(--consent-light-surface);
+    --surface-tertiary: var(--consent-light-raised);
+    --border-default: var(--consent-light-border);
+    --border-focus: var(--consent-light-focus);
+    --text-primary: var(--consent-light-text);
+    --text-secondary: var(--consent-light-secondary);
+    --text-tertiary: var(--consent-light-muted);
+    --text-disabled: var(--consent-light-focus);
+    --action-solid: var(--consent-light-action);
+    --action-solid-hover: var(--consent-light-action-hover);
+    --text-on-solid: var(--consent-light-on-action);
+    --state-hover: var(--consent-light-hover);
+    --state-pressed: var(--consent-light-pressed);
+  }
+
+  .modal.toast-host-modal.ui-modal.plugin-authorization--consent {
+    --consent-tile: var(--consent-light-tile);
+    --consent-brand-tile: var(--consent-light-brand-tile);
+    --consent-art-scrim: var(--consent-light-art-scrim);
+    --consent-tile-shadow: var(--shadow-consent-tile-light);
+  }
+}
+
+.plugin-authorization--consent .ui-modal-header {
+  @apply absolute right-3 top-3 z-10 border-0 p-0;
+}
+
+.plugin-authorization--consent .ui-modal-header > h2 {
+  @apply sr-only;
+}
+
+.plugin-authorization--consent .ui-modal-header .ui-icon-button {
+  background: var(--surface-secondary);
+}
+
+.plugin-authorization--consent .ui-modal-body {
+  @apply overflow-hidden p-0;
+}
+
+.plugin-authorization--consent .ui-modal-footer {
+  @apply justify-between gap-2 px-4 py-3;
+  border-top: 1px solid var(--border-default);
+}
+
+.plugin-authorization--consent .ui-modal-footer > :last-child {
+  margin-inline-start: auto;
+}
+
+.plugin-authorization-content {
+  @apply flex min-h-0 flex-1 flex-col overflow-y-auto;
+}
+
+.plugin-authorization-content:focus-visible,
+.connector-feedback:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
+.plugin-authorization-content > p {
+  @apply m-4 text-body-sm text-secondary;
+}
+
+.plugin-authorization--consent .ui-modal-body > .connector-feedback {
+  @apply m-2 max-h-24 shrink-0 overflow-y-auto p-3 pr-12;
+  border-radius: var(--radius-control);
+  background: var(--surface-tertiary);
+  color: var(--text-primary);
+}
+
+.connector-consent-art {
+  @apply relative isolate m-2 grid h-36 shrink-0 place-items-center overflow-hidden;
+  border-radius: var(--radius-surface);
+  background: var(--surface-tertiary) url("/connector-consent/wave-dark.png")
+    center / cover no-repeat;
+  image-rendering: pixelated;
+}
+
+@media (prefers-color-scheme: light) {
+  .connector-consent-art {
+    background-image: url("/connector-consent/wave-light.png");
+  }
+}
+
+.connector-consent-art::before {
+  @apply pointer-events-none absolute inset-0;
+  content: "";
+  background: radial-gradient(
+    ellipse at center,
+    var(--consent-art-scrim),
+    transparent 64%
+  );
+}
+
+.connector-consent-marks {
+  @apply relative flex items-center;
+  image-rendering: auto;
+}
+
+.connector-client-tile,
+.connector-brand-tile {
+  @apply grid place-items-center;
+  box-shadow: var(--consent-tile-shadow);
+}
+
+.connector-client-tile {
+  @apply size-16;
+  transform: rotate(-10deg);
+  border-radius: var(--radius-list);
+  background: var(--consent-tile);
+}
+
+.connector-brand-tile {
+  @apply relative -ml-2 size-20;
+  border-radius: var(--radius-overlay);
+  background: var(--consent-brand-tile);
+}
+
+.connector-client-tile img {
+  @apply size-11 object-contain;
+}
+
+.connector-client-tile[data-generic="true"] img {
+  filter: brightness(0) invert(0.84);
+}
+
+@media (prefers-color-scheme: light) {
+  .connector-client-tile[data-generic="true"] img {
+    filter: brightness(0) opacity(0.8);
+  }
+}
+
+.connector-brand-tile img {
+  @apply size-14;
+  border-radius: var(--radius-surface);
+}
+
+.connector-consent-details {
+  @apply grid gap-2 px-4 pb-4 pt-2;
+  overflow-wrap: anywhere;
+}
+
+.connector-consent-details h3 {
+  @apply m-0 text-heading-settings text-foreground;
+}
+
+.connector-consent-details p {
+  @apply m-0;
+}
+
+.connector-consent-summary {
+  @apply min-h-10 text-body-sm text-secondary;
+}
+
+.connector-consent-note {
+  @apply text-body-xs text-muted;
+}
+
+.connector-consent-account {
+  @apply m-0 flex flex-wrap gap-x-3 gap-y-1 text-body-xs text-secondary;
+}
+
+.connector-consent-account dd {
+  @apply m-0 flex flex-wrap gap-x-2;
+}
+
+.connector-consent-account dt + dd span {
+  color: var(--text-tertiary);
+}
+
+.connector-consent-trigger.ui-button {
+  @apply w-full justify-between text-left;
+}
+
+.connector-consent-trigger[data-state="open"] svg {
+  transform: rotate(180deg);
+}
+
+.connector-consent-popover {
+  z-index: 20;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: var(--radix-popover-trigger-width);
+  max-height: var(--radix-popover-content-available-height);
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-surface);
+  background: var(--surface-tertiary);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-modal);
+}
+
+.connector-consent-popover-header {
+  @apply flex items-center justify-between gap-2 px-3 py-2;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.connector-consent-popover-header h3 {
+  @apply m-0 text-label-sm;
+}
+
+.plugin-permissions {
+  @apply m-0 grid list-none gap-2 overflow-y-auto px-3 py-2 text-body-xs text-secondary;
+}
+
+@media (max-height: 700px) {
+  .plugin-permissions {
+    @apply gap-0.5;
+  }
+}
+
+.connector-permission {
+  @apply m-0 flex min-h-6 flex-row items-start gap-2;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.connector-permission input {
+  @apply mt-0.5 shrink-0;
+  accent-color: var(--text-primary);
+}

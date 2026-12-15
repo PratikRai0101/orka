@@ -6,6 +6,10 @@
 //! desktop. Shared connector tools get their contracts from the service catalog
 //! (`connector-tools.json`) and are intentionally absent here.
 
+use super::{
+    handoff_tools,
+    inbox_tools::{image_content_type_schema, source_agent_schema},
+};
 use crate::db::Result;
 use serde_json::{json, Value};
 
@@ -108,13 +112,78 @@ fn sync_run(repair: bool) -> Value {
     closed(properties, &required)
 }
 
+fn inbox_images() -> Value {
+    json!({"type":"array","items":closed(
+        json!({"id":{"type":"string","format":"uuid"},"name":{"type":"string"},"contentType":image_content_type_schema()}),
+        &["id", "name", "contentType"]
+    )})
+}
+
+fn inbox_message(detail: bool) -> Value {
+    let mut properties = json!({
+        "id":{"type":"string","format":"uuid"},
+        "projectId":nullable("string"),"projectName":nullable("string"),
+        "title":{"type":"string"},"preview":{"type":"string"},
+        "createdAt":{"type":"string"},
+        "lastActivityAt":{"type":"string"},
+        "replyCount":{"type":"integer","minimum":0},
+        "status":{"type":"string","enum":["open","claimed","done"]},
+        "revision":{"type":"integer","minimum":1},
+        "author":nullable("string"),"authorName":{"type":"string"},"claimedByName":nullable("string"),
+        "sourceAgent":source_agent_schema(),
+        "sourceAgentFromConnection":{"type":"boolean","enum":[true]},
+        "assignedAgentName":{"type":"string"},
+        "claimedByYou":{"type":"boolean"}
+    });
+    let mut required = vec![
+        "id",
+        "projectId",
+        "projectName",
+        "title",
+        "preview",
+        "createdAt",
+        "status",
+        "revision",
+        "authorName",
+        "claimedByName",
+        "claimedByYou",
+    ];
+    if detail {
+        properties["body"] = json!({"type":"string"});
+        properties["metadata"] = json!({"type":"object"});
+        properties["images"] = inbox_images();
+        properties["assignableAgents"] = json!({"type":"array","items":closed(
+            json!({"id":{"type":"string","format":"uuid"},"name":{"type":"string"},"createdAt":{"type":"string"}}),
+            &["id", "name", "createdAt"]
+        )});
+        required.push("body");
+    }
+    closed(properties, &required)
+}
+
+fn inbox_reply() -> Value {
+    closed(
+        json!({
+            "id":{"type":"string","format":"uuid"},
+            "messageId":{"type":"string","format":"uuid"},
+            "body":{"type":"string"},
+            "authorName":{"type":"string"},
+            "sourceAgent":source_agent_schema(),
+            "sourceAgentFromConnection":{"type":"boolean","enum":[true]},
+            "createdAt":{"type":"string"},
+            "images":inbox_images()
+        }),
+        &["id", "messageId", "body", "authorName", "createdAt"],
+    )
+}
+
 /// The `outputSchema` advertised for a desktop-local tool, or `None` for tools
 /// whose contract comes from the service catalog.
 pub(crate) fn for_tool(name: &str) -> Option<Value> {
     Some(match name {
         "get_connection_status" => closed(
             json!({
-                "state":{"type":"string","description":"Session state such as approved, idle, pending, denied, reconnect_required, signed_out, busy, or unavailable."},
+                "state":{"type":"string","description":"Session state such as approved, idle, pending, denied, reconnect_required, signed_out, busy, or unavailable. busy and unavailable come without a connection: Orka is busy or closed, and the connector registers on a later call."},
                 "account":{"type":["object","null"],"properties":{"id":{"type":"string"},"email":nullable("string"),"displayName":nullable("string")}},
                 "serviceOrigin":nullable("string"),
                 "pendingCount":{"type":"integer","minimum":0},
@@ -204,7 +273,7 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
                     "title":nullable("string"),
                     "logicalPath":nullable("string"),
                     "revision":{},
-                    "providers":{},
+                    "providers":{"type":"array","items":{"type":"string"},"description":"For a global skill, the assistants that the folders it was found in belong to: codex, claude, opencode, pi or antigravity. An assistant's own folder names only that assistant, even when another assistant also loads it. The shared ~/.agents/skills folder names whichever of codex, opencode, pi and antigravity are installed on this machine, or codex when none is found; antigravity is left out when ~/.gemini/config/skills holds a skill with the same name (the name in its SKILL.md, or its folder name when that is missing), which Antigravity loads instead."},
                     "files":objects(),
                     "snapshotHash":{"type":"string"}
                 }), &["skillId","origin","sourceId","title","logicalPath","files","snapshotHash"])},
@@ -218,7 +287,7 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
         "install_skill" => closed(
             json!({
                 "status":{"type":"string","enum":["installed"]},
-                "target":{"type":"string","enum":["project","codex","claude"]},
+                "target":{"type":"string","enum":crate::plugin_operations::install_targets()},
                 "paths":strings(),
                 "files":{"type":"integer","minimum":1},
                 "snapshotHash":{"type":"string"},
@@ -247,6 +316,52 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
                 "resourceId":nullable("string")
             }),
             &["opened"],
+        ),
+        "list_inbox_messages" => closed(
+            json!({
+                "items":{"type":"array","items":inbox_message(false)},
+                "nextCursor":nullable("string"),
+                "projects":{"type":"array","items":closed(
+                    json!({"id":{"type":"string","format":"uuid"},"name":{"type":"string"}}),
+                    &["id","name"]
+                )},
+                "privateAvailable":{"type":"boolean"},
+                "detailsSupported":{"type":"boolean"},
+                "threadsSupported":{"type":"boolean"},
+                "imagesSupported":{"type":"boolean"}
+            }),
+            &["items", "nextCursor", "projects", "privateAvailable"],
+        ),
+        "read_inbox_message" | "send_inbox_message" | "update_inbox_message" => inbox_message(true),
+        "list_inbox_replies" => closed(
+            json!({
+                "items":{"type":"array","items":inbox_reply()},
+                "nextCursor":nullable("string")
+            }),
+            &["items", "nextCursor"],
+        ),
+        "reply_to_inbox_message" => inbox_reply(),
+        handoff_tools::LIST => closed(
+            json!({
+                "items":{"type":"array","items":closed(
+                    json!({
+                        "id":{"type":"string","format":"uuid"},
+                        "title":{"type":"string"},"creatorId":{"type":"string","format":"uuid"},
+                        "projectId":nullable("string"),"projectName":nullable("string"),
+                        "createdAt":{"type":"string"},"url":{"type":"string"}
+                    }),
+                    &["id", "title", "creatorId", "projectId", "projectName", "createdAt", "url"]
+                )},
+                "nextCursor":nullable("string")
+            }),
+            &["items", "nextCursor"],
+        ),
+        handoff_tools::CREATE => closed(
+            json!({
+                "id":{"type":"string","format":"uuid"},"url":{"type":"string"},
+                "createdAt":{"type":"string"},"expiresAt":{"type":"string"}
+            }),
+            &["id", "url", "createdAt", "expiresAt"],
         ),
         "get_sync_status" => sync_status(),
         "retry_sync" => sync_run(false),

@@ -1,0 +1,418 @@
+{
+  "blobs": {
+    "16124a6836c09c2df724a380d6234076f07194dd7ec46385e9310349d4669cfe": "Use pnpm, not npm.\n",
+    "265072124d7988d41634aa2dce0520931d37ae130800523d22afccb6ae74a29e": "Another repository.\n",
+    "2be0386f024051a6382cb201d4e6cca635954f9f8b60ff950717f816d2399587": "# Idea\n\nLater.\n",
+    "306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb": "#!/bin/sh\nexit 0\n",
+    "3d5f4b658ed039c88a3ff61fc9fb9f014c88011e62e64cd507998ccbabf088a4": "---\nname: review\ndescription: Review a change\n---\nRead the diff first.\n",
+    "5167ea364c65876bb51bf1f9a9226f6b043548b1c70c546c4ccbca921de374a2": "# Agents\n\nRun `cargo test` before you push.\n",
+    "55fff10d10d080ba0aa1de36541e72f5156e8878e1b5902a5efdad5bce62a992": "Use npm.\n",
+    "5d505a165c36b11d9814a3f569234e061ecf5e01eb386d03ed8ed91452d52e55": "The  API listens on PORT 8080.\n",
+    "6d522f8cb3807272b740d37b18e5acbe27a0330d93368c5da868123d861f7e83": "Hidden.\n",
+    "6d5a2c6cd7d3ee7fb6da77a465107e767416124a3a0652dc637f6729f0aab378": "# Migration\n\nMove the tables first.\n",
+    "6e0fd7c7c0bb43c5a453c050e68267ca31be6532ad3a6af83b25fead85027530": "# Release\n\nShip on Tuesday.\n",
+    "91bcf9c1843e3f26e6e7b76bc082d42853e02013a5eb40bed2f4043229d3a523": "# Notes\n\nThe API listens on port 8080.\n",
+    "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356": "{}\n",
+    "ca8167b970077a90274bde883920380f06a3fe2ec26df48f5c3e43fde0ef9f91": "Applies to every repository.\n",
+    "d4f22e45400cf7f3c6b4fa1bfcc828595d74b30da0a64bc011410c4408514f9c": "Docs use sentence case.\n",
+    "da6ab78731b7655c403ceea4e3a0c7b9178db0f184b3d3ad6704b2c536fafc5f": "# Ship it\n\n1. Tag the release.\n",
+    "f2c83c962d3c5042dff136524bfb74e99a506d3912859d4202d8199ec2d51360": "# API design\n\nKeep v2 stable.\n"
+  },
+  "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+  "resources": [
+    {
+      "access": {
+        "mode": "publish"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "16124a6836c09c2df724a380d6234076f07194dd7ec46385e9310349d4669cfe",
+          "path": "content.md",
+          "size": 19
+        }
+      ],
+      "kind": "memory",
+      "logicalPath": "knowledge/1a000000-0000-4000-8000-000000000001.md",
+      "memory": {
+        "provider": "claude",
+        "scope": "",
+        "supersedes": ["1a000000-0000-4000-8000-000000000000"],
+        "topic": "Package manager"
+      },
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "1a000000-0000-4000-8000-000000000001",
+      "revision": 3,
+      "source": "shared",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "Package manager",
+      "updatedAt": "2026-12-01T10:00:00Z",
+      "updatedBy": "Ada"
+    },
+    {
+      "access": {
+        "mode": "publish"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "55fff10d10d080ba0aa1de36541e72f5156e8878e1b5902a5efdad5bce62a992",
+          "path": "content.md",
+          "size": 9
+        }
+      ],
+      "kind": "memory",
+      "logicalPath": "knowledge/1a000000-0000-4000-8000-000000000000.md",
+      "memory": {
+        "provider": "manual",
+        "scope": "",
+        "supersedes": [],
+        "topic": "Old package manager"
+      },
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "1a000000-0000-4000-8000-000000000000",
+      "revision": 1,
+      "source": "shared",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "Old package manager",
+      "updatedAt": "2026-11-01T10:00:00Z",
+      "updatedBy": "Ada"
+    },
+    {
+      "access": {
+        "mode": "publish"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "91bcf9c1843e3f26e6e7b76bc082d42853e02013a5eb40bed2f4043229d3a523",
+          "path": "content.md",
+          "size": 39
+        }
+      ],
+      "kind": "memory",
+      "logicalPath": "claude/notes.md",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "2b000000-0000-4000-8000-000000000001",
+      "revision": 2,
+      "source": "claude",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "notes.md",
+      "updatedAt": "2026-12-02T09:00:00Z",
+      "updatedBy": "Grace"
+    },
+    {
+      "access": {
+        "mode": "publish"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "5d505a165c36b11d9814a3f569234e061ecf5e01eb386d03ed8ed91452d52e55",
+          "path": "content.md",
+          "size": 31
+        }
+      ],
+      "kind": "memory",
+      "logicalPath": "claude/topics/web.md",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "2b000000-0000-4000-8000-000000000002",
+      "revision": 1,
+      "source": "claude",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "topics/web.md",
+      "updatedAt": "2026-12-03T09:00:00Z",
+      "updatedBy": "Grace"
+    },
+    {
+      "deleted": true,
+      "files": [],
+      "kind": "memory",
+      "logicalPath": "claude/old.md",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "2b000000-0000-4000-8000-000000000003",
+      "revision": 4,
+      "source": "claude",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "old.md",
+      "updatedAt": "2026-12-04T09:00:00Z"
+    },
+    {
+      "access": {
+        "mode": "hidden"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "6d522f8cb3807272b740d37b18e5acbe27a0330d93368c5da868123d861f7e83",
+          "path": "content.md",
+          "size": 8
+        }
+      ],
+      "kind": "memory",
+      "logicalPath": "claude/hidden.md",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "2b000000-0000-4000-8000-000000000004",
+      "revision": 1,
+      "source": "claude",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "hidden.md"
+    },
+    {
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "265072124d7988d41634aa2dce0520931d37ae130800523d22afccb6ae74a29e",
+          "path": "content.md",
+          "size": 20
+        }
+      ],
+      "kind": "memory",
+      "logicalPath": "claude/other.md",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "2b000000-0000-4000-8000-000000000005",
+      "revision": 1,
+      "source": "claude",
+      "sourceId": "b4c3d2e1-6f70-4b8c-9dae-1f2a3b4c5d6e",
+      "title": "other.md"
+    },
+    {
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "ca8167b970077a90274bde883920380f06a3fe2ec26df48f5c3e43fde0ef9f91",
+          "path": "content.md",
+          "size": 29
+        }
+      ],
+      "kind": "memory",
+      "logicalPath": "knowledge/2b000000-0000-4000-8000-000000000006.md",
+      "memory": {
+        "provider": "manual",
+        "scope": "",
+        "supersedes": [],
+        "topic": "Project wide"
+      },
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "2b000000-0000-4000-8000-000000000006",
+      "revision": 1,
+      "source": "shared",
+      "title": "Project wide"
+    },
+    {
+      "access": {
+        "mode": "publish"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "5167ea364c65876bb51bf1f9a9226f6b043548b1c70c546c4ccbca921de374a2",
+          "path": "content.md",
+          "size": 44
+        }
+      ],
+      "kind": "memory",
+      "logicalPath": "instructions/AGENTS.md",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "3c000000-0000-4000-8000-000000000001",
+      "revision": 2,
+      "source": "shared",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "AGENTS.md",
+      "updatedAt": "2026-11-20T00:00:00Z",
+      "updatedBy": "Ada"
+    },
+    {
+      "access": {
+        "mode": "publish"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "d4f22e45400cf7f3c6b4fa1bfcc828595d74b30da0a64bc011410c4408514f9c",
+          "path": "content.md",
+          "size": 24
+        }
+      ],
+      "kind": "memory",
+      "logicalPath": "instructions/docs/CLAUDE.md",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "3c000000-0000-4000-8000-000000000002",
+      "revision": 1,
+      "source": "shared",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "docs/CLAUDE.md",
+      "updatedAt": "2026-11-21T00:00:00Z"
+    },
+    {
+      "access": {
+        "mode": "publish"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "3d5f4b658ed039c88a3ff61fc9fb9f014c88011e62e64cd507998ccbabf088a4",
+          "path": "SKILL.md",
+          "size": 71
+        },
+        {
+          "executable": true,
+          "hash": "306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb",
+          "path": "scripts/check.sh",
+          "size": 17
+        }
+      ],
+      "kind": "skill",
+      "logicalPath": "review",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "4d000000-0000-4000-8000-000000000001",
+      "revision": 5,
+      "source": "shared",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "review"
+    },
+    {
+      "access": {
+        "mode": "publish"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "da6ab78731b7655c403ceea4e3a0c7b9178db0f184b3d3ad6704b2c536fafc5f",
+          "path": "content.md",
+          "size": 31
+        }
+      ],
+      "kind": "plan",
+      "logicalPath": "codex/files/ship.md",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "5e000000-0000-4000-8000-000000000001",
+      "revision": 1,
+      "source": "codex",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "Ship it"
+    },
+    {
+      "access": {
+        "mode": "publish"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "f2c83c962d3c5042dff136524bfb74e99a506d3912859d4202d8199ec2d51360",
+          "path": "content.md",
+          "size": 30
+        }
+      ],
+      "kind": "plan",
+      "logicalPath": "claude/files/design/web.md",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "5e000000-0000-4000-8000-000000000002",
+      "revision": 1,
+      "source": "claude",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "API design"
+    },
+    {
+      "access": {
+        "mode": "publish"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "6e0fd7c7c0bb43c5a453c050e68267ca31be6532ad3a6af83b25fead85027530",
+          "path": "content.md",
+          "size": 28
+        }
+      ],
+      "kind": "plan",
+      "logicalPath": "pi/plans/release.md",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "5e000000-0000-4000-8000-000000000003",
+      "revision": 1,
+      "source": "pi",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "Release"
+    },
+    {
+      "access": {
+        "mode": "publish"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "6d5a2c6cd7d3ee7fb6da77a465107e767416124a3a0652dc637f6729f0aab378",
+          "path": "content.md",
+          "size": 36
+        }
+      ],
+      "kind": "plan",
+      "logicalPath": "opencode/files/plans/migration.md",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "5e000000-0000-4000-8000-000000000004",
+      "revision": 1,
+      "source": "opencode",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "Migration"
+    },
+    {
+      "access": {
+        "mode": "publish"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "2be0386f024051a6382cb201d4e6cca635954f9f8b60ff950717f816d2399587",
+          "path": "content.md",
+          "size": 15
+        }
+      ],
+      "kind": "plan",
+      "logicalPath": "cursor/files/idea.md",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "5e000000-0000-4000-8000-000000000005",
+      "revision": 1,
+      "source": "cursor",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "Idea"
+    },
+    {
+      "access": {
+        "mode": "publish"
+      },
+      "deleted": false,
+      "files": [
+        {
+          "executable": false,
+          "hash": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+          "path": "session.jsonl",
+          "size": 3
+        }
+      ],
+      "kind": "session",
+      "logicalPath": "codex/sessions/0b8a3c34-6b62-4a7f-9b52-7c1f44b6c2a1",
+      "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+      "resourceId": "6f000000-0000-4000-8000-000000000001",
+      "revision": 1,
+      "source": "codex",
+      "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "title": "A session"
+    }
+  ],
+  "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+}

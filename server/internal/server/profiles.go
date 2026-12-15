@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const profileColumns = `display_name as "displayName",job_role as "jobRole",avatar_url as "avatarUrl",avatar_data as "avatarData",source,updated_at as "updatedAt",updated_at::text as revision`
+const profileColumns = `display_name as "displayName",job_role as "jobRole",avatar_url as "avatarUrl",avatar_data as "avatarData",agents,company,source,updated_at as "updatedAt",updated_at::text as revision`
 
 func validAvatarData(value string) bool {
 	const prefix = "data:image/png;base64,"
@@ -73,8 +73,12 @@ func validAvatarData(value string) bool {
 	}
 	return true
 }
+
+// profileAgents are the coding agents a person can list on their profile.
+var profileAgents = []string{"claude-code", "codex", "cursor", "github-copilot", "gemini-cli", "windsurf", "cline", "opencode", "zed", "other"}
+
 func parseProfile(raw any) (Object, error) {
-	input, err := parseObject(raw, map[string]Field{"displayName": trimmed(strField(1, 80)), "avatarUrl": optional(nullable(strField(0, 2048))), "jobRole": optional(nullable(trimmed(strField(0, 80)))), "avatarData": optional(nullable(strField(0, 700000))), "source": enumField("github", "email", "user"), "ifAbsent": optional(boolField()), "expectedRevision": optional(strField(1, 64))})
+	input, err := parseObject(raw, map[string]Field{"displayName": trimmed(strField(1, 80)), "avatarUrl": optional(nullable(strField(0, 2048))), "jobRole": optional(nullable(trimmed(strField(0, 80)))), "avatarData": optional(nullable(strField(0, 700000))), "source": enumField("github", "email", "user"), "agents": optional(nullable(listField(enumField(profileAgents...), 0, 10))), "company": optional(nullable(trimmed(strField(0, 80)))), "ifAbsent": optional(boolField()), "expectedRevision": optional(strField(1, 64))})
 	if err != nil {
 		return nil, err
 	}
@@ -102,14 +106,31 @@ func (s *Store) putProfile(q *Queries, user string, input Object) Object {
 		}
 	}
 	conflict := "do nothing"
-	args := []any{user, input["displayName"], input["avatarUrl"], input["source"], input["jobRole"], input["avatarData"]}
+	var agents any
+	if list, ok := input["agents"].([]any); ok {
+		// Stored once each, in the order they were chosen.
+		chosen := []string{}
+		for _, agent := range list {
+			if !includes(chosen, text(agent)) {
+				chosen = append(chosen, text(agent))
+			}
+		}
+		agents = chosen
+	}
+	company := input["company"]
+	if text(company) == "" {
+		company = nil
+	}
+	args := []any{user, input["displayName"], input["avatarUrl"], input["source"], input["jobRole"], input["avatarData"], agents, company}
 	if !flag(input["ifAbsent"]) {
-		conflict = "do update set display_name=excluded.display_name,avatar_url=excluded.avatar_url,source=excluded.source,job_role=case when $7 then excluded.job_role else orka.profiles.job_role end,avatar_data=case when $8 then excluded.avatar_data else orka.profiles.avatar_data end,updated_at=now()"
+		conflict = "do update set display_name=excluded.display_name,avatar_url=excluded.avatar_url,source=excluded.source,job_role=case when $9 then excluded.job_role else orka.profiles.job_role end,avatar_data=case when $10 then excluded.avatar_data else orka.profiles.avatar_data end,agents=case when $11 then excluded.agents else orka.profiles.agents end,company=case when $12 then excluded.company else orka.profiles.company end,updated_at=now()"
 		_, job := input["jobRole"]
 		_, photo := input["avatarData"]
-		args = append(args, job, photo)
+		_, listed := input["agents"]
+		_, employer := input["company"]
+		args = append(args, job, photo, listed, employer)
 	}
-	profile := q.One("insert into orka.profiles(user_id,display_name,avatar_url,source,job_role,avatar_data) values($1,$2,$3,$4,$5,$6) on conflict(user_id) "+conflict+" returning "+profileColumns, args...)
+	profile := q.One("insert into orka.profiles(user_id,display_name,avatar_url,source,job_role,avatar_data,agents,company) values($1,$2,$3,$4,$5,$6,$7,$8) on conflict(user_id) "+conflict+" returning "+profileColumns, args...)
 	if profile == nil {
 		profile = q.One("select "+profileColumns+" from orka.profiles where user_id=$1", user)
 	}

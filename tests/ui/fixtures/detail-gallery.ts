@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page } from "../support/test.js";
 
 export const galleryRoot = ".scratch/detail-layout/screenshots";
 
@@ -41,6 +41,7 @@ export type DetailGalleryOptions = {
   longTitle?: boolean;
   editorFailure?: boolean;
   viewOnly?: boolean;
+  consumer?: boolean;
 };
 
 const memory = [
@@ -176,8 +177,13 @@ export async function detailGalleryFixture(
                     id: "one",
                     name: "Orka",
                     path: options.disconnected ? null : "/test/orka",
-                    role: options.viewOnly ? "member" : "owner",
+                    role:
+                      options.viewOnly || options.consumer ? "member" : "owner",
                     governed: options.viewOnly || undefined,
+                    ...(options.consumer && {
+                      knowledgeRoles: true,
+                      knowledgeRole: "consumer",
+                    }),
                     sources: options.repository
                       ? [
                           {

@@ -21,11 +21,6 @@ export function noticeToast(message: string): ToastInput {
       "warning",
     ],
     [/^Reviewed version installed/i, "Reviewed update installed"],
-    [/^Old ENV set disabled/i, "Old ENV set disabled", "info"],
-    [/^Encrypted ENV set published/i, "ENV set published"],
-    [/^Selected keys applied/i, "ENV keys applied"],
-    [/^Reviewed draft ready/i, "Reviewed draft ready", "info"],
-    [/^Review and publish this new/i, "Replacement draft ready", "info"],
     [/^Publishing access requested/i, "Publishing access requested", "queued"],
     [/queued$/i, message.replace(/[.]$/, ""), "queued"],
   ];

@@ -1,6 +1,6 @@
-import { ENV_ENABLED } from "../../apps/mac/src/lib/features.js";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
+import { expectPreviewOf } from "./fixtures/preview-card.js";
 
 async function fixture(page: Page, names = ["desktop", "backend"]) {
   await page.addInitScript((names) => {
@@ -103,38 +103,6 @@ async function fixture(page: Page, names = ["desktop", "backend"]) {
           if (command === "session_messages")
             return { messages: [], total: 0, offset: 0 };
           if (command === "project_skill_usage") return { counts: {} };
-          if (command === "env_command") {
-            if (args.action === "capabilities")
-              return { supported: true, enabled: true };
-            if (args.action === "list")
-              return {
-                sets: repositories.map((source) => ({
-                  setId: `env-${source.id}`,
-                  projectId: "project",
-                  sourceId: source.id,
-                  name: `${source.id} environment`,
-                  creator: "user",
-                  approved: true,
-                  revision: 1,
-                  accessRevision: 1,
-                  grants: ["user"],
-                  updatedAt: "2026-10-21T10:00:00Z",
-                })),
-                pending: [],
-                members: [],
-                device: { id: "mac" },
-              };
-            if (args.action === "import")
-              return {
-                draftId: "draft",
-                projectId: "project",
-                sourceId: (args.input as { sourceId: string }).sourceId,
-                setId: "new",
-                keys: ["API_URL"],
-                revision: null,
-                manifest: null,
-              };
-          }
           if (command.startsWith("plugin:")) return null;
           return {};
         },
@@ -250,49 +218,38 @@ for (const viewport of [
       ["Skills", "skill"],
       ["Plans", "plan"],
       ["Sessions", "session"],
-      ...(ENV_ENABLED ? [["ENVs", "env"]] : []),
     ]) {
       await page.getByRole("button", { name: new RegExp(`^${tab}`) }).click();
       await expect(
         page.getByRole("combobox", { name: /Filter.*repository/ }),
-      ).toHaveCount(kind === "env" ? 1 : 0);
-      if (kind === "env") {
-        await expect(page.locator(".env-list-item")).toHaveCount(2);
-      } else {
-        const row = page.locator(".index-table tbody tr", {
-          has: page.locator(`[data-resource-id="${kind}-desktop"]`),
-        });
-        await expect(
-          row.locator(".index-table-repository-label"),
-        ).toHaveAttribute("title", longName);
-        await page.getByRole("button", { name: "Filter", exact: true }).click();
-        await page.getByRole("menuitem", { name: "Repository" }).click();
-        await expect(
-          page.getByRole("menuitemcheckbox", { name: longName, exact: true }),
-        ).toBeVisible();
-        await page.keyboard.press("Escape");
-        await page.keyboard.press("Escape");
-        if (kind === "skill") {
-          await row.hover();
-          await expect(row.getByRole("tooltip")).toContainText(
-            "From your global skills",
-          );
-        }
+      ).toHaveCount(0);
+      const row = page.locator(".index-table tbody tr", {
+        has: page.locator(`[data-resource-id="${kind}-desktop"]`),
+      });
+      await expect(
+        row.locator(".index-table-repository-label"),
+      ).toHaveAttribute("title", longName);
+      await page.getByRole("button", { name: "Filter", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Repository" }).click();
+      await expect(
+        page.getByRole("menuitemcheckbox", { name: longName, exact: true }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      // The closed menu leaves the pointer over a row, whose peek would open mid-scan.
+      await page.mouse.move(0, 0);
+      if (kind === "skill") {
+        await row.hover();
+        const peek = await expectPreviewOf(
+          page,
+          row.locator(".index-table-open"),
+        );
+        await expect(peek).toContainText("From your global skills");
+        await expect(peek).toHaveCSS("opacity", "1");
       }
       await page.screenshot({
         path: testInfo.outputPath(`${kind}-${viewport.width}.png`),
       });
-      if (kind === "env") {
-        const overflowing = await page
-          .locator(".resource-repository")
-          .filter({ hasText: longName })
-          .first()
-          .evaluate((el) => ({
-            text: el.lastElementChild!.scrollWidth,
-            width: el.lastElementChild!.clientWidth,
-          }));
-        expect(overflowing.text).toBeGreaterThan(overflowing.width);
-      }
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth > innerWidth,
@@ -302,65 +259,6 @@ for (const viewport of [
         (await new AxeBuilder({ page }).include("main").analyze()).violations,
       ).toEqual([]);
     }
-    if (!ENV_ENABLED) return;
-    const geometry = await header.evaluate((el) => {
-      const filter = el.querySelector(".workspace-repository-filter")!,
-        status = el.querySelector(".sync-status")!;
-      return {
-        filterHeight: filter.getBoundingClientRect().height,
-        filterWidth: filter.getBoundingClientRect().width,
-        filterChevron: filter.lastElementChild!.getBoundingClientRect().right,
-        statusHeight: status.getBoundingClientRect().height,
-        filterRadius: getComputedStyle(filter).borderRadius,
-        statusRadius: getComputedStyle(status).borderRadius,
-        filterRight: filter.getBoundingClientRect().right,
-        statusLeft: status.getBoundingClientRect().left,
-      };
-    });
-    expect(geometry.filterHeight).toBe(32);
-    expect(geometry.statusHeight).toBe(32);
-    expect(geometry.filterRadius).toBe(geometry.statusRadius);
-    expect(geometry.filterRight).toBeLessThan(geometry.statusLeft);
-    await expect(header.locator(".sync-status-label")).toHaveText("Pending");
-    await expect(header.locator(".sync-status")).toHaveAttribute(
-      "aria-label",
-      "Changes pending",
-    );
-    await filter.click();
-    await expect(
-      page.getByRole("option", { name: longName, exact: true }),
-    ).toHaveAttribute("title", longName);
-    await page.screenshot({
-      path: testInfo.outputPath(`repository-menu-${viewport.width}.png`),
-    });
-    expect(
-      (await new AxeBuilder({ page }).include('[role="listbox"]').analyze())
-        .violations,
-    ).toEqual([]);
-    await page.keyboard.press("End");
-    await page.keyboard.press("Enter");
-    await expect(filter).toHaveText("orka-api");
-    const after = await filter.evaluate((control) => ({
-      right: control.getBoundingClientRect().right,
-      width: control.getBoundingClientRect().width,
-      chevron: control.lastElementChild!.getBoundingClientRect().right,
-    }));
-    expect(after).toEqual({
-      right: geometry.filterRight,
-      width: geometry.filterWidth,
-      chevron: geometry.filterChevron,
-    });
-    if (viewport.width === 900) {
-      await header
-        .getByRole("button", { name: "Collapse sidebar" })
-        .press("Enter");
-      await filter.click();
-      await page.getByRole("option", { name: longName, exact: true }).click();
-      await expect(filter).toHaveAttribute("title", longName);
-      expect((await filter.boundingBox())?.width).toBe(geometry.filterWidth);
-    }
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await expect(filter).toHaveCount(0);
   });
 }
 
@@ -445,46 +343,4 @@ test("Home can open a resource outside the previous repository selection", async
   await expect(
     page.getByRole("searchbox", { name: "Search memories" }),
   ).toBeFocused();
-});
-
-test("ENV repository filtering keeps an unpublished draft and hides other set details", async ({
-  page,
-}) => {
-  test.skip(!ENV_ENABLED, "ENV support is temporarily disabled");
-  await fixture(page);
-  await page.getByRole("button", { name: "ENVs", exact: true }).click();
-  await page.getByRole("button", { name: /desktop environment/ }).click();
-  await expect(page.locator(".env-detail h2")).toHaveText(
-    "desktop environment",
-  );
-  const filter = page.getByRole("combobox", { name: "Filter by repository" });
-  await filter.click();
-  await page.getByRole("option", { name: "backend", exact: true }).click();
-  await expect(page.locator(".env-detail h2")).toHaveText("Choose an ENV set");
-  await page.getByRole("button", { name: "New ENV set", exact: true }).click();
-  await expect(page.getByRole("dialog").getByLabel("Repository")).toHaveValue(
-    "backend",
-  );
-  await page
-    .getByLabel("ENV assignments", { exact: true })
-    .fill("API_URL=https://example.test");
-  await page.getByRole("button", { name: "Review keys", exact: true }).click();
-  await expect(page.locator(".env-draft-item")).toContainText("backend");
-  await filter.click();
-  await page.getByRole("option", { name: "desktop", exact: true }).click();
-  await expect(page.locator(".env-draft-item")).toContainText("backend");
-  await expect(page.locator(".env-detail")).toContainText("API_URL");
-  const commands = await page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          sourceCalls: { command: string; args: { action?: string } }[];
-        }
-      ).sourceCalls,
-  );
-  expect(
-    commands.filter(
-      (c) => c.command === "env_command" && c.args.action === "discard",
-    ),
-  ).toHaveLength(0);
 });

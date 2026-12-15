@@ -1,6 +1,5 @@
 import { setSharingMode } from "./fixtures/sharing-mode.js";
-import { ENV_ENABLED } from "../../apps/mac/src/lib/features.js";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Project, ProjectSharing } from "../../apps/mac/src/types.js";
 
@@ -9,7 +8,6 @@ const off: ProjectSharing = {
   session: false,
   plan: false,
   skill: false,
-  env: false,
 };
 const automaticDefault = { ...off, memory: true, skill: true };
 const inviteToken = "ab".repeat(24);
@@ -140,11 +138,6 @@ async function fixture(
               sharing[kind] = enabled;
               return { sharing };
             }
-            if (command === "env_command") {
-              if (args.action === "capabilities")
-                return { enabled: false, supported: true };
-              return {};
-            }
             return {};
           },
         },
@@ -244,9 +237,6 @@ for (const size of [
       },
       onProgress: expect.anything(),
     });
-    expect((await calls(page)).some((c) => c.command === "env_command")).toBe(
-      false,
-    );
   });
 }
 
@@ -431,10 +421,10 @@ test("failed creation retains selections for retry", async ({ page }) => {
     (call) => call.command === "cloud_action",
   );
   expect(attempts).toHaveLength(2);
-  expect(attempts[0]!.args.input).toMatchObject({
+  expect(attempts[0].args.input).toMatchObject({
     requestId: expect.any(String),
   });
-  expect(attempts[1]!.args.input).toEqual(attempts[0]!.args.input);
+  expect(attempts[1].args.input).toEqual(attempts[0].args.input);
 });
 
 test("join carries explicit sharing choices before connecting a folder", async ({
@@ -578,41 +568,3 @@ for (const browserInvites of [true, false]) {
     await expect(addMember).toBeFocused();
   });
 }
-
-test("ENVs require project opt-in even when global setup is available", async ({
-  page,
-}) => {
-  test.skip(!ENV_ENABLED, "ENV support is temporarily disabled");
-  await fixture(page);
-  await page.getByRole("button", { name: "ENVs", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "ENV sharing is off for this project" }),
-  ).toBeVisible();
-  expect((await calls(page)).some((c) => c.command === "env_command")).toBe(
-    false,
-  );
-  await page.getByRole("button", { name: "Open sharing settings" }).click();
-  const settings = page.getByRole("region", { name: "Settings", exact: true });
-  await settings.getByRole("switch", { name: "ENVs", exact: true }).check();
-  await expect(
-    settings.getByText("Sharing choice saved.", { exact: true }),
-  ).toBeVisible();
-  expect(
-    (await calls(page)).find(
-      (c) =>
-        c.command === "project_command" && c.args.action === "sharing-kind",
-    )?.args,
-  ).toEqual({
-    action: "sharing-kind",
-    input: { projectId: "project", kind: "env", enabled: true },
-  });
-  await page.keyboard.press("Escape");
-  await expect(
-    page.getByRole("heading", { name: "Enable ENVs on this Mac" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await settings.getByRole("button", { name: "General", exact: true }).click();
-  await expect(
-    settings.getByRole("switch", { name: "ENVs", exact: true }),
-  ).toBeChecked();
-});

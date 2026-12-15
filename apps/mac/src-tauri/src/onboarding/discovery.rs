@@ -314,6 +314,11 @@ fn git_dirs(path: &Path) -> Option<(PathBuf, PathBuf)> {
     };
     Some((directory, common))
 }
+/// The Git folder of the checkout at `path`, as its `.git` names it, whether
+/// or not Git can use it.
+pub(crate) fn named_git_directory(path: &Path) -> Option<PathBuf> {
+    git_dirs(path).map(|(directory, _)| directory)
+}
 fn resolved(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -363,6 +368,20 @@ pub(crate) fn has_worktree_metadata(path: &Path) -> bool {
                 .is_some_and(|name| name == "worktrees")
                 && dir.join("gitdir").is_file())
     })
+}
+
+/// The Git directory of the working tree at `path`, and the common directory
+/// of its repository, as Git finds them: from `.git`, a directory or a file
+/// naming one, and that directory's `commondir`. Unlike `registered_worktree`,
+/// this finds a linked worktree's own after it moved without Git. `None`
+/// unless Git would use them.
+pub(crate) fn git_directories(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let (directory, common) = git_dirs(path)?;
+    (directory.join("HEAD").is_file()
+        && common.join("objects").is_dir()
+        && common.join("refs").is_dir()
+        && (directory != common || !is_bare_git_directory(&common)))
+    .then_some((directory, common))
 }
 
 pub(crate) fn primary_common_dir(path: &Path) -> Option<PathBuf> {
@@ -1114,35 +1133,7 @@ pub fn discover(path: Option<&str>) -> Result<Value> {
     }))
 }
 
-pub fn normalize_remote(raw: &str) -> Option<String> {
-    let raw = raw.trim().trim_end_matches('/').trim_end_matches(".git");
-    let url = if raw.contains("://") {
-        reqwest::Url::parse(raw).ok()?
-    } else {
-        let (host, path) = raw.split_once(':')?;
-        reqwest::Url::parse(&format!("ssh://{}/{}", host.rsplit('@').next()?, path)).ok()?
-    };
-    if !["https", "http", "ssh", "git"].contains(&url.scheme()) {
-        return None;
-    }
-    let mut host = url.host_str()?.to_lowercase();
-    let path = url.path().trim_matches('/').trim_end_matches(".git");
-    let path = if host == "github.com" {
-        path.to_lowercase()
-    } else {
-        path.to_string()
-    };
-    if let Some(port) = url
-        .port()
-        .filter(|port| !matches!((url.scheme(), *port), ("ssh", 22) | ("git", 9418)))
-    {
-        host = format!("{host}:{port}");
-    }
-    if path.is_empty() {
-        return None;
-    }
-    Some(format!("{host}/{path}"))
-}
+pub use orka_core::sources::normalize_remote;
 /// `owner/repo` from the checkout's origin remote, or its first other remote.
 fn repository_name(root: &Path, deadline: Instant) -> Option<String> {
     let (origin, other) = remote_urls(root, Some(deadline)).ok()?;
@@ -1150,9 +1141,7 @@ fn repository_name(root: &Path, deadline: Instant) -> Option<String> {
     let (_, path) = remote.split_once('/')?;
     Some(path.to_owned())
 }
-pub(crate) fn key_for_remote(url: &str) -> Option<String> {
-    normalize_remote(url).map(|value| db::digest(format!("orka-remote-v1:{value}").as_bytes()))
-}
+pub(crate) use orka_core::sources::key_for_remote;
 
 pub fn remote_key(path: &str) -> Result<Option<String>> {
     let root = fs::canonicalize(path).map_err(|_| "Project folder is unavailable")?;
@@ -2501,6 +2490,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg(unix)]
     fn folder_search_stops_at_three_levels_and_ignores_symlinks() {
         let temp = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(temp.path()).unwrap();

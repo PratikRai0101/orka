@@ -69,6 +69,7 @@ try {
     "deploy/self-hosted/restore.sh",
     "deploy/ec2/init-db.sh",
     "deploy/ec2/Caddyfile",
+    "deploy/ec2/Caddyfile.shipped",
     "deploy/ec2/backup.sh",
     "deploy/ec2/restore-check.sh",
     "deploy/ec2/verify-blobs.py",

@@ -32,7 +32,7 @@ function lastSynced(value?: string) {
   return `Last synced ${Math.floor(minutes / 1440)}d ago`;
 }
 
-export function MenuBar() {
+export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
   useWebViewMenuPolicy();
   const [state, setState] = useState<MenuBarSnapshot | null>(null);
   const [readError, setReadError] = useState("");
@@ -134,21 +134,24 @@ export function MenuBar() {
   const openInStatus = Boolean(state) && !signedIn;
   const progress = signedIn && state?.running ? state.progress : null;
   const syncing = Boolean(progress) || (signedIn && requested);
+  const offlineMessage = systemTray
+    ? "Offline. Changes stay on this device."
+    : "Offline. Changes stay on this Mac.";
   const detail = !state
     ? "Checking sync status…"
     : !signedIn
       ? state.onboarding
-        ? "Open Orka to finish setup."
-        : "Open Orka to sign in."
+        ? "Open Thencee to finish setup."
+        : "Open Thencee to sign in."
       : (progress?.label ??
         (requested
           ? "Waiting for sync to start…"
           : !state.running
-            ? "Sync stopped. Open Orka to check."
+            ? "Sync stopped. Open Thencee to check."
             : state.sync?.online === false
-              ? "Offline. Changes stay on this Mac."
+              ? offlineMessage
               : state.issues || state.sync?.error
-                ? "Open Orka to review sync issues."
+                ? "Open Thencee to review sync issues."
                 : lastSynced(state.sync?.lastSync)));
   const total = progress?.total;
   const completed =
@@ -161,7 +164,7 @@ export function MenuBar() {
       ref={root}
       tabIndex={-1}
       className="menu-bar-panel"
-      aria-label="Orka menu bar"
+      aria-label={systemTray ? "Thencee system tray" : "Thencee menu bar"}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -171,12 +174,18 @@ export function MenuBar() {
     >
       <header className="menu-bar-heading">
         <h1>
-          <img
-            src="/onboarding/orka-lockup.svg"
-            width={72}
-            height={17}
-            alt="Orka"
-          />
+          <picture>
+            <source
+              media="(prefers-color-scheme: light)"
+              srcSet="/brand/thencee-lockup-ink@2x.png"
+            />
+            <img
+              src="/brand/thencee-lockup-cream@2x.png"
+              width={85}
+              height={18}
+              alt="Thencee"
+            />
+          </picture>
         </h1>
       </header>
       <section className="menu-bar-status" aria-label="Sync overview">
@@ -194,7 +203,7 @@ export function MenuBar() {
             icon={openInStatus ? ArrowUpRightIcon : RefreshCwIcon}
             className={syncing ? "menu-bar-spinning" : ""}
           />
-          {openInStatus ? "Open Orka" : syncing ? "Syncing…" : "Sync now"}
+          {openInStatus ? "Open Thencee" : syncing ? "Syncing…" : "Sync now"}
         </Button>
         <div className="menu-bar-progress">
           <div className="menu-bar-progress-label">
@@ -251,7 +260,7 @@ export function MenuBar() {
       <footer className="menu-bar-footer">
         {!openInStatus && (
           <Button variant="tertiary" size="sm" onClick={open} disabled={busy}>
-            Open Orka <Icon icon={ArrowUpRightIcon} size="sm" />
+            Open Thencee <Icon icon={ArrowUpRightIcon} size="sm" />
           </Button>
         )}
         <Button
@@ -260,7 +269,7 @@ export function MenuBar() {
           onClick={() => void act("menu_bar_action", { action: "quit" })}
           disabled={busy}
         >
-          Quit Orka
+          Quit Thencee
         </Button>
       </footer>
     </main>

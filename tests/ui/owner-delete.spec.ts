@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { settingsFixture, settingsCalls } from "./fixtures/settings.js";
 
 test("Settings lists active and disabled projects and can add a project back to this Mac", async ({
@@ -169,7 +169,7 @@ test("a refused delete keeps its message in the open dialog", async ({
     .getByRole("button", { name: "Delete project", exact: true })
     .click();
   await expect(dialog.getByRole("alert")).toContainText(
-    "Sync queued changes and finish pending ENV publications before deleting this project",
+    "Sync queued changes before deleting this project.",
   );
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();

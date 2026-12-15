@@ -14,8 +14,15 @@ b379426d9ccccd2d2585faf7cb74020422dfbc8c:pr-188/aa36680e3c13eb044cc8eea35629a671
 
 # Verified SHA-256 digests for the four PR #217 PNG captures.
 eae2563b5891d263811beb60f6aa3e548951c211:pr-217/20e37d556e642c4974cedd4ae73b8afa5f2c1b9c/9209321e8abc/capture.json:generic-api-key:1
+
+# Verified SHA-256 digests of the 19 PR #402 PNG captures in one immutable manifest.
+a200e192b7972ef9fc4fe42448c54e1fd1fd93bf:pr-402/7fc09a12452136e6088562cdea56b396d45cc598/c45d9c385c5a/capture.json:generic-api-key:1
+
 # Synthetic redaction input in the original PR #205 test commit.
 99e64935f66a005d6cda2dd223b014c0f1f9467d:apps/mac/src-tauri/src/transcript_tests.rs:generic-api-key:268
 
 # Literal placeholder in the immutable composer escape redaction test.
 fc8417274e382ae92909d78773c17cb6d1684da8:apps/mac/src-tauri/src/session_redaction_tests.rs:generic-api-key:43
+
+# Verified SHA-256 digests of two PR #406 PNG captures whose names contain "access".
+f723d60c0ba2b630e43b596b1bc05347b3b2b00a:pr-406/88d1e01e852b55f9e2ee677b5edefe94a88ee576/e36f28d60146/capture.json:generic-api-key:1

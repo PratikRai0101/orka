@@ -1,4 +1,4 @@
-import { test, expect, type Locator } from "@playwright/test";
+import { test, expect, type Locator } from "./support/test.js";
 import { settingsFixture, settingsCalls } from "./fixtures/settings.js";
 
 const button = (scope: Locator, name: string) =>

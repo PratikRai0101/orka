@@ -1,0 +1,137 @@
+[
+  {
+    "name": "list_projects",
+    "status": "canonical"
+  },
+  {
+    "name": "get_project_context",
+    "status": "canonical"
+  },
+  {
+    "name": "search_resources",
+    "status": "canonical"
+  },
+  {
+    "name": "fetch_resource",
+    "status": "canonical"
+  },
+  {
+    "name": "read_project_resource",
+    "status": "canonical"
+  },
+  {
+    "name": "get_resource_history",
+    "status": "canonical"
+  },
+  {
+    "name": "compare_revisions",
+    "status": "canonical"
+  },
+  {
+    "name": "get_profile",
+    "status": "canonical"
+  },
+  {
+    "name": "list_team_members",
+    "status": "canonical"
+  },
+  {
+    "name": "list_sessions",
+    "status": "canonical"
+  },
+  {
+    "name": "get_session_tools",
+    "status": "canonical"
+  },
+  {
+    "name": "prepare_claude_handoff",
+    "status": "canonical"
+  },
+  {
+    "name": "list_skills",
+    "status": "canonical"
+  },
+  {
+    "name": "get_skill_file",
+    "status": "canonical"
+  },
+  {
+    "name": "list_requests",
+    "status": "canonical"
+  },
+  {
+    "name": "list_inbox_messages",
+    "status": "canonical"
+  },
+  {
+    "name": "read_inbox_message",
+    "status": "canonical"
+  },
+  {
+    "name": "list_inbox_replies",
+    "status": "canonical"
+  },
+  {
+    "name": "send_inbox_message",
+    "status": "canonical"
+  },
+  {
+    "name": "update_inbox_message",
+    "status": "canonical"
+  },
+  {
+    "name": "reply_to_inbox_message",
+    "status": "canonical"
+  },
+  {
+    "name": "create_memory",
+    "status": "canonical"
+  },
+  {
+    "name": "update_plan",
+    "status": "canonical"
+  },
+  {
+    "name": "get-feedback",
+    "status": "canonical"
+  },
+  {
+    "name": "list_handoffs",
+    "status": "canonical"
+  },
+  {
+    "name": "create_handoff",
+    "status": "canonical"
+  },
+  {
+    "name": "create_cli_login",
+    "status": "canonical"
+  },
+  {
+    "name": "sync",
+    "status": "canonical"
+  },
+  {
+    "name": "get_sync_status",
+    "status": "canonical"
+  },
+  {
+    "name": "list_private_items",
+    "status": "alias",
+    "target": "search_resources"
+  },
+  {
+    "name": "fetch_private_item",
+    "status": "alias",
+    "target": "read_project_resource"
+  },
+  {
+    "name": "get_private_skill_file",
+    "status": "alias",
+    "target": "get_skill_file"
+  },
+  {
+    "name": "update_memory",
+    "status": "canonical"
+  }
+]

@@ -77,7 +77,16 @@ const directory = await mkdtemp(join(tmpdir(), "orka-plugin-package-"));
 try {
   const staged = join(directory, "orka");
   await mkdir(staged);
-  for (const name of ["README.md", "skills", "assets", "libexec"])
+  // opencode/ and pi/ hold the context plugins Orka desktop installs for
+  // OpenCode and Pi.
+  for (const name of [
+    "README.md",
+    "skills",
+    "assets",
+    "libexec",
+    "opencode",
+    "pi",
+  ])
     await cp(join(root, name), join(staged, name), {
       recursive: true,
       filter: async (path) => {

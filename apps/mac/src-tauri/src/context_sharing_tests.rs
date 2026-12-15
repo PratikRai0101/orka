@@ -1539,7 +1539,7 @@ async fn manual_memory_suggestion_freezes_the_reviewed_base_and_route_before_net
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let owner = db::get(&f.db, "user").unwrap();
     db::set(&f.db, "config", &json!({"apiUrl":origin})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     crate::auth::test_session(&json!({"user":{"id":owner},"access_token":"local-test","refresh_token":"local-refresh","expires_at":chrono::Utc::now().timestamp()+3600})).unwrap();
     f.db = db::open().unwrap();
     let project = f.project["id"].as_str().unwrap();

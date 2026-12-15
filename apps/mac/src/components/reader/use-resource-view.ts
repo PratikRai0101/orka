@@ -38,6 +38,46 @@ export interface ResourceView {
   onTranscriptReady: () => void;
 }
 
+const readerFile = (resource?: Resource) =>
+  resource?.kind === "skill"
+    ? "SKILL.md"
+    : resource?.kind === "session"
+      ? "session.jsonl"
+      : (resource?.files[0]?.path ?? "");
+
+export const resourceInspection = (
+  scope: string,
+  deviceId: string | undefined,
+  resource: Resource | undefined,
+  file = readerFile(resource),
+  version?: { shared?: boolean; preview?: string; conflict?: SessionConflict },
+) => ({
+  queryKey: [
+    "resource-inspection",
+    scope,
+    deviceId,
+    resource?.projectId,
+    resource?.resourceId,
+    resource?.revision,
+    Boolean(version?.shared),
+    file,
+    resource?.files.find((item) => item.path === file)?.hash,
+    version?.preview ?? "",
+    version?.conflict?.revision,
+    version?.conflict?.candidate.files,
+  ],
+  queryFn: async ({ signal }: { signal: AbortSignal }) => {
+    const result = await invoke<Inspection>("inspect_resource", {
+      id: resource?.resourceId,
+      file,
+      conflictId: version?.preview || null,
+      maxBytes: null,
+    });
+    if (signal.aborted) throw new Error("Resource inspection canceled");
+    return result;
+  },
+});
+
 export function useResourceView(
   resourceId: string,
   resource: Resource | undefined,
@@ -47,12 +87,7 @@ export function useResourceView(
   sharedSession?: Resource,
 ): ResourceView {
   const loaded = Boolean(resource);
-  const defaultFile =
-    resource?.kind === "skill"
-      ? "SKILL.md"
-      : resource?.kind === "session"
-        ? "session.jsonl"
-        : (resource?.files[0]?.path ?? "");
+  const defaultFile = readerFile(resource);
   const selectionKey = JSON.stringify([
     scope,
     deviceId,
@@ -137,31 +172,12 @@ export function useResourceView(
     kind !== "session",
   );
   const inspection = useQuery({
-    queryKey: [
-      "resource-inspection",
-      scope,
-      deviceId,
-      resource?.projectId,
-      id,
-      resource?.revision,
-      Boolean(sessionVersion),
-      file,
-      resource?.files.find((item) => item.path === file)?.hash,
+    ...resourceInspection(scope, deviceId, resource, file, {
+      shared: Boolean(sessionVersion),
       preview,
-      conflict?.revision,
-      conflict?.candidate.files,
-    ],
+      conflict,
+    }),
     enabled,
-    queryFn: async ({ signal }) => {
-      const result = await invoke<Inspection>("inspect_resource", {
-        id,
-        file,
-        conflictId: preview || null,
-        maxBytes: null,
-      });
-      if (signal.aborted) throw new Error("Resource inspection canceled");
-      return result;
-    },
   });
   const transcriptKey = JSON.stringify([
     selectionKey,

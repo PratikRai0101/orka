@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "./support/test.js";
 import type { FileManifestEntry } from "../../apps/mac/src/components/reader/diff-model.js";
 import {
   defaultProjectRules,
@@ -13,7 +13,6 @@ const savedProjectRules: ProjectRules = {
   skill: { mode: "suggest", create: "suggest", canShare: false },
   plan: { mode: "suggest", create: "suggest", canShare: false },
   session: { mode: "suggest", create: "suggest", canShare: false },
-  env: defaultProjectRules.env,
 };
 
 async function fixture(
@@ -21,7 +20,6 @@ async function fixture(
   governed = true,
   removed = false,
   mode = "owner",
-  envData = false,
   review: {
     before?: Record<string, string>;
     files?: Record<string, string>;
@@ -29,10 +27,12 @@ async function fixture(
     beforeManifest?: FileManifestEntry[];
     manifest?: FileManifestEntry[];
     sourceUnavailable?: boolean;
+    status?: "local" | "stale";
   } = {},
 ) {
   await page.addInitScript(
-    ({ rules, governed, removed, mode, envData, review, defaultRoles }) => {
+    ({ rules, governed, removed, mode, review, defaultRoles }) => {
+      const legacyHistory = mode === "legacy-history";
       const roleBased = mode === "role-policy-skills";
       const isMember = mode === "member" || mode === "restricted" || roleBased;
       const instructions = mode === "instructions";
@@ -70,14 +70,16 @@ async function fixture(
           })),
         },
         paths: [],
-        status: "local",
+        status: review.status ?? "local",
         createdAt: "2026-10-18T00:00:00Z",
       };
+      const consumer = mode === "draft-consumer";
       const project = {
         id: "project",
         name: "Team \u2014 project",
         path: "/synthetic/project",
-        role: isMember ? "member" : "owner",
+        role: isMember || consumer ? "member" : "owner",
+        ...(consumer && { knowledgeRoles: true, knowledgeRole: "consumer" }),
         governed,
         policyRevision: roleBased ? 1 : undefined,
         rolePolicies: roleBased ? defaultRoles : undefined,
@@ -86,7 +88,6 @@ async function fixture(
           skill: true,
           session: true,
           plan: true,
-          env: envData,
         },
       };
       const request = {
@@ -104,14 +105,16 @@ async function fixture(
         canReview: mode !== "request-viewer",
         unread: true,
       };
-      const envRequests = envData
-        ? Array.from({ length: 7 }, (_, index) => ({
-            ...request,
-            id: `env-request-${index}`,
-            type: "access",
-            requestedClass: "env",
-            title: "ENV sets access request",
-          }))
+      const historicalRequests = legacyHistory
+        ? [
+            {
+              ...request,
+              id: "historical-request",
+              type: "access",
+              requestedClass: "env",
+              title: "Historical access request",
+            },
+          ]
         : [];
       const catalog = {
         owner: !isMember,
@@ -167,11 +170,8 @@ async function fixture(
           },
         ],
         resourceCount: 1,
-        envSets: envData
-          ? [{ resourceId: "env-set", title: "Private ENV set" }]
-          : [],
         requests: [
-          ...envRequests,
+          ...historicalRequests,
           ...(mode === "many"
             ? Array.from({ length: 12 }, (_, index) => ({
                 ...request,
@@ -187,7 +187,6 @@ async function fixture(
       Object.assign(window, {
         governanceCalls: calls,
         governanceStale: false,
-        pendingEnvLink: null,
         governanceBump: () => {
           catalog.policyRevision++;
         },
@@ -251,21 +250,14 @@ async function fixture(
                 deviceId: "fixture",
                 background: true,
                 drafts: mode.startsWith("draft-") ? [localDraft] : [],
-                reviewRequests: [...envRequests, request],
+                reviewRequests: [...historicalRequests, request],
               };
             if (command === "sync_progress")
               return { user: "owner", progress: null };
             if (command === "project_skill_usage")
               return { counts: {}, partial: false };
             calls.push({ command, args });
-            if (command === "profile_events") {
-              const w = window as any;
-              const link = w.pendingEnvLink;
-              w.pendingEnvLink = null;
-              return link;
-            }
-            if (command === "plugin:deep-link|get_current" && envData)
-              return ["orka://env/project/env-set"];
+            if (command === "profile_events") return null;
             if (command.startsWith("plugin:")) return null;
             if (command === "governance_command")
               switch (args.action) {
@@ -308,7 +300,7 @@ async function fixture(
                     };
                   return {
                     items:
-                      envData && !args.input?.before
+                      legacyHistory && !args.input?.before
                         ? [
                             {
                               id: "env-log",
@@ -333,7 +325,8 @@ async function fixture(
                               subjectName: "Mira Shah",
                             },
                           ],
-                    next: envData && !args.input?.before ? "next-page" : null,
+                    next:
+                      legacyHistory && !args.input?.before ? "next-page" : null,
                   };
                 case "catalog":
                   if (roleBased)
@@ -343,10 +336,12 @@ async function fixture(
                         fail: () => reject(new Error("Network unavailable")),
                       });
                     });
-                  if (mode === "held-catalog")
+                  if (mode === "held-catalog" || (window as any).holdCatalog)
                     await new Promise<void>((resolve) => {
                       ((window as any).finishMemberLoads ??= []).push(resolve);
                     });
+                  if ((window as any).failCatalog)
+                    throw new Error("503: Network unavailable");
                   if (args.input?.projectId === "second")
                     return {
                       ...catalog,
@@ -412,6 +407,10 @@ async function fixture(
                     canPublish: mode === "draft-publisher",
                   };
                 case "submit-draft":
+                  if ((window as any).consumerRefusal)
+                    throw new Error(
+                      "403: knowledge_role_consumer: Resource access denied",
+                    );
                   if ((window as any).holdDraftSubmit)
                     await new Promise<void>((resolve) => {
                       (window as any).finishDraftSubmit = resolve;
@@ -506,7 +505,6 @@ async function fixture(
       governed,
       removed,
       mode,
-      envData,
       review,
       defaultRoles: defaultRolePolicies,
     },
@@ -546,6 +544,52 @@ const toMembers = async (page: Page) => {
 const draftRow = (page: Page) =>
   rowButton(section(page, "On this Mac"), "Saved learning");
 
+const dialogActions = (dialog: Locator) =>
+  dialog.locator(".ui-modal-footer").getByRole("button");
+
+for (const status of ["local", "stale"] as const)
+  test(`a consumer reviews a ${status} edit that stays on this Mac`, async ({
+    page,
+  }) => {
+    await fixture(page, true, false, "draft-consumer", { status });
+    await draftRow(page).click();
+    const dialog = page.getByRole("dialog", {
+      name: "Review changes",
+      exact: true,
+    });
+    await expect(dialog).toContainText(
+      "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+    );
+    await expect(dialogActions(dialog)).toHaveText(["Close"]);
+    await dialogActions(dialog).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+test("a suggestion refused because the role changed says why", async ({
+  page,
+}) => {
+  await fixture(page, true, false, "draft-suggester");
+  await draftRow(page).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Review changes",
+    exact: true,
+  });
+  await page.evaluate(() => {
+    (window as any).consumerRefusal = true;
+  });
+  await dialog
+    .getByRole("button", { name: "Send for approval", exact: true })
+    .click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+  );
+  await expect(dialogActions(dialog)).toHaveText(["Close"]);
+  // The refused action is gone, so focus moves to Close.
+  await expect(
+    dialog.getByRole("button", { name: "Close", exact: true }),
+  ).toBeFocused();
+});
+
 test("Settings Members opens activity logs, paginates, and returns to Members", async ({
   page,
 }) => {
@@ -581,6 +625,119 @@ test("Settings Members opens activity logs, paginates, and returns to Members", 
   await expect(
     settings.getByRole("heading", { name: "Members", exact: true }),
   ).toBeVisible();
+});
+
+test("revisiting Reviews, Members and activity logs shows the last content while it refreshes", async ({
+  page,
+}) => {
+  await fixture(page);
+  const toDecide = rowButton(section(page, "To decide"), "Sample skill");
+  await expect(toDecide).toBeVisible();
+  await toMembers(page);
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const members = settings.getByRole("list").getByRole("listitem");
+  await expect(members).toHaveCount(2);
+  await settings
+    .getByRole("button", { name: "View logs", exact: true })
+    .click();
+  const logs = page.getByRole("region", { name: "Activity logs", exact: true });
+  await expect(logs).toContainText("Saket Rao approved Mira Shah's request");
+
+  await page.evaluate(() => {
+    (window as unknown as { holdCatalog: boolean }).holdCatalog = true;
+  });
+  const reads = (await calls(page, "catalog")).length;
+  const loading = (scope: Locator) =>
+    scope.getByRole("status").filter({ hasText: /^Loading/ });
+  await page.getByRole("button", { name: "Reviews", exact: true }).click();
+  await expect(toDecide).toBeVisible();
+  await expect
+    .poll(async () => (await calls(page, "catalog")).length)
+    .toBeGreaterThan(reads);
+  await expect(loading(reviews(page))).toHaveCount(0);
+  await toMembers(page);
+  await expect(members).toHaveCount(2);
+  await expect(loading(settings)).toHaveCount(0);
+  await settings
+    .getByRole("button", { name: "View logs", exact: true })
+    .click();
+  await expect(logs).toContainText("Saket Rao approved Mira Shah's request");
+  await expect(loading(management(page))).toHaveCount(0);
+});
+
+test("a failed catalog read shows where it failed and not again on a revisit", async ({
+  page,
+}) => {
+  await fixture(page);
+  const toDecide = rowButton(section(page, "To decide"), "Sample skill");
+  await expect(toDecide).toBeVisible();
+  await toMembers(page);
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const members = settings.getByRole("list").getByRole("listitem");
+  await expect(members).toHaveCount(2);
+  const flag = (flags: Record<string, boolean>) =>
+    page.evaluate((flags) => Object.assign(window, flags), flags);
+  await flag({ failCatalog: true });
+  await settings
+    .getByRole("button", { name: "View logs", exact: true })
+    .click();
+  const manage = management(page);
+  const alert = manage.getByRole("alert");
+  await expect(alert).toHaveText(
+    "Could not load members and permissions. Error: 503: Network unavailable",
+  );
+  const refresh = manage.getByRole("button", { name: "Refresh", exact: true });
+  await flag({ failCatalog: false });
+  await refresh.click();
+  await expect(alert).toHaveCount(0);
+  const logs = page.getByRole("region", { name: "Activity logs", exact: true });
+  await expect(logs).toContainText("Saket Rao approved Mira Shah's request");
+  await flag({ failCatalog: true });
+  await refresh.click();
+  await expect(alert).toHaveText("Error: 503: Network unavailable");
+  await expect(refresh).toBeEnabled();
+
+  await flag({ failCatalog: false, holdCatalog: true });
+  const reads = (await calls(page, "catalog")).length;
+  await manage
+    .getByRole("button", { name: "Back to Members", exact: true })
+    .click();
+  await expect(members).toHaveCount(2);
+  await expect
+    .poll(async () => (await calls(page, "catalog")).length)
+    .toBeGreaterThan(reads);
+  await expect(settings.getByRole("alert")).toHaveCount(0);
+  await settings
+    .getByRole("button", { name: "View logs", exact: true })
+    .click();
+  await expect(logs).toContainText("Saket Rao approved Mira Shah's request");
+  await expect(alert).toHaveCount(0);
+  await page.getByRole("button", { name: "Reviews", exact: true }).click();
+  await expect(toDecide).toBeVisible();
+  await expect(reviews(page).getByRole("alert")).toHaveCount(0);
+});
+
+test("historical encrypted sharing entries stay hidden in reviews and activity", async ({
+  page,
+}) => {
+  await fixture(page, true, false, "legacy-history");
+  const pending = section(page, "To decide");
+  await expect(pending).toHaveAccessibleName("To decide 1");
+  await expect(rowButton(pending, "Sample skill")).toBeVisible();
+  await expect(rowButton(pending, "Historical access request")).toHaveCount(0);
+
+  await toMembers(page);
+  await page.getByRole("button", { name: "View logs", exact: true }).click();
+  const logs = page.getByRole("region", { name: "Activity logs", exact: true });
+  const more = logs.getByRole("button", {
+    name: "View more logs",
+    exact: true,
+  });
+  await expect(more).toBeVisible();
+  await expect(logs.getByRole("article")).toHaveCount(0);
+  await more.click();
+  await expect(logs).toContainText("Saket Rao approved Mira Shah's request");
+  await expect(logs.getByRole("article")).toHaveCount(1);
 });
 
 test("Reviews stays reachable from Settings and lists every request without paging", async ({
@@ -721,7 +878,7 @@ test("local review compares the accepted version with additions and removals in 
   page,
 }) => {
   await page.setViewportSize({ width: 820, height: 600 });
-  await fixture(page, true, false, "draft-publisher", false, {
+  await fixture(page, true, false, "draft-publisher", {
     baseRevision: 3,
     before: {
       "content.md": "Original learning\n",
@@ -778,7 +935,7 @@ test("local review keeps a readable diff when modern renderer features are unava
         ? false
         : Reflect.apply(supports, CSS, args)) as typeof CSS.supports;
   });
-  await fixture(page, true, false, "draft-publisher", false, {
+  await fixture(page, true, false, "draft-publisher", {
     before: { "content.md": "Original learning\n" },
     baseRevision: 3,
   });
@@ -799,7 +956,7 @@ test("local review keeps a readable diff when modern renderer features are unava
 test("local review includes executable-only changes and distinguishes binary assets from literal text", async ({
   page,
 }) => {
-  await fixture(page, true, false, "draft-publisher", false, {
+  await fixture(page, true, false, "draft-publisher", {
     before: { "run.sh": "echo hello\n", "image.bin": "Binary asset" },
     files: {
       "run.sh": "echo hello\n",
@@ -842,7 +999,7 @@ test("local review includes executable-only changes and distinguishes binary ass
 test("a removed source keeps its saved preview readable and private", async ({
   page,
 }) => {
-  await fixture(page, true, false, "draft-publisher", false, {
+  await fixture(page, true, false, "draft-publisher", {
     sourceUnavailable: true,
     baseRevision: 2,
     before: { "content.md": "Earlier learning\n" },
@@ -893,7 +1050,7 @@ test("closing local review restores focus without dismissing or publishing priva
 test("local publication failures remain visible beside the exact reviewed version", async ({
   page,
 }) => {
-  await fixture(page, true, false, "draft-publisher", false, {
+  await fixture(page, true, false, "draft-publisher", {
     baseRevision: 3,
     before: { "content.md": "Original learning\n" },
   });
@@ -976,14 +1133,10 @@ for (const local of [false, true]) {
   test(`${local ? "local changes" : "pending requests"} show deletion diffs when tombstones retain file metadata`, async ({
     page,
   }) => {
-    await fixture(
-      page,
-      true,
-      true,
-      local ? "draft-publisher" : "owner",
-      false,
-      { before: { "content.md": "Saved learning\n" }, baseRevision: 3 },
-    );
+    await fixture(page, true, true, local ? "draft-publisher" : "owner", {
+      before: { "content.md": "Saved learning\n" },
+      baseRevision: 3,
+    });
     await (
       local
         ? draftRow(page)
@@ -1481,7 +1634,10 @@ test("legacy activation keeps the consequence visible and migration details avai
     {
       projectId: "project",
       expectedPolicyRevision: 0,
-      rules: defaultProjectRules,
+      rules: {
+        ...defaultProjectRules,
+        env: { mode: "read", create: "suggest", canShare: false },
+      },
     },
   ]);
   await expect(activation).toHaveCount(0);

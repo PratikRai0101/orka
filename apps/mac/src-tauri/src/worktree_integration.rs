@@ -11,7 +11,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Read},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -25,8 +24,12 @@ const SKILL_DIRECTORIES: [&str; 2] = [".agents/skills", ".claude/skills"];
 pub(crate) struct Poll(tokio::task::JoinHandle<()>);
 
 impl Poll {
-    pub(crate) fn start() -> Self {
-        Self(tokio::spawn(watch::run(
+    pub(crate) fn start() -> Option<Self> {
+        if cfg!(windows) {
+            // Native Windows worktree artifacts need verified Git protection and hook commands.
+            return None;
+        }
+        Some(Self(tokio::spawn(watch::run(
             Backoff::default(),
             watch::Watches::default(),
             Duration::from_secs(5),
@@ -52,7 +55,7 @@ impl Poll {
                     }
                     let result = reconcile_with(
                         &db,
-                        &crate::updates::executable().map_err(|e| e.to_string())?,
+                        &crate::host::get().executable().map_err(|e| e.to_string())?,
                         backoff,
                         Some(watches),
                         repos,
@@ -67,7 +70,7 @@ impl Poll {
                     eprintln!("Worktree integration: {error}");
                 }
             },
-        )))
+        ))))
     }
 }
 
@@ -243,18 +246,29 @@ fn read_file(path: &Path) -> io::Result<Option<File>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
+    let (device, inode) = crate::compat::path_identity(path, &metadata)?;
     let (bytes, hash) = if metadata.file_type().is_symlink() {
         (
             Vec::new(),
             format!("link:{}", fs::read_link(path)?.display()),
         )
     } else if metadata.is_file() && metadata.len() <= MAX_FILE {
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?;
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        let file = options.open(path)?;
         let opened = file.metadata()?;
-        if !opened.is_file() || (opened.dev(), opened.ino()) != (metadata.dev(), metadata.ino()) {
+        if !opened.is_file() || crate::compat::opened_identity(&file, &opened)? != (device, inode) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Integration file changed while opening",
@@ -279,9 +293,9 @@ fn read_file(path: &Path) -> io::Result<Option<File>> {
     Ok(Some(File {
         bytes,
         hash,
-        device: metadata.dev(),
-        inode: metadata.ino(),
-        mode: metadata.mode(),
+        device,
+        inode,
+        mode: crate::compat::meta_mode(&metadata),
     }))
 }
 
@@ -305,6 +319,11 @@ fn skills(root: &Path) -> Result<BTreeMap<PathBuf, SkillFile>> {
         for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
             if !entry.file_type().map_err(|e| e.to_string())?.is_dir()
+                // A skill delivered from Only me items stays in the checkout it
+                // went to. Copies here would outlive its withdrawal, which only
+                // that checkout's record of delivered copies covers. A record
+                // that can't be read counts every skill it covers.
+                || crate::private_cloud::delivery::delivered_folder(&entry.path()).unwrap_or(true)
                 || entry.file_name().to_string_lossy().starts_with('.')
                 || !fs::symlink_metadata(entry.path().join("SKILL.md")).is_ok_and(|m| m.is_file())
             {
@@ -838,11 +857,16 @@ fn reconcile_with(
                 match checkout {
                     Ok(metadata)
                         if metadata.is_dir()
-                            && (entry.device == 0 || metadata.dev() == entry.device) => {}
+                            && (entry.device == 0
+                                || crate::compat::path_identity(&entry.checkout, &metadata)
+                                    .is_ok_and(|identity| identity.0 == entry.device)) => {}
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {
                         let parent = entry.checkout.parent().ok_or("Missing worktree parent")?;
-                        if fs::metadata(parent).is_ok_and(|m| m.is_dir() && m.dev() == entry.device)
-                        {
+                        if fs::metadata(parent).is_ok_and(|m| {
+                            m.is_dir()
+                                && crate::compat::path_identity(parent, &m)
+                                    .is_ok_and(|identity| identity.0 == entry.device)
+                        }) {
                             return retire(db, entry);
                         }
                         backoff.failed(&entry.checkout);
@@ -884,9 +908,12 @@ fn reconcile_with(
                 checkout: next.checkout.to_path_buf(),
                 admin: key.0,
                 relative: next.relative.clone(),
-                device: fs::metadata(next.checkout)
-                    .map_err(|e| e.to_string())?
-                    .dev(),
+                device: crate::compat::path_identity(
+                    next.checkout,
+                    &fs::metadata(next.checkout).map_err(|e| e.to_string())?,
+                )
+                .map_err(|e| e.to_string())?
+                .0,
                 inode: 0,
                 fingerprint: String::new(),
                 source_root: next.root.to_path_buf(),

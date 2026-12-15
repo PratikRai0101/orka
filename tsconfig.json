@@ -10,13 +10,15 @@
     "noEmit": true,
     "resolveJsonModule": true,
     "lib": ["ES2022", "DOM"],
-    "types": ["node"]
+    "types": ["node", "bun-types"]
   },
   "include": [
     "apps/mac/src/**/*.ts",
     "apps/mac/src/**/*.tsx",
     "tests/**/*.ts",
     "scripts/**/*.ts",
-    "playwright*.config.ts"
+    "playwright*.config.ts",
+    "node_modules/bun-types/vitest.d.ts",
+    "types/*.d.ts"
   ]
 }

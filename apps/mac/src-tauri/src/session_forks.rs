@@ -282,7 +282,13 @@ pub fn binding(db: &Connection, resource: &Value) -> Result<Value> {
     let native_id = binding["nativeId"].as_str().ok_or(
         "This fork has no native session on this Mac. Choose Fork and open to create another copy.",
     )?.to_owned();
-    uuid::Uuid::parse_str(&native_id).map_err(|_| "Invalid native fork ID")?;
+    if resource["source"] == "opencode" {
+        if !crate::session_translation::opencode_session_id(&native_id) {
+            return Err("Invalid native fork ID".into());
+        }
+    } else {
+        uuid::Uuid::parse_str(&native_id).map_err(|_| "Invalid native fork ID")?;
+    }
     if info(db, id)?["nativeId"] != native_id {
         return Err("The fork's native identity changed. Open the session again.".into());
     }
@@ -307,6 +313,8 @@ pub fn binding(db: &Connection, resource: &Value) -> Result<Value> {
         crate::native::codex_home()?
     } else if resource["source"] == "pi" {
         crate::pi_sessions::copy_directory()?
+    } else if resource["source"] == "opencode" {
+        crate::opencode_sessions::directory()?
     } else {
         crate::native::claude_home()?
     };
@@ -479,17 +487,28 @@ fn scoped_handoffs(db: &Connection, project: &Value) -> Result<Vec<Value>> {
     )
 }
 
+/// Handoffs in this project that could start a session of `tool`.
+fn handoffs(db: &Connection, project: &Value, tool: &str) -> Result<Vec<Value>> {
+    let mut handoffs = scoped_handoffs(db, project)?;
+    handoffs.retain(|handoff| handoff["tool"] == tool);
+    Ok(handoffs)
+}
+
+/// Whether a handoff in this project could have started a session of `tool`.
+pub fn handoffs_into(db: &Connection, project: &Value, tool: &str) -> Result<bool> {
+    Ok(!handoffs(db, project, tool)?.is_empty())
+}
+
 pub fn handoff_origin(
     db: &Connection,
     project: &Value,
     tool: &str,
     records: &[Value],
 ) -> Result<Option<Value>> {
-    Ok(scoped_handoffs(db, project)?.into_iter().find(|handoff| {
-        handoff["tool"] == tool
-            && handoff["path"]
-                .as_str()
-                .is_some_and(|path| records.iter().any(|record| mentions(record, path)))
+    Ok(handoffs(db, project, tool)?.into_iter().find(|handoff| {
+        handoff["path"]
+            .as_str()
+            .is_some_and(|path| records.iter().any(|record| mentions(record, path)))
     }))
 }
 

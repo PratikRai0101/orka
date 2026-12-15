@@ -286,15 +286,15 @@ pub(crate) struct SessionCheckout {
 }
 
 impl SessionCheckout {
-    pub(crate) fn plan_key(&self, tool: &str, relative: &Path) -> String {
-        match &self.observed {
+    pub(crate) fn plan_key(&self, tool: &str, relative: &Path) -> Result<String> {
+        let relative = crate::packages::portable_relative(relative)?;
+        Ok(match &self.observed {
             Some(route) => format!(
-                "{tool}/worktrees/{}/files/{}",
-                db::digest(route.admin.as_os_str().as_encoded_bytes()),
-                relative.display()
+                "{tool}/worktrees/{}/files/{relative}",
+                db::digest(route.admin.as_os_str().as_encoded_bytes())
             ),
-            None => format!("{tool}/files/{}", relative.display()),
-        }
+            None => format!("{tool}/files/{relative}"),
+        })
     }
 }
 
@@ -437,6 +437,17 @@ impl<'a> SessionScope<'a> {
             ));
         }
         Ok(current)
+    }
+
+    /// Whether the session file at `path` belongs to this folder or its
+    /// worktrees, by the working directory its first records name. `None`
+    /// when they cannot be read.
+    pub(crate) fn holds_session(&self, tool: &str, path: &Path) -> Result<Option<bool>> {
+        Ok(match crate::history::session_route_prefix(path, tool) {
+            Some((Some(id), cwd)) => Some(self.for_session(tool, &id, &cwd)?.is_some()),
+            Some((None, cwd)) => Some(self.checkout_scope(&cwd).is_some()),
+            None => None,
+        })
     }
 
     pub(crate) fn pin(&self, checkout: &SessionCheckout, tool: &str, id: &str) -> Result<()> {

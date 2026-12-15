@@ -43,13 +43,11 @@
 }
 
 .modal.browser-handoff-dialog .browser-handoff-session-title {
-  overflow: hidden;
+  @apply truncate;
   color: var(--text-primary);
   font-size: var(--label-sm-font-size);
   font-weight: var(--label-sm-font-weight);
   line-height: var(--label-sm-line-height);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .browser-handoff-session-facts {
@@ -241,14 +239,12 @@
 }
 
 :is(.browser-handoff-memory-title, .browser-handoff-skill-title) {
+  @apply truncate;
   min-width: 0;
   flex: 1;
-  overflow: hidden;
   color: var(--text-primary);
   font-size: var(--body-xs-font-size);
   line-height: var(--body-xs-line-height);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .browser-handoff-skill-label {
@@ -258,12 +254,10 @@
 }
 
 .browser-handoff-skill-source {
-  overflow: hidden;
+  @apply truncate;
   color: var(--text-secondary);
   font-size: var(--body-2xs-font-size);
   line-height: var(--body-2xs-line-height);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .browser-handoff-memory-meta {

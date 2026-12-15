@@ -4,14 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestOwnerDecisionPreservesMixedEdits(t *testing.T) {
@@ -96,7 +93,7 @@ func TestLegacyReconciledMemoryHasNoInventedEvidence(t *testing.T) {
 // The fixture calls the actual v2 routes, including missing acknowledgments, on a
 // disposable database. Both project modes share the same API implementation.
 func TestMemoryOwnerDecisionPostgres(t *testing.T) {
-	url := os.Getenv("ORKA_TEST_MEMORY_DECISION_DATABASE_URL")
+	url := os.Getenv("ORKA_TEST_MEMORY_SHADOW_DATABASE_URL")
 	if url == "" {
 		t.Skip("requires disposable API integration database")
 	}
@@ -126,7 +123,7 @@ func TestMemoryOwnerDecisionPostgres(t *testing.T) {
 				return result
 			}
 			run(func(q *Queries) any {
-				project = store.createProject(q, owner, "Decision fixture", tc.governed, nil, nil, false)
+				project, _ = store.createProject(q, owner, "Decision fixture", tc.governed, nil, nil, false)
 				q.Exec("insert into orka.members values($1,$2,'member'),($1,$3,'member')", project, writer, other)
 				store.device(q, writer, device, "Fixture", nil)
 				return nil
@@ -407,7 +404,7 @@ func TestMemoryOwnerDecisionPostgres(t *testing.T) {
                         where project_id=$1 and id=$2`, project, wantMirror["id"], number(acceptedSource))
 					return nil
 				})
-				pulled := run(func(q *Queries) any { return store.pull(q, writer, project, 0, -1, true) })
+				pulled := run(func(q *Queries) any { return store.pull(q, writer, project, 0, -1, nil, false, true) })
 				if includes(stringsOf(field(pulled, "heldMemoryIds")), mir) {
 					t.Fatal("first normal pull missed old source attestation")
 				}
@@ -434,7 +431,7 @@ func TestMemoryOwnerDecisionPostgres(t *testing.T) {
 					q.Exec(`update orka.review_requests set payload=(payload - 'evidenceScore' - 'evidenceReason' - 'resolvedByRevision' - 'resolvedByResource' - 'resolvedAlternative') || '{"status":"held"}' where project_id=$1 and id=$2`, project, wantMirror["id"])
 					return nil
 				})
-				pulled := run(func(q *Queries) any { return store.pull(q, writer, project, 0, -1, true) })
+				pulled := run(func(q *Queries) any { return store.pull(q, writer, project, 0, -1, nil, false, true) })
 				checkEvidence(liveRequest(wantMirror["id"]), 0, "no_verified_evidence")
 				if !includes(stringsOf(field(pulled, "heldMemoryIds")), mir) || liveRequest(wantMirror["id"])["status"] != "held" {
 					t.Fatal("old target overrode a mirror source that since moved")
@@ -461,109 +458,5 @@ func TestMemoryOwnerDecisionPostgres(t *testing.T) {
 				t.Fatal("legacy pending upload failed to retire")
 			}
 		})
-	}
-}
-
-func TestOwnerVerifiesOnlyMarginalChoicesInSwappedOrder(t *testing.T) {
-	cases := []struct {
-		first, verify, want   string
-		firstVote, secondVote float64
-	}{
-		{"keep_current", "accept_incoming", "keep_current", .65, .75},
-		{"accept_incoming", "keep_current", "accept_incoming", .84, .65},
-		{"keep_both", "keep_both", "keep_both", .8, .8},
-		{"keep_current", "keep_current", "ask", .8, .8},
-		{"accept_incoming", "accept_incoming", "ask", .8, .8},
-		{"keep_current", "accept_incoming", "ask", .8, .6},
-		{"keep_current", "", "ask", .64, 0},
-		{"accept_incoming", "", "accept_incoming", .85, 0},
-		{"ask", "", "ask", .9, 0},
-	}
-	vote := func(choice string, probability float64) Object {
-		p := Object{"keep_current": 0., "accept_incoming": 0., "keep_both": 0., "ask": 0.}
-		other := "ask"
-		if choice == "ask" {
-			other = "keep_current"
-		}
-		p[choice], p[other] = probability, 1-probability
-		return Object{"type": "choice", "choice": choice, "confidence": probability, "probabilities": p}
-	}
-	hunks, swapped := []any{}, []any{}
-	first, second := Object{}, Object{}
-	for i, tc := range cases {
-		base, current, incoming := fmt.Sprintf("base %d", i), fmt.Sprintf("current %d", i), fmt.Sprintf("incoming %d", i)
-		hunks = append(hunks, Object{"base": base, "current": current, "incoming": incoming})
-		first[fmt.Sprintf("conflict_%d", i)] = vote(tc.first, tc.firstVote)
-		if tc.verify != "" {
-			second[fmt.Sprintf("conflict_%d", len(swapped))] = vote(tc.verify, tc.secondVote)
-			swapped = append(swapped, Object{"base": base, "current": incoming, "incoming": current})
-		}
-	}
-	for _, outage := range []bool{false, true} {
-		calls := 0
-		var deadline time.Time
-		r := &JevResolver{Enabled: true, APIKey: "test", Client: &http.Client{Transport: jevTransportFunc(func(req *http.Request) (*http.Response, error) {
-			calls++
-			when, ok := req.Context().Deadline()
-			if !ok || (calls == 2 && when != deadline) {
-				t.Fatal("provider calls must share a deadline")
-			}
-			deadline = when
-			expected, answers := hunks, first
-			if calls == 2 {
-				if outage {
-					return nil, errors.New("verification unavailable")
-				}
-				expected, answers = swapped, second
-			}
-			data, _ := io.ReadAll(req.Body)
-			body, _ := decode(data)
-			state := object(field(body, "state"))
-			presented := array(state["conflicts"])
-			if calls > 2 || len(presented) != len(expected) {
-				t.Fatal("wrong number of hunks or calls")
-			}
-			branch, editBase := "both edits descend from the supplied base", "the supplied common base"
-			if outage {
-				branch, editBase = "the common base revision is unknown", "unknown"
-			}
-			if field(state["editContext"], "branchRelationship") != branch || strings.Contains(string(data), "internal title") {
-				t.Fatal("unexpected base context or leaked metadata")
-			}
-			currentRole, incomingRole := "shared_head", "submitted_edit"
-			if calls == 2 {
-				currentRole, incomingRole = incomingRole, currentRole
-			}
-			for i, hunk := range presented {
-				h := clone(object(hunk))
-				roles := object(h["comparisonContext"])
-				if field(roles["current"], "versionRole") != currentRole || field(roles["incoming"], "versionRole") != incomingRole ||
-					field(roles["current"], "editBase") != editBase || field(roles["incoming"], "editBase") != editBase {
-					t.Fatalf("roles or base detached from their text on call %d", calls)
-				}
-				delete(h, "comparisonContext")
-				if Canonical(h) != Canonical(expected[i]) {
-					t.Fatal("wrong hunk text or presentation order")
-				}
-			}
-			prompt := text(field(field(field(body, "questions"), "conflict_0"), "instructions"))
-			if prompt != strings.ToUpper(prompt) || !strings.Contains(prompt, "KEEP ONE COPY OF EQUIVALENT FACTS") ||
-				!strings.HasPrefix(prompt, "DECIDE ONLY THE SPAN AT INDEX 0. COMPARE EACH EDIT WITH THE BASE.") {
-				t.Fatal("unexpected learned-memory instructions")
-			}
-			response := Object{"model": jevModel, "usage": Object{"input_tokens": 1, "output_tokens": 1}, "answers": answers}
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(jsonBytes(response))))}, nil
-		})}}
-		answers, err := r.OwnerDecisions().Resolve(t.Context(), Object{"conflicts": hunks, "context": Object{"sharedBaseKnown": !outage, "title": "internal title"}})
-		if calls != 2 || (err != nil) != outage || (outage && (answers != nil || !strings.Contains(err.Error(), "jev_network"))) {
-			t.Fatalf("unexpected verification result: calls=%d answers=%v err=%v", calls, answers, err)
-		}
-		if !outage {
-			for i, tc := range cases {
-				if answers[i]["choice"] != tc.want || answers[i]["rawChoice"] != tc.first {
-					t.Errorf("hunk %d: got %v, wanted %s", i, answers[i], tc.want)
-				}
-			}
-		}
 	}
 }

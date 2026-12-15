@@ -12,6 +12,22 @@ use std::{
 
 pub const MAX_SIZE: u64 = 1_000_000;
 
+/// Assistants whose shared plans this version reads. Only Codex and Claude
+/// read plans from a project folder, so plans from the others are kept in
+/// `.orka/plans/`.
+const SOURCES: [&str; 5] = ["codex", "claude", "pi", "opencode", "antigravity"];
+
+/// Whether a shared plan names an assistant this version does not know.
+/// Sync keeps such a plan in Orka's store, writes no file and records no
+/// error, so a later version can install it. A plan without a source is
+/// invalid, not unknown. A deletion always applies.
+pub(crate) fn unknown_source(resource: &Value) -> bool {
+    resource["deleted"] != true
+        && resource["source"]
+            .as_str()
+            .is_some_and(|source| !SOURCES.contains(&source))
+}
+
 pub fn project_directory(root: &Path, source: &str) -> Result<PathBuf> {
     if source == "codex" {
         return Ok(root.join(".codex/plans"));
@@ -50,6 +66,9 @@ pub fn check_path(base: &Path, path: &Path) -> Result<()> {
     let relative = path
         .strip_prefix(base)
         .map_err(|_| "Plan path escapes its directory")?;
+    #[cfg(windows)]
+    packages::portable_relative(relative)?;
+    #[cfg(not(windows))]
     packages::safe_relative(&relative.to_string_lossy())?;
     let mut current = base.to_path_buf();
     for component in std::iter::once(None).chain(relative.components().map(Some)) {
@@ -109,23 +128,24 @@ pub fn title(text: &str, fallback: &str) -> String {
 }
 
 pub(crate) fn validate_manifest(resource: &Value) -> Result<()> {
-    let source = resource["source"].as_str().ok_or("Missing plan source")?;
-    let logical = resource["logicalPath"]
-        .as_str()
-        .ok_or("Missing plan path")?;
-    packages::safe_relative(logical)?;
-    if !matches!(source, "codex" | "claude")
-        || !logical.starts_with(&format!("{source}/"))
-        || !logical.to_ascii_lowercase().ends_with(".md")
-    {
-        return Err("Invalid plan source or path".into());
-    }
     let files = resource["files"].as_array().ok_or("Missing plan files")?;
+    // A deletion writes nothing, so it settles a plan whatever its source or path.
     if resource["deleted"] == true {
         if !files.is_empty() {
             return Err("Invalid plan deletion".into());
         }
         return Ok(());
+    }
+    let source = resource["source"].as_str().ok_or("Missing plan source")?;
+    let logical = resource["logicalPath"]
+        .as_str()
+        .ok_or("Missing plan path")?;
+    packages::safe_relative(logical)?;
+    if !SOURCES.contains(&source)
+        || !logical.starts_with(&format!("{source}/"))
+        || !logical.to_ascii_lowercase().ends_with(".md")
+    {
+        return Err("Invalid plan source or path".into());
     }
     if files.len() != 1
         || files[0]["path"] != "content.md"
@@ -158,7 +178,10 @@ pub fn destination(root: &Path, resource: &Value) -> Result<PathBuf> {
     let logical = resource["logicalPath"]
         .as_str()
         .ok_or("Missing plan path")?;
-    if let Some(relative) = logical.strip_prefix(&format!("{source}/files/")) {
+    if let Some(relative) = logical
+        .strip_prefix(&format!("{source}/files/"))
+        .filter(|_| matches!(source, "codex" | "claude"))
+    {
         return Ok(project_directory(root, source)?.join(packages::safe_relative(relative)?));
     }
     Ok(root

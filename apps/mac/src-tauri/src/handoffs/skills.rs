@@ -66,7 +66,9 @@ impl Skill {
         if scrubbed != slug {
             slug = slugify(&scrubbed, "skill");
         }
-        let files = resource["files"].as_array()?;
+        // Operating-system metadata is no part of a skill, so no handoff sends it.
+        let files = packages::skill_files(&resource["files"]);
+        let files = files.as_array()?;
         if files.len() > MAX_FILES || !valid_files(files) || !blobs.all_present(files) {
             return None;
         }
@@ -244,7 +246,8 @@ fn project_skills(
             if known["access"]["mode"] == "hidden" || known["deleted"] == true {
                 continue;
             }
-            if known["files"] == resource["files"] {
+            // A local copy never holds the shared revision's operating-system metadata.
+            if crate::packages::skill_files(&known["files"]) == resource["files"] {
                 continue;
             }
         }

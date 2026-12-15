@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import type {
   Snapshot,
@@ -616,7 +616,9 @@ test("skill reviews from another project open first and leave retries in Up next
   await expect(needsYou).toHaveText("Needs you3");
   const rows = dialog.locator(".sync-needs-row");
   await expect(rows).toHaveCount(3);
-  await expect(dialog.locator(".sync-needs-project")).toHaveText("Docs");
+  await expect(
+    dialog.getByRole("button", { name: "Docs 3 notifications" }),
+  ).toHaveAttribute("aria-expanded", "true");
   await expect(rows.first()).toContainText("Local copies need review");
   const action = dialog.getByRole("button", { name: "Review Writing guide" });
   await expect(action).toBeEnabled();
@@ -882,7 +884,12 @@ for (const size of [
       total: 12,
       direction: "download",
     });
+    await expect(chip(page)).toHaveAttribute(
+      "aria-label",
+      "Syncing, 24 items need you",
+    );
     const dialog = await openSync(page);
+    await dialog.getByRole("button", { name: "Orka 24 notifications" }).click();
     const firstIssue = dialog.getByText("File 0 needs review before syncing", {
       exact: true,
     });
@@ -930,9 +937,7 @@ for (const size of [
   });
 }
 
-test("an overflowing list fades as soon as the panel opens", async ({
-  page,
-}) => {
+test("an overflowing list fades as soon as it expands", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 640 });
   await page.evaluate(() => {
     window.syncProgressFixture.errors = Array.from({ length: 24 }, (_, i) => ({
@@ -955,6 +960,8 @@ test("an overflowing list fades as soon as the panel opens", async ({
   });
   const dialog = await openSync(page);
   const list = dialog.getByRole("tabpanel");
+  await expect(list).not.toHaveAttribute("data-fade");
+  await dialog.getByRole("button", { name: "Orka 24 notifications" }).click();
   await expect(list).toHaveAttribute("data-fade", "true");
   await list.evaluate((element) => element.scrollTo(0, element.scrollHeight));
   await expect(list).not.toHaveAttribute("data-fade");

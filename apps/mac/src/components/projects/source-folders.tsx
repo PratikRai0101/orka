@@ -67,12 +67,14 @@ export function SourceFolders({
   run,
   folderNotes,
   folderResults,
+  blockedFolders,
 }: {
   selection: ReturnType<typeof useSourceFolders>;
   busy: boolean;
   run: (action: () => Promise<unknown>) => void;
   folderNotes?: Record<string, string>;
   folderResults?: Record<string, { error?: string }>;
+  blockedFolders?: ReadonlySet<string>;
 }) {
   const { scanCount } = selection;
   return (
@@ -113,6 +115,7 @@ export function SourceFolders({
           {selection.candidates.map((candidate) => {
             const result = folderResults?.[candidate.path];
             const note = folderNotes?.[candidate.path];
+            const blocked = blockedFolders?.has(candidate.path);
             return (
               <label
                 className="source-folder-row"
@@ -121,9 +124,17 @@ export function SourceFolders({
               >
                 <input
                   type="checkbox"
-                  checked={selection.folders.includes(candidate.path)}
+                  checked={
+                    !blocked && selection.folders.includes(candidate.path)
+                  }
                   disabled={busy}
-                  onChange={() => selection.toggle(candidate.path)}
+                  aria-disabled={blocked || undefined}
+                  onClick={
+                    blocked ? (event) => event.preventDefault() : undefined
+                  }
+                  onChange={() => {
+                    if (!blocked) selection.toggle(candidate.path);
+                  }}
                 />
                 <span className="source-folder-name">
                   {candidate.name}

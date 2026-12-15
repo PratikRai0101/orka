@@ -12,14 +12,20 @@ import {
 import { RepositoryRequests } from "../projects/repository-connections.js";
 import { invoke } from "../platform/product-command.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Project, ProjectMember, Snapshot } from "../../types.js";
+import type {
+  KnowledgeRole,
+  Project,
+  ProjectMember,
+  Snapshot,
+} from "../../types.js";
 import {
   governanceCall,
+  useGovernanceCatalog,
   type GovernanceCatalog,
 } from "../access/project-permissions.js";
 import { Button } from "../ui/button.js";
 import { PermissionSelect } from "../access/permission-select.js";
+import { knowledgeRoleNames } from "../access/knowledge-roles.js";
 import { ProjectInviteDialog } from "../projects/project-invite-dialog.js";
 import {
   ItemContextMenu,
@@ -30,10 +36,11 @@ import { Modal } from "../ui/modal.js";
 import { LoadingRegion } from "../ui/loading-region.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { SettingsHeading } from "./settings-shared.js";
-import { useWorkspaceScope } from "../platform/workspace-cache.js";
+import { MemberIdentity } from "./member-identity.js";
+import { ProjectConnectionChanges } from "./settings-connection-changes.js";
 import { actionableRequest, visibleRequest } from "../../lib/features.js";
 
-const samples: ProjectMember[] = [
+export const sampleMembers: ProjectMember[] = [
   {
     id: "sample-owner",
     name: "Morgan Taylor",
@@ -53,48 +60,8 @@ const samples: ProjectMember[] = [
     role: "member",
   },
 ];
-const roleName = (role: string) =>
+export const roleName = (role: string) =>
   role === "owner" ? "Owner" : role === "admin" ? "Admin" : "Member";
-function MemberIdentity({
-  member,
-  user,
-  userEmail,
-}: {
-  member: ProjectMember;
-  user: string | null;
-  userEmail?: string;
-}) {
-  const email =
-    member.email === undefined && member.id === user
-      ? userEmail?.trim()
-      : member.email?.trim();
-  const name =
-    member.displayName?.trim() ||
-    member.name?.trim() ||
-    email ||
-    `Member ${member.id.slice(0, 8)}`;
-  const photo = member.avatarData ?? member.avatarUrl;
-  return (
-    <>
-      <span className="settings-member-avatar">
-        {photo ? (
-          <img src={photo} alt="" width={40} height={40} loading="lazy" />
-        ) : (
-          name.slice(0, 1).toUpperCase()
-        )}
-      </span>
-      <div className="settings-member-identity">
-        <div className="settings-identity-name">
-          <strong title={name}>{name}</strong>
-          {member.id === user && (
-            <span className="settings-device-label">You</span>
-          )}
-        </div>
-        {email && <p title={email}>{email}</p>}
-      </div>
-    </>
-  );
-}
 export function MemberRows({
   members,
   user,
@@ -173,6 +140,11 @@ export function MemberRows({
               />
               {busy === member.id && <ActivityIndicator />}
               <div className="settings-member-controls">
+                {member.knowledgeRole && (
+                  <span className="settings-seat-role">
+                    {knowledgeRoleNames[member.knowledgeRole]}
+                  </span>
+                )}
                 {roleEditable && member.role !== "owner" ? (
                   <PermissionSelect
                     label={`Role for ${member.name ?? member.id}`}
@@ -221,62 +193,12 @@ export function SettingsMembers({
       governanceCall<T>(action, { projectId, ...input }),
     [projectId],
   );
-  const scope = useWorkspaceScope();
-  const client = useQueryClient();
   const stored = state.governance?.find(
     (entry) => entry.projectId === projectId,
   )?.catalog as Partial<GovernanceCatalog> | undefined;
-  const catalog = useQuery({
-    queryKey: ["governance-catalog", scope, projectId],
-    queryFn: async () => {
-      const catalog = await call<GovernanceCatalog>("catalog");
-      if (!Array.isArray(catalog.members))
-        throw new Error("The service returned an invalid member list.");
-      return { ...catalog, requests: catalog.requests ?? [] };
-    },
-    refetchOnMount: "always",
-  });
-  const { refetch } = catalog;
-  const revision = useRef([scope, projectId, project.policyRevision]);
-  useEffect(() => {
-    const [previousScope, id, value] = revision.current;
-    revision.current = [scope, projectId, project.policyRevision];
-    if (
-      previousScope !== scope ||
-      id !== projectId ||
-      value === project.policyRevision
-    )
-      return;
-    const filters = {
-      queryKey: ["governance-catalog", scope, projectId],
-      exact: true,
-    };
-    let active = true;
-    void client.cancelQueries(filters).then(() => {
-      if (active) void client.refetchQueries({ ...filters, type: "active" });
-    });
-    return () => {
-      active = false;
-    };
-  }, [client, scope, projectId, project.policyRevision]);
-  const [extended, setExtended] = useState(false);
-  useEffect(() => {
-    if (!catalog.isFetching) return;
-    const timer = setTimeout(() => setExtended(true), 8000);
-    return () => {
-      clearTimeout(timer);
-      setExtended(false);
-    };
-  }, [catalog.isFetching]);
-  const query = {
-    data: catalog.data ?? null,
-    loading: catalog.isFetching,
-    error: catalog.error ? String(catalog.error) : "",
-    extended,
-    refresh: () => refetch(),
-  };
+  const query = useGovernanceCatalog(projectId, project.policyRevision);
   const members =
-    catalog.data?.members ??
+    query.data?.members ??
     (Array.isArray(stored?.members) ? stored.members : null);
   const pendingInvites = query.data?.pendingInvites ?? [];
   const requests = (query.data?.requests ?? []).filter(
@@ -320,6 +242,8 @@ export function SettingsMembers({
     project.role === "admin" &&
     query.data?.role === "admin" &&
     Boolean(query.data.rolePolicies);
+  const revertsMembersChanges =
+    owner || (project.role === "admin" && query.data?.role === "admin");
   const staleAuthority =
     /(?:403|409):/.test(error) && (query.loading || Boolean(query.error));
   async function mutate(
@@ -358,18 +282,23 @@ export function SettingsMembers({
       if (active.current) setBusy("");
     }
   }
-  const resend = (email: string) =>
+  const resend = (email: string, knowledgeRole?: KnowledgeRole | null) =>
     void mutate(
       `invite:${email}`,
       async () => {
         try {
           await invoke("cloud_action", {
             action: "invite",
-            input: { projectId, email },
+            input: {
+              projectId,
+              email,
+              ...(knowledgeRole && { knowledgeRole }),
+            },
           });
           markDeliveryUnconfirmed(email, false);
         } catch (error) {
-          if (/^503:/.test(String(error))) markDeliveryUnconfirmed(email, true);
+          if (String(error).startsWith("503:"))
+            markDeliveryUnconfirmed(email, true);
           throw error;
         }
       },
@@ -386,7 +315,7 @@ export function SettingsMembers({
           });
           markDeliveryUnconfirmed(email, false);
         } catch (error) {
-          if (!/^404:/.test(String(error))) throw error;
+          if (!String(error).startsWith("404:")) throw error;
           setRevokeUnsupported(true);
           setRevoking("");
           throw new Error(
@@ -423,7 +352,7 @@ export function SettingsMembers({
         id={`settings-members:${projectId}`}
         label="Loading members…"
         data={members}
-        sample={samples}
+        sample={sampleMembers}
         loading={!members && query.loading}
         empty={members?.length === 0}
         emptyMessage={
@@ -489,7 +418,7 @@ export function SettingsMembers({
                   label: "Resend",
                   icon: SendIcon,
                   disabled,
-                  onSelect: () => resend(invite.email),
+                  onSelect: () => resend(invite.email, invite.knowledgeRole),
                 },
               ];
               if (!revokeUnsupported)
@@ -530,7 +459,11 @@ export function SettingsMembers({
                     </div>
                     {busy === `invite:${invite.email}` && <ActivityIndicator />}
                     <div className="settings-member-controls">
-                      <span className="settings-member-role">Member</span>
+                      <span className="settings-member-role">
+                        {invite.knowledgeRole
+                          ? knowledgeRoleNames[invite.knowledgeRole]
+                          : "Member"}
+                      </span>
                       <ItemMenuButton
                         actions={actions}
                         label={label}
@@ -544,7 +477,7 @@ export function SettingsMembers({
           </ul>
         </section>
       )}
-      {query.error && members && (
+      {query.result.error && query.result.isFetchedAfterMount && members && (
         <p role="alert">
           Couldn’t refresh members.{" "}
           <Button onClick={() => void query.refresh()}>Retry</Button>
@@ -568,11 +501,22 @@ export function SettingsMembers({
         </Button>
       )}
       <RepositoryRequests project={project} state={state} />
+      {revertsMembersChanges && members && (
+        <ProjectConnectionChanges
+          key={JSON.stringify([state.user, state.config?.apiUrl, projectId])}
+          state={state}
+          project={project}
+          members={members}
+        />
+      )}
       {invite && (
         <ProjectInviteDialog
           title="Invite member"
           projectId={projectId}
           projectName={project.name}
+          knowledgeRoles={Boolean(
+            query.data?.knowledgeRoles ?? project.knowledgeRoles,
+          )}
           onDelivery={(email, confirmed) =>
             markDeliveryUnconfirmed(email, !confirmed)
           }

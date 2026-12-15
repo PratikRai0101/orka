@@ -136,6 +136,86 @@ await test("Desktop connector operations preserve ACLs, revision history, exact 
       query: "immutable",
     });
     assert.ok(JSON.stringify(found).includes(id));
+    for (const query of ["snapshots immutable", "Decision immutable"]) {
+      assert.ok(
+        JSON.stringify(
+          await call(reader, "search_resources", { query }),
+        ).includes(id),
+        query,
+      );
+      assert.ok(
+        JSON.stringify(
+          await call(reader, "get_project_context", {
+            projectId: project,
+            query,
+          }),
+        ).includes(id),
+        query,
+      );
+    }
+    assert.ok(
+      !JSON.stringify(
+        await call(reader, "search_resources", {
+          query: "immutable absentterm",
+        }),
+      ).includes(id),
+    );
+    const summary = randomUUID();
+    const summaryTitle =
+      "2026-12-02T06-54-36-5QBB-immutable_snapshot_rollout.md";
+    await put(
+      project,
+      owner,
+      {
+        resourceId: summary,
+        kind: "memory",
+        source: "shared",
+        logicalPath: `knowledge/${summary}.md`,
+        title: summaryTitle,
+        memory: {
+          topic: summaryTitle,
+          scope: "",
+          provider: "codex",
+          supersedes: [],
+        },
+        deleted: false,
+      },
+      "thread_id: 00000000-0000-4000-8000-000000000001\nrollout_path: /synthetic/rollout-2026-12-02.jsonl\n\nThe user discussed immutable snapshots.",
+    );
+    const order = (page: Record<string, unknown>) =>
+      JSON.stringify(page.items).includes(summary)
+        ? "summary"
+        : JSON.stringify(page.items).includes(id)
+          ? "rule"
+          : "none";
+    for (const [name, input] of [
+      ["search_resources", { query: "immutable" }],
+      ["get_project_context", { projectId: project, query: "immutable" }],
+    ] as const) {
+      const first = await call(reader, name, input);
+      assert.equal(order(first), "rule", name);
+      assert.ok(first.nextCursor, name);
+      const second = await call(reader, name, {
+        ...input,
+        cursor: first.nextCursor,
+      });
+      assert.equal(order(second), "summary", name);
+      assert.equal(second.nextCursor, null, name);
+    }
+    await pool.query("insert into orka.resource_access values($1,$2,$3,$4)", [
+      project,
+      summary,
+      member,
+      { mode: "hidden", canShare: false },
+    ]);
+    for (const name of ["search_resources", "get_project_context"]) {
+      const page = await call(teammate, name, {
+        projectId: project,
+        query: "rollout",
+      });
+      assert.deepEqual(page.items, [], name);
+      assert.equal(page.nextCursor, null, name);
+    }
     assert.ok(
       !JSON.stringify(await call(outside, "search_resources", {})).includes(id),
     );

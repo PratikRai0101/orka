@@ -18,7 +18,7 @@ interface NativeSnapshot {
   projects: {
     id: string;
     sources: { id: string; path: string | null }[];
-    sharing: { env: boolean; session: boolean };
+    sharing: { session: boolean };
   }[];
   resources: { title?: string }[];
   drafts: { status: string; resource: { kind: string } }[];
@@ -212,13 +212,13 @@ try {
   const photo =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=";
   await onboarding("save-profile", {
-    displayName: "Pratham",
+    displayName: "Ada",
     jobRole: "Designer",
     avatarData: photo,
     avatarUrl: null,
   });
   const savedProfile = await api("/v2/profile");
-  assert.equal(savedProfile.displayName, "Pratham");
+  assert.equal(savedProfile.displayName, "Ada");
   assert.equal(savedProfile.jobRole, "Designer");
   assert.equal(savedProfile.avatarData, photo);
   const folders = [
@@ -307,7 +307,6 @@ try {
       session: false,
       plan: true,
       skill: true,
-      env: false,
     };
     await onboarding("checkpoint", {
       step: "syncing",
@@ -339,10 +338,7 @@ try {
     );
     const snapshot = await rpc({ action: "snapshot" });
     assert.ok(
-      snapshot.projects.every(
-        (project) =>
-          project.sharing.env === false && project.sharing.session === false,
-      ),
+      snapshot.projects.every((project) => project.sharing.session === false),
     );
     assert.ok(
       snapshot.resources.every(
@@ -748,7 +744,7 @@ try {
       "Repeated normal sync must not duplicate a recovered project",
     );
     console.log(
-      "Passed: native profile/photo/role persistence, history discovery, consent before create, lost-response retry without duplicates, legacy and multi-remote project selection, owner-only remote backfill, renamed owner/member source mapping, SSH port isolation, every folder's sync progress, ENV exclusion, scoped completion, and normal-sync recovery after dismissing offline setup with background sync off.",
+      "Passed: native profile/photo/role persistence, history discovery, consent before create, lost-response retry without duplicates, legacy and multi-remote project selection, owner-only remote backfill, renamed owner/member source mapping, SSH port isolation, every folder's sync progress, secret-file exclusion, scoped completion, and normal-sync recovery after dismissing offline setup with background sync off.",
     );
   }
 } finally {

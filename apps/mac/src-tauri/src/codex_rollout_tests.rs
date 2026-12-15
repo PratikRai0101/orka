@@ -5,8 +5,7 @@ const AMBIGUOUS: &str = "Ambiguous native history segments; source preserved";
 
 fn setup() -> Fixture {
     let mut f = Fixture::new();
-    f.project["sharing"] =
-        json!({"memory":false,"skill":false,"plan":false,"session":false,"env":false});
+    f.project["sharing"] = json!({"memory":false,"skill":false,"plan":false,"session":false});
     db::upsert(
         &f.db,
         "projects",

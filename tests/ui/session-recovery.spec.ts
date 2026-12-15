@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { syncAttentionFixture } from "./fixtures/sync-attention.js";
 
 test.beforeEach(async ({ page }) => {
@@ -226,7 +226,6 @@ test("manual session sharing keeps the incoming copy readable and disables recov
       memory: true,
       skill: true,
       plan: true,
-      env: false,
       session: false,
     };
   });

@@ -1,3 +1,6 @@
+#[cfg(windows)]
+mod credentials;
+
 use crate::db::{self, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::TryRng;
@@ -12,11 +15,54 @@ struct UnsavedSession {
     expires_at: i64,
 }
 static UNSAVED: LazyLock<Mutex<Option<UnsavedSession>>> = LazyLock::new(|| Mutex::new(None));
+const KEYCHAIN_UNAVAILABLE: &str = "Keychain unavailable:";
+const KEYCHAIN_UNREADABLE: &str = "Cannot read Orka's Keychain session:";
+const SERVICE_UNREACHABLE: &str = "Cannot reach this service. Check the URL and connection.";
+const SIGN_IN_UNREACHABLE: &str = "Cannot reach the sign-in service";
+const SERVICE_UNAVAILABLE: &str = "Service is unavailable";
+const SERVICE_INVALID: &str = "Invalid service response";
+const SERVICE_FOREIGN: &str = "This URL is not an Orka service";
+const EMAIL_INVALID: &str = "Enter a valid email address";
 fn keychain_error(error: keyring::Error) -> String {
-    format!("Keychain unavailable: {error}")
+    format!("{KEYCHAIN_UNAVAILABLE} {error}")
+}
+/// What kind of sign-in failure a message from this module is, so the window
+/// never has to read its wording.
+pub fn problem(error: &str) -> &'static str {
+    if error.starts_with(KEYCHAIN_UNAVAILABLE) || error.starts_with(KEYCHAIN_UNREADABLE) {
+        let detail = error.to_ascii_lowercase();
+        return if [
+            "locked",
+            "interaction not allowed",
+            "interaction is not allowed",
+            "interaction required",
+            "-25308",
+        ]
+        .iter()
+        .any(|marker| detail.contains(marker))
+        {
+            "keychain_locked"
+        } else {
+            "keychain_denied"
+        };
+    }
+    match error {
+        SERVICE_UNREACHABLE | SIGN_IN_UNREACHABLE | SERVICE_UNAVAILABLE => "unreachable",
+        SERVICE_INVALID | SERVICE_FOREIGN => "invalid_server",
+        EMAIL_INVALID => "invalid_email",
+        _ => "other",
+    }
 }
 fn credential(name: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new(&crate::profiles::credential_service()?, name).map_err(keychain_error)
+    #[cfg(windows)]
+    {
+        let service = crate::profiles::credential_service()?;
+        Ok(credentials::credential(&service, name))
+    }
+    #[cfg(not(windows))]
+    {
+        keyring::Entry::new(&crate::profiles::credential_service()?, name).map_err(keychain_error)
+    }
 }
 fn entry() -> Result<keyring::Entry> {
     credential("supabase-session")
@@ -37,7 +83,7 @@ pub fn test_session(value: &Value) -> Result<()> {
 pub fn session() -> Result<Value> {
     let raw = entry()?.get_password().map_err(|e| match e {
         keyring::Error::NoEntry => "Sign in required".into(),
-        other => format!("Cannot read Orka's Keychain session: {other}"),
+        other => format!("{KEYCHAIN_UNREADABLE} {other}"),
     })?;
     serde_json::from_str(&raw).map_err(|_| "Session is invalid".into())
 }
@@ -98,6 +144,7 @@ fn save_or_hold(value: &Value, config: &Value) -> Result<()> {
 }
 pub fn retry_storage() -> Result<Value> {
     let _lock = crate::projects::lock()?;
+    let _refresh = refresh_lock()?;
     let mut pending = UNSAVED.lock().map_err(|_| "Sign-in recovery unavailable")?;
     let Some(saved) = pending.as_ref() else {
         return Ok(json!({"signedIn":false}));
@@ -139,7 +186,7 @@ pub async fn request(config: &Value, method: &str, path: &str, body: Value) -> R
         .json(&body)
         .send()
         .await
-        .map_err(|_| "Cannot reach the sign-in service")?;
+        .map_err(|_| SIGN_IN_UNREACHABLE)?;
     let status = response.status();
     let value: Value = response
         .json()
@@ -187,6 +234,20 @@ pub async fn sign_in(email: String, password: String) -> Result<Value> {
     let _lock = crate::projects::lock()?;
     *UNSAVED.lock().map_err(|_| "Sign-in recovery unavailable")? = None;
     let config = db::get(&db::open()?, "config")?;
+    let url = config["apiUrl"]
+        .as_str()
+        .ok_or("Configure a service first")?;
+    if config["mode"] != "self-hosted" {
+        return Err("Password sign-in is available for password-only self-hosted servers".into());
+    }
+    let methods = capabilities(url.into()).await?;
+    if methods["version"] != 1
+        || methods["auth"]["password"] != true
+        || methods["auth"]["emailCode"] == true
+        || methods["auth"]["github"] == true
+    {
+        return Err("This server does not offer password-only sign-in".into());
+    }
     let value = request(
         &config,
         "POST",
@@ -194,6 +255,7 @@ pub async fn sign_in(email: String, password: String) -> Result<Value> {
         json!({"email":email.trim(),"password":password}),
     )
     .await?;
+    let _refresh = refresh_lock_async().await?;
     save_or_hold(&value, &config)?;
     cancel()?;
     Ok(json!({"signedIn":true}))
@@ -207,19 +269,16 @@ pub async fn capabilities(api_url: String) -> Result<Value> {
         ))
         .send()
         .await
-        .map_err(|_| "Cannot reach this service. Check the URL and connection.")?;
+        .map_err(|_| SERVICE_UNREACHABLE)?;
     if matches!(response.status().as_u16(), 401 | 404) {
         return Ok(json!({"version":0,"auth":{"password":true,"github":false,"magicLink":false}}));
     }
     if !response.status().is_success() {
-        return Err("Service is unavailable".into());
+        return Err(SERVICE_UNAVAILABLE.into());
     }
-    let value: Value = response
-        .json()
-        .await
-        .map_err(|_| "Invalid service response")?;
+    let value: Value = response.json().await.map_err(|_| SERVICE_INVALID)?;
     if value["version"] != 1 || !value["auth"].is_object() {
-        return Err("This URL is not an Orka service".into());
+        return Err(SERVICE_FOREIGN.into());
     }
     Ok(value)
 }
@@ -257,7 +316,7 @@ pub fn pending_email_sign_in() -> Result<Value> {
     }
     let pending = match pending() {
         Ok(value) => value,
-        Err(error) if error.starts_with("Keychain unavailable:") => return Err(error),
+        Err(error) if error.starts_with(KEYCHAIN_UNAVAILABLE) => return Err(error),
         Err(_) => return Ok(Value::Null),
     };
     Ok(match pending["email"].as_str() {
@@ -273,7 +332,7 @@ pub fn cancel() -> Result<()> {
         &json!(uuid::Uuid::new_v4().to_string()),
     )?;
     if let Err(error) = remove("pending-pkce") {
-        if !error.starts_with("Keychain unavailable:") {
+        if !error.starts_with(KEYCHAIN_UNAVAILABLE) {
             return Err(error);
         }
     }
@@ -305,7 +364,7 @@ pub async fn begin(method: String, email: Option<String>) -> Result<Value> {
     }
     let email = email.unwrap_or_default().trim().to_string();
     if method == "magic-link" && (email.len() > 254 || !email.contains('@')) {
-        return Err("Enter a valid email address".into());
+        return Err(EMAIL_INVALID.into());
     }
     let verifier = random_secret();
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -328,11 +387,7 @@ pub async fn begin(method: String, email: Option<String>) -> Result<Value> {
             ("code_challenge_method", "s256"),
             ("code_challenge", &challenge),
         ]);
-        let opened = std::process::Command::new("/usr/bin/open")
-            .arg(url.as_str())
-            .status()
-            .map_err(|e| e.to_string())?;
-        if !opened.success() {
+        if crate::native::open_default(url.as_str()).is_err() {
             cancel()?;
             return Err("Could not open the browser".into());
         }
@@ -427,6 +482,7 @@ pub async fn complete(callback: Option<String>, code: Option<String>) -> Result<
         )
         .await?
     };
+    let _refresh = refresh_lock_async().await?;
     save_or_hold(&value, &config)?;
     cancel()?;
     Ok(json!({"signedIn":true}))
@@ -463,19 +519,7 @@ pub async fn token_for_service(owner: &str, base: &str) -> Result<String> {
     }
     // The desktop and daemon share one rotating refresh token. The loser of
     // the lock must reread the session instead of rotating the old token again.
-    let _refresh = tokio::task::spawn_blocking(|| -> Result<std::fs::File> {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(db::root()?.join("auth-refresh.lock"))
-            .map_err(|e| e.to_string())?;
-        fs2::FileExt::lock_exclusive(&file).map_err(|e| e.to_string())?;
-        Ok(file)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let _refresh = refresh_lock_async().await?;
     let (value, config) = session_for_service(owner, base)?;
     if let Some(token) = fresh_access_token(&value)? {
         return Ok(token);
@@ -500,8 +544,42 @@ pub async fn token_for_service(owner: &str, base: &str) -> Result<String> {
         .map(str::to_string)
         .ok_or("Session is invalid".into())
 }
+/// Supplies the signed-in session's access token, refreshed through GoTrue.
+pub(crate) struct SessionTokens;
+
+impl crate::host::TokenSource for SessionTokens {
+    fn token<'a>(&'a self, owner: &'a str, origin: &'a str) -> crate::host::TokenFuture<'a> {
+        Box::pin(token_for_service(owner, origin))
+    }
+    fn fresh_token(&self, owner: &str, origin: &str) -> Result<Option<String>> {
+        fresh_token_for_service(owner, origin)
+    }
+}
+
+/// Held from reading the session for a token refresh until saving the
+/// refreshed one. Signing in or out holds it too: a refresh that read the
+/// session before either would otherwise save its session over the result.
+fn refresh_lock() -> Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(db::root()?.join("auth-refresh.lock"))
+        .map_err(|e| e.to_string())?;
+    fs2::FileExt::lock_exclusive(&file).map_err(|e| e.to_string())?;
+    Ok(file)
+}
+
+/// [`refresh_lock`] off the async runtime.
+async fn refresh_lock_async() -> Result<std::fs::File> {
+    tokio::task::spawn_blocking(refresh_lock)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 pub fn sign_out() -> Result<()> {
-    crate::env::clear();
+    let _refresh = refresh_lock()?;
     cancel()?;
     remove("supabase-session")?;
     db::guest()
@@ -510,6 +588,31 @@ pub fn sign_out() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sign_in_problems_are_named_where_their_messages_are_written() {
+        assert_eq!(
+            problem(&keychain_error(keyring::Error::NoEntry)),
+            "keychain_denied"
+        );
+        assert_eq!(
+            problem(&format!(
+                "{KEYCHAIN_UNAVAILABLE} User interaction is not allowed."
+            )),
+            "keychain_locked"
+        );
+        assert_eq!(
+            problem(&format!(
+                "{KEYCHAIN_UNREADABLE} errSecInteractionNotAllowed (-25308)"
+            )),
+            "keychain_locked"
+        );
+        assert_eq!(problem(SERVICE_UNREACHABLE), "unreachable");
+        assert_eq!(problem(SIGN_IN_UNREACHABLE), "unreachable");
+        assert_eq!(problem(SERVICE_UNAVAILABLE), "unreachable");
+        assert_eq!(problem(SERVICE_FOREIGN), "invalid_server");
+        assert_eq!(problem(EMAIL_INVALID), "invalid_email");
+        assert_eq!(problem("Token has expired or is invalid"), "other");
+    }
     #[test]
     fn accepts_only_code_callbacks() {
         let code = uuid::Uuid::new_v4();

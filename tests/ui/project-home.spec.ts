@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
 declare global {
@@ -222,7 +222,7 @@ async function homeFixture(page: Page, persistedCatalogs = false) {
   }, persistedCatalogs);
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Recent Updates", exact: true }),
+    page.getByRole("heading", { name: "Recent updates", exact: true }),
   ).toBeVisible();
 }
 
@@ -235,14 +235,13 @@ test("Home and sidebar restore project counts before any collection opens", asyn
   page,
 }) => {
   await homeFixture(page, true);
-  const sidebar = (project: string) =>
-    page.getByRole("navigation", { name: `${project} resources` });
+  const sidebar = page.getByRole("navigation", { name: "Sidebar navigation" });
   const choose = async (name: string) => {
     await page.getByRole("combobox", { name: "Select project" }).click();
     await page.getByRole("option", { name, exact: true }).click();
   };
   await expect(totals(page).locator("strong")).toHaveText(["4", "2", "2", "2"]);
-  await expect(sidebar("OpenWhispr").locator("small")).toHaveText([
+  await expect(sidebar.locator(".project-section-total")).toHaveText([
     "4",
     "2",
     "2",
@@ -251,10 +250,10 @@ test("Home and sidebar restore project counts before any collection opens", asyn
 
   await choose("Second project");
   await expect(totals(page).locator("strong")).toHaveText(["—", "0", "—", "—"]);
-  await expect(sidebar("Second project").locator("small")).toHaveText(["0"]);
+  await expect(sidebar.locator(".project-section-total")).toHaveText(["0"]);
   await page.evaluate(() => window.finishProjectCatalog());
-  await expect(totals(page).locator("strong")).toHaveText(["0", "0", "3", "0"]);
-  await expect(sidebar("Second project").locator("small")).toHaveText([
+  await expect(totals(page).locator("strong")).toHaveText(["0", "0", "0", "3"]);
+  await expect(sidebar.locator(".project-section-total")).toHaveText([
     "0",
     "0",
     "3",

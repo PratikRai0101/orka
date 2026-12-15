@@ -4,8 +4,24 @@ services:
     image: ${ORKA_IMAGE:-ghcr.io/whysosaket/orka-api:0.3.0}
     environment:
       DEPLOYMENT_MODE: cloud
+      ORKA_HEALTH_ENABLED: "true"
+      ORKA_POSTHOG_PROJECT_TOKEN: ${ORKA_POSTHOG_PROJECT_TOKEN:-}
+      ORKA_POSTHOG_REGION: ${ORKA_POSTHOG_REGION:-}
+      ORKA_POSTHOG_ID_SECRET: ${ORKA_POSTHOG_ID_SECRET:-}
+      ORKA_POSTHOG_DESKTOP_ENABLED: ${ORKA_POSTHOG_DESKTOP_ENABLED:-true}
+      ORKA_METRICS_EXCLUDE_DOMAINS: ${ORKA_METRICS_EXCLUDE_DOMAINS:-quaylabs.dev}
       DASHBOARD_URL: ${DASHBOARD_URL:-}
       DASHBOARD_PROXY_SECRET: ${DASHBOARD_PROXY_SECRET:-}
+      ORKA_HOSTED_MCP_ENABLED: ${ORKA_HOSTED_MCP_ENABLED:-false}
+      ORKA_HOSTED_MCP_OPEN_REGISTRATION: ${ORKA_HOSTED_MCP_OPEN_REGISTRATION:-false}
+      ORKA_HOSTED_MCP_REDIRECT_URIS: ${ORKA_HOSTED_MCP_REDIRECT_URIS:-}
+      ORKA_HOSTED_MCP_CIMD_URLS: ${ORKA_HOSTED_MCP_CIMD_URLS:-}
+      ORKA_HOSTED_MCP_PROJECT_IDS: ${ORKA_HOSTED_MCP_PROJECT_IDS:-}
+      ORKA_HOSTED_MCP_CLI_LOGIN: ${ORKA_HOSTED_MCP_CLI_LOGIN:-false}
+      ORKA_THENCEE_PACKAGE: ${ORKA_THENCEE_PACKAGE:-}
+      ORKA_HOSTED_MCP_SKILLS_EXTENSION: ${ORKA_HOSTED_MCP_SKILLS_EXTENSION:-false}
+      ORKA_DESKTOP_UPDATE_PUBLIC_KEY: ${ORKA_DESKTOP_UPDATE_PUBLIC_KEY:-}
+      ORKA_DESKTOP_UPDATE_ACTIONS_TOKEN: ${ORKA_DESKTOP_UPDATE_ACTIONS_TOKEN:-}
       GITHUB_ENABLED: 'true'
       MAGIC_LINK_ENABLED: 'true'
       EMAIL_PROVIDER: resend
@@ -22,3 +38,36 @@ services:
       GOTRUE_EXTERNAL_GITHUB_SECRET: ${GITHUB_CLIENT_SECRET:?Set GITHUB_CLIENT_SECRET}
       GOTRUE_HOOK_SEND_EMAIL_ENABLED: 'true'
       GOTRUE_HOOK_SEND_EMAIL_SECRETS: ${SEND_EMAIL_HOOK_SECRET:?Set SEND_EMAIL_HOOK_SECRET}
+  health-monitor:
+    image: ${ORKA_IMAGE:-ghcr.io/whysosaket/orka-api:0.3.0}
+    command: [orka-server, health-monitor]
+    restart: unless-stopped
+    environment:
+      PORT: 8081
+      PUBLIC_URL: https://${DOMAIN}
+      DASHBOARD_URL: ${DASHBOARD_URL:-}
+      DASHBOARD_PROXY_SECRET: ${DASHBOARD_PROXY_SECRET:-}
+      ORKA_HEALTH_SLACK_WEBHOOK: ${ORKA_HEALTH_SLACK_WEBHOOK:-}
+      ORKA_HEALTH_SLACK_WARNING_WEBHOOK: ${ORKA_HEALTH_SLACK_WARNING_WEBHOOK:-}
+      ORKA_HEALTH_SLACK_CRITICAL_WEBHOOK: ${ORKA_HEALTH_SLACK_CRITICAL_WEBHOOK:-}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - health-state:/var/lib/orka-health
+      - type: bind
+        source: /etc/hostname
+        target: /run/orka-root-disk
+        read_only: true
+      - type: bind
+        source: ${DATA_ROOT:-/srv/orka}/health-stat
+        target: /run/orka-data-disk
+        read_only: true
+    healthcheck:
+      test: [CMD, orka-server, healthcheck]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  health-state:

@@ -364,8 +364,7 @@ fn parse(
     Ok(offset)
 }
 
-fn stamp(metadata: &fs::Metadata) -> Result<FileStamp> {
-    use std::os::unix::fs::MetadataExt;
+fn stamp(metadata: &fs::Metadata, identity: (u64, u64)) -> Result<FileStamp> {
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err("History is not a regular file".into());
     }
@@ -377,9 +376,9 @@ fn stamp(metadata: &fs::Metadata) -> Result<FileStamp> {
             .duration_since(UNIX_EPOCH)
             .map_err(|e| e.to_string())?
             .as_nanos(),
-        changed: (metadata.ctime(), metadata.ctime_nsec()),
-        device: metadata.dev(),
-        inode: metadata.ino(),
+        changed: crate::compat::meta_ctime(metadata),
+        device: identity.0,
+        inode: identity.1,
     })
 }
 
@@ -464,13 +463,27 @@ fn update(
 }
 
 fn read_cached(db: &Connection, path: &Path, source: &str, homes: &Homes) -> Result<CachedFile> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-        .map_err(|e| e.to_string())?;
-    let before = stamp(&file.metadata().map_err(|e| e.to_string())?)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let mut file = options.open(path).map_err(|e| e.to_string())?;
+    let opened_stamp = |file: &fs::File| {
+        let metadata = file.metadata().map_err(|e| e.to_string())?;
+        let identity =
+            crate::compat::opened_identity(file, &metadata).map_err(|e| e.to_string())?;
+        stamp(&metadata, identity)
+    };
+    let before = opened_stamp(&file)?;
     let key = format!(
         "skill-usage:v2:{}",
         db::digest(path.to_string_lossy().as_bytes())
@@ -478,8 +491,11 @@ fn read_cached(db: &Connection, path: &Path, source: &str, homes: &Homes) -> Res
     let cached = serde_json::from_value::<CachedFile>(db::get(db, &key)?).ok();
     let unchanged = cached.as_ref().is_some_and(|cached| cached.stamp == before);
     let result = update(&mut file, before.clone(), cached, source, homes, path)?;
-    let after = stamp(&file.metadata().map_err(|e| e.to_string())?)?;
-    let current = stamp(&fs::symlink_metadata(path).map_err(|e| e.to_string())?)?;
+    let after = opened_stamp(&file)?;
+    let current_metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    let current_identity =
+        crate::compat::path_identity(path, &current_metadata).map_err(|e| e.to_string())?;
+    let current = stamp(&current_metadata, current_identity)?;
     if !before.same_file(&current)
         || after.length < before.length
         || (after.length == before.length && after != before)
@@ -631,9 +647,8 @@ pub fn collect_project(db: &Connection, project: &Value) -> Result<Usage> {
     Ok(Usage { counts, partial })
 }
 
-#[tauri::command]
 pub async fn project_skill_usage(project_id: String) -> Result<Usage> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let _lock = LOCK
             .lock()
             .map_err(|_| "Usage scan unavailable. Try again.")?;
@@ -645,9 +660,8 @@ pub async fn project_skill_usage(project_id: String) -> Result<Usage> {
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
 pub async fn global_skill_usage(project_id: String) -> Result<Usage> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let _lock = LOCK
             .lock()
             .map_err(|_| "Usage scan unavailable. Try again.")?;

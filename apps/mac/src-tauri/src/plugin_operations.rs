@@ -1,6 +1,6 @@
 use crate::{
     db::{self, Result},
-    global_skills, indexer, native, packages, projects, selective_sharing, sources, sync,
+    global_skills, indexer, packages, projects, selective_sharing, sources, sync,
 };
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -150,6 +150,14 @@ pub(crate) fn retry(db: &Connection, project: &Value) -> Result<Value> {
     )
 }
 
+/// Where `install_skill` can put a package: the selected project, or one
+/// assistant's global skill folder.
+pub(crate) fn install_targets() -> Vec<&'static str> {
+    std::iter::once("project")
+        .chain(global_skills::ASSISTANTS)
+        .collect()
+}
+
 fn validate_files(files: &[Value]) -> Result<()> {
     if files.is_empty() || files.len() > 200 || !files.iter().any(|f| f["path"] == "SKILL.md") {
         return Err("A complete skill package with SKILL.md is required".into());
@@ -218,15 +226,10 @@ pub(crate) fn install(
             ];
             (root, paths)
         }
-        "codex" => {
-            let root = native::codex_home()?;
-            (root.clone(), vec![root.join("skills").join(&name)])
+        assistant => {
+            let folders = global_skills::assistant_skills(assistant)?;
+            (folders.home, vec![folders.installed.join(&name)])
         }
-        "claude" => {
-            let root = native::claude_home()?;
-            (root.clone(), vec![root.join("skills").join(&name)])
-        }
-        _ => return Err("Unsupported coding agent".into()),
     };
     if !base.is_dir() {
         return Err(
@@ -237,7 +240,7 @@ pub(crate) fn install(
         if fs::symlink_metadata(path).is_ok() {
             let existing = packages::directory(path)?;
             if indexer::manifest_hash(&json!(existing))
-                != indexer::manifest_hash(&resource["files"])
+                != indexer::local_manifest_hash("skill", &resource["files"])
             {
                 return Err("An existing skill differs at the selected target. Existing files were preserved.".into());
             }
@@ -264,7 +267,7 @@ pub(crate) fn install(
 pub(crate) async fn command(
     action: &str,
     input: &Value,
-    binding: Option<&crate::plugin_connection::Binding>,
+    binding: Option<&dyn crate::host::AssistantConnection>,
 ) -> Result<Value> {
     if action == "get_sync_status" {
         if let Some(binding) = binding {
@@ -278,11 +281,25 @@ pub(crate) async fn command(
         }
         return Ok(result);
     }
-    let lock = projects::lock()?;
     if let Some(binding) = binding {
         binding.check_current()?;
     }
-    let db = db::open()?;
+    let project = selective_sharing::context(&db::open()?, input)?;
+    // Retry and repair end in a sync of the whole workspace. An install for
+    // an assistant writes to its skills folder, which installs from every
+    // project share. Anything else is this project's own work.
+    let scope = match action {
+        "retry_sync" | "repair_sync" => None,
+        "install_skill" if input["target"] != "project" => None,
+        _ => Some(project["id"].as_str().ok_or("Missing project")?.to_owned()),
+    };
+    let lock = projects::wait_for_scope_async(scope, projects::TOOL_WAIT).await?;
+    if let Some(binding) = binding {
+        binding.check_current()?;
+    }
+    let mut db = db::open()?;
+    // A sync of another project can write between this tool's reads and writes.
+    db.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
     let project = selective_sharing::context(&db, input)?;
     match action {
         "list_skills" => skills(&db, &project, input),
@@ -331,6 +348,8 @@ pub(crate) async fn command(
                             "Shared skill changed or is unavailable; list skills again".into()
                         );
                     }
+                    // Still holding the lock, so the service whose cache
+                    // receives the files can't change.
                     sync::download(owner, &resource).await?;
                     let current = db::open()?;
                     selective_sharing::context(&current, input)?;

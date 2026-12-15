@@ -1,5 +1,4 @@
 import { sourcePath } from "../projects/project-sources.js";
-import { ENV_ENABLED } from "../../lib/features.js";
 import React, {
   useCallback,
   useEffect,
@@ -27,14 +26,12 @@ export function GovernanceDialog({
   onClose,
   onRefresh,
   initialResource,
-  initialEnv,
 }: {
   project: Project;
   state: Snapshot;
   onClose: () => void;
   onRefresh: () => Promise<void>;
   initialResource: string;
-  initialEnv?: { title: string };
 }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null),
     [busy, setBusy] = useState(false),
@@ -45,42 +42,24 @@ export function GovernanceDialog({
   const [loading, setLoading] = useState(true);
   const [stale, setStale] = useState(false);
   const setMessage = useToastNotice();
-  const [replacement, setReplacement] = useState("");
   const preservationId = useId();
   const call = useCallback(
     <T,>(action: string, input: Record<string, unknown> = {}) =>
       governanceCall<T>(action, { projectId: project.id, ...input }),
     [project.id],
   );
-  const resources = [
-    ...state.resources.filter(
-      (r) =>
-        r.projectId === project.id &&
-        (!r.deleted ||
-          (r.kind === "memory" &&
-            r.logicalPath.startsWith("instructions/") &&
-            state.bindings.some(
-              (b) =>
-                b.base?.resourceId === r.resourceId &&
-                b.installationState !== "current",
-            ))),
-    ),
-    ...(ENV_ENABLED && initialEnv
-      ? [
-          {
-            resourceId: initialResource,
-            title: initialEnv.title,
-            kind: "env" as const,
-            logicalPath: "env/" + initialResource,
-          },
-        ]
-      : []),
-    ...(ENV_ENABLED ? (catalog?.envSets ?? []) : []).map((r) => ({
-      ...r,
-      kind: "env" as const,
-      logicalPath: "env/" + r.resourceId,
-    })),
-  ];
+  const resources = state.resources.filter(
+    (r) =>
+      r.projectId === project.id &&
+      (!r.deleted ||
+        (r.kind === "memory" &&
+          r.logicalPath.startsWith("instructions/") &&
+          state.bindings.some(
+            (b) =>
+              b.base?.resourceId === r.resourceId &&
+              b.installationState !== "current",
+          ))),
+  );
   const binding = state.bindings.find(
     (b) => b.base?.resourceId === selectedResource,
   );
@@ -161,7 +140,7 @@ export function GovernanceDialog({
     }
   };
   const previewStale = stale || (preview && previewSignature !== signature);
-  const title = initialEnv ? "Replace ENV set" : "Review local update";
+  const title = "Review local update";
   return (
     <Modal
       onClose={() => {
@@ -253,48 +232,6 @@ export function GovernanceDialog({
           <p>Enable project permissions in Manage first.</p>
         ) : (
           <>
-            {selected?.kind === "env" && catalog.owner && (
-              <section>
-                <p>
-                  An approved device first prepares and publishes a fresh
-                  encrypted set. Choose it below to disable the old set. Signed
-                  history stays unchanged.
-                </p>
-                <label>
-                  Replacement set
-                  <select
-                    value={replacement}
-                    onChange={(e) => setReplacement(e.target.value)}
-                  >
-                    <option value="">Choose a published replacement</option>
-                    {(catalog.envSets ?? [])
-                      .filter((r) => r.resourceId !== selectedResource)
-                      .map((r) => (
-                        <option value={r.resourceId} key={r.resourceId}>
-                          {r.title}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <Button
-                  disabled={busy || !replacement}
-                  onClick={() =>
-                    void run(async () => {
-                      await call("replace-env", {
-                        setId: selectedResource,
-                        replacementId: replacement,
-                        expectedPolicyRevision: catalog.policyRevision,
-                      });
-                      setMessage(
-                        "Old ENV set disabled. Recipients must review the replacement’s trust.",
-                      );
-                    })
-                  }
-                >
-                  Mark old ENV set replaced
-                </Button>
-              </section>
-            )}
             {instructions && (
               <>
                 <p>

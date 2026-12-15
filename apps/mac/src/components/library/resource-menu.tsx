@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -29,9 +30,11 @@ import React, {
   useState,
 } from "react";
 import { Channel } from "@tauri-apps/api/core";
-import { useQuery } from "@tanstack/react-query";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import { invoke } from "../platform/product-command.js";
+import { fileManagerAction } from "../platform/file-manager.js";
 import type {
+  HandoffSessionSelection,
   Project,
   ProjectResource,
   SessionSnapshotSelection,
@@ -48,18 +51,27 @@ import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
 import { MarkdownMarkIcon } from "../ui/icons.js";
 import { SessionLauncher } from "../sessions/session-launcher.js";
-import type {
-  ResourceComparison,
-  ResourceView,
+import { SessionMessagesQuery } from "../sessions/use-session-messages.js";
+import {
+  resourceInspection,
+  type ResourceComparison,
+  type ResourceView,
 } from "../reader/use-resource-view.js";
 import { sourcePath } from "../projects/project-sources.js";
+import { inactiveReason } from "../projects/project-inactive.js";
+import { isSnapshotSource, sourceName } from "../projects/source-label.js";
 import { skillReviewState } from "../skills/skill-review-state.js";
-import { useResourceActions, type Run } from "./use-resource-actions.js";
+import {
+  sessionTool,
+  useResourceActions,
+  type Run,
+} from "./use-resource-actions.js";
 import { QueuedUploadReview } from "../sharing/queued-upload-review.js";
 import { ArtifactLinkDialog } from "./artifact-link-dialog.js";
 import { BrowserHandoffDialog } from "../sharing/browser-handoff-dialog.js";
 import { PrivateCloudDialog } from "../sharing/private-cloud-dialog.js";
 import { useWorkspaceScope } from "../platform/workspace-cache.js";
+import { isConsumer } from "../access/knowledge-roles.js";
 import {
   fileSize,
   ShareDialog,
@@ -99,6 +111,7 @@ interface ResourceMenuContextValue {
     options?: {
       uploadId?: string;
       sessionSelection?: SessionSnapshotSelection | null;
+      handoffSelection?: HandoffSessionSelection | null;
       returnFocus?: () => HTMLElement | null;
     },
   ) => void;
@@ -108,17 +121,25 @@ interface ResourceMenuContextValue {
 const ResourceMenuContext = createContext<ResourceMenuContextValue | null>(
   null,
 );
-const identity = (resource: ProjectResource) =>
-  JSON.stringify([
+const isSnapshotSession = (resource: ProjectResource) =>
+  resource.kind === "session" && isSnapshotSource(resource.source);
+
+// A Pi, OpenCode or Antigravity session row exposes Orka's private copy of the
+// live session, not the shared snapshot. Later private turns must not
+// invalidate a review of that snapshot.
+const identity = (resource: ProjectResource) => {
+  const snapshot = isSnapshotSession(resource);
+  return JSON.stringify([
     resource.projectId,
     resource.resourceId,
     Boolean(resource.oversizedLocalSession),
-    resource.source === "pi"
+    snapshot
       ? (resource.sharedRevision ?? resource.revision)
       : resource.revision,
-    resource.source === "pi" ? null : resource.hash,
-    resource.source === "pi" ? null : resource.files,
+    snapshot ? null : resource.hash,
+    snapshot ? null : resource.files,
   ]);
+};
 
 const resourceKey = (resource: ProjectResource) =>
   `${resource.projectId}/${resource.resourceId}`;
@@ -130,7 +151,7 @@ export function canDeleteSharedResource(
 ) {
   if (
     resource.local ||
-    (resource.localChanges && resource.source !== "pi") ||
+    (resource.localChanges && !isSnapshotSession(resource)) ||
     resource.revision < 1 ||
     resource.deleted
   )
@@ -178,6 +199,19 @@ export function ResourceMenuProvider({
   onOpenHandoffs?: () => void;
   children: React.ReactNode;
 }) {
+  const queryClient = useContext(QueryClientContext);
+  const workspaceScope = useWorkspaceScope();
+  const markConversationStale = useCallback(
+    (resourceId: string) => {
+      if (!queryClient) return;
+      void SessionMessagesQuery.markConversationStale(
+        queryClient,
+        workspaceScope,
+        resourceId,
+      );
+    },
+    [queryClient, workspaceScope],
+  );
   const currentResources = useRef(resources);
   currentResources.current = resources;
   const scope = useRef(props.scope);
@@ -201,6 +235,7 @@ export function ResourceMenuProvider({
     privateCloud: boolean;
     teamCompactSessions: boolean;
     browserHandoffSkills: boolean;
+    browserHandoffProjects: boolean;
   } | null>(null);
   useEffect(() => {
     if (!account || !service) {
@@ -214,6 +249,7 @@ export function ResourceMenuProvider({
       privateCloud?: number;
       teamCompactSessions?: number;
       browserHandoffSkills?: number;
+      browserHandoffProjects?: number;
       auth?: { browserOrigin?: string };
     }>("auth_capabilities", { apiUrl: service })
       .then((instance) => {
@@ -231,6 +267,7 @@ export function ResourceMenuProvider({
           privateCloud: instance?.privateCloud === 1,
           teamCompactSessions: instance?.teamCompactSessions === 1,
           browserHandoffSkills: instance?.browserHandoffSkills === 1,
+          browserHandoffProjects: instance?.browserHandoffProjects === 1,
         });
       })
       .catch(() => {});
@@ -277,6 +314,7 @@ export function ResourceMenuProvider({
         kind: Exclude<ResourceRequest, "retry-upload">;
         resource: ProjectResource;
         sessionSelection?: SessionSnapshotSelection | null;
+        handoffSelection?: HandoffSessionSelection | null;
         returnFocus?: () => HTMLElement | null;
         scope: string;
       }
@@ -289,6 +327,15 @@ export function ResourceMenuProvider({
     request?.kind === "public-link"
       ? sharedArtifact(request.resource)
       : undefined;
+  const handoffProject =
+    request?.kind === "browser-handoff" &&
+    currentCapabilities?.browserHandoffProjects
+      ? props.state.projects.find(
+          (project) =>
+            project.id === request.resource.projectId &&
+            !inactiveReason(project),
+        )
+      : undefined;
   const isCurrent = (resource: ProjectResource) =>
     active.current &&
     scope.current === props.scope &&
@@ -296,13 +343,13 @@ export function ResourceMenuProvider({
       (item) => !item.deleted && identity(item) === identity(resource),
     );
   const hasHandoffSession = (resource: ProjectResource) =>
-    !resource.oversizedLocalSession &&
     active.current &&
     scope.current === props.scope &&
     currentResources.current.some(
       (item) =>
         !item.deleted &&
-        !item.oversizedLocalSession &&
+        Boolean(item.oversizedLocalSession) ===
+          Boolean(resource.oversizedLocalSession) &&
         item.projectId === resource.projectId &&
         item.resourceId === resource.resourceId,
     );
@@ -317,7 +364,9 @@ export function ResourceMenuProvider({
       if (
         (kind === "share" && resource.oversizedLocalSession) ||
         (kind === "browser-handoff"
-          ? !hasHandoffSession(resource)
+          ? !hasHandoffSession(resource) ||
+            (resource.oversizedLocalSession &&
+              !options?.handoffSelection?.localContentRevision)
           : !isCurrent(resource))
       )
         return;
@@ -340,6 +389,7 @@ export function ResourceMenuProvider({
           resource,
           scope: props.scope,
           sessionSelection: options?.sessionSelection,
+          handoffSelection: options?.handoffSelection,
           returnFocus: options?.returnFocus,
         });
     },
@@ -368,6 +418,11 @@ export function ResourceMenuProvider({
               uploadId: request.upload.id,
             }}
             title={request.upload.title ?? "Queued upload"}
+            consumer={isConsumer(
+              props.state.projects.find(
+                (project) => project.id === request.upload.project,
+              ),
+            )}
             stale={
               !props.state.outbox.some(
                 (upload) =>
@@ -409,10 +464,12 @@ export function ResourceMenuProvider({
             resource={request.resource}
             accountId={account}
             serviceOrigin={service}
-            sessionSelection={request.sessionSelection ?? undefined}
+            sessionSelection={request.handoffSelection ?? undefined}
             linkOrigin={browserHandoffOrigin}
             supportsSkills={currentCapabilities?.browserHandoffSkills ?? false}
+            project={handoffProject}
             stale={!hasHandoffSession(request.resource)}
+            onConversationStale={markConversationStale}
             onOpenHandoffs={onOpenHandoffs}
             onClose={() => setRequest(null)}
             onCloseAutoFocus={(event) =>
@@ -430,6 +487,12 @@ export function ResourceMenuProvider({
             accountId={account}
             serviceOrigin={service}
             stale={!isCurrent(request.resource)}
+            savingOff={
+              props.state.projects.find(
+                (project) => project.id === request.resource.projectId,
+              )?.privateSaving === false
+            }
+            onRefresh={() => void props.onRefresh()}
             onClose={() => setRequest(null)}
             onCloseAutoFocus={(event) =>
               restoreResourceFocus(event, request.resource.resourceId)
@@ -468,7 +531,7 @@ export function useBrowserHandoff() {
     available,
     open: (
       resource: ProjectResource,
-      sessionSelection?: SessionSnapshotSelection,
+      handoffSelection?: HandoffSessionSelection,
       returnFocus?: () => HTMLElement | null,
     ) => {
       if (
@@ -477,26 +540,25 @@ export function useBrowserHandoff() {
         !resource.deleted
       )
         context.request("browser-handoff", resource, {
-          sessionSelection,
+          handoffSelection,
           returnFocus,
         });
     },
   };
 }
 
-/**
- * Where an item lives on this Mac: its repository folder, and, when asked
- * for, the files Copy local path reports. Neither exists off this Mac.
- */
-export function useLocalLocation(resource: ProjectResource, files: boolean) {
-  const context = useContext(ResourceMenuContext);
-  const scope = useWorkspaceScope();
+const localPaths = (
+  context: ResourceMenuContextValue | null,
+  scope: string,
+  resource: ProjectResource,
+) => {
   const project = context?.state.projects.find(
     (item) => item.id === resource.projectId,
   );
   const folder =
     (project && sourcePath(project, resource.sourceId)) || undefined;
-  const { data } = useQuery({
+  return {
+    folder,
     queryKey: [
       "local-paths",
       scope,
@@ -505,7 +567,6 @@ export function useLocalLocation(resource: ProjectResource, files: boolean) {
       resource.hash,
       folder,
     ],
-    enabled: files && Boolean(context && folder),
     queryFn: async () =>
       (
         await invoke<{ paths: string[] }>("resource_command", {
@@ -518,8 +579,37 @@ export function useLocalLocation(resource: ProjectResource, files: boolean) {
           },
         })
       ).paths,
-  });
+  };
+};
+
+/**
+ * Where an item lives on this Mac: its repository folder, and, when asked
+ * for, the files Copy local path reports. Neither exists off this Mac.
+ */
+export function useLocalLocation(resource: ProjectResource, files: boolean) {
+  const context = useContext(ResourceMenuContext);
+  const scope = useWorkspaceScope();
+  const { folder, ...query } = localPaths(context, scope, resource);
+  const { data } = useQuery({ ...query, enabled: files && Boolean(folder) });
   return { folder, files: data };
+}
+
+export function useRowIntent() {
+  const context = useContext(ResourceMenuContext);
+  const scope = useWorkspaceScope();
+  const client = useContext(QueryClientContext);
+  return (resource: ProjectResource) => {
+    void import("../reader/resource-detail.js");
+    if (!client) return;
+    if (resource.kind === "session")
+      return void SessionMessagesQuery.prefetch(client, scope, resource);
+    const { folder, ...paths } = localPaths(context, scope, resource);
+    if (folder && resource.kind !== "skill")
+      void client.query(paths).catch(() => {});
+    void client
+      .query(resourceInspection(scope, context?.state.deviceId, resource))
+      .catch(() => {});
+  };
 }
 
 export function resourceViewMenuActions(
@@ -568,7 +658,7 @@ function ResourceMenuTarget({
   resource: ProjectResource;
   file?: string;
   sessionSelection?: SessionSnapshotSelection | null;
-  handoffSelection?: SessionSnapshotSelection | null;
+  handoffSelection?: HandoffSessionSelection | null;
   extraActions?: ItemMenuAction[];
   returnFocus?: () => HTMLElement | null;
   children: (actions: ItemMenuAction[]) => React.ReactNode;
@@ -632,6 +722,7 @@ function ResourceMenuTarget({
   ];
   if (
     !oversized &&
+    !isConsumer(project) &&
     (resource.local || resource.localChanges) &&
     resource.sharing !== "queued" &&
     resource.sharing !== "approval" &&
@@ -648,11 +739,14 @@ function ResourceMenuTarget({
       onSelect: () => context.request("share", resource),
     });
   if (resource.kind === "session") {
-    if (!oversized)
+    if (!oversized && sessionTool(resource.source))
       items.push({
         id: "launch",
         icon: GitForkIcon,
-        label: "Continue or fork in…",
+        label:
+          resource.source === "antigravity"
+            ? "Start in Antigravity…"
+            : "Continue or fork in…",
         disabled: context.busy,
         onSelect: () =>
           context.request("launch", resource, { sessionSelection }),
@@ -670,7 +764,7 @@ function ResourceMenuTarget({
             "session_prompt_copied",
           ),
       });
-    if (!oversized && shared && !resource.localChanges)
+    if (!oversized && shared && !resource.localChanges && !isConsumer(project))
       items.push({
         id: "copy",
         label: "Create copy",
@@ -747,7 +841,7 @@ function ResourceMenuTarget({
     secondary.push({
       id: "reveal",
       icon: FolderIcon,
-      label: "Show in Finder",
+      label: fileManagerAction(context.state.platform),
       disabled: context.busy,
       onSelect: () =>
         void context.act(
@@ -824,7 +918,7 @@ function ResourceMenuTarget({
     });
   if (
     resource.kind === "session" &&
-    !oversized &&
+    (!oversized || Boolean(handoffSelection?.localContentRevision)) &&
     !resource.deleted &&
     handoffSelection !== null &&
     context.browserHandoffOrigin
@@ -836,7 +930,7 @@ function ResourceMenuTarget({
       disabled: context.busy,
       onSelect: () =>
         context.request("browser-handoff", resource, {
-          sessionSelection: handoffSelection,
+          handoffSelection,
           returnFocus,
         }),
     });
@@ -845,14 +939,19 @@ function ResourceMenuTarget({
     !resource.deleted &&
     !oversized &&
     resource.owner === context.state.user
-  )
+  ) {
+    const off = project.privateSaving === false;
     items.push({
       id: "private-cloud",
       icon: CloudIcon,
-      label: "Save to Private Cloud…",
-      disabled: context.busy,
+      label: shared ? "Save a private copy…" : "Save as Only me…",
+      disabled: context.busy || off,
+      reason: off
+        ? "The Owner turned off Only me saves for this project"
+        : undefined,
       onSelect: () => context.request("private-cloud", resource),
     });
+  }
   const configureAction = (item: ItemMenuAction): ItemMenuAction => ({
     ...item,
     group: actionGroups[item.id] ?? "item",
@@ -916,7 +1015,7 @@ export function ResourceItemMenu({
   resource: ProjectResource;
   file?: string;
   sessionSelection?: SessionSnapshotSelection | null;
-  handoffSelection?: SessionSnapshotSelection | null;
+  handoffSelection?: HandoffSessionSelection | null;
   extraActions?: ItemMenuAction[];
   flat?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -959,7 +1058,7 @@ export function ResourceMenuButton({
   resource: ProjectResource;
   file?: string;
   sessionSelection?: SessionSnapshotSelection | null;
-  handoffSelection?: SessionSnapshotSelection | null;
+  handoffSelection?: HandoffSessionSelection | null;
   extraActions?: ItemMenuAction[];
   label?: string;
 }) {
@@ -1022,7 +1121,10 @@ function SessionLaunchDialog({
   context: ResourceMenuContextValue;
   onClose: () => void;
 }) {
-  const title = "Continue or fork session";
+  const title =
+    resource.source === "antigravity"
+      ? "Start in Antigravity"
+      : "Continue or fork session";
   const project = context.state.projects.find(
     (item) => item.id === resource.projectId,
   );
@@ -1182,8 +1284,8 @@ function ResourceCommandDialog({
         return;
       }
       context.onNotice(
-        resource.source === "pi"
-          ? "Snapshot removed from shared history. The Pi session on its Mac is unchanged."
+        isSnapshotSession(resource)
+          ? `Snapshot removed from shared history. The ${sourceName(resource.source)} ${resource.source === "antigravity" ? "conversation" : "session"} on its Mac is unchanged.`
           : "Shared item deleted. Local copies follow sync and review rules.",
       );
       finished = true;

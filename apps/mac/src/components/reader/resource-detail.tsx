@@ -9,8 +9,7 @@ import { displayText } from "../library/resource-presentation.js";
 import { SessionDetail } from "../sessions/session-detail.js";
 import { SkillDetail } from "../skills/skill-detail.js";
 import { MemoryDetail } from "./memory-detail.js";
-import { useSkillMetadata } from "../skills/skill-metadata.js";
-import type { SkillSummary } from "../skills/use-skill-summaries.js";
+import { useSkillMetadata } from "../skills/use-skill-summaries.js";
 import {
   useResourceActions,
   type Run,
@@ -21,7 +20,6 @@ export interface ResourceDetailProps {
   scope: string;
   resource: Resource;
   displayTitle: string;
-  skillSummary?: SkillSummary | null;
   project: Project;
   user: string | null;
   deviceId: string;
@@ -49,17 +47,7 @@ export function ResourceDetail(props: ResourceDetailProps) {
     offline = false,
     onRefresh,
   } = props;
-  const inspectedSkill = useSkillMetadata(resource, props.scope);
-  const skill =
-    inspectedSkill ??
-    (props.skillSummary
-      ? {
-          ...props.skillSummary,
-          body: "",
-          invalid: false,
-          key: `${props.scope}:${resource.resourceId}:${resource.revision}`,
-        }
-      : null);
+  const skill = useSkillMetadata(resource, props.scope);
   const title = displayText(skill?.name || displayTitle);
   const actions = useResourceActions({
     act,

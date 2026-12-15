@@ -22,38 +22,23 @@ export function useIndexFilters(scope: string) {
   const [stored, setStored] = useState({
     scope,
     filters: initial,
-    repository: "all",
   });
-  const current =
-    stored.scope === scope
-      ? stored
-      : { scope, filters: initial, repository: "all" };
+  const current = stored.scope === scope ? stored : { scope, filters: initial };
   useEffect(() => {
-    setStored({ scope, filters: initial, repository: "all" });
+    setStored({ scope, filters: initial });
   }, [scope]);
   const set = useCallback(
     (kind: Kind, next: IndexFilters) => {
       setStored((stored) =>
         stored.scope === scope
           ? { ...stored, filters: { ...stored.filters, [kind]: next } }
-          : { scope, repository: "all", filters: { ...initial, [kind]: next } },
+          : { scope, filters: { ...initial, [kind]: next } },
       );
     },
     [scope],
   );
-  const setRepository = useCallback(
-    (repository: string) =>
-      setStored((stored) => ({
-        scope,
-        repository,
-        filters: stored.scope === scope ? stored.filters : initial,
-      })),
-    [scope],
-  );
   return {
     filters: current.filters,
-    repository: current.repository,
-    setRepository,
     set,
   };
 }

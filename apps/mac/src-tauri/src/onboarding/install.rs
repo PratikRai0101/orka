@@ -1,10 +1,14 @@
-use crate::db::{self, Result};
+#[cfg(not(target_os = "linux"))]
+use crate::db;
+use crate::db::Result;
 use serde_json::{json, Value};
+#[cfg(not(target_os = "linux"))]
 use std::{
     path::{Path, PathBuf},
     process::Command,
 };
 
+#[cfg(not(target_os = "linux"))]
 pub fn classify(path: &Path, home: &Path) -> (bool, Option<&'static str>) {
     let s = path.to_string_lossy();
     if s.contains("/AppTranslocation/") {
@@ -24,12 +28,27 @@ pub fn classify(path: &Path, home: &Path) -> (bool, Option<&'static str>) {
         });
     (valid, if valid { None } else { Some("other") })
 }
+#[cfg(target_os = "linux")]
 pub fn location() -> Result<Value> {
-    let path = crate::updates::executable().map_err(|e| e.to_string())?;
+    let path = crate::host::get()
+        .executable()
+        .map_err(|error| error.to_string())?;
+    let installed = crate::linux_platform::installed(&path);
+    let development = cfg!(debug_assertions) || crate::host::get().profile() != "default";
+    let reason = (!installed).then_some("other");
+    let installed_copy = installed.then_some(&path);
+    Ok(
+        json!({"ok":installed || development,"path":path,"reason":reason,"installedCopy":installed_copy}),
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn location() -> Result<Value> {
+    let path = crate::host::get().executable().map_err(|e| e.to_string())?;
     let (ok, reason) = classify(&path, &db::home()?);
     let skip = cfg!(debug_assertions)
         || std::env::var_os("ORKA_TEST_HOME").is_some()
-        || crate::profiles::current() != "default";
+        || crate::host::get().profile() != "default";
     let name = path
         .ancestors()
         .find(|p| p.extension().is_some_and(|e| e == "app"))
@@ -51,6 +70,14 @@ pub fn open_settings(kind: &str) -> Result<Value> {
         "codex" => "https://developers.openai.com/codex/cli/",
         _ => return Err("Unknown setup destination".into()),
     };
+    #[cfg(target_os = "linux")]
+    {
+        if matches!(kind, "login" | "privacy") {
+            return Err("This setting is managed by the Linux desktop session.".into());
+        }
+        crate::native::open_default(url)?;
+    }
+    #[cfg(not(target_os = "linux"))]
     if !Command::new("/usr/bin/open")
         .arg(url)
         .status()

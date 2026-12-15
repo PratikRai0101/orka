@@ -368,7 +368,7 @@ impl Persistent {
         assert!(origin.starts_with("http://127.0.0.1:"));
         let user = Uuid::from_u128(4242).to_string();
         let mut project = json!({"id":Uuid::from_u128(4243),"name":"Session benchmark","role":"owner","path":project_root});
-        crate::env::test_support::install_memory_keychain();
+        crate::test_support::install_memory_keychain();
         db::set(
             &db::open().unwrap(),
             "config",

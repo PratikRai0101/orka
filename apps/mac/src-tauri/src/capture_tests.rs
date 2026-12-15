@@ -240,7 +240,7 @@ async fn the_workspace_scan_captures_a_deleted_project_without_sending() {
     f.edit_memory("Workspace capture\n");
     let mut db = db::open().unwrap();
     let owner = f.owner.clone();
-    assert!(sync_workspace(&mut db, &owner, None).await.is_err());
+    assert!(sync_workspace(&mut db, &owner, None, None).await.is_err());
     assert_eq!(f.kinds(), ["memory".to_string()].into_iter().collect());
     assert!(f.outbox().iter().all(|row| row["held"] == 1));
     f.assert_sent_nothing();
@@ -301,7 +301,7 @@ async fn nothing_captures_outside_the_restore_window() {
             "{name}"
         );
         let mut db = db::open().unwrap();
-        let _ = sync_workspace(&mut db, &f.owner, None).await;
+        let _ = sync_workspace(&mut db, &f.owner, None, None).await;
         assert!(f.outbox().is_empty(), "{name}");
         assert!(db::get(&f.db, "sync").unwrap().is_null(), "{name}");
     }
@@ -364,8 +364,7 @@ fn capturable_adds_only_restorable_deletions_to_active_projects() {
     assert_eq!(count(crate::projects::CAPTURE_ONLY), 1);
     crate::projects::require_capture(&f.db, &f.id, "memory").unwrap();
     assert!(crate::projects::require_sharing(&f.db, &f.id, "memory").is_err());
-    project["sharing"] =
-        json!({"memory":false,"skill":true,"session":false,"plan":true,"env":false});
+    project["sharing"] = json!({"memory":false,"skill":true,"session":false,"plan":true});
     db::upsert(&f.db, "projects", &f.id, "", &project).unwrap();
     assert!(crate::projects::require_capture(&f.db, &f.id, "memory").is_err());
 }
@@ -407,7 +406,7 @@ async fn a_restore_sends_held_rows_as_ordinary_uploads() {
         let queued = outbox.queued(&f.db).unwrap();
         assert_eq!(
             outbox
-                .batch(&queued)
+                .batch(&queued, &Default::default())
                 .iter()
                 .map(|row| row["id"].clone())
                 .collect::<Vec<_>>(),
@@ -457,7 +456,7 @@ async fn a_catalog_restore_queues_a_local_sync_and_hands_off_the_held_row() {
     let queued = outbox.queued(&f.db).unwrap();
     assert_eq!(
         outbox
-            .batch(&queued)
+            .batch(&queued, &Default::default())
             .iter()
             .map(|row| row["id"].clone())
             .collect::<Vec<_>>(),
@@ -504,7 +503,7 @@ async fn a_row_without_the_held_marker_still_loads_and_is_kept() {
     let outbox = ProjectOutbox::open(&f.db, &f.id).unwrap();
     let queued = outbox.queued(&f.db).unwrap();
     assert!(outbox
-        .batch(&queued)
+        .batch(&queued, &Default::default())
         .iter()
         .any(|row| row["id"] == "legacy"));
 }
@@ -629,7 +628,7 @@ async fn three_edits_while_deleted_coalesce_into_one_row_with_the_latest_content
     let queued = outbox.queued(&f.db).unwrap();
     assert_eq!(
         outbox
-            .batch(&queued)
+            .batch(&queued, &Default::default())
             .iter()
             .map(|row| row["id"].clone())
             .collect::<Vec<_>>(),
@@ -887,12 +886,11 @@ async fn held_count_covers_captured_and_unsent_rows_but_not_failed_ones() {
     .unwrap();
     assert_eq!(f.held_count(), 2);
     let publication = "env:test:pending:publication";
-    db::set(
-        &f.db,
-        publication,
-        &json!({"header":{"manifest":{"projectId":f.id}}}),
-    )
-    .unwrap();
+    let encrypted = json!({
+        "header": {"manifest": {"projectId": f.id}},
+        "ciphertext": "retained encrypted fixture"
+    });
+    db::set(&f.db, publication, &encrypted).unwrap();
     let snapshot = crate::commands::snapshot().unwrap();
     assert_eq!(snapshot["inactive"][0]["heldChanges"], 2);
     assert_eq!(snapshot["inactive"][0]["pendingChanges"], 4);
@@ -906,7 +904,7 @@ async fn held_count_covers_captured_and_unsent_rows_but_not_failed_ones() {
     crate::projects::remove_local(&f.db, &f.id).unwrap();
     assert_eq!(f.held_count(), 0);
     assert!(f.outbox().is_empty());
-    assert_eq!(db::get(&f.db, publication).unwrap(), Value::Null);
+    assert_eq!(db::get(&f.db, publication).unwrap(), encrypted);
 }
 
 #[tokio::test]
@@ -1065,8 +1063,14 @@ async fn explicit_purge_preserves_local_captures_and_guards_other_pending_work()
     f.edit_memory("Recoverable held edit");
     assert!(matches!(f.run_job().await, Some(Outcome::Captured)));
     let held = f.outbox()[0]["id"].as_str().unwrap().to_string();
-    assert!(f.db.queued_changes(&f.id, false).unwrap());
-    assert!(!f.db.queued_changes(&f.id, true).unwrap());
+    let check = |purging| {
+        f.db.require_no_pending_work(&f.id, purging, "deleting this project")
+    };
+    assert_eq!(
+        check(false).unwrap_err(),
+        "Sync queued changes before deleting this project."
+    );
+    assert!(check(true).is_ok());
 
     db::set(
         &f.db,
@@ -1074,7 +1078,12 @@ async fn explicit_purge_preserves_local_captures_and_guards_other_pending_work()
         &json!({"header":{"manifest":{"projectId":f.id}}}),
     )
     .unwrap();
-    assert!(f.db.queued_changes(&f.id, true).unwrap());
+    assert!(check(true)
+        .unwrap_err()
+        .contains("The encrypted data remains on this device."));
+    assert!(check(false)
+        .unwrap_err()
+        .contains("The encrypted data remains on this device."));
     f.db.execute(
         "DELETE FROM meta WHERE key='env:test:pending:publication'",
         [],
@@ -1085,7 +1094,10 @@ async fn explicit_purge_preserves_local_captures_and_guards_other_pending_work()
         [&f.id],
     )
     .unwrap();
-    assert!(f.db.queued_changes(&f.id, true).unwrap());
+    assert_eq!(
+        check(true).unwrap_err(),
+        "Sync queued changes before deleting this project."
+    );
     f.db.execute("DELETE FROM outbox WHERE id='older'", [])
         .unwrap();
 

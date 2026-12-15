@@ -128,7 +128,13 @@ const statusOptions = (
     group: group(status),
   }));
 
-const agents: ResourceSource[] = ["claude", "codex", "pi"];
+const agents: ResourceSource[] = [
+  "claude",
+  "codex",
+  "pi",
+  "opencode",
+  "antigravity",
+];
 export const agentOf = (resource: ProjectResource) =>
   resource.source === "shared" ? undefined : resource.source;
 
@@ -137,11 +143,18 @@ export const isShared = (resource: ProjectResource) =>
 
 const locations = {
   mac: { value: "mac", label: "On this Mac", icon: LaptopIcon },
+  onlyMe: { value: "only-me", label: "Only me", icon: UserIcon },
   shared: { value: "shared", label: "Shared with team", icon: UsersIcon },
 };
 export const locationOf = (resource: ProjectResource) =>
   locations[
-    isShared(resource) && !resource.oversizedLocalSession ? "shared" : "mac"
+    isShared(resource)
+      ? resource.oversizedLocalSession
+        ? "mac"
+        : "shared"
+      : resource.onlyMe
+        ? "onlyMe"
+        : "mac"
   ];
 
 export const isFork = (resource: ProjectResource) =>
@@ -338,7 +351,12 @@ const categories: Record<
     label: () => "Location",
     icon: MapPinIcon,
     value: (resource) => locationOf(resource).value,
-    options: () => Object.values(locations),
+    options: (resources) =>
+      Object.values(locations).filter(
+        (location) =>
+          location !== locations.onlyMe ||
+          resources.some((resource) => locationOf(resource) === location),
+      ),
   },
   forks: {
     label: () => "Type",

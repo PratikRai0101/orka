@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 
 const inviteToken = "ab".repeat(24);
 const expired =
@@ -24,7 +24,6 @@ async function fixture(page: Page, join: Join, projects: string[] = []) {
           session: false,
           plan: false,
           skill: false,
-          env: false,
         },
       }));
       const calls: { command: string; args: Record<string, unknown> }[] = [];

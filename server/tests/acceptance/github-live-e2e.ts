@@ -183,7 +183,6 @@ try {
         skill: false,
         session: false,
         plan: false,
-        env: false,
       },
     },
   });
@@ -242,7 +241,6 @@ try {
           skill: false,
           session: false,
           plan: false,
-          env: false,
         },
       }),
     );

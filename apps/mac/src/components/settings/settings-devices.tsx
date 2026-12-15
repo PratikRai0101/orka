@@ -1,10 +1,9 @@
-import { useCallback } from "react";
 import { invoke } from "../platform/product-command.js";
 import type { Snapshot } from "../../types.js";
 import { Button } from "../ui/button.js";
 import { LoadingRegion } from "../ui/loading-region.js";
 import { SettingsHeading } from "./settings-shared.js";
-import { useSettingsQuery } from "./use-settings-query.js";
+import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 
 type Devices = NonNullable<Snapshot["devices"]>;
 const samples: Devices = [
@@ -76,7 +75,7 @@ export function DeviceRows({
 export function SettingsDeviceScreen({ state }: { state: Snapshot }) {
   const user = state.user,
     service = state.config?.apiUrl;
-  const load = useCallback(async () => {
+  const load = async () => {
     const devices = await invoke<Devices>("settings_command", {
       action: "devices",
       context: { user, service },
@@ -84,8 +83,9 @@ export function SettingsDeviceScreen({ state }: { state: Snapshot }) {
     if (!Array.isArray(devices))
       throw new Error("The service returned an invalid device list.");
     return devices;
-  }, [user, service]);
-  const query = useSettingsQuery(
+  };
+  const query = useWorkspaceQuery(
+    ["devices"],
     load,
     Array.isArray(state.devices) ? state.devices : null,
     JSON.stringify(state.devices),

@@ -1,26 +1,57 @@
 package server
 
 import (
+	"context"
 	"regexp"
+	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
-func (s *Store) target(q *Queries, project, id string) Object {
-	if r := s.resource(q, project, id); r != nil {
-		return r
-	}
-	env := q.One("select header from orka.env_sets where project_id=$1 and id=$2", project, id)
-	if !q.Require(env != nil, 404, "Resource unavailable") {
-		return nil
-	}
-	return Object{"resourceId": id, "kind": "memory", "source": "shared", "logicalPath": "env/" + id, "title": "ENV set", "files": []any{}, "deleted": false, "owner": field(field(env["header"], "manifest"), "creator")}
+// Retired variable sets still reserve their IDs while their ciphertext and
+// access records exist. An ordinary resource must never acquire those rules.
+func retainedResourceID(q *Queries, project, id string) bool {
+	return validUUID(id) && q.One("select 1 from orka.env_sets where project_id=$1 and id=$2", project, id) != nil
 }
-func envTarget(r Object) Object {
-	if strings.HasPrefix(text(r["logicalPath"]), "env/") {
-		return merge(r, Object{"kind": "env"})
+
+// Keep permissions attached to retained records out of the live catalogue.
+const liveResourceRule = `not exists(select 1 from orka.env_sets retained where retained.project_id=resource_access.project_id and retained.id=resource_access.resource_id)`
+
+// The request table keeps historical records for the retired category.
+// A per-item request stored the set's ID without a category.
+const liveReviewRequest = `r.payload->>'requestedClass' is distinct from 'env'
+	and r.content->'resource'->>'kind' is distinct from 'env'
+	and not (coalesce(pg_input_is_valid(r.payload->>'resourceId','uuid'),false)
+		and r.content->'resource'->>'logicalPath' is not distinct from ('env/' || (r.payload->>'resourceId')))
+	and not (r.payload->>'requestedClass' is null and r.payload->>'type' is not distinct from 'access'
+		and exists(select 1 from orka.env_sets retained where retained.project_id=r.project_id
+			and retained.id=case when pg_input_is_valid(r.payload->>'resourceId','uuid') then (r.payload->>'resourceId')::uuid end))`
+
+func publicPolicy(raw any) Object {
+	out := clone(object(raw))
+	delete(out, "env")
+	return out
+}
+
+func retiredRequest(q *Queries, project string, request, content Object) bool {
+	resource, id := object(content["resource"]), text(request["resourceId"])
+	if request["requestedClass"] == "env" || resource["kind"] == "env" ||
+		(validUUID(id) && resource["logicalPath"] == "env/"+id) {
+		return true
 	}
+	return request["requestedClass"] == nil && request["type"] == "access" && retainedResourceID(q, project, id)
+}
+
+func (s *Store) target(q *Queries, project, id string) Object {
+	var r Object
+	if validUUID(id) {
+		r = s.resource(q, project, id)
+	}
+	q.Require(r != nil && !flag(r["deleted"]), 404, "Resource unavailable")
 	return r
 }
+
 func (s *Store) reviewer(q *Queries, user string, request, content Object) bool {
 	project := text(request["projectId"])
 	if request["decisionKind"] == memoryConflict {
@@ -34,18 +65,38 @@ func (s *Store) reviewer(q *Queries, user string, request, content Object) bool 
 	}
 	return flag(s.projectAccess(q, project, user)["owner"])
 }
+
+// requestClass is the kind a request is about. An unavailable resource has none.
+func (s *Store) requestClass(q *Queries, project string, request, content Object) string {
+	if class := text(request["requestedClass"]); class != "" {
+		return class
+	}
+	if resource := object(content["resource"]); resource != nil {
+		return policyClass(resource)
+	}
+	return policyClass(s.resource(q, project, text(request["resourceId"])))
+}
 func (s *Store) requestRows(q *Queries, user, project string) []any {
 	result := []any{}
 	policy := s.projectAccess(q, project, user)
-	for _, row := range q.Rows("select payload,content from orka.review_requests where project_id=$1 and ($2 or payload->>'decisionKind'=$3) order by payload->>'createdAt' desc", project, policy["governed"], memoryConflict) {
-		request := object(row["payload"])
+	cli := q.cliCaller(user)
+	for _, row := range q.Rows(`select r.payload,r.content,nr.preview_hash from orka.review_requests r
+		left join orka.notification_reads nr on nr.project_id=r.project_id and nr.user_id=$4 and nr.request_id=r.id
+		where r.project_id=$1 and ($2 or r.payload->>'decisionKind'=$3) and `+liveReviewRequest+`
+		and not exists(select 1 from orka.resources target where target.project_id=r.project_id
+			and target.id=case when pg_input_is_valid(r.payload->>'resourceId','uuid') then (r.payload->>'resourceId')::uuid end
+			and target.payload->>'deleted'='true') order by r.payload->>'createdAt' desc`, project, policy["governed"], memoryConflict, user) {
+		request, content := object(row["payload"]), object(row["content"])
+		if cli != nil && !cli.reads(s.requestClass(q, project, request, content)) {
+			continue
+		}
 		if passiveMemory(request) {
-			if user == request["author"] && s.requestReadable(q, user, project, request, object(row["content"])) {
+			if user == request["author"] && s.requestReadable(q, user, project, request, content) {
 				result = append(result, heldSummary(request))
 			}
 			continue
 		}
-		canReview := s.reviewer(q, user, request, object(row["content"]))
+		canReview := s.reviewer(q, user, request, content)
 		if user != text(request["author"]) && !canReview {
 			continue
 		}
@@ -62,7 +113,7 @@ func (s *Store) requestRows(q *Queries, user, project string) []any {
 		if stale {
 			status = "stale"
 		}
-		seen := q.One("select preview_hash from orka.notification_reads where project_id=$1 and user_id=$2 and request_id=$3", project, user, request["id"])["preview_hash"]
+		seen := row["preview_hash"]
 		title := request["title"]
 		if hidden {
 			title = "Resource access changed"
@@ -73,7 +124,7 @@ func (s *Store) requestRows(q *Queries, user, project string) []any {
 }
 func (s *Store) setAccess(q *Queries, user, project, id, recipient string, rule Object) {
 	p := s.projectAccess(q, project, user)
-	r := envTarget(s.target(q, project, id))
+	r := s.target(q, project, id)
 	if !q.Require(flag(p["owner"]), 403, "Only project owners can manage sharing") {
 		return
 	}
@@ -90,6 +141,7 @@ func (s *Store) setAccess(q *Queries, user, project, id, recipient string, rule 
 	}
 	s.setRule(q, project, id, recipient, rule)
 	q.Exec("update orka.projects set policy_revision=policy_revision+1 where id=$1", project)
+	s.pruneArtifactLinks(q, project)
 }
 func (q *Queries) Contract(name string, v any) any {
 	if q.err != nil {
@@ -109,15 +161,36 @@ func resourceInputOnly(r Object) Object {
 	return out
 }
 
+// governanceAction runs a governance action in its own transaction. The
+// knowledge roles preview only reads, and confirm rechecks its hash and
+// revision, so it reads one snapshot without holding the project row that
+// sync waits for.
+func (s *Store) governanceAction(ctx context.Context, user, action string, input Object) (any, error) {
+	run := func(q *Queries) any { return s.governance(q, user, action, input) }
+	if action == "knowledge-roles-preview" {
+		return s.transactionWithOptions(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, run)
+	}
+	return s.transaction(ctx, run)
+}
+
 func (s *Store) governance(q *Queries, user, action string, input Object) any {
 	project := text(input["projectId"])
-	q.Exec("select id from orka.projects where id=$1 for update", project)
+	if action != "knowledge-roles-preview" {
+		q.Exec("select id from orka.projects where id=$1 for update", project)
+	}
 	p := s.projectAccess(q, project, user)
 	if q.err != nil {
 		return nil
 	}
+	switch action {
+	case "activate", "policy", "inherit", "save-role-policy", "member-role", "transfer-ownership", "knowledge-roles-confirm", "knowledge-role":
+		defer s.pruneArtifactLinks(q, project)
+	}
 	if includes([]string{"role-policy", "save-role-policy", "policy-operation", "migration-preview", "member-role", "transfer-ownership", "leave-project"}, action) {
 		return s.rolePolicyAction(q, user, action, input)
+	}
+	if includes([]string{"knowledge-roles-preview", "knowledge-roles-confirm", "knowledge-role"}, action) {
+		return s.knowledgeRoleAction(q, user, project, p, action, input)
 	}
 	if p["rolePolicies"] != nil && includes([]string{"activate", "policy", "inherit", "access", "sharing-lock", "request-access"}, action) {
 		q.Require(false, 409, "This project uses role policies. Review Permissions in Settings.")
@@ -142,7 +215,13 @@ func (s *Store) governance(q *Queries, user, action string, input Object) any {
 			return nil
 		}
 		limit := int(number(v["limit"]))
-		rows := q.Rows("select id::text,payload from orka.management_logs where project_id=$1 and ($2 or project_wide or actor=$3 or subject=$3) and ($4::bigint is null or id<$4::bigint) order by id desc limit $5", project, p["owner"], user, v["before"], limit+1)
+		rows := q.Rows(`select id::text,payload from orka.management_logs l
+			where project_id=$1 and ($2 or project_wide or actor=$3 or subject=$3) and ($4::bigint is null or id<$4::bigint)
+			and payload->>'category' is distinct from 'env' and payload->>'action' is distinct from 'env.replaced'
+			and not exists(select 1 from orka.review_requests r where r.project_id=l.project_id
+				and r.id=case when pg_input_is_valid(l.payload->>'requestId','uuid') then (l.payload->>'requestId')::uuid end
+				and not (`+liveReviewRequest+`))
+			order by id desc limit $5`, project, p["owner"], user, v["before"], limit+1)
 		items := []any{}
 		for _, row := range rows[:min(limit, len(rows))] {
 			items = append(items, merge(object(row["payload"]), Object{"id": row["id"]}))
@@ -164,10 +243,16 @@ func (s *Store) governance(q *Queries, user, action string, input Object) any {
 		return Object{"resource": resource, "access": s.access(q, user, project, resource)}
 	case "catalog":
 		q.Parse(input, scopeShape(nil))
-		members := values(q.Rows(`select m.user_id as id,m.role,coalesce(profile.display_name,p.label,'Member ' || left(m.user_id::text,8)) as name,p.email,profile.display_name as "displayName",profile.avatar_url as "avatarUrl",profile.avatar_data as "avatarData" from orka.members m left join orka.env_profiles p on p.user_id=m.user_id left join orka.profiles profile on profile.user_id=m.user_id where m.project_id=$1 order by m.role,name,m.user_id`, project))
+		members := values(q.Rows(`select m.user_id as id,m.role,`+knowledgeRoleColumn+` as "knowledgeRole",coalesce(a.name,profile.display_name,e.label,'Member ' || left(m.user_id::text,8)) as name,e.email,profile.display_name as "displayName",profile.avatar_url as "avatarUrl",profile.avatar_data as "avatarData",
+			case when a.id is not null then 'agent' end as kind
+			from orka.members m join orka.projects p on p.id=m.project_id left join orka.env_profiles e on e.user_id=m.user_id left join orka.profiles profile on profile.user_id=m.user_id
+			left join orka.agent_seats a on a.project_id=m.project_id and a.id=m.user_id where m.project_id=$1 order by m.role,name,m.user_id`, project))
 		pendingInvites := []any{}
 		if flag(p["owner"]) || (text(p["role"]) == "admin" && p["rolePolicies"] != nil) {
-			pendingInvites = values(q.Rows(`select i.email,max(i.expires_at) as "expiresAt" from orka.invites i where i.project_id=$1 and i.email is not null and i.expires_at>now() and not exists(select 1 from orka.members m join orka.env_profiles p on p.user_id=m.user_id where m.project_id=i.project_id and lower(p.email)=i.email) group by i.email order by i.email`, project))
+			// The role shown is the one the latest invite gives on joining.
+			pendingInvites = values(q.Rows(`select i.email,max(i.expires_at) as "expiresAt",
+				case when $2 then coalesce((array_agg(i.knowledge_role order by i.expires_at desc))[1],'consumer') end as "knowledgeRole"
+				from orka.invites i where i.project_id=$1 and i.email is not null and i.expires_at>now() and not exists(select 1 from orka.members m join orka.env_profiles p on p.user_id=m.user_id where m.project_id=i.project_id and lower(p.email)=i.email) group by i.email order by i.email`, project, p["knowledgeRoles"]))
 		}
 		access := Object{}
 		for _, category := range policyClasses {
@@ -177,18 +262,27 @@ func (s *Store) governance(q *Queries, user, action string, input Object) any {
 			}
 			access[category] = s.access(q, user, project, Object{"resourceId": project, "kind": kind, "source": "shared", "logicalPath": path})
 		}
-		memberRules, resourceRules, envSets := []any{}, []any{}, []any{}
+		memberRules, resourceRules := []any{}, []any{}
 		count := int64(0)
 		if flag(p["owner"]) {
-			memberRules = values(q.Rows(`select user_id as "userId",class,rule from orka.member_policy where project_id=$1`, project))
-			count = number(q.One("select count(*) from orka.resources where project_id=$1", project)["count"])
-			envSets = values(q.Rows(`select id as "resourceId",header->'manifest'->>'name' as title from orka.env_sets where project_id=$1 and header->'manifest'->>'deleted'='false'`, project))
+			memberRules = values(q.Rows(`select user_id as "userId",class,rule from orka.member_policy where project_id=$1 and class<>'env'`, project))
+			count = number(q.One("select count(*) from orka.resources where project_id=$1 and payload->>'deleted'='false'", project)["count"])
 		}
 		if flag(p["owner"]) || p["rolePolicies"] != nil {
-			resourceRules = values(q.Rows(`select resource_id as "resourceId",user_id as "userId",rule from orka.resource_access where project_id=$1 and (user_id=$2 or $3)`, project, user, p["owner"]))
+			resourceRules = values(q.Rows(`select resource_id as "resourceId",user_id as "userId",rule from orka.resource_access where project_id=$1 and (user_id=$2 or $3) and `+liveResourceRule, project, user, p["owner"]))
 		}
-		return merge(p, Object{"access": access, "members": members, "pendingInvites": pendingInvites, "memberRules": memberRules, "resourceRules": resourceRules, "resourceCount": count, "envSets": envSets, "requests": s.requestRows(q, user, project)})
+		if q.cliCaller(user) != nil {
+			// A CLI sees the members and its own access, not invitations or rules.
+			pendingInvites, memberRules, resourceRules = []any{}, []any{}, []any{}
+		}
+		return merge(p, Object{"access": access, "members": members, "pendingInvites": pendingInvites, "memberRules": memberRules, "resourceRules": resourceRules, "resourceCount": count, "policy": publicPolicy(p["policy"]), "requests": s.requestRows(q, user, project)})
 	case "activate":
+		// Older desktops still send the retired category when enabling
+		// permissions. Preserve any stored rule but ignore that input field.
+		input = clone(input)
+		if rules := object(input["rules"]); rules != nil {
+			input["rules"] = publicPolicy(rules)
+		}
 		v := q.Parse(input, versionedShape(map[string]Field{"rules": contractField("projectRules")}))
 		if !owner() || !current(v["expectedPolicyRevision"]) {
 			return nil
@@ -201,7 +295,11 @@ func (s *Store) governance(q *Queries, user, action string, input Object) any {
 		if !q.Require(!flag(p["governed"]), 409, "Project already uses resource permissions") {
 			return nil
 		}
-		q.Exec("update orka.projects set governed=true,policy=$2,policy_revision=policy_revision+1 where id=$1", project, v["rules"])
+		rules := object(v["rules"])
+		if old, ok := object(p["policy"])["env"]; ok {
+			rules["env"] = old
+		}
+		q.Exec("update orka.projects set governed=true,policy=$2,policy_revision=policy_revision+1 where id=$1", project, rules)
 		s.appendLog(q, project, Object{"action": "permissions.enabled", "actor": user}, true, nil)
 		return Object{"governed": true, "policyRevision": number(p["policyRevision"]) + 1}
 	}
@@ -211,6 +309,18 @@ func (s *Store) governance(q *Queries, user, action string, input Object) any {
 	}
 	if includes([]string{"request", "read-notification", "decide"}, action) {
 		return s.reviewAction(q, user, project, p, action, input)
+	}
+	// Only me saving is a project setting, with or without resource permissions.
+	if action == "private-saving" {
+		v := q.Parse(input, scopeShape(map[string]Field{"enabled": boolField()}))
+		if !q.Require(flag(p["owner"]), 403, "Only the project Owner can change Only me saving") {
+			return nil
+		}
+		enabled := flag(v["enabled"])
+		if q.One("update orka.projects set private_saving=$2 where id=$1 and private_saving<>$2 returning id", project, enabled) != nil {
+			s.appendLog(q, project, Object{"action": "project.private_saving_set", "actor": user, "enabled": enabled}, true, nil)
+		}
+		return Object{"privateSaving": enabled}
 	}
 	if !q.Require(flag(p["governed"]), 409, "Activate resource permissions first") {
 		return nil
@@ -245,6 +355,9 @@ func (s *Store) governance(q *Queries, user, action string, input Object) any {
 		if v["class"] != nil {
 			q.Exec("delete from orka.member_policy where project_id=$1 and user_id=$2 and class=$3", project, v["userId"], v["class"])
 		} else {
+			if !q.Require(!retainedResourceID(q, project, text(v["resourceId"])), 404, "Resource unavailable") {
+				return nil
+			}
 			q.Exec("delete from orka.resource_access where project_id=$1 and user_id=$2 and resource_id=$3", project, v["userId"], v["resourceId"])
 		}
 		q.Exec("update orka.projects set policy_revision=policy_revision+1 where id=$1", project)
@@ -265,7 +378,7 @@ func (s *Store) governance(q *Queries, user, action string, input Object) any {
 		return Object{"policyRevision": number(p["policyRevision"]) + 1}
 	case "resource":
 		v := q.Parse(input, scopeShape(map[string]Field{"resourceId": uuidField()}))
-		r := envTarget(s.target(q, project, text(v["resourceId"])))
+		r := s.target(q, project, text(v["resourceId"]))
 		access := s.requireAccess(q, user, project, r, "read", false)
 		rules := []any{}
 		if flag(access["canShare"]) {
@@ -273,7 +386,9 @@ func (s *Store) governance(q *Queries, user, action string, input Object) any {
 		}
 		return Object{"access": access, "rules": rules}
 	case "submit":
-		return s.submitReview(q, user, project, p, input)
+		request := s.submitReview(q, user, project, p, input)
+		s.recordSubmit(q, user, object(input["change"]), object(request))
+		return request
 	case "request-access":
 		return s.requestAccess(q, user, project, p, input)
 	case "remove-member":
@@ -285,35 +400,13 @@ func (s *Store) governance(q *Queries, user, action string, input Object) any {
 		if !q.Require(removed != nil, 400, "Choose a current non-owner member") {
 			return nil
 		}
-		q.Exec("insert into orka.env_replacements(project_id,set_id) select project_id,id from orka.env_sets where project_id=$1 and header->'manifest'->>'creator'=$2 on conflict do nothing", project, v["userId"])
-		q.Exec(`update orka.review_requests set payload=jsonb_set(payload,'{status}','"stale"') where project_id=$1 and author=$2 and payload->>'status'='pending'`, project, v["userId"])
-		q.Exec("delete from orka.member_policy where project_id=$1 and user_id=$2", project, v["userId"])
-		q.Exec("delete from orka.resource_access where project_id=$1 and user_id=$2", project, v["userId"])
+		q.Exec(`update orka.review_requests r set payload=jsonb_set(payload,'{status}','"stale"') where project_id=$1 and author=$2 and payload->>'status'='pending' and `+liveReviewRequest, project, v["userId"])
+		q.Exec("delete from orka.member_policy where project_id=$1 and user_id=$2 and class<>'env'", project, v["userId"])
+		q.Exec("delete from orka.resource_access where project_id=$1 and user_id=$2 and "+liveResourceRule, project, v["userId"])
 		q.Exec("update orka.projects set policy_revision=policy_revision+1 where id=$1", project)
 		s.appendLog(q, project, Object{"action": "member.removed", "actor": user, "subject": v["userId"]}, true, nil)
 		return Object{"ok": true}
-	case "replace-env":
-		v := q.Parse(input, versionedShape(map[string]Field{"setId": uuidField(), "replacementId": optional(uuidField())}))
-		if !owner() || !current(v["expectedPolicyRevision"]) {
-			return nil
-		}
-		old := s.target(q, project, text(v["setId"]))
-		if !q.Require(strings.HasPrefix(text(old["logicalPath"]), "env/"), 400, "Choose an ENV set") {
-			return nil
-		}
-		if v["replacementId"] != nil {
-			if !q.Require(v["replacementId"] != v["setId"], 400, "Replacement requires a new ENV set") {
-				return nil
-			}
-			next := s.target(q, project, text(v["replacementId"]))
-			if !q.Require(strings.HasPrefix(text(next["logicalPath"]), "env/"), 400, "Replacement requires an ENV set") {
-				return nil
-			}
-		}
-		q.Exec("insert into orka.env_replacements values($1,$2,$3,true) on conflict(project_id,set_id) do update set replacement_id=excluded.replacement_id,disabled=true", project, v["setId"], v["replacementId"])
-		q.Exec("update orka.projects set policy_revision=policy_revision+1 where id=$1", project)
-		s.appendLog(q, project, Object{"action": "env.replaced", "actor": user}, false, nil)
-		return Object{"ok": true}
+
 	}
 	q.Check(bad("Unknown permissions action"))
 	return nil
@@ -367,9 +460,6 @@ func (s *Store) requestAccess(q *Queries, user, project string, p, input Object)
 	if v["resourceId"] != nil {
 		s.target(q, project, text(v["resourceId"]))
 	}
-	if !q.Require(!(v["class"] == "env" && v["mode"] == "suggest"), 400, "ENV access requests must request read or publish access") {
-		return nil
-	}
 	resourceID := v["resourceId"]
 	title := "Resource access request"
 	if resourceID == nil {
@@ -378,7 +468,7 @@ func (s *Store) requestAccess(q *Queries, user, project string, p, input Object)
 	request := Object{"id": v["id"], "projectId": project, "author": user, "type": "access", "resourceId": resourceID, "status": "pending", "baseRevision": 0, "policyRevision": p["policyRevision"], "previewHash": Hash(v), "requestedMode": v["mode"], "createdAt": stamp()}
 	if v["class"] != nil {
 		request["requestedClass"] = v["class"]
-		title = map[string]string{"instructions": "Memories", "memory": "Memories", "skill": "Skills", "plan": "Plans", "session": "Sessions", "env": "ENV sets"}[text(v["class"])] + " access request"
+		title = map[string]string{"instructions": "Memories", "memory": "Memories", "skill": "Skills", "plan": "Plans", "session": "Sessions"}[text(v["class"])] + " access request"
 	}
 	request["title"] = title
 	inserted := q.One("insert into orka.review_requests values($1,$2,$3,$4,$5,$6) on conflict do nothing returning id", project, v["id"], user, Hash(v), request, Object{})
@@ -403,6 +493,12 @@ func (s *Store) reviewAction(q *Queries, user, project string, p Object, action 
 	}
 	request := object(row["payload"])
 	content := object(row["content"])
+	if !q.Require(!retiredRequest(q, project, request, content) && !flag(s.resource(q, project, text(request["resourceId"]))["deleted"]), 404, "Request unavailable") {
+		return nil
+	}
+	if cli := q.cliCaller(user); cli != nil && !q.Require(cli.reads(s.requestClass(q, project, request, content)), 404, "Request unavailable") {
+		return nil
+	}
 	if !q.Require(flag(p["governed"]) || request["decisionKind"] == memoryConflict, 409, "Activate resource permissions first") {
 		return nil
 	}
@@ -441,6 +537,7 @@ func (s *Store) reviewAction(q *Queries, user, project string, p Object, action 
 				result["base"] = base["payload"]
 			}
 			prepared := object(content["resource"])
+			restore := q.asAccount()
 			for _, member := range q.Rows("select user_id from orka.members where project_id=$1", project) {
 				reader := text(member["user_id"])
 				r := s.resource(q, project, text(prepared["resourceId"]))
@@ -461,6 +558,7 @@ func (s *Store) reviewAction(q *Queries, user, project string, p Object, action 
 					audience = append(audience, reader)
 				}
 			}
+			restore()
 			result["audience"] = audience
 		} else {
 			result["base"] = nil
@@ -526,8 +624,12 @@ func (s *Store) reviewAction(q *Queries, user, project string, p Object, action 
 			if number(existing["revision"]) != number(request["baseRevision"]) {
 				request["status"] = "stale"
 			} else {
-				s.change(q, text(request["author"]), merge(proposed, Object{"resource": prepared}), ChangeOptions{Review: true, Exact: true, LegacyReview: legacy})
+				saved := q.ctx
+				q.ctx = context.WithValue(saved, resourceApproverKey{}, user)
+				receipt := s.change(q, text(request["author"]), merge(proposed, Object{"resource": prepared}), ChangeOptions{Review: true, Exact: true, LegacyReview: legacy})
+				q.ctx = saved
 				request["status"] = "approved"
+				settleIntake(q, text(request["author"]), project, text(request["id"]), intakeOutcome{status: intakeKept, revision: number(field(receipt["event"], "revision"))})
 			}
 		}
 	} else {
@@ -548,36 +650,99 @@ func (s *Store) reviewAction(q *Queries, user, project string, p Object, action 
 	}
 	s.appendLog(q, project, event, false, decisionKey)
 	q.Exec("update orka.review_requests set payload=$3 where project_id=$1 and id=$2", project, v["id"], request)
+	if request["type"] == "change" && request["status"] != "approved" {
+		reason := reasonRejectedInReview
+		if request["status"] == "stale" {
+			reason = reasonStaleInReview
+		}
+		settleIntake(q, text(request["author"]), project, text(request["id"]), intakeOutcome{status: intakeDropped, reason: reason})
+	}
 	return request
 }
 
-func (s *Store) pull(q *Queries, user, project string, cursor, policyRevision int64, supported bool) Object {
+type resetPageCursor struct {
+	revision int64
+	id       string
+}
+
+func parseResetPageCursor(value string) (resetPageCursor, bool) {
+	parts := strings.SplitN(value, ":", 2)
+	if len(parts) != 2 || !validUUID(parts[1]) {
+		return resetPageCursor{}, false
+	}
+	revision, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || revision < 0 || revision > 9007199254740991 {
+		return resetPageCursor{}, false
+	}
+	return resetPageCursor{revision: revision, id: parts[1]}, true
+}
+
+func (c resetPageCursor) String() string {
+	return strconv.FormatInt(c.revision, 10) + ":" + c.id
+}
+
+func (s *Store) pull(q *Queries, user, project string, cursor, policyRevision int64, resetCursor *resetPageCursor, resetPage, supported bool) Object {
 	s.scoreLegacyMemoryHolds(q, user, project)
-	q.Exec("select id from orka.projects where id=$1 for share", project)
 	q.pullPermissions = &pullPermissions{
 		user: user, project: project, resources: make(map[string]Object),
 		resourceRules: make(map[string]Object), memberRules: make(map[string]Object),
-		decisions: make(map[accessInput]Object),
+		decisions: make(map[accessInput]Object), shareProject: true,
 	}
 	defer func() { q.pullPermissions = nil }()
 	p := s.projectAccess(q, project, user)
 	if !q.Require(!flag(p["governed"]) || supported, 409, "Update Orka to use this project's resource permissions") {
 		return nil
 	}
-	maximum := number(q.One("select revision from orka.projects where id=$1", project)["revision"])
+	maximum := q.pullPermissions.revision
 	if !q.Require(cursor <= maximum, 400, "Cursor is ahead of project") {
 		return nil
 	}
-	reset := flag(p["governed"]) && policyRevision != number(p["policyRevision"])
+	reset := flag(p["governed"]) && (policyRevision != number(p["policyRevision"]) || resetCursor != nil)
+	paginateReset := resetPage || resetCursor != nil
 	scanned := []Object{}
+	resetHasMore := false
+	nextResetCursor := ""
 	if reset {
-		for _, row := range q.Rows("select payload from orka.resources where project_id=$1 order by revision", project) {
+		query := "select id,revision,payload from orka.resources where project_id=$1"
+		args := []any{project}
+		if resetCursor != nil {
+			query += " and (revision,id)>($2::bigint,$3::uuid)"
+			args = append(args, resetCursor.revision, resetCursor.id)
+		}
+		query += " order by revision,id"
+		if paginateReset {
+			query += " limit 201"
+		}
+		rows := q.Rows(query, args...)
+		if paginateReset {
+			resetHasMore = len(rows) > 200
+			if resetHasMore {
+				rows = rows[:200]
+			}
+		}
+		ids := []string{}
+		for _, row := range rows {
+			ids = append(ids, text(row["id"]))
+		}
+		conflicts := map[string][]any{}
+		if len(ids) > 0 {
+			for _, row := range q.Rows("select resource_id,payload from orka.conflicts where project_id=$1 and not resolved and resource_id=any($2::uuid[]) order by id", project, ids) {
+				id := text(row["resource_id"])
+				conflicts[id] = append(conflicts[id], row["payload"])
+			}
+		}
+		for _, row := range rows {
 			r := object(row["payload"])
-			cs := []any{}
-			for _, c := range q.Rows("select payload from orka.conflicts where project_id=$1 and resource_id=$2 and not resolved", project, r["resourceId"]) {
-				cs = append(cs, c["payload"])
+			id := text(r["resourceId"])
+			cs := conflicts[id]
+			if cs == nil || flag(r["deleted"]) {
+				cs = []any{}
 			}
 			scanned = append(scanned, Object{"revision": r["revision"], "resource": r, "conflicts": cs, "activity": nil})
+		}
+		if resetHasMore {
+			last := rows[len(rows)-1]
+			nextResetCursor = resetPageCursor{revision: number(last["revision"]), id: text(last["id"])}.String()
 		}
 	} else {
 		for _, row := range q.Rows("select payload from orka.events where project_id=$1 and revision>$2 order by revision limit 200", project, cursor) {
@@ -586,6 +751,17 @@ func (s *Store) pull(q *Queries, user, project string, cursor, policyRevision in
 	}
 	events, presence := []any{}, []any{}
 	for _, event := range scanned {
+		if reset {
+			// Reset resources are already the current server snapshot. Avoid the
+			// normal feed's per-event session and duplicate access lookups.
+			r := object(event["resource"])
+			access := s.access(q, user, project, r)
+			if accessRanks[text(access["mode"])] < 1 {
+				continue
+			}
+			events = append(events, merge(event, Object{"resource": merge(r, Object{"access": access})}))
+			continue
+		}
 		// Feed replay must use current complete session files. Mutation receipts
 		// intentionally keep their original ACK manifests for local bindings.
 		visible := s.visibleEvent(q, user, project, s.currentSessionEvent(q, project, event))
@@ -594,8 +770,14 @@ func (s *Store) pull(q *Queries, user, project string, cursor, policyRevision in
 			events = append(events, merge(visible, Object{"resource": merge(r, Object{"access": s.access(q, user, project, r)})}))
 		}
 	}
-	for _, row := range q.Rows("select p.resource_id,p.device_id,p.owner,d.name from orka.presence p join orka.devices d on d.id=p.device_id where p.project_id=$1 and p.last_seen>now()-interval '3 minutes'", project) {
-		if !flag(p["governed"]) || s.canRead(q, user, project, text(row["resource_id"])) {
+	// The owner sees a device's own name. Teammates see only a public platform
+	// name, whatever the stored public name holds.
+	for _, row := range q.Rows(`select p.resource_id,p.device_id,p.owner,
+		case when d.owner=$2 then coalesce(d.private_name,d.name) when d.name in ('Linux','Windows') then d.name else 'Mac' end as name
+		from orka.presence p join orka.devices d on d.id=p.device_id
+		left join orka.resources r on r.project_id=p.project_id and r.id=p.resource_id
+		where p.project_id=$1 and p.last_seen>now()-interval '3 minutes' and r.payload->>'deleted' is distinct from 'true'`, project, user) {
+		if !flag(p["governed"]) && q.cliCaller(user) == nil || s.canRead(q, user, project, text(row["resource_id"])) {
 			presence = append(presence, row)
 		}
 	}
@@ -606,7 +788,11 @@ func (s *Store) pull(q *Queries, user, project string, cursor, policyRevision in
 		next = number(scanned[len(scanned)-1]["revision"])
 	}
 	requests := s.requestRows(q, user, project)
-	return Object{"events": events, "cursor": next, "hasMore": next < maximum, "presence": presence, "reset": reset, "governed": p["governed"], "policyRevision": p["policyRevision"], "requests": requests, "heldMemoryIds": s.heldMemoryIDs(q, user, project)}
+	result := Object{"events": events, "cursor": next, "hasMore": resetHasMore || (!reset && next < maximum), "presence": presence, "reset": reset, "governed": p["governed"], "policyRevision": p["policyRevision"], "requests": requests, "heldMemoryIds": s.heldMemoryIDs(q, user, project)}
+	if resetHasMore {
+		result["resetCursor"] = nextResetCursor
+	}
+	return result
 }
 
 // currentSessionEvent materializes a sync feed event without reviving old
@@ -617,7 +803,7 @@ func (s *Store) currentSessionEvent(q *Queries, project string, event Object) Ob
 	part := func(value Object) Object {
 		resource := object(value["resource"])
 		current := s.resource(q, project, text(resource["resourceId"]))
-		if text(current["kind"]) != "session" {
+		if text(current["kind"]) != "session" || flag(current["deleted"]) {
 			return value
 		}
 		return merge(value, Object{"resource": current, "conflicts": s.conflicts(q, project, text(current["resourceId"]))})

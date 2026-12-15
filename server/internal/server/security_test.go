@@ -203,6 +203,9 @@ func TestDesktopEmailConfirmationKeepsVerificationAndHandoffSeparate(t *testing.
 		if res.Code != 200 || !strings.Contains(res.Body.String(), "Continue to Orka") || res.Header().Get("Cache-Control") != "no-store" || res.Header().Get("Referrer-Policy") != "strict-origin" {
 			t.Fatalf("expected scanner-safe confirmation, got %d", res.Code)
 		}
+		if !strings.Contains(res.Body.String(), "Continue on the device where you started signing in.") {
+			t.Error("expected platform-neutral confirmation instructions")
+		}
 	}
 	if res := form("POST", "https://other.example"); res.Code != 400 || verifications != 0 {
 		t.Fatal("verification ran before a same-origin form submission")
@@ -212,6 +215,9 @@ func TestDesktopEmailConfirmationKeepsVerificationAndHandoffSeparate(t *testing.
 		!strings.Contains(res.Body.String(), code) || strings.Contains(res.Body.String(), params.Get("token")) ||
 		res.Header().Get("Location") != "" {
 		t.Fatalf("expected a clean app handoff page, got %d", res.Code)
+	}
+	if !strings.Contains(res.Body.String(), "Open Orka to finish signing in on the device where you started.") {
+		t.Error("expected platform-neutral app handoff instructions")
 	}
 	res = form("POST", origin)
 	if res.Code != 410 || !strings.Contains(res.Body.String(), "request a new sign-in email") {

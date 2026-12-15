@@ -21,7 +21,6 @@ export function ActionPopover({
   children,
 }: ActionPopoverProps) {
   const [open, setOpen] = useState(false);
-  const [motion, setMotion] = useState("instant");
   return (
     <Popover.Root
       open={open}
@@ -30,24 +29,13 @@ export function ActionPopover({
         onOpenChange?.(value);
       }}
     >
-      <Popover.Trigger
-        asChild
-        onPointerDownCapture={() => setMotion("pointer")}
-        onKeyDownCapture={() => setMotion("instant")}
-      >
-        {trigger}
-      </Popover.Trigger>
+      <Popover.Trigger asChild>{trigger}</Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
           className={`resource-actions-popover ${className}`.trim()}
-          data-motion={motion}
           sideOffset={6}
           align={align}
           aria-label={label}
-          onPointerDownCapture={() => setMotion("pointer")}
-          onKeyDownCapture={() => setMotion("instant")}
-          onPointerDownOutside={() => setMotion("pointer")}
-          onEscapeKeyDown={() => setMotion("instant")}
           onClick={(event) => {
             if (
               !(event.target as HTMLElement).closest("[data-keep-open]") &&

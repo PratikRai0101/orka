@@ -2,8 +2,7 @@ use super::*;
 use crate::{commands, history, local_resources};
 
 pub(super) fn prepare(f: &mut Fixture) {
-    f.project["sharing"] =
-        json!({"memory":false,"skill":false,"plan":false,"session":false,"env":false});
+    f.project["sharing"] = json!({"memory":false,"skill":false,"plan":false,"session":false});
     db::upsert(
         &f.db,
         "projects",
@@ -64,7 +63,7 @@ async fn private_session_refresh_read_and_export_leave_transcripts_in_the_native
     let first_snapshot = &first["sessionSnapshot"];
     assert_eq!(
         first_snapshot["snapshotHash"],
-        commands::session_snapshot_hash(&stored)
+        crate::transcript::session_snapshot_hash(&stored)
     );
     let cached_page = commands::session_messages(id.into(), None, Some(1), Some(1))
         .await
@@ -689,8 +688,7 @@ fn local_library_browsing_enabled_categories_does_not_publish_for_owners() {
     let mut f = Fixture::new();
     prepare(&mut f);
     f.project["governed"] = json!(true);
-    f.project["sharing"] =
-        json!({"memory":true,"skill":true,"session":true,"plan":true,"env":false});
+    f.project["sharing"] = json!({"memory":true,"skill":true,"session":true,"plan":true});
     let project = f.project["id"].as_str().unwrap();
     db::upsert(&f.db, "projects", project, "", &f.project).unwrap();
     db::set(

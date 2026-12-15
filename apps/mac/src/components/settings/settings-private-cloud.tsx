@@ -1,9 +1,10 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import type { Snapshot } from "../../types.js";
 import { invoke } from "../platform/product-command.js";
 import { Button } from "../ui/button.js";
 import { Switch } from "../ui/switch.js";
-import { useSettingsQuery } from "./use-settings-query.js";
+import { usePrivateCapture } from "./use-private-capture.js";
+import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 
 type Preference = { allowMcpRead: boolean };
 type BulkResult = {
@@ -11,7 +12,47 @@ type BulkResult = {
   skipped: number;
   failed: number;
   scanErrors: number;
+  serviceUpdate?: string | null;
 };
+
+function AutomaticSaving({
+  user,
+  service,
+}: {
+  user?: string | null;
+  service?: string;
+}) {
+  const { data, pending, error, update } = usePrivateCapture(user, service);
+  if (!data) return null;
+  const enabled = data.captureItems && Boolean(data.captureNoticeAt);
+  return (
+    <div className="settings-row">
+      <div>
+        <h3>Save Only me items automatically</h3>
+        <p id="private-capture-hint">
+          Save unshared sessions, skills, and memories from connected projects.
+          Session copies leave out tool details.
+        </p>
+        {error && <p role="alert">{error}</p>}
+      </div>
+      <Switch
+        aria-label="Save Only me items automatically"
+        aria-describedby="private-capture-hint"
+        checked={enabled}
+        disabled={pending}
+        onChange={(event) => {
+          const captureItems = event.currentTarget.checked;
+          void update({
+            captureItems,
+            ...(captureItems && !data.captureNoticeAt
+              ? { noticeSeen: true }
+              : {}),
+          });
+        }}
+      />
+    </div>
+  );
+}
 
 export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
   const user = state.user;
@@ -20,7 +61,7 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
   const [pending, setPending] = useState<"access" | "save" | null>(null);
   const [error, setError] = useState("");
   const [result, setResult] = useState<BulkResult | null>(null);
-  const load = useCallback(async () => {
+  const preference = useWorkspaceQuery(["private-cloud"], async () => {
     if (!user || !service) return null;
     const caps = await invoke<{ privateCloudBulk?: number }>(
       "auth_capabilities",
@@ -33,8 +74,7 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
       action: "private-cloud-settings",
       context: { user, service },
     });
-  }, [user, service]);
-  const preference = useSettingsQuery(load);
+  });
   if (!preference.data && !preference.error) return null;
 
   async function changeAccess(allowMcpRead: boolean) {
@@ -76,18 +116,19 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
   return (
     <section
       className="settings-group settings-private-cloud"
-      aria-label="Private Cloud"
+      aria-label="Only me items"
     >
+      <AutomaticSaving user={user} service={service} />
       <div className="settings-row">
         <div>
-          <h3>Save all to Private Cloud</h3>
+          <h3>Save all as Only me</h3>
           <p id="private-cloud-bulk-hint">
-            Make a one-time copy of your eligible items from projects connected
-            to this Mac.
+            Make a one-time Only me copy of your items the team doesn’t have,
+            from projects connected to this Mac.
           </p>
         </div>
         <Switch
-          aria-label="Save all to Private Cloud"
+          aria-label="Save all as Only me"
           aria-describedby="private-cloud-bulk-hint"
           aria-controls="private-cloud-bulk-options"
           checked={showBulk}
@@ -97,7 +138,7 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
       </div>
       {preference.error && (
         <div className="settings-row">
-          <p role="alert">Couldn’t load Private Cloud settings.</p>
+          <p role="alert">Couldn’t load Only me settings.</p>
           <Button onClick={() => void preference.refresh()}>Try again</Button>
         </div>
       )}
@@ -110,8 +151,8 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
             <div>
               <h3>Allow read-only access via MCP</h3>
               <p id="private-cloud-mcp-hint">
-                Applies to all your Private Cloud copies. Each agent still needs
-                your approval.
+                Applies to all your Only me items. Each agent still needs your
+                approval.
               </p>
             </div>
             <Switch
@@ -128,7 +169,7 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
             <div>
               <p>
                 Save your sessions, skills, memories, plans, and instructions.
-                Existing cloud copies are kept.
+                Items already saved are kept.
               </p>
               {result && (
                 <p role="status">
@@ -138,6 +179,9 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
                     ? " · Some folders could not be scanned"
                     : ""}
                 </p>
+              )}
+              {result?.serviceUpdate && (
+                <p role="status">{result.serviceUpdate}</p>
               )}
               {error && <p role="alert">{error}</p>}
             </div>

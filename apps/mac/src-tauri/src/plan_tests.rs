@@ -1,5 +1,14 @@
 use super::*;
 use crate::plans;
+use std::{
+    collections::HashMap,
+    io::Write,
+    net::TcpListener,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 fn write_session(f: &Fixture, source: &str, id: &str, records: &[Value]) -> PathBuf {
     let directory = if source == "codex" {
@@ -34,8 +43,7 @@ fn resources(f: &Fixture) -> Vec<Value> {
 
 fn session_project(f: &Fixture) -> Value {
     let mut project = f.project.clone();
-    project["sharing"] =
-        json!({"memory":false,"skill":false,"session":true,"plan":false,"env":false});
+    project["sharing"] = json!({"memory":false,"skill":false,"session":true,"plan":false});
     project
 }
 
@@ -186,8 +194,7 @@ fn negative_history_cache_rechecks_changed_root_and_source() {
 fn plan_only_scan_skips_unrelated_codex_histories_before_parsing_their_bodies() {
     let f = Fixture::new();
     let mut project = f.project.clone();
-    project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":true,"env":false});
+    project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":true});
     let id = uuid::Uuid::new_v4().to_string();
     write_session(
         &f,
@@ -578,7 +585,7 @@ fn incoming_plans_materialize_export_import_and_guard_concurrent_edits() {
         bundles::export(&f.db, &id, &bundle).unwrap();
         let other_project = uuid::Uuid::new_v4().to_string();
         db::upsert(&f.db, "projects", &other_project, &other_project,
-            &json!({"id":other_project,"name":"Import destination","sharing":{"memory":false,"skill":false,"session":false,"plan":true,"env":false}})).unwrap();
+            &json!({"id":other_project,"name":"Import destination","sharing":{"memory":false,"skill":false,"session":false,"plan":true}})).unwrap();
         let imported_id = bundles::import(&f.db, &other_project, &bundle).unwrap();
         assert_ne!(imported_id, id);
         let queued = f.outbox().remove(0);
@@ -629,4 +636,479 @@ fn invalid_and_symlinked_plans_preserve_sources_and_pause_deletions() {
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(f.outbox().len(), 1);
     assert_eq!(f.outbox()[0]["resource"]["deleted"], true);
+}
+
+/// A loopback Orka service that answers each pull with the events queued since
+/// the last one and serves their blobs.
+struct PlanService {
+    url: String,
+    events: Arc<Mutex<Vec<Value>>>,
+    blobs: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for PlanService {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl PlanService {
+    fn start(project: &Value) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let blobs = Arc::new(Mutex::new(HashMap::<String, Vec<u8>>::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (queued, stored, stopped) = (events.clone(), blobs.clone(), stop.clone());
+        let project = project.clone();
+        let thread = std::thread::spawn(move || {
+            let mut cursor = 0;
+            while !stopped.load(Ordering::Relaxed) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut request = Vec::new();
+                let mut chunk = [0; 4096];
+                let end = loop {
+                    if let Some(at) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break at + 4;
+                    }
+                    let read = stream.read(&mut chunk).unwrap_or(0);
+                    if read == 0 {
+                        break request.len();
+                    }
+                    request.extend_from_slice(&chunk[..read]);
+                };
+                let head = String::from_utf8_lossy(&request[..end]).to_string();
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())?
+                    })
+                    .unwrap_or(0);
+                while request.len() < end + length {
+                    let read = stream.read(&mut chunk).unwrap_or(0);
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&chunk[..read]);
+                }
+                let path = head.split_whitespace().nth(1).unwrap_or_default();
+                let (status, body) = if path.starts_with("/v2/blobs/") {
+                    match stored.lock().unwrap().get(path.rsplit('/').next().unwrap()) {
+                        Some(bytes) => ("200 OK", bytes.clone()),
+                        None => ("404 Not Found", b"{}".to_vec()),
+                    }
+                } else {
+                    let value = if path.starts_with("/v2/sync/pull") {
+                        cursor += 1;
+                        let events = std::mem::take(&mut *queued.lock().unwrap());
+                        json!({"events":events,"cursor":cursor,"hasMore":false,"policyRevision":1,"requests":[],"presence":[]})
+                    } else if path == "/v2/devices/register" {
+                        json!({"capabilities":{}})
+                    } else if path == "/v2/devices" {
+                        json!([])
+                    } else if path.starts_with("/v2/projects/capabilities") {
+                        json!({})
+                    } else if path.starts_with("/v2/projects") {
+                        json!([project])
+                    } else {
+                        json!({})
+                    };
+                    ("200 OK", value.to_string().into_bytes())
+                };
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+                let _ = stream.write_all(&body);
+            }
+        });
+        Self {
+            url,
+            events,
+            blobs,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    fn publish(&self, events: impl IntoIterator<Item = Value>) {
+        self.events.lock().unwrap().extend(events);
+    }
+
+    /// A teammate's plan revision as a pull event. Without text it is a deletion.
+    fn plan(
+        &self,
+        project: &str,
+        source: &str,
+        logical: &str,
+        revision: u64,
+        text: Option<&str>,
+    ) -> Value {
+        let files = match text {
+            Some(text) => {
+                let hash = db::digest(text.as_bytes());
+                self.blobs
+                    .lock()
+                    .unwrap()
+                    .insert(hash.clone(), text.as_bytes().to_vec());
+                json!([{"path":"content.md","hash":hash,"size":text.len(),"executable":false}])
+            }
+            None => json!([]),
+        };
+        json!({"resource":{"resourceId":indexer::resource_id(project,"plan",logical),"projectId":project,"kind":"plan","source":source,"logicalPath":logical,"title":format!("{source} plan"),"files":files,"deleted":text.is_none(),"revision":revision,"owner":"mira","updatedBy":"mira","updatedAt":"2026-12-09T10:00:00Z"},"conflicts":[],"related":[],"activity":null})
+    }
+}
+
+/// A signed-in Mac whose project syncs with a `PlanService` and shares nothing itself.
+fn connected() -> (Fixture, PlanService, tokio::runtime::Runtime) {
+    let mut f = Fixture::new();
+    f.project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":false});
+    let service = PlanService::start(&f.project);
+    db::set(&f.db, "config", &json!({"apiUrl":service.url})).unwrap();
+    crate::test_support::install_memory_keychain();
+    let owner = db::get(&f.db, "user").unwrap();
+    crate::auth::test_session(&json!({
+        "user":{"id":owner},"access_token":"plan-test","refresh_token":"unused","expires_at":i64::MAX
+    }))
+    .unwrap();
+    // Signing in moves the cache to this account's database.
+    f.db = db::open().unwrap();
+    db::set(&f.db, "user", &owner).unwrap();
+    let id = f.project["id"].as_str().unwrap().to_owned();
+    db::upsert(&f.db, "projects", &id, "", &f.project).unwrap();
+    (f, service, tokio::runtime::Runtime::new().unwrap())
+}
+
+fn sync_errors(f: &Fixture) -> Vec<Value> {
+    db::rows(
+        &f.db,
+        "SELECT json_object('source',source,'error',error) FROM errors",
+        &[],
+    )
+    .unwrap()
+}
+
+/// Completed syncs since the last uncached reconciliation pass.
+fn reconciliation(f: &Fixture) -> Value {
+    db::get(
+        &f.db,
+        &format!("syncReconciliation:{}", f.project["id"].as_str().unwrap()),
+    )
+    .unwrap()
+}
+
+#[test]
+fn teammate_plans_from_pi_opencode_and_antigravity_install_update_and_delete_in_orka_plans() {
+    let (f, service, runtime) = connected();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let plans = [
+        (
+            "pi",
+            "pi/plans/release.md",
+            ".orka/plans/pi/plans/release.md",
+        ),
+        (
+            "opencode",
+            "opencode/files/plans/migration.md",
+            ".orka/plans/opencode/files/plans/migration.md",
+        ),
+        (
+            "antigravity",
+            "antigravity/native/brain/conversation/implementation_plan.md",
+            ".orka/plans/antigravity/native/brain/conversation/implementation_plan.md",
+        ),
+        // Codex and Claude plans keep their native project folder.
+        ("codex", "codex/files/rollout.md", ".codex/plans/rollout.md"),
+        (
+            "claude",
+            "claude/files/review.md",
+            ".claude/plans/review.md",
+        ),
+    ];
+    let publish = |revision, body: Option<&str>| {
+        service.publish(plans.iter().map(|(source, logical, _)| {
+            let text = body.map(|body| format!("# {source} plan\n\n{body}"));
+            service.plan(&project, source, logical, revision, text.as_deref())
+        }))
+    };
+    let check = |body: Option<&str>| {
+        assert_eq!(sync_errors(&f), Vec::<Value>::new());
+        for (source, logical, path) in &plans {
+            let path = f.root.join(path);
+            let binding =
+                indexer::binding(&f.db, &indexer::resource_id(&project, "plan", logical)).unwrap();
+            assert_eq!(binding["installationState"], "current", "{source}");
+            assert_eq!(binding["base"]["deleted"], body.is_none(), "{source}");
+            match body {
+                Some(body) => {
+                    assert_eq!(
+                        fs::read_to_string(&path).unwrap(),
+                        format!("# {source} plan\n\n{body}")
+                    );
+                    assert_eq!(binding["paths"], json!([path]));
+                }
+                None => assert!(!path.exists(), "{source}"),
+            }
+        }
+    };
+
+    publish(1, Some("First draft."));
+    runtime.block_on(sync::once()).unwrap();
+    check(Some("First draft."));
+    for unused in [".agents", ".opencode", ".pi", ".gemini"] {
+        assert!(!f.root.join(unused).exists(), "{unused}");
+        assert!(!f._home.path().join(unused).exists(), "{unused}");
+    }
+    assert_eq!(reconciliation(&f), 1);
+
+    let applied = sync::pull_applied_resources(&project);
+    runtime.block_on(sync::once()).unwrap();
+    assert_eq!(sync::pull_applied_resources(&project), applied);
+
+    publish(2, Some("Revised."));
+    runtime.block_on(sync::once()).unwrap();
+    check(Some("Revised."));
+
+    publish(3, None);
+    runtime.block_on(sync::once()).unwrap();
+    check(None);
+    assert_eq!(reconciliation(&f), 4);
+}
+
+#[test]
+fn an_upgraded_mac_installs_or_settles_assistant_plans_that_0_3_34_could_not_read() {
+    // The state below is shaped like what 0.3.34 and earlier leave behind.
+    // They stopped counting syncs where the count stood: below five the
+    // uncached scan never ran again, at five it ran on every sync.
+    for (stuck, next) in [(2, 3), (5, 0)] {
+        let (f, _service, runtime) = connected();
+        let project = f.project["id"].as_str().unwrap().to_owned();
+        // They stored each pulled revision and its blob, then failed on
+        // every sync without a binding: once for a live plan and once for a
+        // deletion that arrived after the plan's first revision.
+        let live = "antigravity/native/brain/conversation/implementation_plan.md";
+        let deleted = "pi/plans/abandoned.md";
+        let text = b"# Antigravity plan\n\nStill current.";
+        for (source, logical, revision, files) in [
+            (
+                "antigravity",
+                live,
+                1,
+                json!([plans::content(text).unwrap()]),
+            ),
+            ("pi", deleted, 2, json!([])),
+        ] {
+            let id = indexer::resource_id(&project, "plan", logical);
+            let resource = json!({"resourceId":id,"projectId":project,"kind":"plan","source":source,"logicalPath":logical,"title":"Teammate plan","files":files,"deleted":revision == 2,"revision":revision,"owner":"mira"});
+            db::upsert(&f.db, "resources", &id, &project, &resource).unwrap();
+            sync::record_result(&f.db, &id, Err("Invalid plan source or path".into())).unwrap();
+        }
+        f.db.execute(
+            "INSERT INTO cursors VALUES(?,?)",
+            rusqlite::params![project, 3],
+        )
+        .unwrap();
+        db::set(
+            &f.db,
+            &format!("syncReconciliation:{project}"),
+            &json!(stuck),
+        )
+        .unwrap();
+
+        runtime.block_on(sync::once()).unwrap();
+
+        assert_eq!(sync_errors(&f), Vec::<Value>::new());
+        assert_eq!(
+            fs::read(f.root.join(".orka/plans").join(live)).unwrap(),
+            text
+        );
+        let settled =
+            indexer::binding(&f.db, &indexer::resource_id(&project, "plan", deleted)).unwrap();
+        assert_eq!(settled["base"]["deleted"], true);
+        assert_eq!(settled["paths"], json!([]));
+        assert_eq!(reconciliation(&f), next, "count stuck at {stuck}");
+    }
+}
+
+#[test]
+fn an_edited_or_removed_teammate_plan_in_orka_plans_syncs_like_a_cached_claude_plan() {
+    let (mut f, service, runtime) = connected();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let plans = [
+        ("claude", "claude/native/release.md"),
+        ("pi", "pi/plans/release.md"),
+    ];
+    service
+        .publish(plans.map(|(source, logical)| {
+            service.plan(&project, source, logical, 1, Some("# Release"))
+        }));
+    runtime.block_on(sync::once()).unwrap();
+    for (_, logical) in plans {
+        fs::write(
+            f.root.join(".orka/plans").join(logical),
+            "# Release\n\nEdited.",
+        )
+        .unwrap();
+    }
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(f.outbox(), Vec::<Value>::new());
+
+    let queued = |f: &Fixture| {
+        let mut rows: Vec<_> = f
+            .outbox()
+            .iter()
+            .map(|row| {
+                (
+                    row["resource"]["source"].as_str().unwrap().to_owned(),
+                    row["resource"]["logicalPath"].as_str().unwrap().to_owned(),
+                    row["resource"]["deleted"] == true,
+                )
+            })
+            .collect();
+        rows.sort();
+        f.db.execute("DELETE FROM outbox", []).unwrap();
+        rows
+    };
+    let expected =
+        |deleted| plans.map(|(source, logical)| (source.to_owned(), logical.to_owned(), deleted));
+    f.project["sharing"]["plan"] = json!(true);
+    db::upsert(&f.db, "projects", &project, "", &f.project).unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(queued(&f), expected(false));
+
+    for (_, logical) in plans {
+        fs::remove_file(f.root.join(".orka/plans").join(logical)).unwrap();
+    }
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(queued(&f), expected(true));
+}
+
+#[test]
+fn a_plan_without_a_source_reports_an_error_and_its_deletion_still_applies() {
+    let (f, service, runtime) = connected();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let logical = "pi/plans/unsourced.md";
+    let id = indexer::resource_id(&project, "plan", logical);
+    let unsourced = |revision, text| {
+        let mut event = service.plan(&project, "pi", logical, revision, text);
+        event["resource"].as_object_mut().unwrap().remove("source");
+        event
+    };
+
+    service.publish([unsourced(1, Some("# Unsourced"))]);
+    runtime.block_on(sync::once()).unwrap();
+    assert_eq!(
+        sync_errors(&f),
+        [json!({"source":id,"error":"Missing plan source"})]
+    );
+    assert!(!f.root.join(".orka/plans").exists());
+    assert_eq!(indexer::binding(&f.db, &id).unwrap(), json!({}));
+
+    service.publish([unsourced(2, None)]);
+    runtime.block_on(sync::once()).unwrap();
+    assert_eq!(sync_errors(&f), Vec::<Value>::new());
+    assert_eq!(
+        indexer::binding(&f.db, &id).unwrap()["base"]["deleted"],
+        true
+    );
+    assert_eq!(reconciliation(&f), 1);
+}
+
+#[test]
+fn a_codex_or_claude_plan_deletion_removes_only_its_bound_file_whatever_its_path() {
+    let f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let decoys = [f.root.join("outside.md"), f.root.join(".orka/outside.md")];
+    fs::create_dir_all(f.root.join(".orka")).unwrap();
+    for decoy in &decoys {
+        fs::write(decoy, "# Not a plan").unwrap();
+    }
+    for (source, logical) in [
+        ("codex", "codex/files/bound.md"),
+        ("claude", "claude/native/bound.md"),
+    ] {
+        let id = indexer::resource_id(&project, "plan", logical);
+        let live = f.accept(&json!({"resourceId":id,"projectId":project,"kind":"plan","source":source,"logicalPath":logical,"title":"Bound plan","files":[plans::content(b"# Bound plan").unwrap()],"deleted":false,"owner":"mira"}));
+        let path = plans::destination(&f.root, &live).unwrap();
+        assert!(path.exists());
+        // Deletion reads only the paths this Mac bound, never the logical path,
+        // so a tombstone with an unsafe one still removes the bound file.
+        let mut tombstone = live.clone();
+        tombstone["revision"] = json!(2);
+        tombstone["deleted"] = json!(true);
+        tombstone["files"] = json!([]);
+        tombstone["logicalPath"] = json!(format!("{source}/../../outside.md"));
+        db::upsert(&f.db, "resources", &id, &project, &tombstone).unwrap();
+        sync::materialize(&f.db, &f.project, &tombstone).unwrap();
+        assert!(!path.exists(), "{source}");
+        assert_eq!(
+            indexer::binding(&f.db, &id).unwrap()["base"]["deleted"],
+            true
+        );
+    }
+    for decoy in &decoys {
+        assert_eq!(fs::read_to_string(decoy).unwrap(), "# Not a plan");
+    }
+}
+
+#[test]
+fn a_plan_from_an_unknown_assistant_stays_readable_without_blocking_sync() {
+    let (f, service, runtime) = connected();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let logical = "gemini/plans/launch.md";
+    let id = indexer::resource_id(&project, "plan", logical);
+    service.publish([service.plan(&project, "gemini", logical, 1, Some("# Launch"))]);
+    let before = sync::pull_applied_resources(&project);
+    runtime.block_on(sync::once()).unwrap();
+    assert_eq!(sync_errors(&f), Vec::<Value>::new());
+    let resource = f.resources().remove(0);
+    assert!(db::BlobStore::current()
+        .unwrap()
+        .all_present(resource["files"].as_array().unwrap()));
+    assert!(!f.root.join(".orka/plans").exists());
+    assert_eq!(indexer::binding(&f.db, &id).unwrap(), json!({}));
+    let applied = sync::pull_applied_resources(&project);
+    assert_eq!(applied - before, 1);
+    runtime.block_on(sync::once()).unwrap();
+    assert_eq!(sync::pull_applied_resources(&project), applied);
+
+    // An error an earlier version recorded for the plan clears on the next sync.
+    sync::record_result(&f.db, &id, Err("Invalid plan source or path".into())).unwrap();
+    runtime.block_on(sync::once()).unwrap();
+    assert_eq!(sync_errors(&f), Vec::<Value>::new());
+
+    service.publish([service.plan(&project, "gemini", logical, 2, None)]);
+    runtime.block_on(sync::once()).unwrap();
+    assert_eq!(sync_errors(&f), Vec::<Value>::new());
+    assert_eq!(
+        indexer::binding(&f.db, &id).unwrap()["base"]["deleted"],
+        true
+    );
+    assert_eq!(reconciliation(&f), 4);
+
+    // A known assistant's plan that breaks the plan rules still fails visibly.
+    let invalid = "codex/files/launch.txt";
+    let mut broken = resource;
+    broken["resourceId"] = json!(indexer::resource_id(&project, "plan", invalid));
+    broken["source"] = json!("codex");
+    broken["logicalPath"] = json!(invalid);
+    assert_eq!(
+        sync::materialize(&f.db, &f.project, &broken).unwrap_err(),
+        "Invalid plan source or path"
+    );
 }

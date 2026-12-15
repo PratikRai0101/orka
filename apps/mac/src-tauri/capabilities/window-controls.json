@@ -1,0 +1,11 @@
+{
+  "identifier": "window-controls",
+  "description": "Window controls for the undecorated main window",
+  "platforms": ["windows", "linux"],
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize"
+  ]
+}

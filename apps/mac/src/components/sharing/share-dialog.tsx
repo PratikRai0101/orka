@@ -26,7 +26,7 @@ import {
 import type { ProjectResource, Snapshot, SyncProgress } from "../../types.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
-import { productAction, useDesktopFeature } from "../platform/desktop-usage.js";
+import { productAction } from "../platform/desktop-usage.js";
 import { Icon } from "../ui/icon.js";
 import type { IconGlyph } from "../ui/icons.js";
 import { Modal } from "../ui/modal.js";
@@ -41,6 +41,8 @@ import {
   type SharePhase,
 } from "./share-status.js";
 import type { ReviewsView } from "./reviews-page.js";
+import { isConsumer } from "../access/knowledge-roles.js";
+import { writeError } from "../sync/sync-issues.js";
 import "./share-dialog.css";
 
 export const resourceKindIcons: Record<ProjectResource["kind"], IconGlyph> = {
@@ -70,10 +72,10 @@ const kindNames: Record<ProjectResource["kind"], string> = {
 };
 
 const shareEvents = {
-  memory: "feature:memory_shared",
-  skill: "feature:skill_shared",
-  plan: "feature:plan_shared",
-  session: "feature:session_shared",
+  memory: "memory_shared",
+  skill: "skill_shared",
+  plan: "plan_shared",
+  session: "session_shared",
 } as const;
 
 interface SharePreview {
@@ -145,7 +147,6 @@ export function ShareDialog({
   const { state } = context;
   const { notify } = useToasts();
   const project = state.projects.find((item) => item.id === resource.projectId);
-  const startFeature = useDesktopFeature();
   const [phase, setPhase] = useState<SharePhase>({ step: "preparing" });
   const [preview, setPreview] = useState<SharePreview | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -175,7 +176,7 @@ export function ShareDialog({
       context: { user: accountId, service: serviceOrigin },
     }).then(
       (value) => {
-        if (current) setToolChoice(value.includeToolCalls === true);
+        if (current) setToolChoice(value.includeToolCalls);
       },
       () => {
         if (current) setToolChoice(false);
@@ -271,12 +272,15 @@ export function ShareDialog({
     stale,
     files: preview?.files?.length,
     access,
+    consumer: isConsumer(project),
     online: state.sync?.online !== false,
   });
 
+  const previewIsCompact = preview
+    ? preview.compactSession === true
+    : compactSession;
   const piSession =
-    !compactSession &&
-    !preview?.compactSession &&
+    !previewIsCompact &&
     (resource.source === "pi" || Boolean(preview?.piScope));
   const piConfirmed =
     preview !== null && acknowledgedPiToken === preview.previewToken;
@@ -291,7 +295,6 @@ export function ShareDialog({
     if (!preview || stale || (piSession && !piConfirmed)) return;
     const record = productAction();
     record("share_submitted");
-    const recordShared = startFeature(shareEvents[resource.kind]);
     setPhase({ step: "sending", progress: null });
     const onProgress = new Channel<SyncProgress>((progress) => {
       if (open.current) setPhase({ step: "sending", progress });
@@ -310,7 +313,7 @@ export function ShareDialog({
         },
         onProgress,
       });
-      if (result.status === "published") recordShared();
+      if (result.status === "published") record(shareEvents[resource.kind]);
       if (result.status === "queued") record("share_queued");
       if (result.status === "conflict") record("share_failed");
       await context.onRefresh().catch(() => {});
@@ -425,7 +428,7 @@ export function ShareDialog({
     phase.step === "preview-failed" ||
     phase.step === "share-failed" ||
     phase.step === "conflict"
-      ? phase.error
+      ? phase.error && writeError(phase.error)
       : undefined;
   const kindIcon = resourceKindIcons[resource.kind];
   const title = preview?.title ?? resource.title;
@@ -434,6 +437,7 @@ export function ShareDialog({
     : `${files.length} ${files.length === 1 ? "file" : "files"}`;
   const detail = `${count} · ${fileSize(bytes)}`;
   const piWarningId = React.useId();
+  const compactScopeId = React.useId();
   const projectName = project
     ? `${project.name}${state.config?.mode === "self-hosted" ? " · Self-hosted" : ""}`
     : "";
@@ -475,7 +479,13 @@ export function ShareDialog({
             size="sm"
             className="share-dialog-action"
             aria-describedby={
-              piSession && status.action === "share" ? piWarningId : undefined
+              status.action === "share" && preview
+                ? piSession
+                  ? piWarningId
+                  : preview.compactSession
+                    ? compactScopeId
+                    : undefined
+                : undefined
             }
             disabled={
               status.actionDisabled ||
@@ -508,21 +518,25 @@ export function ShareDialog({
             {detail}
           </p>
         </div>
-        {compactSession && toolChoice !== null && status.action === "share" && (
-          <label className="share-dialog-pi-consent">
-            <Switch
-              checked={toolChoice}
-              disabled={context.busy}
-              onChange={(event) => {
-                setPreview(null);
-                setToolChoice(event.currentTarget.checked);
-              }}
-            />
-            Include tool calls and results
-          </label>
-        )}
+        {previewIsCompact &&
+          toolChoice !== null &&
+          status.action === "share" && (
+            <label className="share-dialog-pi-consent">
+              <Switch
+                checked={toolChoice}
+                disabled={context.busy}
+                onChange={(event) => {
+                  setPreview(null);
+                  setToolChoice(event.currentTarget.checked);
+                }}
+              />
+              Include tool calls and results
+            </label>
+          )}
         {preview?.compactSession && (
-          <p className="share-dialog-scope-note">{preview.note}</p>
+          <p className="share-dialog-scope-note" id={compactScopeId}>
+            {preview.note}
+          </p>
         )}
         {piSession && (
           <p

@@ -92,6 +92,94 @@ prepare_image() {
 doctor() {
   compose exec -T api orka-server doctor
 }
+# An upgrade loads the release's Caddyfile into a running Caddy, which keeps
+# serving. A checkout already has the file. An installation from an operator
+# archive takes deploy/ec2/Caddyfile from its image, but replaces its own only
+# when a release shipped it or upgrade installed it, byte for byte: a file
+# with local changes stays, and the release's goes beside it as
+# Caddyfile.new. Caddy reads the file from stdin, because a replaced file can
+# stay hidden behind its bind mount, and loads a release's Caddyfile before
+# upgrade installs it. A file that fails to load leaves Caddy on its previous
+# configuration and stops the upgrade. Whatever file Caddy loads is checked
+# for this release's log filter.
+apply_caddyfile() {
+  caddyfile=$(setting CADDY_CONFIG)
+  caddyfile=deploy/ec2/${caddyfile:-Caddyfile}
+  release=deploy/ec2/Caddyfile next='' explain=false
+  if [ -f .release-image ] && [ -n "$image" ]; then
+    if image_file Caddyfile > "$release.next"; then
+      chmod 644 "$release.next"
+      if [ ! -f "$release" ] || unchanged_caddyfile "$release"; then
+        next=$release.next
+      else
+        mv "$release.next" "$release.new"
+        printf "\n%s has local changes, so upgrade kept it and saved this release's version as %s.new. Merge what you need from it.\n" "$release" "$release" >&2
+        release=$release.new explain=true
+      fi
+    else
+      rm -f "$release.next"
+      printf 'Could not read a Caddyfile from %s, so upgrade left %s as it is.\n' "$image" "$release" >&2
+    fi
+  fi
+  if [ -n "$next" ] && [ "$caddyfile" != "$release" ]; then
+    install_caddyfile
+    next=''
+  fi
+  if [ "$caddyfile" != "$release" ] && ! filter_complete "$release" "$caddyfile"; then explain=true; fi
+  if [ "$explain" = true ]; then
+    printf 'Then check and load %s from %s:\n' "$caddyfile" "$server_root"
+    printf '  docker compose exec -T caddy caddy validate --config - --adapter caddyfile < %s\n' "$caddyfile"
+    printf '  docker compose exec -T caddy caddy reload --config - --adapter caddyfile < %s\n\n' "$caddyfile"
+  fi >&2
+  if [ -n "$(compose ps -q --status running caddy 2>/dev/null)" ]; then
+    if ! output=$(compose exec -T caddy caddy reload --config - --adapter caddyfile < "${next:-$caddyfile}" 2>&1); then
+      printf '%s\n' "$output" >&2
+      if [ -n "$next" ]; then
+        mv "$next" "$caddyfile.rejected"
+        fail "Caddy kept its previous configuration because this release's Caddyfile did not load, so upgrade left $caddyfile as it was and saved the release's as $caddyfile.rejected. Check Caddy's error above, then run upgrade again."
+      fi
+      fail "Caddy kept its previous configuration because $caddyfile did not load. Correct it, then run upgrade again."
+    fi
+    printf 'Caddy loaded %s without restarting.\n' "$caddyfile"
+  fi
+  if [ -n "$next" ]; then install_caddyfile; fi
+}
+image_file() {
+  docker run --rm --pull never --network none --entrypoint cat "$image" "/usr/share/orka/$1" 2>/dev/null
+}
+caddyfile_digest() { openssl dgst -sha256 -r < "$1" | cut -d ' ' -f 1; }
+# Succeeds when upgrade installed this Caddyfile or a release shipped it, byte
+# for byte. The archive and the image each list every Caddyfile released up to
+# their own.
+unchanged_caddyfile() {
+  digest=$(caddyfile_digest "$1")
+  [ "${#digest}" -eq 64 ] || return 1
+  cat .runtime/installed-caddyfile.sha256 deploy/ec2/Caddyfile.shipped 2>/dev/null | grep -qxF "$digest" ||
+    image_file Caddyfile.shipped | grep -qxF "$digest"
+}
+# Installs this release's Caddyfile and records its hash, so a later upgrade
+# knows it as unchanged.
+install_caddyfile() {
+  mv deploy/ec2/Caddyfile.next deploy/ec2/Caddyfile
+  rm -f deploy/ec2/Caddyfile.rejected
+  caddyfile_digest deploy/ec2/Caddyfile > .runtime/installed-caddyfile.sha256
+}
+# Lists the fields of a Caddyfile's log filter, one line each.
+filter_fields() { sed -n 's/^[[:space:]]*\(request>.*[^[:space:]]\)[[:space:]]*$/\1/p' "$1"; }
+# Succeeds when the second Caddyfile has every field of the first's log
+# filter, and otherwise says which lines it lacks.
+filter_complete() {
+  missing=$(filter_fields "$1" | while IFS= read -r field; do
+    filter_fields "$2" | grep -qxF -- "$field" || printf '\n    %s' "$field"
+  done)
+  [ -n "$missing" ] || return 0
+  {
+    printf "\n%s's log filter is missing these lines from %s:%s\n" "$2" "$1" "$missing"
+    printf "Until they're added, Caddy's log can hold invite links, signed blob links, sign-in tokens and keys when it can't reach the API. Add them to the log block at the top of %s, or copy the whole block from %s if it has none.\n" "$2" "$1"
+    printf 'Remove an older request>uri query { ... } filter from that block if it has one: a regexp added after it silently replaces it, and one added before it stops the file from loading.\n'
+  } >&2
+  return 1
+}
 backup() {
   backup_directory=${1:-"$server_root/.runtime/backups/$(date -u +%Y%m%dT%H%M%SZ)-$$"}
   case "$backup_directory" in /*) ;; *) backup_directory="$server_root/$backup_directory" ;; esac
@@ -229,5 +317,5 @@ case "$action" in
       compose stop api auth
       compose run --rm --no-deps --entrypoint orka-server api migrate --reset-ledger
     fi
-    start; doctor; connection ;;
+    start; apply_caddyfile; doctor; connection ;;
 esac

@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+// @vitest-environment jsdom
+import { useLayoutEffect, type ReactNode } from "react";
 import {
   act,
   cleanup,
@@ -11,7 +12,7 @@ import type { Snapshot, WorkspaceResource } from "../../types.js";
 import {
   DesktopUsageProvider,
   DesktopUsageScreen,
-  useDesktopFeature,
+  productAction,
   type DesktopScreen,
 } from "./desktop-usage.js";
 import { useResourceActions } from "../library/use-resource-actions.js";
@@ -129,16 +130,11 @@ test("collects no usage for browser sessions or explicit self-hosted configurati
 });
 
 test("keeps a single bounded batch and drops completed actions from an old account", async () => {
-  const app = renderHook(() => useDesktopFeature(), {
-    wrapper: ({ children }: { children: ReactNode }) => (
-      <DesktopUsageProvider state={alice}>{children}</DesktopUsageProvider>
-    ),
-  });
-  const actions = Array.from({ length: 50 }, () =>
-    app.result.current("feature:skill_imported"),
+  const app = render(
+    <DesktopUsageProvider state={alice}>{null}</DesktopUsageProvider>,
   );
-  actions.forEach((finish) => finish());
-  actions[0]();
+  const actions = Array.from({ length: 50 }, () => productAction());
+  expect(actions.filter((record) => record("skill_imported"))).toHaveLength(16);
   await advance(1_000);
   expect(batches()).toEqual([]);
   await advance(1_000);
@@ -146,13 +142,13 @@ test("keeps a single bounded batch and drops completed actions from an old accou
     {
       accountId: "alice",
       serviceOrigin: origin,
-      events: Array.from({ length: 16 }, () => "feature:skill_imported"),
+      events: Array.from({ length: 16 }, () => "skill_imported"),
     },
   ]);
 
-  const old = app.result.current("feature:memory_shared");
+  const old = productAction();
   app.unmount();
-  old();
+  expect(old("memory_shared")).toBe(false);
   await advance(3_000);
   expect(batches()).toHaveLength(1);
 });
@@ -161,15 +157,11 @@ test("limits an account to 180 events across sign-outs and resets at UTC midnigh
   vi.setSystemTime(new Date("2030-06-15T12:00:00Z"));
   const state = { ...alice, user: "metered" };
   const trackAccount = () =>
-    renderHook(() => useDesktopFeature(), {
-      wrapper: ({ children }: { children: ReactNode }) => (
-        <DesktopUsageProvider state={state}>{children}</DesktopUsageProvider>
-      ),
-    });
+    render(<DesktopUsageProvider state={state}>{null}</DesktopUsageProvider>);
   const app = trackAccount();
   for (let batch = 0; batch < 12; batch += 1) {
     for (let event = 0; event < 16; event += 1)
-      app.result.current("feature:skill_imported")();
+      productAction()("skill_imported");
     await advance(1_250);
   }
   expect(batches().map(({ events }) => events.length)).toEqual([
@@ -178,27 +170,26 @@ test("limits an account to 180 events across sign-outs and resets at UTC midnigh
   ]);
   app.unmount();
 
-  const signedInAgain = trackAccount();
-  signedInAgain.result.current("feature:memory_shared")();
+  trackAccount();
+  productAction()("memory_shared");
   await advance(1_250);
   expect(batches()).toHaveLength(12);
 
   vi.setSystemTime(new Date("2030-06-16T00:00:00Z"));
-  signedInAgain.result.current("feature:memory_shared")();
+  productAction()("memory_shared");
   await advance(1_250);
-  expect(batches().at(-1)?.events).toEqual(["feature:memory_shared"]);
+  expect(batches().at(-1)?.events).toEqual(["memory_shared"]);
 });
 
 test("reserves room for successful actions after an account reaches its screen limit", async () => {
   const state = { ...alice, user: "frequent-navigation" };
   function Visit({ screen }: { screen: DesktopScreen }) {
-    const startFeature = useDesktopFeature();
     return (
       <>
         <DesktopUsageScreen screen={screen} />
         <button
           type="button"
-          onClick={() => startFeature("feature:settings_saved")()}
+          onClick={() => productAction()("settings_profile_saved")}
         >
           Save
         </button>
@@ -213,14 +204,14 @@ test("reserves room for successful actions after an account reaches its screen l
   const app = render(visit("screen:logs"));
   await advance(3_000);
   for (let i = 1; i < 50; i += 1) {
-    app.rerender(visit(i % 2 ? "screen:envs" : "screen:logs"));
+    app.rerender(visit(i % 2 ? "screen:reviews" : "screen:logs"));
     await advance(3_000);
   }
   fireEvent.click(app.getByRole("button", { name: "Save" }));
   await advance(1_250);
   const events = batches().flatMap(({ events }) => events);
   expect(events).toHaveLength(46);
-  expect(events.at(-1)).toBe("feature:settings_saved");
+  expect(events.at(-1)).toBe("settings_profile_saved");
 });
 
 test("reports a source connection only after native confirms a new local binding", async () => {
@@ -248,10 +239,7 @@ test("reports a source connection only after native confirms a new local binding
     {
       accountId: "alice",
       serviceOrigin: origin,
-      events: [
-        ...Array(4).fill("source_picker_opened"),
-        "feature:source_connected",
-      ],
+      events: [...Array(4).fill("source_picker_opened"), "source_connected"],
     },
   ]);
 });
@@ -295,7 +283,10 @@ test("records a confirmed launch when the reader changes before it finishes", as
   );
   let resume = Promise.resolve();
   act(() => {
-    resume = actions.result.current.resume();
+    resume = actions.result.current.resume({
+      tool: "claude",
+      destination: "desktop",
+    });
   });
   actions.rerender({ revision: 2 });
   await act(async () => {
@@ -306,23 +297,28 @@ test("records a confirmed launch when the reader changes before it finishes", as
   expect(onNotice).not.toHaveBeenCalled();
   expect(batches().flatMap(({ events }) => events)).toEqual([
     "session_resume_started",
-    "feature:session_resumed",
+    "session_resumed:claude:desktop",
   ]);
 });
 
 test.each([
-  [{ opened: true }, undefined, false, "feature:session_resumed"],
-  [
-    { opened: false, manualCommand: "private command" },
-    undefined,
-    false,
-    false,
-  ],
-  [{ opened: true, handoff: "private path" }, undefined, false, false],
+  [{ opened: true }, "terminal", false, "session_resumed:codex:terminal"],
+  [{ opened: false, manualCommand: "private command" }, "warp", false, false],
+  [{ opened: true, handoff: "private path" }, "terminal", false, false],
   [{ opened: true }, "iterm2", false, false],
-  [{ opened: true }, undefined, true, false],
-  [{ opened: true, forked: true }, undefined, true, "feature:session_forked"],
-  [{ opened: true, forked: true }, undefined, false, "feature:session_resumed"],
+  [{ opened: true }, "terminal", true, false],
+  [
+    { opened: true, forked: true },
+    "iterm2",
+    true,
+    "session_forked:codex:iterm2",
+  ],
+  [
+    { opened: true, forked: true },
+    "desktop",
+    false,
+    "session_resumed:codex:desktop",
+  ],
 ] as const)(
   "only reports a confirmed session resume or explicit fork from the foreground",
   async (reply, destination, fork, reported) => {
@@ -349,11 +345,8 @@ test.each([
         ),
       },
     );
-    const target = destination
-      ? { tool: "codex" as const, destination }
-      : undefined;
     await act(async () => {
-      await actions.result.current.resume(target, fork);
+      await actions.result.current.resume({ tool: "codex", destination }, fork);
     });
     await advance(2_000);
     expect(batches()).toEqual([
@@ -369,3 +362,111 @@ test.each([
     ]);
   },
 );
+
+test("ignores a retained source connection action after the account changes", async () => {
+  native.open.mockResolvedValue("/tmp/example");
+  native.invoke.mockResolvedValue(true);
+  const action =
+    vi.fn<(connect: ReturnType<typeof useConnectProject>) => void>();
+  function Probe() {
+    const connect = useConnectProject();
+    useLayoutEffect(() => {
+      action(connect);
+    }, [connect]);
+    return null;
+  }
+  const withAccount = (user: string) => (
+    <DesktopUsageProvider state={{ ...alice, user }}>
+      <Probe />
+    </DesktopUsageProvider>
+  );
+  const app = render(withAccount("alice"));
+  const [stale] = action.mock.calls[0];
+  app.rerender(withAccount("bob"));
+  await stale("project");
+  await advance(1_250);
+  expect(batches()).toEqual([]);
+
+  const [current] = action.mock.calls[1];
+  await current("project");
+  await advance(1_250);
+  expect(batches()).toEqual([
+    {
+      accountId: "bob",
+      serviceOrigin: origin,
+      events: ["source_picker_opened", "source_connected"],
+    },
+  ]);
+});
+
+test.each([
+  ["keep", "conflict-1", false, "conflict_resolved:session:keep"],
+  ["override", "conflict-1", true, "conflict_resolved:session:override"],
+  ["copy", "conflict-1", true, "conflict_resolved:session:copy"],
+  ["copy", null, false, undefined],
+] as const)(
+  "records a queued %s conflict choice once the native side accepts it",
+  async (action, conflictId, recovery, reported) => {
+    const actions = renderHook(
+      () =>
+        useResourceActions({
+          act: async (run) => {
+            await run();
+          },
+          resource,
+          user: "alice",
+          onNotice: () => {},
+          scope: "private-project",
+        }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <DesktopUsageProvider state={alice}>{children}</DesktopUsageProvider>
+        ),
+      },
+    );
+    await act(async () => {
+      await actions.result.current.sessionAction(
+        action,
+        conflictId,
+        "candidate",
+        recovery,
+      );
+    });
+    await advance(2_000);
+    expect(native.invoke).toHaveBeenCalledWith(
+      recovery ? "resolve_session_recovery" : "session_action",
+      expect.anything(),
+    );
+    expect(batches().flatMap(({ events }) => events)).toEqual(
+      reported ? [reported] : [],
+    );
+  },
+);
+
+test("does not record a conflict choice the native side refused", async () => {
+  native.invoke.mockImplementation(async (command) => {
+    if (command === "session_action") throw new Error("offline");
+  });
+  const actions = renderHook(
+    () =>
+      useResourceActions({
+        act: async (run) => {
+          await run().catch(() => {});
+        },
+        resource,
+        user: "alice",
+        onNotice: () => {},
+        scope: "private-project",
+      }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <DesktopUsageProvider state={alice}>{children}</DesktopUsageProvider>
+      ),
+    },
+  );
+  await act(async () => {
+    await actions.result.current.sessionAction("keep", "conflict-1", "current");
+  });
+  await advance(2_000);
+  expect(batches()).toEqual([]);
+});

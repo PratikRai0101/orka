@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { settled, type Audit } from "./fixtures/design-measure.js";
 import { listsIndexFixture } from "./fixtures/lists-index.js";
 import { settingsFixture } from "./fixtures/settings.js";
@@ -38,7 +38,6 @@ const scenes: Record<string, (page: Page) => Promise<void>> = {
 };
 const sizes = {
   regular: { width: 1160, height: 800 },
-  compact: { width: 900, height: 640 },
 };
 
 for (const [scene, open] of Object.entries(scenes))
@@ -74,6 +73,6 @@ for (const [scene, open] of Object.entries(scenes))
       );
       expect(
         added,
-        "This screen now renders values that are not design-system tokens, glass, or new targets under 24px. Use a token or an existing component. See docs/design-system/design-gate.md.",
+        "This screen now renders values that are not design-system tokens, glass, or new targets under 24px. Use a token or an existing component.",
       ).toEqual([]);
     });

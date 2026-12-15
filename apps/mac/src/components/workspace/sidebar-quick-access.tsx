@@ -71,7 +71,7 @@ export function SidebarQuickAccess({
     },
     {
       label: "Join project",
-      text: "Join Project",
+      text: "Join project",
       icon: UserPlusIcon,
       run: onJoin,
     },

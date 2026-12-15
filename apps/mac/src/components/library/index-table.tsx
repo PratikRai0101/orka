@@ -35,9 +35,9 @@ import type { IndexStatus } from "../skills/skill-status.js";
 import { SourceLabel, sourceName } from "../projects/source-label.js";
 import { UpdatedTime } from "../ui/updated-time.js";
 import type { SkillSummaries } from "../skills/use-skill-summaries.js";
+import { useHoverPreview } from "../ui/use-hover-preview.js";
 import "./index-table.css";
 
-const PEEK_DELAY = 400;
 const PEEK_ROOM = 144;
 const OVERSCAN = 20;
 const ROW_HEIGHT = 44;
@@ -151,7 +151,7 @@ interface RowEvents {
   open: (id: string) => void;
   intent: (resource: Resource) => void;
   focus: (resource: Resource) => void;
-  peek: (id: string, row: HTMLElement, delay: number) => void;
+  peek: (id: string, hover?: boolean) => void;
   unpeek: () => void;
   menu: (id: string, open: boolean) => void;
 }
@@ -200,8 +200,8 @@ export function IndexTable({
   titleDetail?: (resource: Resource) => string | undefined;
 }) {
   const peekId = useId();
-  const [peek, setPeek] = useState<{ id: string; above: boolean }>();
-  const timer = useRef(0);
+  const [peek, preview] = useHoverPreview<string>();
+  const card = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<string>();
   const body = useRef<HTMLTableSectionElement>(null);
   const count = resources.length;
@@ -231,43 +231,30 @@ export function IndexTable({
   useLayoutEffect(() => {
     latest.current = { menu, onOpen, onRowIntent };
   });
-  const events = useMemo<RowEvents>(() => {
-    const unpeek = () => {
-      window.clearTimeout(timer.current);
-      setPeek(undefined);
-    };
-    return {
+  const events = useMemo<RowEvents>(
+    () => ({
       open: (id) => latest.current.onOpen(id),
       intent: (resource) => latest.current.onRowIntent?.(resource),
       focus: (resource) => {
         setHeld(resource.resourceId);
         latest.current.onRowIntent?.(resource);
       },
-      peek: (id, row, delay) => {
-        window.clearTimeout(timer.current);
-        if (latest.current.menu !== undefined) return;
-        timer.current = window.setTimeout(() => {
-          const view = row.closest(".resource-index-body");
-          const bottom =
-            view?.getBoundingClientRect().bottom ?? window.innerHeight;
-          setPeek({
-            id,
-            above: row.getBoundingClientRect().bottom + PEEK_ROOM > bottom,
-          });
-        }, delay);
+      peek: (id, hover) => {
+        if (latest.current.menu === undefined) preview.show(id, hover);
       },
-      unpeek,
+      unpeek: preview.leave,
       menu: (id, open) => {
         if (open) {
-          unpeek();
+          preview.hide();
           setHeld(id);
         }
         setMenu((current) =>
           open ? id : current === id ? undefined : current,
         );
       },
-    };
-  }, []);
+    }),
+    [preview],
+  );
   const update = useCallback(
     (fromScroll = false) => {
       const rows = body.current;
@@ -363,43 +350,31 @@ export function IndexTable({
       resize.disconnect();
     };
   }, [update]);
-  useEffect(() => {
-    if (!peek) return;
-    const dismiss = (event: KeyboardEvent) => {
-      if (event.key === "Escape") events.unpeek();
-    };
-    window.addEventListener("keydown", dismiss);
-    window.addEventListener("scroll", events.unpeek, true);
-    return () => {
-      window.removeEventListener("keydown", dismiss);
-      window.removeEventListener("scroll", events.unpeek, true);
-    };
-  }, [peek, events]);
   useLayoutEffect(() => {
-    const tip = peek && !peek.above ? document.getElementById(peekId) : null;
-    if (!tip) return;
+    const tip = card.current;
+    const row = rowFor(peek);
+    const name = row?.querySelector(".index-table-open");
+    const head = body.current?.closest("table")?.querySelector("thead th");
+    const view = body.current?.closest(".resource-index-body");
+    if (!tip || !row || !name || !head || !view) return;
     const place = () => {
-      const row = tip.closest("tr")?.getBoundingClientRect();
-      const view = tip.closest(".resource-index-body")?.getBoundingClientRect();
-      const top = tip
-        .closest("table")
-        ?.querySelector("thead th")
-        ?.getBoundingClientRect().bottom;
-      if (
-        row &&
-        view &&
-        top !== undefined &&
-        tip.getBoundingClientRect().bottom > view.bottom &&
-        row.top - top > view.bottom - row.bottom
-      )
-        setPeek((current) => current && { ...current, above: true });
+      const { top, bottom } = row.getBoundingClientRect();
+      const end = view.getBoundingClientRect().bottom;
+      const below = top + row.cells[0].clientHeight - 4;
+      const above =
+        bottom + PEEK_ROOM > end ||
+        (below + tip.offsetHeight > end &&
+          top - head.getBoundingClientRect().bottom > end - bottom);
+      tip.dataset.side = above ? "above" : "below";
+      tip.style.left = `${name.getBoundingClientRect().left}px`;
+      tip.style.top = `${above ? top + 4 - tip.offsetHeight : below}px`;
     };
     place();
     const resize = new ResizeObserver(place);
     resize.observe(tip);
+    resize.observe(view);
     return () => resize.disconnect();
-  }, [peek, peekId]);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  }, [peek, resources]);
   const SortArrow = direction === "asc" ? ArrowUpIcon : ArrowDownIcon;
   const heading = (
     key: IndexSort | undefined,
@@ -455,10 +430,12 @@ export function IndexTable({
       </tr>,
     );
   let next = 0;
+  let peeked: Resource | undefined;
   for (const index of drawn) {
     gap(next, index);
     const resource = resources[index];
     const id = resource.resourceId;
+    if (id === peek) peeked = resource;
     const person = showPerson
       ? creditedMember(page, resource, user)
       : undefined;
@@ -475,12 +452,7 @@ export function IndexTable({
         personName={person === undefined ? undefined : memberName(person)}
         columns={columns}
         menuOpen={menu === id}
-        peek={
-          peek?.id === id
-            ? { above: peek.above, content: peekContent(resource) }
-            : undefined
-        }
-        peekId={peekId}
+        peekId={id === peek ? peekId : undefined}
         events={events}
       />,
     );
@@ -488,33 +460,45 @@ export function IndexTable({
   }
   gap(next, count);
   return (
-    <table
-      className="index-table"
-      data-kind={page.kind}
-      aria-busy={busy}
-      aria-rowcount={count + 1}
-    >
-      <colgroup>
-        <col />
-        {columns.map((column) => (
-          <col key={column} className={`index-table-col-${column}`} />
-        ))}
-        <col className="index-table-col-actions" />
-      </colgroup>
-      <thead>
-        <tr aria-rowindex={1}>
-          {heading("title", page.title, FileIcon)}
-          {columns.map((column) => {
-            const { sort: key, label, icon, className } = headings[column];
-            return heading(key, label(page), icon, className);
-          })}
-          <th scope="col">
-            <span className="sr-only">Actions</span>
-          </th>
-        </tr>
-      </thead>
-      <tbody ref={body}>{rows}</tbody>
-    </table>
+    <>
+      <table
+        className="index-table"
+        data-kind={page.kind}
+        aria-busy={busy}
+        aria-rowcount={count + 1}
+      >
+        <colgroup>
+          <col />
+          {columns.map((column) => (
+            <col key={column} className={`index-table-col-${column}`} />
+          ))}
+          <col className="index-table-col-actions" />
+        </colgroup>
+        <thead>
+          <tr aria-rowindex={1}>
+            {heading("title", page.title, FileIcon)}
+            {columns.map((column) => {
+              const { sort: key, label, icon, className } = headings[column];
+              return heading(key, label(page), icon, className);
+            })}
+            <th scope="col">
+              <span className="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody ref={body}>{rows}</tbody>
+      </table>
+      {peeked && (
+        <div
+          ref={card}
+          id={peekId}
+          className="ui-preview-card index-table-peek"
+          role="tooltip"
+        >
+          {peekContent(peeked)}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -529,7 +513,6 @@ const IndexRow = React.memo(function IndexRow({
   personName,
   columns,
   menuOpen,
-  peek,
   peekId,
   events,
 }: {
@@ -543,8 +526,7 @@ const IndexRow = React.memo(function IndexRow({
   personName?: string;
   columns: IndexColumn[];
   menuOpen: boolean;
-  peek?: { above: boolean; content: React.ReactNode };
-  peekId: string;
+  peekId?: string;
   events: RowEvents;
 }) {
   const id = resource.resourceId;
@@ -613,14 +595,14 @@ const IndexRow = React.memo(function IndexRow({
         <tr
           aria-rowindex={index + 2}
           onClick={() => events.open(id)}
-          onPointerEnter={(event) => {
+          onPointerEnter={() => {
             events.intent(resource);
-            events.peek(id, event.currentTarget, PEEK_DELAY);
+            events.peek(id, true);
           }}
           onPointerLeave={events.unpeek}
           onFocus={() => events.focus(resource)}
           onKeyUp={(event) => {
-            if (event.key === "Tab") events.peek(id, event.currentTarget, 0);
+            if (event.key === "Tab") events.peek(id);
           }}
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget))
@@ -640,7 +622,7 @@ const IndexRow = React.memo(function IndexRow({
                 data-resource-id={id}
                 title={resource.title}
                 aria-label={titleDetail ? rowLabel : undefined}
-                aria-describedby={peek ? peekId : undefined}
+                aria-describedby={peekId}
                 onClick={(event) => {
                   event.stopPropagation();
                   events.open(id);
@@ -659,16 +641,6 @@ const IndexRow = React.memo(function IndexRow({
                 </span>
               )}
             </span>
-            {peek && (
-              <span
-                id={peekId}
-                className="index-table-peek"
-                data-side={peek.above ? "above" : "below"}
-                role="tooltip"
-              >
-                {peek.content}
-              </span>
-            )}
           </th>
           {columns.map(cell)}
           <td

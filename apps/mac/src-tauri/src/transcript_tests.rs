@@ -102,37 +102,37 @@ fn conversation_transcript_prefix_preserves_lineage_and_authenticates_all_segmen
     store_resource(&f, &resource);
     read_conversation(&resource, None).unwrap();
     let scope = db::CacheScope::current().unwrap();
-    let hash = crate::commands::session_snapshot_hash(&resource);
+    let hash = crate::transcript::session_snapshot_hash(&resource);
     assert!(
-        crate::commands::cached_transcript_prefix(&scope, &resource, None)
+        crate::transcript::cached_transcript_prefix(&scope, &resource, None)
             .unwrap()
             .is_some()
     );
     assert!(
-        crate::commands::cached_transcript_prefix(&scope, &resource, Some("other"))
+        crate::transcript::cached_transcript_prefix(&scope, &resource, Some("other"))
             .unwrap()
             .is_none()
     );
     let mut changed = resource.clone();
     changed["files"][0]["size"] = json!(0);
-    assert_eq!(crate::commands::session_snapshot_hash(&changed), hash);
+    assert_eq!(crate::transcript::session_snapshot_hash(&changed), hash);
     assert!(
-        crate::commands::cached_transcript_prefix(&scope, &changed, None)
+        crate::transcript::cached_transcript_prefix(&scope, &changed, None)
             .unwrap()
             .is_none()
     );
     let mut reordered = resource.clone();
     reordered["files"].as_array_mut().unwrap().reverse();
-    assert_eq!(crate::commands::session_snapshot_hash(&reordered), hash);
+    assert_eq!(crate::transcript::session_snapshot_hash(&reordered), hash);
     assert!(
-        crate::commands::cached_transcript_prefix(&scope, &reordered, None)
+        crate::transcript::cached_transcript_prefix(&scope, &reordered, None)
             .unwrap()
             .is_none()
     );
     let mut changed = resource.clone();
     changed["source"] = json!("claude");
     assert!(
-        crate::commands::cached_transcript_prefix(&scope, &changed, None)
+        crate::transcript::cached_transcript_prefix(&scope, &changed, None)
             .unwrap()
             .is_none()
     );
@@ -230,7 +230,7 @@ fn transcript_ranges_follow_persisted_pi_branch() {
     ];
     let resource = publish_fixture(&fixture, "pi", &native::encode(&records));
     read_conversation(&resource, None).unwrap();
-    assert!(crate::commands::cached_transcript_prefix(
+    assert!(crate::transcript::cached_transcript_prefix(
         &db::CacheScope::current().unwrap(),
         &resource,
         None
@@ -340,7 +340,7 @@ fn private_transcript_range_and_download_use_the_same_native_snapshot_without_bl
     assert_eq!(page(reader, None, 16 * 1024, false)["text"], expected);
     assert_eq!(
         opened["sessionSnapshot"]["snapshotHash"],
-        crate::commands::session_snapshot_hash(&live.resource)
+        crate::transcript::session_snapshot_hash(&live.resource)
     );
     let download = fixture.root.join("private-transcript-range-test.zip");
     crate::commands::export_bundle(
@@ -365,7 +365,7 @@ fn private_transcript_range_and_download_use_the_same_native_snapshot_without_bl
     let refreshed = local_resources::resource(&fixture.db, id).unwrap();
     assert_eq!(
         opened["sessionSnapshot"]["snapshotHash"],
-        crate::commands::session_snapshot_hash(&refreshed)
+        crate::transcript::session_snapshot_hash(&refreshed)
     );
     assert_eq!(page(reader, Some(0), 16 * 1024, false)["text"], expected);
 
@@ -401,7 +401,7 @@ fn unchanged_private_codex_reads_a_redacted_prefix_and_pins_the_remaining_native
     assert!(crate::transcript::has_captured_input(reader));
     assert_eq!(
         opened["sessionSnapshot"]["snapshotHash"],
-        crate::commands::session_snapshot_hash(&resource)
+        crate::transcript::session_snapshot_hash(&resource)
     );
 
     let mut edited = records.clone();
@@ -563,7 +563,7 @@ fn private_transcript_ranges_use_the_exact_cached_manifest_if_the_native_file_is
     let reader = opened["readerId"].as_str().unwrap();
     assert_eq!(
         opened["sessionSnapshot"]["snapshotHash"],
-        crate::commands::session_snapshot_hash(&resource)
+        crate::transcript::session_snapshot_hash(&resource)
     );
     verify_parity(&resource, reader, 13);
     close_transcript(reader.into()).unwrap();
@@ -587,7 +587,7 @@ fn transcript_ranges_report_oversize_record_without_removing_the_snapshot_downlo
     assert_eq!(error, crate::transcript::PREVIEW_TOO_LARGE);
     assert_eq!(
         opened["sessionSnapshot"]["snapshotHash"],
-        crate::commands::session_snapshot_hash(&resource)
+        crate::transcript::session_snapshot_hash(&resource)
     );
 }
 
@@ -611,7 +611,7 @@ fn transcript_ranges_cancel_open_handles_on_service_switch() {
         &json!({"apiUrl":"https://other.invalid"}),
     )
     .unwrap();
-    assert!(crate::commands::cached_transcript_prefix(
+    assert!(crate::transcript::cached_transcript_prefix(
         &db::CacheScope::current().unwrap(),
         &resource,
         None
@@ -746,7 +746,7 @@ fn live_format_limit_keeps_the_exact_snapshot_download_and_rejects_a_later_edit(
             .unwrap();
     assert_eq!(
         opened["sessionSnapshot"]["snapshotHash"],
-        crate::commands::session_snapshot_hash(&live.resource)
+        crate::transcript::session_snapshot_hash(&live.resource)
     );
     let reader = opened["readerId"].as_str().unwrap();
     let result = tauri::async_runtime::block_on(read_transcript(reader.into(), Some(0), 32, None));

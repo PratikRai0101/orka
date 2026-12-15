@@ -284,6 +284,10 @@ fn new_snapshots_redact_conversations_and_nested_tools_without_editing_sources()
         format!("xoxb-{}", "1".repeat(24)),
         format!("sk_live_{}", "a".repeat(24)),
         format!("rk_live_{}", "a".repeat(24)),
+        format!("thencee_cli_{}", "a".repeat(43)),
+        format!("thencee_ticket_{}", "a".repeat(43)),
+        format!("thencee_ticket_{}_", "-".repeat(42)),
+        format!("thencee_agent_{}", "a_-".repeat(14) + "a"),
     ]
     .into_iter()
     .map(|s| (s, "[REDACTED]"))
@@ -324,7 +328,7 @@ fn new_snapshots_redact_conversations_and_nested_tools_without_editing_sources()
             files
         );
     }
-    let record = json!({"API_KEY":"opaque", "service_TOKEN":"opaque", "Secret":"opaque", "password":"opaque", "PRIVATE_KEY":"opaque", "nested":[{"token":"opaque"}], "ordinary":"sk-short ghp_short AKIA123 AIza123 xoxo-123 sk_live_short\nPORT=3000\nTOKENIZER: enabled\nMONKEY=banana", "tokenizer":"unchanged", "secretary":"unchanged", "count":42});
+    let record = json!({"API_KEY":"opaque", "service_TOKEN":"opaque", "Secret":"opaque", "password":"opaque", "PRIVATE_KEY":"opaque", "nested":[{"token":"opaque"}], "ordinary":"sk-short ghp_short AKIA123 AIza123 xoxo-123 sk_live_short thencee_cli_short thencee_ticket_short\nPORT=3000\nTOKENIZER: enabled\nMONKEY=banana", "tokenizer":"unchanged", "secretary":"unchanged", "count":42});
     let path = f.root.join("fields.jsonl");
     fs::write(&path, native::encode(std::slice::from_ref(&record))).unwrap();
     let files = crate::history::session_files("claude", &path, None).unwrap();

@@ -1,0 +1,20 @@
+# Only the Compose network can reach these listeners. Keep GoTrue's template URL
+# and the collector's endpoints stable while the public API slots switch.
+:8080 {
+    @internal path /health /email-template /_internal/hosted-mcp /_internal/hosted-mcp/health
+    handle @internal {
+        reverse_proxy __ORKA_UPSTREAM__:8080
+    }
+    handle {
+        respond 404
+    }
+}
+
+:8082 {
+    handle /traffic {
+        reverse_proxy __ORKA_UPSTREAM__:8082
+    }
+    handle {
+        respond 404
+    }
+}

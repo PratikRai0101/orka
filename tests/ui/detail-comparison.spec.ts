@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { detailGalleryFixture } from "./fixtures/detail-gallery.js";
 
 for (const kind of ["memory", "plan"] as const)

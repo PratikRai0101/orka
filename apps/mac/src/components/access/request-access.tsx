@@ -4,6 +4,7 @@ import type { AccessMode, Resource } from "@portable/protocol";
 import type { Project, Snapshot } from "../../types.js";
 import { Button } from "../ui/button.js";
 import { PermissionSelect } from "./permission-select.js";
+import { consumerNotice } from "./knowledge-roles.js";
 import { Modal } from "../ui/modal.js";
 import {
   governanceCall,
@@ -36,6 +37,7 @@ export function RequestAccess({
   const [permissions, setPermissions] = useState<{
     modes: AccessMode[];
     roleBased: boolean;
+    consumer: boolean;
   } | null>(null);
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<"read" | "suggest" | "publish">();
@@ -71,6 +73,7 @@ export function RequestAccess({
           setPermissions({
             modes: category.classes.map((key) => catalog.access[key].mode),
             roleBased: Boolean(catalog.rolePolicies),
+            consumer: catalog.knowledgeRole === "consumer",
           });
       } catch {
         if (!active) return;
@@ -79,7 +82,8 @@ export function RequestAccess({
           return;
         }
         setPermissions(
-          (current) => current ?? { modes: ["hidden"], roleBased: false },
+          (current) =>
+            current ?? { modes: ["hidden"], roleBased: false, consumer: false },
         );
       }
     };
@@ -100,7 +104,9 @@ export function RequestAccess({
   if (permissions.roleBased) {
     const notice = (
       <p className={className}>
-        The project Owner manages access for your role.
+        {permissions.consumer
+          ? consumerNotice
+          : "The project Owner manages access for your role."}
       </p>
     );
     return renderInDialog?.(notice, busy) ?? notice;

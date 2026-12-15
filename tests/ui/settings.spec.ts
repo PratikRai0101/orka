@@ -1,7 +1,8 @@
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "./support/test.js";
 import { writeFile } from "node:fs/promises";
 import { AxeBuilder } from "@axe-core/playwright";
 import { settingsFixture, settingsCalls } from "./fixtures/settings.js";
+import { settled } from "./fixtures/preview-card.js";
 const button = (scope: Locator, name: string) =>
   scope.getByRole("button", { name, exact: true });
 const usageSignals = async (page: Page): Promise<string[]> =>
@@ -826,8 +827,12 @@ test("sync offers exactly three single-select presets with revert and partial fa
   await button(settings, "Save changes").click();
   await expect(button(settings, "Save changes")).toBeDisabled();
   expect(
-    (await settingsCalls(page)).filter((call) => call.command === "configure"),
-  ).toHaveLength(1);
+    (await settingsCalls(page))
+      .filter((call) => call.command === "configure")
+      .map((call) => call.args.config),
+  ).toEqual([
+    expect.objectContaining({ syncMinutes: 5, syncMinutesChosen: true }),
+  ]);
 });
 
 test("newer memory edits are preferred by default and the saved choice survives reopening Settings", async ({
@@ -921,6 +926,75 @@ test("the saved memory conflict preference and both sync controls can change tog
   ).toHaveLength(1);
 });
 
+test("an interval moved to the new default says so until one is picked", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    interval: 5,
+    intervalMigrated: true,
+  });
+  await button(settings, "Sync & startup").click();
+  const note = settings.getByText(
+    "Changed from 15 to 5 minutes, the new default.",
+  );
+  await expect(note).toBeVisible();
+  await expect(button(settings, "5 min")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await button(settings, "15 min").click();
+  await button(settings, "Save changes").click();
+  await expect(settings.getByRole("status")).toContainText(
+    "Sync preferences saved.",
+  );
+  await expect(note).toBeHidden();
+});
+
+test("choosing the interval the new default set ends its note", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    interval: 5,
+    intervalMigrated: true,
+  });
+  await button(settings, "Sync & startup").click();
+  const note = settings.getByText(
+    "Changed from 15 to 5 minutes, the new default.",
+  );
+  await expect(note).toBeVisible();
+  await expect(button(settings, "Save changes")).toBeDisabled();
+  await button(settings, "5 min").click();
+  await expect(note).toBeHidden();
+  await button(settings, "Save changes").click();
+  await expect(settings.getByRole("status")).toContainText(
+    "Sync preferences saved.",
+  );
+  await expect(note).toBeHidden();
+  expect(
+    (await settingsCalls(page))
+      .filter((call) => call.command === "configure")
+      .map((call) => call.args.config),
+  ).toEqual([
+    expect.objectContaining({ syncMinutes: 5, syncMinutesChosen: true }),
+  ]);
+});
+
+test("the note about the new default shows only while the interval is 5", async ({
+  page,
+}) => {
+  // An older Orka can save 15 again and drop the marker of a picked interval.
+  const settings = await settingsFixture(page, {
+    interval: 15,
+    intervalMigrated: true,
+  });
+  await button(settings, "Sync & startup").click();
+  await expect(button(settings, "15 min")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(settings.getByText(/the new default/)).toHaveCount(0);
+});
+
 test("changing only background sync preserves a legacy interval", async ({
   page,
 }) => {
@@ -931,6 +1005,7 @@ test("changing only background sync preserves a legacy interval", async ({
       "Current interval: 7 minutes. Kept until you choose a preset.",
     ),
   ).toBeVisible();
+  await expect(settings.getByText(/the new default/)).toHaveCount(0);
   await settings
     .getByRole("switch", { name: "Background sync", exact: true })
     .uncheck();
@@ -1215,9 +1290,45 @@ test("loss of Owner access removes policy editing and Save without deleting loca
     timeout: 10000,
   });
   await expect(settings.getByRole("combobox")).toHaveCount(0);
+  // The project list already says member, but this page opened for the Owner.
+  await expect(settings.locator(".settings-page-status")).toHaveText(
+    "Your editing access changed. Permissions are read-only.",
+  );
   expect(
     await page.evaluate(() => (window as any).settingsState.projects[0].path),
   ).toBe("/Projects/orka");
+});
+
+test("a member made the Owner while Permissions is open can edit once a failed reload is retried", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, { role: "member" });
+  await button(settings, "Permissions").click();
+  await expect(
+    settings.getByText("Default memory access").first(),
+  ).toBeVisible();
+  await expect(settings.getByRole("combobox")).toHaveCount(0);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.settingsControls.failRefresh = true;
+    w.settingsState.projects[0].role = "owner";
+    w.settingsState.projects[0].policyRevision++;
+    w.settingsCatalog.owner = true;
+    w.settingsCatalog.role = "owner";
+  });
+  // The page still shows the catalog it loaded for the member.
+  const failed = settings
+    .getByRole("alert")
+    .filter({ hasText: "Couldn’t refresh permissions." });
+  await expect(failed).toBeVisible({ timeout: 10000 });
+  await page.evaluate(() => {
+    (window as any).settingsControls.failRefresh = false;
+  });
+  await failed.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(failed).toHaveCount(0);
+  await choose(settings, "Member default memory access", "No access");
+  await expect(button(settings, "Save changes")).toBeVisible();
+  await expect(settings.locator(".settings-page-status")).toBeEmpty();
 });
 
 for (const state of ["empty", "unavailable"] as const)
@@ -1493,7 +1604,7 @@ test("profile drafts guard service setup and confirmed sign-out clears the Setti
   await expect(settings).toHaveCount(0);
   await expect(
     page.getByRole("heading", {
-      name: /^(Welcome back to|Get started with) Orka$/,
+      name: "Sign in to Thencee",
     }),
   ).toBeVisible();
 });
@@ -1662,6 +1773,7 @@ for (const viewport of [
         name: legacy ? "Review role migration" : "Review latest permissions",
       });
       await expect(review).toBeVisible();
+      await settled(review);
       const body = review.getByRole("region", {
         name: legacy ? "Migration comparison" : "Permission comparison",
       });
@@ -1706,9 +1818,20 @@ test("retained restrictions resolve content and source names with readable acces
       { resourceId: "known-memory", userId: "member", rule: { mode: "read" } },
       { resourceId: "source-one", userId: "admin", rule: { mode: "hidden" } },
       {
+        resourceId: "historical-env-set",
+        userId: "member",
+        rule: { mode: "hidden" },
+      },
+      {
         resourceId: "unavailable-resource",
         userId: "missing-member",
         rule: { mode: "suggest" },
+      },
+    ];
+    current.settingsCatalog.envSets = [
+      {
+        resourceId: "historical-env-set",
+        title: "Historical test publication",
       },
     ];
     const resource = {
@@ -1733,9 +1856,12 @@ test("retained restrictions resolve content and source names with readable acces
     ];
   });
   await button(settings, "Permissions").click();
-  await settings
-    .getByText("Retained file and source restrictions (3)", { exact: true })
-    .click();
+  const summary = settings.getByText(
+    "Retained file and source restrictions (3)",
+    { exact: true },
+  );
+  await expect(summary).toBeVisible();
+  await summary.click();
   const list = settings.locator(".settings-restrictions");
   const memory = list
     .getByRole("listitem")
@@ -1757,6 +1883,8 @@ test("retained restrictions resolve content and source names with readable acces
   await expect(unavailable).toContainText("ID: unavailable-resource");
   await expect(unavailable).toContainText("Suggest changes for approval");
   await expect(list).not.toContainText("Other project content");
+  await expect(list).not.toContainText("Historical test publication");
+  await expect(list).not.toContainText("historical-env-set");
 });
 
 for (const navigateAway of [false, true])
@@ -1818,7 +1946,10 @@ test("slow loading stays inert, announces once, permits navigation, and ignores 
   page,
 }, info) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const settings = await settingsFixture(page, { delay: 9000 });
+  // The app asks for the member list when the project loads, and Members
+  // waits on that request. Hold its answer rather than delaying it: a delay
+  // starts before Members opens, so its answer can come before the notice.
+  const settings = await settingsFixture(page, { deferCatalog: true });
   await button(settings, "Members").click();
   await expect(settings.getByRole("status")).toHaveText("Loading members…");
   await expect(button(settings, "Invite member")).toHaveCount(0);
@@ -1838,11 +1969,62 @@ test("slow loading stays inert, announces once, permits navigation, and ignores 
   await expect(
     settings.getByRole("textbox", { name: "Project name", exact: true }),
   ).toBeEditable();
-  await page.waitForTimeout(1100);
+  await page.evaluate(() => (window as any).settingsControls.finishCatalog());
+  // The query notifies the app in a timer after the answer. Two timers later,
+  // the app has rendered whatever the late answer changes.
+  await page.evaluate(
+    () => new Promise((resolve) => setTimeout(() => setTimeout(resolve))),
+  );
   await expect(
     settings.getByRole("heading", { name: "General", exact: true }),
   ).toBeVisible();
   await expect(settings.getByRole("listitem")).toHaveCount(0);
+});
+
+test("a revisited settings section shows the last content while it refreshes", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    noCachedDevices: true,
+    deviceRows: [
+      {
+        id: "mac",
+        name: "Fixture laptop",
+        seen_at: "2026-11-07T09:30:00Z",
+        hardwareFamily: "laptop",
+      },
+    ],
+  });
+  const memories = settings.getByRole("combobox", {
+    name: "Member default memory access",
+    exact: true,
+  });
+  const devices = settings.getByRole("listitem");
+  await button(settings, "Permissions").click();
+  await expect(memories).toHaveText("Reader");
+  await button(settings, "Devices").click();
+  await expect(devices).toHaveText(/Fixture laptop/);
+  await button(settings, "General").click();
+  await page.evaluate(() => {
+    (window as any).settingsControls.delay = 60_000;
+  });
+  const reads = async (action: string) =>
+    (await settingsCalls(page)).filter((call) => call.args.action === action)
+      .length;
+  const loading = settings.getByRole("status").filter({ hasText: /^Loading/ });
+  const catalogReads = await reads("catalog");
+  await button(settings, "Permissions").click();
+  await expect.poll(() => reads("catalog")).toBeGreaterThan(catalogReads);
+  await expect(memories).toHaveText("Reader");
+  await expect(memories).toBeEnabled();
+  await expect(settings.locator('[aria-busy="true"]')).toHaveCount(0);
+  await expect(loading).toHaveCount(0);
+  const deviceReads = await reads("devices");
+  await button(settings, "Devices").click();
+  await expect.poll(() => reads("devices")).toBeGreaterThan(deviceReads);
+  await expect(devices).toHaveText(/Fixture laptop/);
+  await expect(settings.locator('[aria-busy="true"]')).toHaveCount(0);
+  await expect(loading).toHaveCount(0);
 });
 
 test("initial errors end loading and Retry restores real rows", async ({

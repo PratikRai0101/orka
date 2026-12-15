@@ -20,6 +20,7 @@ import {
 } from "./detail-document.js";
 import { detailFacts, detailMeta, sharingStatus } from "./detail-facts.js";
 import { sourcePath } from "../projects/project-sources.js";
+import { isConsumer } from "../access/knowledge-roles.js";
 import { useMemberLabel } from "../access/member-names.js";
 import { SkillActionTooltip } from "../skills/skill-action-tooltip.js";
 import type { ResourceView } from "./use-resource-view.js";
@@ -146,6 +147,8 @@ export function MemoryDetail({
                 user={user}
                 owner={resource.owner}
                 busy={busy}
+                consumer={isConsumer(project)}
+                projectRole={project.role}
                 preview={view.preview}
                 onPreview={view.setPreview}
                 onResolve={(action, conflictId, selected) =>

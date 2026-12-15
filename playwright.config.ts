@@ -19,7 +19,7 @@ export default defineConfig({
   },
   outputDir: "artifacts/ui-results",
   webServer: {
-    command: `npm run dev -w @portable/mac -- --port ${port} --strictPort`,
+    command: `bun run --cwd apps/mac dev --port ${port} --strictPort`,
     env: { VITE_ORKA_CLOUD_URL: "https://api.tryorca.ai" },
     url: `http://127.0.0.1:${port}`,
     reuseExistingServer: !process.env.CI,

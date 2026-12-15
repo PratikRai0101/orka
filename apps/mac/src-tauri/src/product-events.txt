@@ -5,16 +5,13 @@ api auth_signin_failed method=password,github,magic_link,pkce
 desktop,dashboard auth_signin_cancelled
 desktop auth_recovery_completed
 desktop,dashboard auth_signout_completed
-desktop onboarding_started
-desktop onboarding_step_viewed step=location,profile,discover,scanning,empty,access_error,folder,partial_access,select,review,syncing,retrying,ready,offline,sync_error,background,background_off,finish_setup,invite,claude,codex
-desktop onboarding_discovery_completed result_count=zero,one,several
-desktop onboarding_selection_confirmed
-desktop onboarding_sync_started
-desktop onboarding_sync_completed
-desktop onboarding_sync_failed
-desktop onboarding_deferred
-desktop onboarding_resumed
-desktop onboarding_completed
+desktop onboarding_step_shown step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join
+desktop onboarding_step_completed step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join time=under_10s,under_30s,under_1m,under_3m,under_10m,over_10m
+desktop onboarding_step_skipped step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join time=under_10s,under_30s,under_1m,under_3m,under_10m,over_10m
+desktop onboarding_control_used step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join control=try_again,check_again,github,email_continue,connect_server,server_continue,server_back,resend_code,change_email,code_entered,terms,privacy,use_invite_service,keychain_retry,photo,role,agent_chip,continue,back,skip,later,setup_team,setup_solo,invite_option,find_projects,add_folder,create_project,create_confirm,create_cancel,create_location,project_toggle,give_access,type_toggle,destination,per_project,project_destination,agent_connect,agent_retry,agent_setup,prompt_copy,invite_send,invite_copy_link,invite_project,email_remove,open_home,background_on,background_not_now,open_system_settings,join,join_cancel,expired_back,toast_action,view detail=none,claude_local,codex_local,claude_hosted,codex_hosted,cursor,copilot,gemini,windsurf,cline,opencode,zed,other,sessions,skills,memories,developer,designer,product,founder,private,team_shared,on,off,all,one,first,second,third
+desktop onboarding_toast_shown step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join kind=invalid_email,code_incorrect,invalid_server,save_connection,still_not_found,name_missing,profile_save,project_create,folder_access,agent_connect,invite_invalid_email,invite_already_invited,invite_send,invite_copy,background_on,background_enabled,join,link_open,other
+desktop onboarding_choice_made choice=setup,project_count,project_origin,sharing_sessions,sharing_skills,sharing_memories,agent,agent_count,prompt_set,invite_count value=team,solo,invited,zero,one,several,created,scanned,mixed,off,private,team_shared,a,b,c,d,none,claude_local,codex_local,claude_hosted,codex_hosted,cursor,copilot,gemini,windsurf,cline,opencode,zed,other
+desktop onboarding_finished path=team,solo,invited project=created,scanned,mixed,none prompt_set=a,b,c,d,none
 desktop,dashboard project_list_viewed
 desktop,dashboard project_home_viewed
 desktop project_create_started
@@ -73,9 +70,9 @@ desktop resource_deleted
 desktop session_reader_viewed mode=conversation,transcript
 desktop session_launcher_opened
 desktop session_resume_started
-desktop session_resumed
+desktop session_resumed tool=claude,codex,pi,opencode,antigravity destination=desktop,terminal,warp,iterm2
 desktop session_fork_started
-desktop session_forked
+desktop session_forked tool=claude,codex,pi,opencode,antigravity destination=desktop,terminal,warp,iterm2
 desktop session_handoff_prepared
 desktop session_launch_failed
 desktop session_prompt_copied
@@ -118,30 +115,13 @@ desktop permissions_policy_saved
 desktop permissions_override_changed
 desktop permissions_migration_completed
 desktop conflict_viewed
-desktop conflict_resolved
-desktop env_list_viewed
-desktop env_set_viewed
-desktop env_draft_imported
-desktop env_set_cloned
-desktop env_publish_reviewed
-desktop env_set_published
-desktop env_publish_failed
-desktop env_set_pulled
-desktop env_apply_previewed
-desktop env_apply_completed
-desktop env_apply_blocked
-desktop env_access_changed
-desktop env_device_requested
-desktop env_device_approved
-desktop env_device_unlocked
-desktop env_conflict_resolved
-desktop env_set_deleted
+desktop conflict_resolved resource_kind=session,memory,skill,plan resolution=keep,override,copy
 desktop settings_viewed
 desktop settings_section_viewed section=account,devices,projects,updates,connections,sync,general,members,permissions,folder,sharing
 desktop settings_profile_saved
 desktop settings_sync_interval_changed from_minutes=1,5,15,other to_minutes=1,5,15
 desktop settings_background_sync_changed enabled=true,false
-desktop settings_sharing_changed resource_kind=memory,session,skill,plan,env enabled=true,false
+desktop settings_sharing_changed resource_kind=memory,session,skill,plan enabled=true,false
 desktop settings_draft_discarded
 desktop settings_save_failed setting=account,general,permissions,sync,background_sync,sync_interval,sharing,project_name
 desktop sync_manual_requested
@@ -149,6 +129,8 @@ desktop sync_manual_completed
 desktop sync_manual_failed
 desktop sync_issue_viewed
 desktop sync_retry_requested
+desktop sync_background_failed error_kind=network,auth,access,conflict,rate_limited,server,other retry_bucket=1,2_3,4_plus
+desktop perf_sync_cycle trigger=manual,background duration_bucket=lt_1s,1_5s,5_15s,15_60s,60s_plus
 connector sync_repair_completed
 connector sync_repair_failed
 api sync_registration_seen
@@ -167,10 +149,11 @@ desktop connector_authorized
 desktop connector_consent_cancelled
 desktop connector_revoked
 desktop connector_reconnect_failed
-connector connector_tool_completed tool=get_project_context,get_profile,list_projects,list_team_members,list_sessions,fetch_resource,prepare_claude_handoff,search_resources,get_resource_history,compare_revisions,list_skills,create_memory,update_plan,get_permissions,update_permissions,list_requests,review_request,resolve_conflict,list_local_resources,preview_share,share_selected,list_local_skills,install_skill,open_session,get_sync_status,retry_sync,repair_sync
-connector connector_tool_failed tool=get_project_context,get_profile,list_projects,list_team_members,list_sessions,fetch_resource,prepare_claude_handoff,search_resources,get_resource_history,compare_revisions,list_skills,create_memory,update_plan,get_permissions,update_permissions,list_requests,review_request,resolve_conflict,list_local_resources,preview_share,share_selected,list_local_skills,install_skill,open_session,get_sync_status,retry_sync,repair_sync
+connector connector_tool_completed tool=get_project_context,get_profile,list_projects,list_team_members,list_sessions,fetch_resource,prepare_claude_handoff,search_resources,get_resource_history,compare_revisions,list_skills,get-feedback,create_memory,update_plan,get_permissions,update_permissions,list_requests,review_request,resolve_conflict,list_local_resources,preview_share,share_selected,list_local_skills,install_skill,open_session,get_sync_status,retry_sync,repair_sync
+connector connector_tool_failed tool=get_project_context,get_profile,list_projects,list_team_members,list_sessions,fetch_resource,prepare_claude_handoff,search_resources,get_resource_history,compare_revisions,list_skills,get-feedback,create_memory,update_plan,get_permissions,update_permissions,list_requests,review_request,resolve_conflict,list_local_resources,preview_share,share_selected,list_local_skills,install_skill,open_session,get_sync_status,retry_sync,repair_sync
 desktop integration_hook_approved
 desktop integration_trust_blocked
+desktop plugin_install_finished assistant=claude,codex,pi,opencode,antigravity action=install,update,remove outcome=done,failed,blocked
 dashboard library_viewed
 dashboard library_collection_changed resource_kind=skill,session,plan
 dashboard library_sort_changed sort=name,repository,recent

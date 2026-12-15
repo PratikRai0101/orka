@@ -1,10 +1,11 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page } from "../support/test.js";
 import type { InstallPreview } from "../../../apps/mac/src/components/access/project-permissions.js";
 
 export type SkillFixtureOptions = {
   localFirstApproval?: boolean;
   access?: "publish" | "suggest" | "read";
   role?: "owner" | "member";
+  knowledgeRole?: "consumer";
   installation?:
     "current" | "update" | "blocked" | "modified" | "removal" | "uptodate";
   draft?: "local" | "proposed" | "stale";
@@ -16,7 +17,8 @@ export type SkillFixtureOptions = {
   offline?: boolean;
   disconnected?: boolean;
   editorFailure?: boolean;
-  submitFailure?: "once" | "always";
+  /** `consumer`: the service refuses because the role became consumer. */
+  submitFailure?: "once" | "always" | "consumer";
   applyFailure?: "stale" | "error";
   applyHold?: boolean;
   open?: false;
@@ -230,6 +232,10 @@ export async function skillFixture(
                     path: options.disconnected ? null : "/test/orka",
                     role: options.role ?? "owner",
                     governed: true,
+                    ...(options.knowledgeRole && {
+                      knowledgeRoles: true,
+                      knowledgeRole: options.knowledgeRole,
+                    }),
                   },
                 ],
                 resources: options.localFirstApproval ? [] : [skill],
@@ -320,6 +326,10 @@ export async function skillFixture(
                   related: [],
                 };
               if (action === "submit-draft") {
+                if (options.submitFailure === "consumer")
+                  throw new Error(
+                    "403: knowledge_role_consumer: Resource access denied",
+                  );
                 if (
                   options.submitFailure &&
                   (options.submitFailure === "always" || submitFailures++ === 0)

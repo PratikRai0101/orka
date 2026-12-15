@@ -18,7 +18,7 @@ import { Blobs, bytesHash } from "./fixtures/blobs.js";
 import { createApi } from "./bridge/main.js";
 import type { MemoryResolver } from "./fixtures/memory-fixtures.js";
 
-await test("retained memory and mirror revisions survive sync retries and receipt replay", () => {
+await test("committed memory shadow observations are isolated from sync, preview and replay", () => {
   assert.ok(process.env.DATABASE_URL);
   execFileSync(
     "go",
@@ -26,13 +26,13 @@ await test("retained memory and mirror revisions survive sync retries and receip
       "test",
       "-count=1",
       "-run",
-      "^TestMemory(OwnerDecision|Mirror|EditTime|TimeProvenance)Postgres$",
+      "^TestMemory(Shadow|OwnerDecision|Mirror|EditTime|TimeProvenance)Postgres$",
       "./internal/server",
     ],
     {
       env: {
         ...process.env,
-        ORKA_TEST_MEMORY_DECISION_DATABASE_URL: process.env.DATABASE_URL,
+        ORKA_TEST_MEMORY_SHADOW_DATABASE_URL: process.env.DATABASE_URL,
       },
       stdio: "inherit",
     },

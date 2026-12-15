@@ -315,7 +315,7 @@ pub fn approve_hooks(
             Err("The connected folder changed. Review the folder in Settings and try again.".into())
         }
     };
-    let executable = crate::updates::executable().map_err(|e| e.to_string())?;
+    let executable = crate::host::get().executable().map_err(|e| e.to_string())?;
     let mut rpc = native::Rpc::connect_for_trust()?;
     for attempt in 0..2 {
         match approve(&mut rpc, &root, &original, &executable, &verify_folder) {

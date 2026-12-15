@@ -268,12 +268,12 @@ fn snapshot_skill_dir(path: &Path) -> Option<Vec<(String, FileStamp)>> {
         if entry.file_type().is_symlink() {
             return None;
         }
-        let rel = entry
-            .path()
-            .strip_prefix(path)
-            .ok()?
-            .to_string_lossy()
-            .to_string();
+        let relative = entry.path().strip_prefix(path).ok()?;
+        // As `packages::directory` leaves it out, a change to metadata keeps the cache.
+        if orka_core::paths::is_os_metadata_path(relative) {
+            continue;
+        }
+        let rel = relative.to_string_lossy().to_string();
         if !rel.is_empty() && packages::is_env_path(&rel) {
             return None;
         }

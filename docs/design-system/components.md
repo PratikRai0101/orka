@@ -4,7 +4,7 @@ The native frontend now uses the 24 color tokens in `design-system.css` (mirrore
 
 ## Sources
 
-- `apps/mac/src/design-system.css`: canonical color, typography, and button dimension tokens; shared control styles.
+- `apps/mac/src/design-system.css`: canonical color, typography, button dimension and motion tokens; shared control styles. Motion durations come from one scale (50, 100, 150, 200 and 300ms) with one easing curve, `cubic-bezier(0.165, 0.84, 0.44, 1)`. Menus and action popovers open at once and fade out over 50ms, and close at once with reduced motion. A closed menu or action popover leaves focus and the accessibility tree at once; an inert copy of it fades out in its place (`ui/item-menu.tsx`).
 - `apps/mac/src/style.css`: app layout, navigation, input, resource, and overlay treatments.
 - `apps/mac/tailwind.config.cjs`: semantic Tailwind colors and typography mapped to the canonical tokens. Existing color aliases remain compatible.
 - `apps/mac/src/components/ui/button.tsx`: text action control.
@@ -27,7 +27,7 @@ The native frontend now uses the 24 color tokens in `design-system.css` (mirrore
 
 Variants are `primary`, `secondary`, and `tertiary`; sizes are `lg`, `md`, and `sm`. Defaults are secondary/md. The default HTML type is `button`; use `type="submit"` explicitly in forms. Native disabled, focus, keyboard, ref, and click behavior is preserved. Primary buttons darken on press, including with reduced motion. Secondary buttons retain their fill under hover and pressed overlays. Tertiary buttons are transparent at rest.
 
-Text and icon buttons keep their resting size on hover. Background, color, and permitted shadow changes provide feedback without moving or resizing their labels and icons. Pointer press retains a 97% scale: press takes 100ms and release takes 160ms, using `cubic-bezier(0.23, 1, 0.32, 1)`. Disabled controls, keyboard focus, and reduced-motion interactions stay stationary. This follows the Emil design engineering guidance to reduce frequent hover motion and reserve scale for deliberate press feedback.
+Text and icon buttons keep their resting size on hover. Background, color, and permitted shadow changes provide feedback without moving or resizing their labels and icons. Pointer press retains a 97% scale: press takes 100ms and release takes 150ms, using `cubic-bezier(0.165, 0.84, 0.44, 1)`. Disabled controls, keyboard focus, and reduced-motion interactions stay stationary. This follows the Emil design engineering guidance to reduce frequent hover motion and reserve scale for deliberate press feedback.
 
 ## Icon and IconButton
 
@@ -57,8 +57,8 @@ Both icon components are separate files. Standalone Icon variants select primary
 
 | Size | Button / icon-button height | Inline icon container | Icon glyph | Icon/text gap |
 | ---- | --------------------------- | --------------------- | ---------- | ------------- |
-| lg   | 48px                        | 24px                  | 20px       | 8px           |
-| md   | 40px                        | 20px                  | 16px       | 8px           |
+| lg   | 40px                        | 20px                  | 16px       | 8px           |
+| md   | 36px                        | 20px                  | 16px       | 8px           |
 | sm   | 32px                        | 18px                  | 14px       | 6px           |
 
 Icon-only controls are square. Inline containers match the label line height. Lucide glyphs are stroked with currentColor at a 1.75 stroke width on their 24px grid (`--icon-stroke`) and stay centered; the local filled glyphs use a currentColor fill. Within Button, the parent control's size determines the icon dimensions.
@@ -79,14 +79,14 @@ Render the loading region's children as a component, not inline elements: the sk
 
 Memories, Sessions, Plans, and Skills share one index page (`apps/mac/src/components/library/resource-index.tsx`). Each page's columns, filter categories, sorts, statuses, and search fields come from its entry in `indexPages` (`index-pages.ts`). Table and toolbar styles live in `index-table.css`.
 
-- `IndexTable` (`index-table.tsx`): flat rows that scroll under the toolbar, with no pager. Each row leads with a location icon (**On this Mac** or **Shared with team**), then the title, the page's columns, one status pill, and a more button with the right-click actions. Columns follow the whole collection, so filtering never moves them. Resting the pointer on a row or focusing it opens the row's peek below it, or above it near the bottom of the list. `titleTrailing` places a marker after the title, such as a session's fork.
+- `IndexTable` (`index-table.tsx`): flat rows that scroll under the toolbar, with no pager. Each row leads with a location icon (**On this Mac** or **Shared with team**), then the title, the page's columns, one status pill, and a more button with the right-click actions. Columns follow the whole collection, so filtering never moves them. Resting the pointer on a row or focusing it opens the row's peek below it, or above it near the bottom of the list. The list has one peek card that moves between rows (`ui/use-hover-preview.ts`, `.ui-preview-card` in `design-system.css`, shared with the Add skills popover): it opens 250ms after the pointer rests on a row and at once on keyboard focus, moves to the next row at once while it shows, and closes 100ms after the pointer leaves, or at once on Escape, a scroll or a row menu opening. It enters once over 100ms, from 98% scale and 2px toward its row; moving to another row does not replay the entry. `titleTrailing` places a marker after the title, such as a session's fork.
 - `IndexToolbar` (`index-toolbar.tsx`): search, **Filter**, and **Sort**, then trailing controls such as the refresh button, then page actions. Several options can be ticked in one category. Each active category shows as a chip (`ActiveFilters` in `index-menus.tsx`) with the category name and its picks, and **Clear all** appears with two or more chips. Owner, agent, and repository categories hide when they have fewer than two options. The tools hide when the page has nothing to list; page actions stay.
 - The amber access pill (`index-access.tsx`) explains a limit on the whole list. **Not on this Mac** opens the **Project access** dialog with a folder connection action. When shared permissions are also limited, the pill reads **Access limited** and the same dialog includes the relevant permission details and actions. A connected list can show its own **Restricted** popover. Skills show their access notice above the table.
 - `UpdatedTime` (`updated-time.tsx`): the Updated cell. It reads “Just now”, “5m ago”, “23h ago”, or “3d ago” within a week, then a short date, with the year only outside the current year. The full date and time show on hover.
 
 ## Preview and validation
 
-`components.html` is generated from the real React components and production CSS. From the repository root, run `npm run design:preview` to rebuild it. This does not open or mutate project data.
+`components.html` is generated from the real React components and production CSS. From the repository root, run `bun run design:preview` to rebuild it. This does not open or mutate project data.
 
 The button-state matrix compares default, hover, pressed, keyboard focus, and disabled appearances for text and icon buttons across all three variants. Its size selector switches between lg, md, and sm. Hover, pressed, and focus samples are pinned using rules derived from the production stylesheet; disabled samples use the native disabled attribute. The controls below the matrix remain interactive for trying mouse and keyboard states.
 

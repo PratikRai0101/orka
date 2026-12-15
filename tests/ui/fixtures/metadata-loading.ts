@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page } from "../support/test.js";
 
 export interface MetadataState {
   held: boolean;
@@ -142,6 +142,20 @@ export async function metadataLoadingFixture(page: Page) {
   });
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Recent Updates", exact: true }),
+    page.getByRole("heading", { name: "Recent updates", exact: true }),
   ).toBeVisible();
+}
+
+export async function failHomeSessionTitle(page: Page) {
+  await page.waitForFunction(() =>
+    Boolean(
+      (window as unknown as MetadataWindow).metadata.finishes["session-1"],
+    ),
+  );
+  await page.evaluate(() => {
+    const state = (window as unknown as MetadataWindow).metadata;
+    state.failIds.push("session-1");
+    state.held = false;
+    Object.values(state.finishes).forEach((finish) => finish());
+  });
 }

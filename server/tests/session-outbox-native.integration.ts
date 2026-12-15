@@ -407,7 +407,6 @@ for (const { operation, wasAccepted } of [
               skill: false,
               plan: false,
               session: true,
-              env: false,
             },
           }),
         );

@@ -33,7 +33,7 @@ pub(super) fn seed(f: &Fixture) {
 
 #[test]
 fn sharing_scan_only_collects_selected_categories_and_plans_without_sessions() {
-    for kind in ["none", "memory", "skill", "session", "plan", "env"] {
+    for kind in ["none", "memory", "skill", "session", "plan"] {
         let mut f = Fixture::new();
         seed(&f);
         set_sharing(
@@ -50,7 +50,7 @@ fn sharing_scan_only_collects_selected_categories_and_plans_without_sessions() {
         assert_eq!(
             resources.len(),
             match kind {
-                "none" | "env" => 0,
+                "none" => 0,
                 "plan" => 2,
                 _ => 1,
             }
@@ -77,7 +77,7 @@ fn sharing_scan_only_collects_selected_categories_and_plans_without_sessions() {
 #[test]
 fn sharing_catalog_preserves_local_consent_and_defaults_new_macs_to_private() {
     let mut f = Fixture::new();
-    set_sharing(&mut f, &["memory", "env"]);
+    set_sharing(&mut f, &["memory"]);
     let new_id = uuid::Uuid::new_v4().to_string();
     projects::merge_catalog(
         &f.db,
@@ -180,6 +180,46 @@ async fn memory_conflict_preference_defaults_on_and_persists_locally() {
 }
 
 #[tokio::test]
+async fn existing_automatic_sharing_continues_without_paths_until_notice_is_acknowledged() {
+    let mut f = Fixture::new();
+    db::set(&f.db, "config", &json!({"apiUrl":"https://orka.example"})).unwrap();
+    set_sharing(&mut f, &["session"]);
+    let db = db::open().unwrap();
+    let context = json!({
+        "user": db::get(&db, "user").unwrap(),
+        "service": db::get(&db, "config").unwrap()["apiUrl"],
+    });
+    assert!(!crate::settings::automatic_session_files(&db, false).unwrap());
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["sessionFilesNoticePending"],
+        false
+    );
+    assert!(!crate::settings::automatic_session_files(&db, true).unwrap());
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["sessionFilesNoticePending"],
+        true
+    );
+    assert!(crate::settings::settings_command(
+        "acknowledge-session-files-notice".into(),
+        json!({"user":context["user"],"service":"https://different.example"}),
+        None,
+    )
+    .await
+    .is_err());
+    assert!(!crate::settings::automatic_session_files(&db, true).unwrap());
+    crate::settings::settings_command("acknowledge-session-files-notice".into(), context, None)
+        .await
+        .unwrap();
+    let reopened = crate::db::open().unwrap();
+    assert!(crate::settings::automatic_session_files(&reopened, true).unwrap());
+    assert!(!crate::settings::automatic_session_files(&reopened, false).unwrap());
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["sessionFilesNoticePending"],
+        false
+    );
+}
+
+#[tokio::test]
 async fn sharing_settings_persist_and_native_queue_rejects_unselected_kinds() {
     let mut f = Fixture::new();
     set_sharing(&mut f, &[]);
@@ -196,8 +236,7 @@ async fn sharing_settings_persist_and_native_queue_rejects_unselected_kinds() {
             .unwrap_err()
             .contains("Sharing"));
     }
-    assert!(projects::require_sharing(&f.db, id, "env").is_err());
-    let sharing = json!({"memory":true,"skill":false,"session":false,"plan":false,"env":true});
+    let sharing = json!({"memory":true,"skill":false,"session":false,"plan":false});
     projects::project_command("sharing".into(), json!({"projectId":id,"sharing":sharing}))
         .await
         .unwrap();
@@ -205,10 +244,6 @@ async fn sharing_settings_persist_and_native_queue_rejects_unselected_kinds() {
         .unwrap()
         .remove(0);
     assert_eq!(saved["sharing"], sharing);
-    assert_eq!(
-        projects::require_sharing(&f.db, id, "env").is_ok(),
-        crate::env::enabled()
-    );
     assert!(!projects::sharing_allowed(
         &saved,
         projects::queued_kind("/v2/sessions/copy", &json!({}))
@@ -218,7 +253,7 @@ async fn sharing_settings_persist_and_native_queue_rejects_unselected_kinds() {
     assert_eq!(f.outbox().len(), 1);
     assert!(projects::project_command(
         "sharing".into(),
-        json!({"projectId":id,"sharing":{"env":true}})
+        json!({"projectId":id,"sharing":{"memory":true}})
     )
     .await
     .is_err());
@@ -228,8 +263,17 @@ async fn sharing_settings_persist_and_native_queue_rejects_unselected_kinds() {
 fn new_projects_only_share_memories_and_skills_automatically() {
     assert_eq!(
         json!(Sharing::new_project()),
-        json!({"memory":true,"skill":true,"session":false,"plan":false,"env":false})
+        json!({"memory":true,"skill":true,"session":false,"plan":false})
     );
+}
+
+#[test]
+fn saved_sharing_choices_accept_the_retired_preference() {
+    let expected = json!({"memory":true,"skill":false,"session":true,"plan":false});
+    let mut saved = expected.clone();
+    saved["env"] = json!(true);
+    let sharing = serde_json::from_value::<Sharing>(saved).unwrap();
+    assert_eq!(json!(sharing), expected);
 }
 
 #[tokio::test]
@@ -259,7 +303,7 @@ async fn sharing_kind_waits_for_sync_and_preserves_other_categories() {
     let project = crate::governance::project(&f.db, id).unwrap();
     assert_eq!(
         saved["sharing"],
-        json!({"memory":true,"skill":true,"session":false,"plan":true,"env":false})
+        json!({"memory":true,"skill":true,"session":false,"plan":true})
     );
     assert_eq!(saved["sharing"], project["sharing"]);
     let queued: bool =
@@ -286,7 +330,7 @@ async fn sharing_kind_preserves_legacy_behavior_for_unspecified_categories() {
     let project = crate::governance::project(&f.db, id).unwrap();
     assert_eq!(
         project["sharing"],
-        json!({"memory":true,"skill":false,"session":true,"plan":true,"env":true})
+        json!({"memory":true,"skill":false,"session":true,"plan":true})
     );
 }
 

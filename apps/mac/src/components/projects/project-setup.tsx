@@ -314,22 +314,29 @@ export function ProjectEmptyState({
 
 export function FolderConnectionPrompt({
   projectName,
+  platform,
   busy,
   onConnect,
   repositories = false,
 }: {
   projectName: string;
+  platform?: string;
   busy: boolean;
   onConnect: () => void;
   repositories?: boolean;
 }) {
+  const headingId = useId();
+  const title =
+    platform === "windows" || platform === "linux"
+      ? "Connect this device"
+      : "Connect this Mac";
   return (
-    <section className="folder-connection" aria-label="Connect this Mac">
+    <section className="folder-connection" aria-labelledby={headingId}>
       <div className="connection-symbol">
         <FolderIcon size={18} aria-hidden="true" />
       </div>
       <div className="min-w-0 flex-1">
-        <h2>Connect this Mac</h2>
+        <h2 id={headingId}>{title}</h2>
         <p>
           {repositories ? (
             <>

@@ -504,11 +504,9 @@
   outline-offset: 2px;
 }
 .detail-file-name {
+  @apply truncate;
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .detail-files-popover {
   width: 280px;
@@ -638,15 +636,13 @@
   height: 12px;
 }
 .diff-card-path {
+  @apply truncate;
   margin: 0;
   min-width: 0;
   font-size: 12px;
   line-height: 20px;
   font-weight: var(--font-weight-medium);
   color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .diff-card-ranges {
   margin-left: 4px;
@@ -919,10 +915,8 @@
   border-top: 1px solid var(--border-default);
 }
 .review-copies li > span:last-child {
+  @apply truncate;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .review-files {
   display: flex;

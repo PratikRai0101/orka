@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import type { Page } from "@playwright/test";
+import type { Page } from "../support/test.js";
 import postcss from "postcss";
 
 const tokens: [string, string][] = [];

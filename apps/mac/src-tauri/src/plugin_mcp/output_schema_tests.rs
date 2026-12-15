@@ -1,7 +1,7 @@
 use super::output_schema::{conforms, for_tool};
 use super::*;
 
-const LOCAL: [&str; 10] = [
+const LOCAL: [&str; 18] = [
     "get_connection_status",
     "list_local_resources",
     "preview_share",
@@ -12,6 +12,14 @@ const LOCAL: [&str; 10] = [
     "get_sync_status",
     "retry_sync",
     "repair_sync",
+    "list_inbox_messages",
+    "read_inbox_message",
+    "list_inbox_replies",
+    "send_inbox_message",
+    "update_inbox_message",
+    "reply_to_inbox_message",
+    "list_handoffs",
+    "create_handoff",
 ];
 
 fn declared(schema: &Value, path: &str) {
@@ -35,7 +43,7 @@ fn declared(schema: &Value, path: &str) {
 fn local_tools_advertise_object_output_schemas_and_shared_tools_do_not() {
     let definitions = tools();
     let definitions = definitions.as_array().unwrap();
-    assert_eq!(definitions.len(), 28);
+    assert_eq!(definitions.len(), 37);
     for tool in definitions {
         let name = tool["name"].as_str().unwrap();
         if LOCAL.contains(&name) {
@@ -64,6 +72,52 @@ fn local_tools_advertise_object_output_schemas_and_shared_tools_do_not() {
 }
 
 #[test]
+fn install_skill_accepts_and_reports_the_same_targets_and_names_each_assistant() {
+    let definitions = tools();
+    let tool = definitions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "install_skill")
+        .unwrap();
+    let targets = json!([
+        "project",
+        "codex",
+        "claude",
+        "opencode",
+        "pi",
+        "antigravity"
+    ]);
+    assert_eq!(tool["inputSchema"]["properties"]["target"]["enum"], targets);
+    assert_eq!(
+        tool["outputSchema"]["properties"]["target"]["enum"],
+        targets
+    );
+    let description = tool["description"].as_str().unwrap();
+    for assistant in ["Codex", "Claude", "OpenCode", "Pi", "Antigravity"] {
+        assert!(
+            description.contains(assistant),
+            "{assistant}: {description}"
+        );
+    }
+}
+
+#[test]
+fn list_local_skills_describes_which_assistants_a_global_skill_names() {
+    let schema = for_tool("list_local_skills").unwrap();
+    let providers = &schema["properties"]["items"]["items"]["properties"]["providers"];
+    let description = providers["description"].as_str().unwrap();
+    for fact in [
+        "codex, claude, opencode, pi or antigravity",
+        "names only that assistant, even when another assistant also loads it",
+        "names whichever of codex, opencode, pi and antigravity are installed on this machine, or codex when none is found",
+        "antigravity is left out when ~/.gemini/config/skills holds a skill with the same name (the name in its SKILL.md, or its folder name when that is missing)",
+    ] {
+        assert!(description.contains(fact), "{fact}: {description}");
+    }
+}
+
+#[test]
 fn helper_fallback_statuses_conform() {
     for value in [
         local_status("busy", BUSY.into()),
@@ -74,6 +128,8 @@ fn helper_fallback_statuses_conform() {
             value["structuredContent"].to_string()
         );
         check_output("get_connection_status", &value["structuredContent"]).unwrap();
+        // The tool's contract documents that these states have no connection.
+        assert!(value["structuredContent"].get("connection").is_none());
     }
 }
 
@@ -147,6 +203,34 @@ fn every_share_receipt_variant_conforms() {
     ] {
         check_output("share_selected", &receipt).unwrap();
     }
+}
+
+#[test]
+fn inbox_accepts_assignment_fields_without_opening_the_result_schema() {
+    let row = json!({"id":"10000000-0000-4000-8000-000000000001","projectId":null,
+        "projectName":null,"title":"Review deployment","preview":"Review the changes.",
+        "createdAt":"2026-11-20T10:30:00Z","status":"open","revision":1,
+        "authorName":"Avery Patel","sourceAgent":"codex","claimedByName":null,"claimedByYou":false});
+    let mut detail = row.clone();
+    detail["body"] = json!("Review the changes.");
+    check_output("read_inbox_message", &detail).unwrap();
+    detail["assignableAgents"] = json!([{"id":"10000000-0000-4000-8000-000000000002",
+        "name":"Claude","createdAt":"2026-11-20T10:00:00Z"}]);
+    check_output("read_inbox_message", &detail).unwrap();
+    detail["assignableAgents"][0]["secret"] = json!("unexpected");
+    assert!(check_output("read_inbox_message", &detail).is_err());
+
+    let mut assigned = row;
+    assigned["status"] = json!("claimed");
+    assigned["assignedAgentName"] = json!("Claude");
+    check_output(
+        "list_inbox_messages",
+        &json!({"items":[assigned],"nextCursor":null,
+        "projects":[],"privateAvailable":true}),
+    )
+    .unwrap();
+    assigned["body"] = json!("Review the changes.");
+    check_output("update_inbox_message", &assigned).unwrap();
 }
 
 #[test]

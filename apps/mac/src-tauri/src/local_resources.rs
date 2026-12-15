@@ -104,6 +104,21 @@ pub fn remember_origin(
     )
 }
 
+/// Whether the shared revision already holds the agent's session as this Mac
+/// last sent it, whichever revision or Mac published it. A compact snapshot
+/// never has the session's own files, so the binding keeps both manifests: the
+/// session's in `lastSeenHash` and the snapshot's in `writeGuard`.
+fn shared_snapshot_is_current(db: &Connection, shared: &Value, entry: &Value) -> Result<bool> {
+    if shared["kind"] != "session" || !crate::agent_sessions::snapshot_source(&shared["source"]) {
+        return Ok(false);
+    }
+    let binding = indexer::binding(db, shared["resourceId"].as_str().ok_or("Missing resource")?)?;
+    Ok(binding["nativeId"].is_string()
+        && binding["nativeId"] == entry["nativeId"]
+        && binding["lastSeenHash"] == indexer::manifest_hash(&entry["resource"]["files"])
+        && binding["writeGuard"] == indexer::manifest_hash(&shared["files"]))
+}
+
 fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<Value>> {
     let input = &entry["resource"];
     let Some(source) = sources::for_resource(project, input) else {
@@ -131,8 +146,17 @@ fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<V
         None => None,
     };
     let mut resource = if let Some(resource) = published.filter(|r| r["deleted"] != true) {
+        // A local skill never holds the operating-system metadata that the
+        // shared revision may.
+        let shared_files = if input["kind"] == "skill" {
+            crate::packages::skill_files(&resource["files"])
+        } else {
+            resource["files"].clone()
+        };
         if resource["owner"] != user
-            || resource["files"] == input["files"] && input["oversizedLocalSession"].is_null()
+            || input["oversizedLocalSession"].is_null()
+                && (shared_files == input["files"]
+                    || shared_snapshot_is_current(db, &resource, entry)?)
         {
             return Ok(Some(resource));
         }
@@ -304,7 +328,6 @@ fn read_catalog(
     Ok(json!({"resources":resources,"errors":errors}))
 }
 
-#[tauri::command]
 pub async fn local_resource_catalog(
     project_id: String,
     kind: String,
@@ -312,7 +335,7 @@ pub async fn local_resource_catalog(
     service_origin: String,
     refresh: Option<bool>,
 ) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let refresh = refresh.unwrap_or(true);
         let lock = if refresh { projects::try_lock()? } else { None };
         let db = db::open()?;
@@ -429,6 +452,8 @@ fn session_home(tool: &str) -> Result<PathBuf> {
         "codex" => native::codex_home(),
         "claude" => Ok(native::claude_home()?.join("projects")),
         "pi" => crate::pi_sessions::directory(),
+        "opencode" => crate::opencode_sessions::directory(),
+        "antigravity" => crate::antigravity_sessions::directory(),
         _ => Err("Unsupported session provider".into()),
     }
 }
@@ -1083,6 +1108,10 @@ pub fn native_binding(db: &Connection, resource: &Value) -> Result<Option<Value>
         crate::native::codex_home()?
     } else if resource["source"] == "pi" {
         crate::pi_sessions::directory()?
+    } else if resource["source"] == "opencode" {
+        crate::opencode_sessions::directory()?
+    } else if resource["source"] == "antigravity" {
+        crate::antigravity_sessions::directory()?
     } else {
         crate::native::claude_home()?
     };
@@ -1093,7 +1122,9 @@ pub fn native_binding(db: &Connection, resource: &Value) -> Result<Option<Value>
     {
         return Err("This session uses a different native home. Open the collection again.".into());
     }
-    let bytes = if resource["source"] == "codex" || resource["source"] == "pi" {
+    let bytes = if resource["source"] == "codex"
+        || crate::agent_sessions::snapshot_source(&resource["source"])
+    {
         crate::history::read_session(path)?
     } else {
         std::fs::read(path).map_err(|e| e.to_string())?

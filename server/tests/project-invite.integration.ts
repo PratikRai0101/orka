@@ -165,7 +165,13 @@ for (const mode of ["cloud", "self-hosted"] as const) {
       };
       const pending = (await catalog()).pendingInvites;
       assert.equal(pending.length, 1);
-      assert.deepEqual(Object.keys(pending[0]).sort(), ["email", "expiresAt"]);
+      assert.deepEqual(Object.keys(pending[0]).sort(), [
+        "email",
+        "expiresAt",
+        "knowledgeRole",
+      ]);
+      // The role stays null until the project converts to knowledge roles.
+      assert.equal(pending[0].knowledgeRole, null);
       assert.equal(pending[0].email, "person@example.com");
       assert.ok(Date.parse(pending[0].expiresAt) > Date.now());
       for (const method of ["GET", "HEAD", "GET"])
@@ -533,6 +539,7 @@ for (const mode of ["cloud", "self-hosted"] as const) {
           {
             email: "pending@example.com",
             expiresAt: "2100-01-02T00:00:00.000Z",
+            knowledgeRole: null,
           },
         ];
         const result = await catalog(projectId);
@@ -705,7 +712,12 @@ for (const mode of ["cloud", "self-hosted"] as const) {
       for (let attempt = 0; attempt < 2; attempt++) {
         const again = await post("/v2/join", { token: spare.token });
         assert.equal(again.status, 200);
-        assert.deepEqual(await again.json(), { id: projectId });
+        assert.deepEqual(await again.json(), {
+          id: projectId,
+          name: '<Team & "project">',
+          knowledgeRole: null,
+          hostedMcpEnabled: false,
+        });
       }
       assert.equal((await fetch(base + `/join/${spare.token}`)).status, 200);
       const expired = await (await post("/v2/invites", { projectId })).json();

@@ -141,10 +141,8 @@
   color: var(--text-tertiary);
 }
 .review-cell-date time {
+  @apply truncate;
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .review-repository,
 .review-person {
@@ -163,10 +161,8 @@
 }
 .review-repository > span,
 .review-person > span:last-child {
+  @apply truncate;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .review-person-avatar {
   position: relative;
@@ -280,9 +276,7 @@
   gap: 8px;
 }
 .resource-detail--review .detail-facts dd {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @apply truncate;
 }
 .resource-detail--review .detail-meta {
   display: flex;

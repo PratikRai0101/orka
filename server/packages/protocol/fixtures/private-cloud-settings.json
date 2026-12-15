@@ -1,0 +1,37 @@
+{
+  "defaults": {
+    "allowMcpRead": true,
+    "captureItems": true,
+    "captureKinds": ["session", "skill", "memory"],
+    "captureNoticeAt": null
+  },
+  "settings": {
+    "allowMcpRead": false,
+    "captureItems": true,
+    "captureKinds": ["session", "memory"],
+    "captureNoticeAt": "2026-12-10T09:30:00.000Z"
+  },
+  "updates": [
+    { "allowMcpRead": false },
+    { "captureItems": false },
+    { "captureKinds": ["memory", "session"] },
+    { "captureKinds": [] },
+    { "noticeSeen": true },
+    {
+      "captureItems": true,
+      "captureKinds": ["session", "skill", "memory"],
+      "noticeSeen": true
+    },
+    {}
+  ],
+  "invalidUpdates": [
+    { "noticeSeen": false },
+    { "noticeSeen": null },
+    { "captureNoticeAt": null },
+    { "captureKinds": ["plan"] },
+    { "captureKinds": "session" },
+    { "captureItems": null },
+    { "allowMcpRead": "false" },
+    { "includeToolCalls": true }
+  ]
+}

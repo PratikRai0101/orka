@@ -1,5 +1,6 @@
 import React, { useId } from "react";
 import type {
+  HandoffSessionSelection,
   ProjectResource as Resource,
   SessionSnapshotSelection,
 } from "../../types.js";
@@ -32,7 +33,7 @@ export interface DetailLayoutProps {
   resource?: Resource;
   file?: string;
   sessionSelection?: SessionSnapshotSelection | null;
-  handoffSelection?: SessionSnapshotSelection | null;
+  handoffSelection?: HandoffSessionSelection | null;
   menuActions?: ItemMenuAction[];
   title: string;
   status?: React.ReactNode;

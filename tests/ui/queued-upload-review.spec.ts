@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { syncAttentionFixture } from "./fixtures/sync-attention.js";
 
 async function loadFixture(
@@ -62,6 +62,116 @@ for (const width of [1160, 900])
       previewToken: "review-1",
     });
   });
+
+test("a consumer reviews a queued upload but can’t queue it again", async ({
+  page,
+}) => {
+  await syncAttentionFixture(page, { planUploadReview: true, consumer: true });
+  await page.goto("/");
+  const review = await openReview(page);
+  await expect(review).toContainText("Queued milestone");
+  await expect(review).toContainText(
+    "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+  );
+  await expect(review).toContainText(
+    "This snapshot won’t be sent. Ask the project’s Owner or an Admin to make you a contributor, then open this review again and queue it.",
+  );
+  const actions = review.locator(".ui-modal-footer").getByRole("button");
+  await expect(actions).toHaveText(["Close"]);
+  await expect(actions).toHaveClass(/ui-button--secondary/);
+  await actions.click();
+  await expect(review).toHaveCount(0);
+  expect(
+    await page.evaluate(() =>
+      window.attentionFixture.calls.filter(
+        (call) => call.args?.action === "retry-upload",
+      ),
+    ),
+  ).toEqual([]);
+});
+
+test("a consumer’s plan review loads when tried again after the service failed", async ({
+  page,
+}) => {
+  await syncAttentionFixture(page, { planUploadReview: true, consumer: true });
+  await page.goto("/");
+  await page.evaluate(() => {
+    window.attentionFixture.failUploadPreview = true;
+  });
+  const review = await openReview(page);
+  // The native error's text, as Tauri gives it.
+  await expect(review.getByRole("alert")).toHaveText(
+    "Cloud unavailable; local work stays queued",
+  );
+  await page.evaluate(() => {
+    window.attentionFixture.failUploadPreview = false;
+  });
+  await review
+    .getByRole("button", { name: "Review latest version", exact: true })
+    .click();
+  await expect(review).toContainText("Queued milestone");
+  await expect(review).toContainText("This snapshot won’t be sent.");
+  await expect(
+    review.locator(".ui-modal-footer").getByRole("button"),
+  ).toHaveText(["Close"]);
+});
+
+test("a consumer can still keep a queued memory as a private draft", async ({
+  page,
+}) => {
+  await syncAttentionFixture(page, {
+    memoryUploadReview: "held",
+    consumer: true,
+  });
+  await page.goto("/");
+  await page.evaluate(() => {
+    window.attentionFixture.failUploadPreview = true;
+  });
+  await page.locator(".workspace-header .sync-status").click();
+  await page
+    .getByRole("dialog", { name: "Sync status and notifications" })
+    .getByRole("listitem")
+    .filter({ hasText: "Release notes" })
+    .getByRole("button", { name: "Review Release notes", exact: true })
+    .click();
+  const review = page.getByRole("dialog", { name: "Review queued upload" });
+  const actions = review.locator(".ui-modal-footer").getByRole("button");
+  // An action beside it makes the dismiss Cancel, as for everyone else.
+  const cancel = review.getByRole("button", { name: "Cancel", exact: true });
+  await expect(review.getByRole("alert")).toHaveText(
+    "A sync or project operation is in progress. Wait for it to finish and try again.",
+  );
+  await expect(actions).toHaveText(["Review latest version", "Cancel"]);
+  await expect(cancel).toHaveClass(/ui-button--tertiary/);
+  await page.evaluate(() => {
+    window.attentionFixture.failUploadPreview = false;
+  });
+  await review
+    .getByRole("button", { name: "Review latest version", exact: true })
+    .click();
+  await expect(review).toContainText("rollback steps");
+  // The retry unmounts, so focus waits on the dismiss, which stays.
+  await expect(cancel).toBeFocused();
+  await expect(review).toContainText(
+    "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+  );
+  await expect(actions).toHaveText(["Cancel", "Keep as private draft"]);
+  await expect(cancel).toHaveClass(/ui-button--tertiary/);
+  await review
+    .getByRole("button", { name: "Keep as private draft", exact: true })
+    .click();
+  await expect(review).toHaveCount(0);
+  expect(
+    await page.evaluate(() =>
+      window.attentionFixture.calls
+        .map((call) => call.args?.action)
+        .filter(
+          (action) =>
+            action === "retry-upload" || action === "keep-upload-local",
+        ),
+    ),
+  ).toEqual(["keep-upload-local"]);
+});
 
 test("long changed lines wrap inside the review", async ({ page }) => {
   await syncAttentionFixture(page, {
@@ -147,8 +257,8 @@ test("offline preview can be retried without sending or losing the queued snapsh
     window.attentionFixture.failUploadPreview = true;
   });
   const review = await openReview(page);
-  await expect(review.getByRole("alert")).toContainText(
-    "queued snapshot was kept",
+  await expect(review.getByRole("alert")).toHaveText(
+    "Cloud unavailable; local work stays queued",
   );
   await expect(
     review.getByRole("button", { name: "Queue reviewed update", exact: true }),
@@ -160,6 +270,9 @@ test("offline preview can be retried without sending or losing the queued snapsh
     .getByRole("button", { name: "Review latest version", exact: true })
     .click();
   await expect(review).toContainText("Queued milestone");
+  await expect(
+    review.getByRole("button", { name: "Cancel", exact: true }),
+  ).toBeFocused();
   await review.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(
     await page.evaluate(() =>
@@ -195,8 +308,8 @@ for (const unavailable of ["deleted", "missing"] as const)
   }) => {
     await loadFixture(page, unavailable);
     const review = await openReview(page);
-    await expect(review.getByRole("alert")).toContainText(
-      "queued snapshot was kept",
+    await expect(review.getByRole("alert")).toHaveText(
+      "The shared plan is unavailable or its identity changed. The queued snapshot was kept.",
     );
     await expect(
       review.getByRole("button", {

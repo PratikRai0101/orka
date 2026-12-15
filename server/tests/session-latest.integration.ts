@@ -451,6 +451,165 @@ await test("latest complete sessions preserve sync, exact cached copies and conf
       ).status,
       403,
     );
+    assert.equal((await api("/v2/projects/capabilities")).value.piSessions, 1);
+    const piId = randomUUID();
+    const piHeader = JSON.stringify({
+      type: "session",
+      version: 3,
+      id: piId,
+      cwd: "/project",
+    });
+    const pi = {
+      ...first,
+      id: randomUUID(),
+      resource: {
+        ...original,
+        resourceId: piId,
+        source: "pi",
+        logicalPath: `pi/${piId}`,
+        files: [await upload(`${piHeader}\n`)],
+      },
+    } satisfies Change;
+    const invalidPi = await api("/v2/sharing/selected", {
+      ...pi,
+      id: randomUUID(),
+      resource: {
+        ...pi.resource,
+        files: [
+          await upload(
+            `${piHeader}\n{"type":"message","id":"a","parentId":"absent"}\n`,
+          ),
+        ],
+      },
+    });
+    assert.equal(invalidPi.status, 422);
+    const published = await api<Receipt>("/v2/sync/push", pi);
+    assert.equal(published.status, 200);
+    const copy = await api<Receipt>(
+      "/v2/sessions/copy",
+      {
+        ...legacyCopy,
+        id: randomUUID(),
+        resourceId: piId,
+        expectedRevision: published.value.event.revision,
+      },
+      member,
+    );
+    assert.equal(copy.status, 200);
+    const copiedPi = copy.value.event.resource;
+    assert.equal(copiedPi.source, "pi");
+    assert.deepEqual(copiedPi.files, pi.resource.files);
+    const deleted = await api(
+      "/v2/sync/push",
+      {
+        ...pi,
+        id: randomUUID(),
+        deviceId: member,
+        baseRevision: copiedPi.revision,
+        resource: {
+          ...pi.resource,
+          resourceId: copiedPi.resourceId,
+          logicalPath: copiedPi.logicalPath,
+          deleted: true,
+          files: [],
+        },
+      },
+      member,
+    );
+    assert.equal(deleted.status, 200);
+
+    const capabilities = (await api("/v2/projects/capabilities")).value;
+    assert.equal(capabilities.openCodeSessions, 1);
+    assert.equal(capabilities.antigravitySessions, 1);
+    for (const [source, header, turn, invalid] of [
+      [
+        "opencode",
+        {
+          type: "opencode.session",
+          version: 1,
+          id: "ses_fixture",
+          cwd: "/project",
+          info: { id: "ses_fixture", location: { directory: "/project" } },
+        },
+        {
+          type: "opencode.message",
+          message: { id: "msg_1", type: "user", text: "Fixture prompt" },
+        },
+        {
+          type: "opencode.message",
+          message: { id: "msg_1", type: "user", text: 42 },
+        },
+      ],
+      [
+        "antigravity",
+        {
+          type: "antigravity.conversation",
+          version: 1,
+          id: randomUUID(),
+          cwd: "/project",
+          surface: "app",
+        },
+        {
+          type: "antigravity.step",
+          index: 0,
+          role: "user",
+          text: "Fixture prompt",
+        },
+        {
+          type: "antigravity.step",
+          index: 0,
+          role: "user",
+          text: 42,
+        },
+      ],
+    ] as const) {
+      const nativeId = randomUUID();
+      const native = {
+        ...first,
+        id: randomUUID(),
+        resource: {
+          ...original,
+          resourceId: nativeId,
+          source,
+          logicalPath: `${source}/${nativeId}`,
+          files: [
+            await upload(
+              `${JSON.stringify(header)}\n${JSON.stringify(turn)}\n`,
+            ),
+          ],
+        },
+      } satisfies Change;
+      const rejected = await api("/v2/sharing/selected", {
+        ...native,
+        id: randomUUID(),
+        resource: {
+          ...native.resource,
+          files: [
+            await upload(
+              `${JSON.stringify(header)}\n${JSON.stringify(invalid)}\n`,
+            ),
+          ],
+        },
+      });
+      assert.equal(rejected.status, 422, source);
+      const nativePublished = await api<Receipt>("/v2/sync/push", native);
+      assert.equal(nativePublished.status, 200, source);
+      const nativeCopy = await api<Receipt>(
+        "/v2/sessions/copy",
+        {
+          ...legacyCopy,
+          id: randomUUID(),
+          resourceId: nativeId,
+          expectedRevision: nativePublished.value.event.revision,
+        },
+        member,
+      );
+      assert.equal(nativeCopy.status, 200, source);
+      const copied = nativeCopy.value.event.resource;
+      assert.equal(copied.source, source);
+      assert.equal(copied.logicalPath, `${source}/${copied.resourceId}`);
+      assert.deepEqual(copied.files, native.resource.files);
+    }
   } finally {
     await new Promise<void>((done) => server.close(() => done()));
     await pool.end();

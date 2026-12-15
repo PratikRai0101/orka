@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page } from "../support/test.js";
 
 interface Call {
   action: string;
@@ -28,6 +28,7 @@ export async function repositoryConnectionsFixture(
     enabled?: boolean;
     onboarding?: boolean;
     connected?: boolean;
+    platform?: "linux" | "windows";
     github?: boolean;
     unbound?: boolean;
     empty?: boolean;
@@ -107,7 +108,6 @@ export async function repositoryConnectionsFixture(
       session: false,
       skill: false,
       plan: false,
-      env: false,
     };
     const projects = [
       {
@@ -246,9 +246,18 @@ export async function repositoryConnectionsFixture(
             window.repositoryUsageSignals.push(...(args.events as string[]));
             return;
           }
+          if (command === "resource_command") {
+            window.repositoryCalls.push({
+              action: args.action as string,
+              input: args.input as Record<string, unknown>,
+              context: null,
+            });
+            return { paths: [source.path] };
+          }
           if (command === "snapshot")
             return structuredClone({
               user: "user",
+              platform: options.platform,
               config: { apiUrl: "https://test.orka", syncMinutes: 15 },
               projects,
               resources: [],

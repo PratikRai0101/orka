@@ -44,7 +44,7 @@ const manifest = {
   server: {
     language: "Go",
     module: "github.com/whysosaket/orka-api",
-    toolchain: "1.27.4",
+    toolchain: "1.27.5",
   },
   repository: JSON.parse(
     readFileSync("package.json", "utf8"),

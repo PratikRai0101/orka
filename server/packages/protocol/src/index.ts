@@ -1,16 +1,27 @@
 import { z } from "zod";
 import { diffArrays } from "diff";
-import { isEnvPath } from "./env.js";
+import { isEnvPath } from "./secret-path.js";
 import {
   memoryMetadata,
   type MemoryEvidence,
   type ReviewRequest,
 } from "./governance.js";
-export * from "./env.js";
+import type { IntakeSummary } from "./intake.js";
+export * from "./canonical.js";
+export * from "./secret-path.js";
 export * from "./governance.js";
+export * from "./blob-links.js";
 export * from "./sources.js";
 export * from "./repositories.js";
 export * from "./role-policies.js";
+export * from "./knowledge-roles.js";
+export * from "./agent-seats.js";
+export * from "./browser-join.js";
+export * from "./hosted-mcp-tools.js";
+export * from "./cli.js";
+export * from "./sync.js";
+export * from "./intake.js";
+export * from "./private-cloud.js";
 
 export const VERSION = 2 as const;
 export const uuid = z.uuid();
@@ -58,25 +69,64 @@ export const file = z
     executable: z.boolean(),
   })
   .strict();
+// Sources whose session snapshots the service decodes and validates. Their
+// plans follow the rule for every assistant; they have no memory or skill form.
+const nativeSessionLabels: Partial<Record<string, string>> = {
+  pi: "Pi",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+};
 export const resourceInput = z
   .object({
     resourceId: uuid,
     sourceId: uuid.optional(),
     kind: z.enum(["memory", "skill", "session", "plan"]),
-    source: z.enum(["shared", "claude", "codex"]),
+    source: z.enum([
+      "shared",
+      "claude",
+      "codex",
+      "pi",
+      "opencode",
+      "antigravity",
+    ]),
     logicalPath: relativePath,
     title: z.string().min(1).max(256),
     files: z.array(file).max(200),
     deleted: z.boolean(),
+    sessionFormat: z.literal("orka-transcript-v1").optional(),
     memory: memoryMetadata.optional(),
     contextSources: z.array(z.uuid()).max(100).optional(),
   })
   .strict()
   .superRefine((r, ctx) => {
+    const compact = r.sessionFormat === "orka-transcript-v1";
+    const sessionFile = compact ? "transcript.json.gz" : "session.jsonl";
+    if (compact && r.kind !== "session")
+      ctx.addIssue({ code: "custom", message: "Format requires a session" });
+    const native = nativeSessionLabels[r.source];
+    if (native && r.kind !== "session" && r.kind !== "plan")
+      ctx.addIssue({
+        code: "custom",
+        message: `${native} resources must be sessions or plans`,
+      });
+    if (
+      native &&
+      r.kind === "session" &&
+      ((!r.logicalPath.startsWith(`${r.source}/`) &&
+        !(r.source === "pi" && r.logicalPath === `copies/${r.resourceId}`)) ||
+        (!r.deleted &&
+          (r.files.length !== 1 ||
+            r.files[0].path !== sessionFile ||
+            r.files[0].executable)))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: `Invalid ${native} session bundle`,
+      });
     if (r.kind === "skill" && r.files.some((f) => isEnvPath(f.path)))
       ctx.addIssue({
         code: "custom",
-        message: "ENV files must use encrypted ENV sets",
+        message: "Environment files cannot be shared in skills",
       });
     if (new Set(r.files.map((f) => f.path)).size !== r.files.length)
       ctx.addIssue({ code: "custom", message: "Duplicate file path" });
@@ -154,7 +204,13 @@ export const resourceInput = z
     if (
       r.kind === "session" &&
       (r.source === "shared" ||
-        (!r.deleted && !r.files.some((f) => f.path === "session.jsonl")) ||
+        (!r.deleted &&
+          (!r.files.some((f) => f.path === sessionFile) ||
+            (compact &&
+              (r.files.length !== 1 ||
+                r.files[0].executable ||
+                size < 1 ||
+                size > 32_000_000 + 1024 * 1024)))) ||
         size > 256 * 1024 * 1024)
     )
       ctx.addIssue({ code: "custom", message: "Invalid session bundle" });
@@ -229,6 +285,14 @@ export type Receipt = {
     retained?: boolean;
   };
 };
+/**
+ * With ?intake=1 on a server that advertises `intake`, a push's receipt also
+ * carries its intake summary. A push of exactly what the item holds is dropped
+ * and has no event.
+ */
+export type IntakePushResult =
+  | (Receipt & IntakeSummary)
+  | { conflict: false; id: string; outcome: "dropped"; reason: string };
 /** A current service returns a receipt for a held change. Older services may still return a pending review. */
 export type MemoryDecisionPushResult =
   Receipt | { status: "approval_required"; request: ReviewRequest };

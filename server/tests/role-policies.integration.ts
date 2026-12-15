@@ -57,6 +57,46 @@ await test("role policies: authorization, atomic rollback, replay, conflicts, ac
         action,
         input: { projectId, ...input },
       });
+    // A project started with knowledge roles refuses an older desktop's
+    // role-less invite and role policy change.
+    const knowledgeProject = await api(owner, "/v2/projects", {
+      name: "Knowledge roles",
+      governance: 1,
+      rolePolicies: 1,
+      knowledgeRoles: 1,
+    });
+    assert.equal(knowledgeProject.status, 200);
+    projectIds.push(knowledgeProject.value.id);
+    assert.deepEqual(
+      await api(owner, "/v2/invites", { projectId: knowledgeProject.value.id }),
+      {
+        status: 422,
+        value: {
+          error:
+            "Update Orka to choose this person's role before inviting them.",
+        },
+      },
+    );
+    const knowledgeAction = (action: string, input = {}) =>
+      api(owner, "/v2/governance/action", {
+        action,
+        input: { projectId: knowledgeProject.value.id, ...input },
+      });
+    assert.deepEqual(
+      await knowledgeAction("save-role-policy", {
+        operationId: randomUUID(),
+        expectedPolicyRevision: (await knowledgeAction("role-policy")).value
+          .policyRevision,
+        policies: defaultRolePolicies,
+      }),
+      {
+        status: 422,
+        value: {
+          error:
+            "This project now uses knowledge roles. Update Orka to change who can publish.",
+        },
+      },
+    );
     for (const user of [member, admin, admin2]) {
       const invite = await api(owner, "/v2/invites", { projectId });
       assert.equal(
@@ -860,9 +900,9 @@ await test("restriction catalogs keep other people's records private for Members
 
 await test(
   "isolated native Macs persist profiles, separate local sharing/names, block queued disconnect and revoked writes, and keep private files",
-  { skip: !process.env.ORKA_ENV_NATIVE_BIN },
+  { skip: !process.env.ORKA_TEST_NATIVE_BINARY },
   async () => {
-    const { startEnvMac } = await import("./fixtures/env-native.js");
+    const { startTestMac } = await import("./fixtures/native-mac.js");
     const { DatabaseSync } = await import("node:sqlite");
     const { mkdir, writeFile, readFile } = await import("node:fs/promises");
     const { createHash } = await import("node:crypto");
@@ -894,9 +934,9 @@ await test(
       project,
       member,
     ]);
-    const macs: Awaited<ReturnType<typeof startEnvMac>>[] = [];
+    const macs: Awaited<ReturnType<typeof startTestMac>>[] = [];
     try {
-      const a = await startEnvMac({
+      const a = await startTestMac({
         home,
         name: "owner",
         user: owner,
@@ -912,25 +952,22 @@ await test(
         },
         url,
         project,
-        enable: false,
       });
       macs.push(a);
-      const b = await startEnvMac({
+      const b = await startTestMac({
         home,
         name: "member-a",
         user: member,
         url,
         project,
-        enable: false,
       });
       macs.push(b);
-      const c = await startEnvMac({
+      const c = await startTestMac({
         home,
         name: "member-b",
         user: member,
         url,
         project,
-        enable: false,
       });
       macs.push(c);
       for (const mac of macs) await mac.request({ action: "sync" });
@@ -1040,7 +1077,6 @@ await test(
         session: false,
         plan: true,
         skill: false,
-        env: false,
       };
       await b.request({
         action: "project",
@@ -1152,7 +1188,7 @@ await test(
           projectId: project,
           sourceId: bs.projects[0].sources[0].id,
         }),
-        /queued/i,
+        /queued|waiting to upload/i,
       );
       assert.equal(await readFile(offline.path, "utf8"), offline.text);
       const revision = (

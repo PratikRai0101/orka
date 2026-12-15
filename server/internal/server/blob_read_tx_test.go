@@ -82,7 +82,7 @@ func uploadTestBlob(t *testing.T, payload []byte) blobGetFixture {
 
 	f := blobGetFixture{store: store, user: newID(), hash: bytesHash(payload)}
 	if _, err := store.transaction(ctx, func(q *Queries) any {
-		f.project = store.createProject(q, f.user, "Blob GET test", false, nil, nil, false)
+		f.project, _ = store.createProject(q, f.user, "Blob GET test", false, nil, nil, false)
 		return nil
 	}); err != nil {
 		t.Fatal(err)

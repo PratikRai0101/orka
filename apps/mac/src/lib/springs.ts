@@ -5,7 +5,6 @@ export const spring = {
     type: "spring" as const,
     duration: 0.08,
     bounce: 0,
-    exit: { duration: 0.06 },
   },
   moderate: {
     type: "spring" as const,
@@ -20,6 +19,3 @@ export const spring = {
     exit: { duration: 0.16 },
   },
 } as const;
-
-export const exitFallbackMs = (tier: { exit: { duration: number } }) =>
-  Math.round(tier.exit.duration * 1000) + 100;

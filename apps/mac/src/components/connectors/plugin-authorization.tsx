@@ -1,14 +1,34 @@
 import { useProductView } from "../platform/desktop-usage.js";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "../platform/product-command.js";
-import { PlugIcon } from "lucide-react";
+import { ChevronDownIcon, XIcon } from "@primer/octicons-react";
+import * as Popover from "@radix-ui/react-popover";
 import { Button } from "../ui/button.js";
+import { IconButton } from "../ui/icon-button.js";
 import { Modal } from "../ui/modal.js";
+import "./plugin-authorization.css";
 
 export interface PluginAccount {
   id: string;
   email: string | null;
   displayName: string | null;
+}
+
+const scopeLabels: Record<string, string> = {
+  "orka.read": "Read",
+  "orka.write": "Write",
+  "orka.manage": "Manage",
+  "orka.open_session": "Open sessions",
+  "orka.inbox": "Inbox",
+  "orka.feedback": "Product feedback",
+  "orka.handoffs.read": "Find browser handoffs",
+  "orka.handoffs.create": "Publish browser handoffs",
+};
+
+const optInScopes = new Set(["orka.handoffs.read", "orka.handoffs.create"]);
+
+export function connectionScopeLabel(scope: string) {
+  return scopeLabels[scope] ?? scope;
 }
 
 interface Authorization {
@@ -20,6 +40,136 @@ interface Authorization {
   permissionDescriptions: string[];
   expiresAt: string;
   verified?: boolean;
+}
+
+const clientMarks = new Map<string, { image: string; light?: string }>([
+  ["Codex", { image: "codex.png" }],
+  ["Claude Code", { image: "claude.png" }],
+  ["Claude", { image: "claude.png" }],
+  ["OpenCode", { image: "opencode-dark.svg", light: "opencode-light.svg" }],
+  ["Antigravity", { image: "antigravity.svg" }],
+]);
+
+const consentArt = "/connector-consent/";
+const accessList = new Intl.ListFormat("en", { type: "conjunction" });
+
+function describeAccess(scopes: string[]) {
+  const inbox = scopes.includes("orka.inbox");
+  const write = scopes.includes("orka.write");
+  const readable = [
+    "project context",
+    inbox && "Inbox messages",
+    scopes.includes("orka.handoffs.read") && "browser handoff details",
+  ].filter((item): item is string => Boolean(item));
+  const actions = [
+    write && "edit and share content",
+    scopes.includes("orka.manage") && "manage permissions",
+    scopes.includes("orka.open_session") && "open sessions",
+    write && inbox && "send Inbox messages",
+    scopes.includes("orka.feedback") &&
+      "send product feedback to Orka administrators when using Orka Cloud",
+    scopes.includes("orka.handoffs.create") && "publish browser handoff links",
+  ].filter((action): action is string => Boolean(action));
+  const summary = `Read ${accessList.format(readable)}.`;
+  return actions.length
+    ? `${summary} Can ${accessList.format(actions)}.`
+    : summary;
+}
+
+function ConsentArtwork({ preview }: { preview: Authorization }) {
+  const mark = preview.verified
+    ? clientMarks.get(preview.client.name)
+    : undefined;
+  return (
+    <div className="connector-consent-art" aria-hidden="true">
+      <div className="connector-consent-marks">
+        <picture className="connector-client-tile" data-generic={!mark}>
+          {mark?.light && (
+            <source
+              media="(prefers-color-scheme: light)"
+              srcSet={consentArt + mark.light}
+            />
+          )}
+          <img src={consentArt + (mark?.image ?? "plug.png")} alt="" />
+        </picture>
+        <div className="connector-brand-tile">
+          <img src={consentArt + "orka.png"} alt="" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ConsentPermissions({
+  preview,
+  scopes,
+  setScopes,
+  busy,
+  boundary,
+}: {
+  preview: Authorization;
+  scopes: string[];
+  setScopes: (scopes: string[]) => void;
+  busy: boolean;
+  boundary: HTMLElement;
+}) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <Button className="connector-consent-trigger" disabled={busy}>
+          Advanced permissions
+          <ChevronDownIcon size={12} aria-hidden="true" />
+        </Button>
+      </Popover.Trigger>
+      <Popover.Portal container={boundary}>
+        <Popover.Content
+          className="connector-consent-popover"
+          aria-labelledby="connector-permissions-title"
+          side="top"
+          sideOffset={6}
+          collisionBoundary={boundary}
+          collisionPadding={8}
+          avoidCollisions={false}
+        >
+          <div className="connector-consent-popover-header">
+            <h3 id="connector-permissions-title">Advanced permissions</h3>
+            <Popover.Close asChild>
+              <IconButton
+                icon={XIcon}
+                size="sm"
+                variant="tertiary"
+                aria-label="Close permissions"
+              />
+            </Popover.Close>
+          </div>
+          <ul className="plugin-permissions" aria-label="Requested permissions">
+            {preview.permissionDescriptions.map((description, index) => {
+              const requested = preview.scopes[index];
+              return (
+                <li key={requested}>
+                  <label className="connector-permission">
+                    <input
+                      type="checkbox"
+                      checked={scopes.includes(requested)}
+                      disabled={busy || requested === "orka.read"}
+                      onChange={(event) =>
+                        setScopes(
+                          event.currentTarget.checked
+                            ? [...scopes, requested]
+                            : scopes.filter((scope) => scope !== requested),
+                        )
+                      }
+                    />
+                    <span>{description}</span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
 }
 
 export function PluginAuthorization({
@@ -37,9 +187,20 @@ export function PluginAuthorization({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [approved, setApproved] = useState(false);
-  const [scopes, setScopes] = useState<string[]>([]);
+  const [selectedScopes, setSelectedScopes] = useState<string[] | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [boundary, setBoundary] = useState<HTMLElement | null>(null);
+  const contentRef = useCallback((node: HTMLDivElement | null) => {
+    setBoundary(node?.closest<HTMLElement>(".plugin-authorization") ?? null);
+  }, []);
+  const focusDone = useCallback((button: HTMLButtonElement | null) => {
+    button?.focus();
+  }, []);
   const changed = request.scope !== scope;
+  const scopes =
+    preview?.scopes.filter(
+      (item) => selectedScopes?.includes(item) ?? !optInScopes.has(item),
+    ) ?? [];
   useEffect(() => {
     if (changed) {
       onClose();
@@ -60,7 +221,6 @@ export function PluginAuthorization({
           return;
         }
         setPreview(result);
-        setScopes(result.scopes);
       },
       (failure: unknown) => {
         if (!stopped) setError(String(failure));
@@ -105,16 +265,14 @@ export function PluginAuthorization({
   }, [automatic, request.requestId, changed, approved, busy, onClose]);
   const close = async () => {
     if (busy) return;
-    if (!approved) {
-      setBusy(true);
-      try {
-        await invoke("plugin_authorization", {
-          operation: "cancel",
-          input: { requestId: request.requestId },
-        });
-      } catch {
-        // Unapproved requests also expire in the native broker.
-      }
+    setBusy(true);
+    try {
+      await invoke("plugin_authorization", {
+        operation: "cancel",
+        input: { requestId: request.requestId },
+      });
+    } catch {
+      // Unapproved requests also expire in the native broker.
     }
     onClose();
   };
@@ -139,21 +297,38 @@ export function PluginAuthorization({
     }
   };
   useProductView(preview ? "connector_consent_viewed" : undefined);
+  if (approved)
+    return (
+      <Modal
+        title="Connection approved"
+        size="compact"
+        onClose={onClose}
+        className="plugin-authorization"
+        closeLabel="Close connection"
+        footer={
+          <Button variant="primary" ref={focusDone} onClick={onClose}>
+            Done
+          </Button>
+        }
+      >
+        <p role="status">Return to your assistant to use Orka.</p>
+      </Modal>
+    );
+
   return (
     <Modal
       title="Connect to Orka"
       onClose={() => void close()}
-      className="plugin-authorization"
+      className="plugin-authorization plugin-authorization--consent"
       closeLabel="Close connection"
       closeDisabled={busy}
       footer={
         <>
-          <Button size="sm" disabled={busy} onClick={() => void close()}>
-            {approved ? "Done" : "Cancel"}
+          <Button disabled={busy} onClick={() => void close()}>
+            Cancel
           </Button>
-          {error && !changed && !approved && (
+          {error && !changed && (
             <Button
-              size="sm"
               disabled={busy}
               onClick={() => {
                 setError("");
@@ -164,111 +339,75 @@ export function PluginAuthorization({
               Retry connection
             </Button>
           )}
-          {!approved && (
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!preview || busy || changed || Boolean(error)}
-              onClick={() => void approve()}
-            >
-              {busy ? "Connecting…" : "Allow connection"}
-            </Button>
-          )}
+          <Button
+            variant="primary"
+            disabled={!preview || busy || changed || Boolean(error)}
+            onClick={() => void approve()}
+          >
+            {busy ? "Connecting…" : "Allow connection"}
+          </Button>
         </>
       }
     >
-      {!approved && error && (
+      {error && (
         <p role="alert" className="connector-feedback" tabIndex={0}>
           {error}
         </p>
       )}
       <div
+        ref={contentRef}
         className="plugin-authorization-content"
         aria-busy={busy}
         role="region"
         aria-label="Connection details"
         tabIndex={0}
       >
-        {approved ? (
-          <p role="status">
-            Connection approved. Return to your assistant to use Orka.
-          </p>
-        ) : (
+        {!preview && !error && (
+          <p role="status">Checking connection request…</p>
+        )}
+        {preview && (
           <>
-            {!preview && !error && (
-              <p role="status">Checking connection request…</p>
-            )}
-            {preview && (
-              <>
-                <div className="connector-identity">
-                  <div className="connector-icon" aria-hidden="true">
-                    <PlugIcon size={24} />
-                  </div>
-                  <div>
-                    <h3>{preview.client.name}</h3>
-                    <p>Requests access through Orka on this Mac.</p>
-                  </div>
+            <ConsentArtwork preview={preview} />
+            <div className="connector-consent-details">
+              <h3>Connect {preview.client.name}</h3>
+              <p className="connector-consent-summary" aria-live="polite">
+                {describeAccess(scopes)}
+              </p>
+              <dl
+                className="connector-consent-account"
+                aria-label="Account and service on this Mac"
+              >
+                <div>
+                  <dt className="sr-only">Account</dt>
+                  <dd>
+                    {preview.account.displayName ||
+                      preview.account.email ||
+                      preview.account.id}
+                    {preview.account.email && preview.account.displayName && (
+                      <span>{preview.account.email}</span>
+                    )}
+                  </dd>
                 </div>
-                <dl
-                  className="plugin-connection-identity connector-consent-account"
-                  aria-label="Account on this Mac"
-                >
-                  <div>
-                    <dt>Account</dt>
-                    <dd>
-                      {preview.account.displayName ||
-                        preview.account.email ||
-                        preview.account.id}
-                      {preview.account.email && preview.account.displayName && (
-                        <span>{preview.account.email}</span>
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Service</dt>
-                    <dd>{preview.serviceOrigin}</dd>
-                  </div>
-                </dl>
-                <section
-                  className="connector-consent-access"
-                  aria-labelledby="connector-access-title"
-                >
-                  <h3 id="connector-access-title">Requested access</h3>
-                  <ul
-                    className="plugin-permissions"
-                    aria-label="Requested permissions"
-                  >
-                    {preview.permissionDescriptions.map((description, i) => (
-                      <li key={preview.scopes[i]}>
-                        <label className="connector-permission">
-                          <input
-                            type="checkbox"
-                            checked={scopes.includes(preview.scopes[i]!)}
-                            disabled={busy || preview.scopes[i] === "orka.read"}
-                            onChange={(event) => {
-                              const selected = preview.scopes[i]!;
-                              setScopes((current) =>
-                                event.target.checked
-                                  ? [...current, selected]
-                                  : current.filter(
-                                      (value) => value !== selected,
-                                    ),
-                              );
-                            }}
-                          />
-                          <span>{description}</span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-                <p className="connector-consent-note">
-                  {preview.verified
-                    ? "Orka verified this app on your Mac and will remember your choices when it reconnects. Switching accounts or services requires a new approval."
-                    : "Orka uses the name reported by this assistant. Access lasts until the assistant quits."}
-                </p>
-              </>
-            )}
+                <div>
+                  <dt className="sr-only">Service</dt>
+                  <dd>{preview.serviceOrigin}</dd>
+                </div>
+              </dl>
+              {boundary && (
+                <ConsentPermissions
+                  preview={preview}
+                  scopes={scopes}
+                  setScopes={setSelectedScopes}
+                  busy={busy}
+                  boundary={boundary}
+                />
+              )}
+              <p className="connector-consent-note">
+                {preview.verified
+                  ? "Orka verified this app and remembers your access on this Mac. Changing accounts or services requires approval again."
+                  : "This app provided its name. Access ends when it quits."}
+              </p>
+            </div>
           </>
         )}
       </div>

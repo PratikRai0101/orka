@@ -1,6 +1,7 @@
-import type { Page } from "@playwright/test";
+import type { Page } from "../support/test.js";
 
 export type ListsScene = {
+  platform?: "macos" | "linux" | "windows";
   solo?: boolean;
   oneRepository?: boolean;
   removedRepository?: boolean;
@@ -12,6 +13,8 @@ export type ListsScene = {
   discovery?: "pending" | "failed";
   longText?: boolean;
   duplicatePlans?: boolean;
+  /** IDs of items the account saved as Only me. */
+  onlyMe?: string[];
 };
 
 type Kind = "memory" | "session" | "plan";
@@ -532,6 +535,7 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
           if (name === "snapshot")
             return {
               user,
+              platform: scene.platform,
               accountProfile: { displayName: "Alex" },
               config: { apiUrl: "https://test.local", syncMinutes: 15 },
               projects: [
@@ -547,6 +551,7 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
                 ({ resourceId }) =>
                   !((window as any).listsHidden ?? []).includes(resourceId),
               ),
+              privateItems: scene.onlyMe,
               bindings: [
                 ...withStatus("review").map(({ kind, row }) => ({
                   resourceId: row.id,

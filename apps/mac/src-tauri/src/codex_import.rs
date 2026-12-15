@@ -181,11 +181,8 @@ pub fn materialize(
     let retrying_child = !attempt["child"].is_null();
     if attempt["child"].is_null() {
         let date = attempt["date"].as_str().ok_or("Missing import date")?;
-        let directory = home
-            .join("sessions")
-            .join(&date[..4])
-            .join(&date[5..7])
-            .join(&date[8..10]);
+        let directory = orka_sync::native_session::codex_directory(&home, date)
+            .ok_or("Invalid Codex import date")?;
         packages::safe_directory(&home, &directory)?;
         let mut source_path = PathBuf::new();
         for rollout in &history.rollouts {

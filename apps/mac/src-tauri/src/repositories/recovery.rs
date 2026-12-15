@@ -62,22 +62,26 @@ pub(crate) async fn matching_source(
     }
 }
 
-pub(super) fn review_folders(context: &Context, input: Value) -> Result<Value> {
+pub(super) fn review_folders(db: &rusqlite::Connection, input: Value) -> Result<Value> {
     let project_id = input["projectId"].as_str().ok_or("Missing project")?;
     let paths = input["paths"]
         .as_array()
         .filter(|paths| !paths.is_empty() && paths.len() <= 100)
         .ok_or("Choose between 1 and 100 source folders")?;
-    let project = crate::governance::project(&context.database()?, project_id)?;
+    let project = crate::governance::project(db, project_id)?;
     let sources = project["sources"]
         .as_array()
         .ok_or("Project sources are unavailable")?;
+    let projects = db::rows(db, "SELECT value FROM projects", &[])?;
     paths.iter().map(|path| {
         let path = path.as_str().ok_or("Choose a folder")?;
         let root = match sources::selectable_root(path) {
             Ok(root) => root,
             Err(error) => return Ok(json!({"path":path,"state":"verify","message":error})),
         };
+        if let Some(message) = sources::checkout_location_conflict(&projects, project_id, None, &root) {
+            return Ok(json!({"path":path,"state":"blocked","message":message}));
+        }
         let remotes = remote_keys(&root);
         match sources::checkout_source_index(sources, &root, &remotes) {
             Ok(Some(index)) => {
@@ -89,6 +93,52 @@ pub(super) fn review_folders(context: &Context, input: Value) -> Result<Value> {
             Err(error) => Ok(json!({"path":path,"state":"verify","message":error})),
         }
     }).collect::<Result<Vec<_>>>().map(Value::Array)
+}
+
+#[cfg(test)]
+#[test]
+fn folder_review_uses_the_same_location_rules_as_connect() {
+    let fixture = tempfile::tempdir().unwrap();
+    let db = db::open_at(&fixture.path().join("database")).unwrap();
+    let parent = fixture.path().join("workspace");
+    let connected = parent.join("team");
+    let covered = connected.join("notes-app");
+    let independent = parent.join("team-docs");
+    let elsewhere = parent.join("elsewhere");
+    for path in [&covered, &independent, &elsewhere] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    let connected = connected.canonicalize().unwrap();
+    let elsewhere = elsewhere.canonicalize().unwrap();
+    db::upsert(
+        &db,
+        "projects",
+        "one",
+        "one",
+        &json!({"id":"one","role":"owner","sources":[{"id":"team","name":"Team","path":connected}]}),
+    )
+    .unwrap();
+    db::upsert(
+        &db,
+        "projects",
+        "two",
+        "two",
+        &json!({"id":"two","role":"owner","sources":[{"id":"elsewhere","path":elsewhere}]}),
+    )
+    .unwrap();
+    let paths = [&covered, &parent, &elsewhere, &connected, &independent];
+    let rows = review_folders(&db, json!({"projectId":"one","paths":paths})).unwrap();
+    for (index, path) in paths[..3].iter().enumerate() {
+        let root = path.canonicalize().unwrap();
+        let error = sources::check_checkout_location(&db, "one", None, &root).unwrap_err();
+        assert_eq!(
+            rows[index],
+            json!({"path":path,"state":"blocked","message":error})
+        );
+    }
+    assert_eq!(rows[3]["state"], "matches");
+    assert_eq!(rows[3]["source"]["id"], "team");
+    assert_eq!(rows[4]["state"], "new");
 }
 
 fn previous_remote(input: &Value) -> Result<Option<String>> {

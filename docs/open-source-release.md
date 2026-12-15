@@ -8,10 +8,10 @@ The canonical backend exporter copies an explicit source allowlist and records t
 
 ## Prepare a source archive
 
-1. Commit the candidate and run the contributor checks, `npm run check:repository`, and `npm run licenses:check`.
+1. Commit the candidate and run the contributor checks, `bun run check:repository`, and `bun run licenses:check`.
 2. Review dependency audits and [known advisories](dependency-security.md).
 3. Scan the source, archives, and all Git refs intended for publication with Gitleaks; review private metadata separately.
-4. With Gitleaks on `PATH` and a clean committed checkout, run `npm run package:source` to create an archive and SHA-256 checksum under ignored `artifacts/release/`.
+4. With Gitleaks on `PATH` and a clean committed checkout, run `bun run package:source` to create an archive and SHA-256 checksum under ignored `artifacts/release/`.
 
 The source exporter includes committed files only. Do not merge or push branches from the historical private repository into this repository; that would reintroduce the old history. Transfer reviewed changes as patches or new commits.
 

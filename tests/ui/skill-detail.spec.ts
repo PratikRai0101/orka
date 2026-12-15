@@ -1,4 +1,4 @@
-import { test, expect, type Locator } from "@playwright/test";
+import { test, expect, type Locator } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import type {
   Inspection,
@@ -13,6 +13,7 @@ import {
   skillFixture,
   toast,
 } from "./fixtures/skill-detail.js";
+import { expectPreviewOf } from "./fixtures/preview-card.js";
 
 for (const width of [1160, 900]) {
   test(`skill rows keep the name clear of the more button and open a description peek at ${width}px`, async ({
@@ -36,9 +37,9 @@ for (const width of [1160, 900]) {
     expect(metrics.height).toBe(44);
     expect(metrics.titleRight).toBeLessThanOrEqual(metrics.menuLeft);
     await row.hover();
-    await expect(row.getByRole("tooltip")).toContainText(
-      "Act on an issue-investigate report",
-    );
+    await expect(
+      await expectPreviewOf(page, row.locator(".index-table-open")),
+    ).toContainText("Act on an issue-investigate report");
   });
 }
 
@@ -482,6 +483,69 @@ for (const [access, label, action, productionControls] of [
     expect(await governanceCalls(page, "submit-draft")).toEqual([]);
   });
 
+const consumerNotice =
+  "You’re a consumer in this project. You can read and post in the Inbox, but not publish.";
+
+for (const draft of ["local", "stale"] as const)
+  test(`a consumer reviews ${draft} skill edits that stay on this Mac`, async ({
+    page,
+  }) => {
+    await skillFixture(page, {
+      access: "read",
+      role: "member",
+      knowledgeRole: "consumer",
+      installation: "modified",
+      draft,
+    });
+    // The development feedback button sits over the drawer's last action.
+    await page.addStyleTag({
+      content: "[data-agentation-portal] { display: none !important; }",
+    });
+    await rail(page)
+      .getByRole("button", { name: "Review local edits", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: "Review local edits",
+      exact: true,
+    });
+    const footer = dialog.locator(".review-footer");
+    await expect(footer.locator(".review-footer-note")).toHaveText(
+      consumerNotice,
+    );
+    await expect(footer.getByRole("button")).toHaveText(["Close"]);
+    await footer.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(await governanceCalls(page, "refresh-draft")).toEqual([]);
+  });
+
+test("skill edits refused because the role changed say why and offer no retry", async ({
+  page,
+}) => {
+  await skillFixture(page, {
+    access: "suggest",
+    role: "member",
+    installation: "modified",
+    draft: "local",
+    submitFailure: "consumer",
+  });
+  await rail(page)
+    .getByRole("button", { name: "Review local edits", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Review local edits",
+    exact: true,
+  });
+  await dialog
+    .getByRole("button", { name: "Send for approval", exact: true })
+    .click();
+  const footer = dialog.locator(".review-footer");
+  await expect(footer.getByRole("status")).toHaveText(consumerNotice);
+  await expect(footer.getByRole("button")).toHaveText(["Close"]);
+  const close = footer.getByRole("button", { name: "Close", exact: true });
+  await expect(close).toBeFocused();
+  await expect(close).toHaveAccessibleDescription(consumerNotice);
+});
+
 for (const previous of ["missing", "equal"] as const) {
   test(`comparison reports a ${previous} previous version instead of a diff`, async ({
     page,
@@ -636,14 +700,16 @@ test("loading content keeps known metadata and disables content-dependent action
   page,
 }) => {
   await skillFixture(page, { open: false });
-  await page.locator(".index-table tbody tr").first().hover();
-  await expect(page.locator(".index-table").getByRole("tooltip")).toContainText(
-    "Act on an issue-investigate report",
-  );
+  await expect.poll(() => calls(page, "inspect_resource")).toHaveLength(1);
   await page.evaluate(() => {
     (window as any).slowInspect = "SKILL.md";
   });
-  await page.locator(".index-table tbody tr").first().click();
+  const first = page.locator(".index-table tbody tr").first();
+  await first.hover();
+  await expect(
+    await expectPreviewOf(page, first.locator(".index-table-open")),
+  ).toContainText("Act on an issue-investigate report");
+  await first.click();
   const view = detail(page);
   await expect(view.locator(".skill-content-skeleton")).toBeVisible();
   await expect(view.locator(".skill-description")).toContainText(
@@ -679,13 +745,14 @@ test("failed inspection preserves a summary already read in the collection", asy
   page,
 }) => {
   await skillFixture(page, { open: false });
+  await expect.poll(() => calls(page, "inspect_resource")).toHaveLength(1);
+  await page.evaluate(() => {
+    (window as any).failInspect = "SKILL.md";
+  });
   await page.locator(".index-table tbody tr").first().hover();
   const summary = page.locator(".index-table-peek-description");
   await expect(summary).toContainText("Act on an issue-investigate report");
   const description = await summary.textContent();
-  await page.evaluate(() => {
-    (window as any).failInspect = "SKILL.md";
-  });
   await page.locator(".index-table tbody tr").first().click();
   await expect(detail(page).locator(".reader-state-title")).toHaveText(
     "Couldn’t load SKILL.md",
@@ -693,6 +760,58 @@ test("failed inspection preserves a summary already read in the collection", asy
   await expect(detail(page).locator(".skill-description")).toHaveText(
     description!,
   );
+});
+
+test("the collection summary and the open skill still share one metadata read after 30 seconds", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await skillFixture(page, { open: false });
+  const skillReads = async () =>
+    (await calls(page, "inspect_resource")).filter(
+      (args: { file: string }) => args.file === "SKILL.md",
+    );
+  await expect(page.locator(".index-table-open")).toHaveText(
+    "issue-investigate-followup",
+  );
+  await expect.poll(skillReads).toHaveLength(1);
+  await page.clock.fastForward(31_000);
+  await page.locator(".index-table tbody tr").first().click();
+  await expect(detail(page).locator(".skill-description")).toContainText(
+    "Act on an issue-investigate report",
+  );
+  await expect(
+    detail(page).getByRole("article", { name: "Rendered Markdown" }),
+  ).toContainText("Issue follow-up");
+  expect(await skillReads()).toEqual([
+    { id: "skill-a", file: "SKILL.md", conflictId: null },
+    { id: "skill-a", file: "SKILL.md", conflictId: null, maxBytes: null },
+  ]);
+});
+
+test("hovering a skill row reads its SKILL.md for the reader but not its local path, so opening it reads nothing again", async ({
+  page,
+}) => {
+  await skillFixture(page, { open: false });
+  const reads = () => calls(page, "inspect_resource");
+  await expect.poll(reads).toHaveLength(1);
+  await page.locator(".index-table tbody tr").first().hover();
+  await expect.poll(reads).toHaveLength(2);
+  expect(
+    (await calls(page, "resource_command")).filter(
+      (args: { action: string }) => args.action === "paths",
+    ),
+  ).toEqual([]);
+  const warmed = await reads();
+  await page.evaluate(() => {
+    (window as any).slowInspect = "SKILL.md";
+  });
+  await page.locator(".index-table tbody tr").first().click();
+  await expect(
+    detail(page).getByRole("article", { name: "Rendered Markdown" }),
+  ).toContainText("Issue follow-up");
+  await expect(detail(page).locator(".skill-content-skeleton")).toHaveCount(0);
+  expect(await reads()).toEqual(warmed);
 });
 
 test("a file that has never been read does not invent a description", async ({

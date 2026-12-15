@@ -1,15 +1,27 @@
 use crate::db::{self, Result};
+pub use orka_core::paths::is_env_path;
+use orka_core::paths::{is_os_metadata, is_os_metadata_path};
 use serde_json::{json, Value};
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},
 };
 use walkdir::WalkDir;
-pub fn is_env_path(raw: &str) -> bool {
-    raw.split(['/', '\\']).any(|part| {
-        let name = part.to_ascii_lowercase();
-        name == ".env" || name.starts_with(".env.") || name.ends_with(".env")
-    })
+/// A skill's files without operating-system metadata, which is no part of a
+/// skill. The walk of a local copy never finds it and installs skip it, so a
+/// shared revision that still holds it is compared without it.
+pub fn skill_files(files: &Value) -> Value {
+    match files.as_array() {
+        Some(files) => json!(without_os_metadata(files)),
+        None => files.clone(),
+    }
+}
+fn without_os_metadata(files: &[Value]) -> Vec<Value> {
+    files
+        .iter()
+        .filter(|file| !file["path"].as_str().is_some_and(is_os_metadata))
+        .cloned()
+        .collect()
 }
 pub fn reject_env_files(files: &[Value]) -> Result<()> {
     if files
@@ -37,6 +49,10 @@ pub fn check_skill_directory(path: &Path) -> Result<()> {
             .path()
             .strip_prefix(path)
             .map_err(|_| "Unsafe skill folder")?;
+        // No part of the skill, as thencee has it: `._.env` is no secret file.
+        if is_os_metadata_path(relative) {
+            continue;
+        }
         if is_env_path(&relative.to_string_lossy()) {
             return Err(env_file_error());
         }
@@ -44,17 +60,21 @@ pub fn check_skill_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 pub fn safe_relative(raw: &str) -> Result<PathBuf> {
-    let p = Path::new(raw);
-    if raw.is_empty()
-        || raw.contains('\\')
-        || raw.chars().any(char::is_control)
-        || p.is_absolute()
-        || p.components().any(|c| !matches!(c, Component::Normal(_)))
-    {
-        return Err("Unsafe relative path".into());
-    }
-    Ok(p.into())
+    orka_core::paths::safe_relative(raw).map_err(|error| error.to_string())
 }
+
+pub(crate) fn portable_relative(path: &Path) -> Result<String> {
+    orka_core::paths::portable_relative(path).map_err(|error| error.to_string())
+}
+
+fn blocked_directory(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    let is_link = crate::windows_platform::is_reparse_point(metadata);
+    #[cfg(unix)]
+    let is_link = metadata.file_type().is_symlink();
+    is_link || !metadata.is_dir()
+}
+
 pub fn check_existing_directory(base: &Path, target: &Path) -> Result<()> {
     if fs::symlink_metadata(base).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err("Root is a symlink".into());
@@ -67,10 +87,14 @@ pub fn check_existing_directory(base: &Path, target: &Path) -> Result<()> {
         }
         current.push(c);
         match fs::symlink_metadata(&current) {
-            Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
+            Ok(m) if blocked_directory(&m) => {
                 return Err("Directory contains symlink or file".into())
             }
-            Ok(_) => (),
+            Ok(_) => {
+                #[cfg(windows)]
+                crate::windows_platform::check_existing_name(&current)
+                    .map_err(|error| error.to_string())?;
+            }
             Err(e) => return Err(e.to_string()),
         }
     }
@@ -89,10 +113,14 @@ pub fn safe_directory(base: &Path, target: &Path) -> Result<()> {
         }
         current.push(c);
         match fs::symlink_metadata(&current) {
-            Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
+            Ok(m) if blocked_directory(&m) => {
                 return Err("Directory contains symlink or file".into())
             }
-            Ok(_) => (),
+            Ok(_) => {
+                #[cfg(windows)]
+                crate::windows_platform::check_existing_name(&current)
+                    .map_err(|error| error.to_string())?;
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 fs::create_dir(&current).map_err(|e| e.to_string())?
             }
@@ -141,13 +169,8 @@ fn capture_file(path: &Path, name: &str, skill_package: bool) -> Result<Value> {
     Ok(json!({"path":name,"hash":hash,"size":bytes.len(),"executable":executable}))
 }
 
-fn env_file_error() -> String {
-    if crate::env::enabled() {
-        "Skill sharing paused: move ENV files into an encrypted ENV set. Local files are preserved."
-    } else {
-        "Secret files cannot be included in shared content. Local files are preserved."
-    }
-    .into()
+pub(crate) fn env_file_error() -> String {
+    "Secret files cannot be included in shared content. Local files are preserved.".into()
 }
 pub fn directory(path: &Path) -> Result<Vec<Value>> {
     check_skill_directory(path)?;
@@ -168,13 +191,12 @@ pub fn directory(path: &Path) -> Result<Vec<Value>> {
         if !e.file_type().is_file() {
             continue;
         }
-        let rel = e
-            .path()
-            .strip_prefix(path)
-            .map_err(|e| e.to_string())?
-            .to_string_lossy()
-            .to_string();
-        safe_relative(&rel)?;
+        let relative = e.path().strip_prefix(path).map_err(|e| e.to_string())?;
+        // Before the name is checked, so `Icon\r` stays out too.
+        if is_os_metadata_path(relative) {
+            continue;
+        }
+        let rel = portable_relative(relative)?;
         let f = capture_file(e.path(), &rel, true)?;
         total += f["size"].as_u64().unwrap_or(0);
         if files.len() >= 200 || total > 4_000_000 || f["size"].as_u64().unwrap_or(0) > 1_000_000 {
@@ -210,8 +232,15 @@ pub fn write_file(base: &Path, path: &Path, file: &Value) -> Result<()> {
     }
     Ok(())
 }
+/// Installs a skill at `destination` with `files`, but no operating-system
+/// metadata that its revision still holds.
 pub fn install(base: &Path, destination: &Path, files: &[Value]) -> Result<()> {
     reject_env_files(files)?;
+    let files = without_os_metadata(files);
+    #[cfg(windows)]
+    if fs::symlink_metadata(destination).is_ok() {
+        return Err("Replacing an installed skill is unavailable on Windows".into());
+    }
     if destination.exists() {
         check_skill_directory(destination)?;
     }
@@ -224,34 +253,47 @@ pub fn install(base: &Path, destination: &Path, files: &[Value]) -> Result<()> {
         .prefix(".orka-stage-")
         .tempdir_in(parent)
         .map_err(|e| e.to_string())?;
-    for f in files {
+    for f in &files {
         let target = staged.path().join(safe_relative(
             f["path"].as_str().ok_or("Missing file path")?,
         )?);
         write_file(staged.path(), &target, f)?;
     }
-    if destination.exists() {
-        #[cfg(target_os = "macos")]
-        {
-            use std::{ffi::CString, os::unix::ffi::OsStrExt};
-            let from =
-                CString::new(staged.path().as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-            let to = CString::new(destination.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-            if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } != 0 {
-                return Err(std::io::Error::last_os_error().to_string());
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            return Err("Native skill installation requires macOS".into());
-        }
-    } else {
-        fs::rename(staged.path(), destination).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        crate::windows_platform::publish_new_directory(staged, destination)
+            .map_err(|error| error.to_string())
     }
-    fs::File::open(parent)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    #[cfg(unix)]
+    {
+        if destination.exists() {
+            #[cfg(target_os = "macos")]
+            {
+                use std::{ffi::CString, os::unix::ffi::OsStrExt};
+                let from = CString::new(staged.path().as_os_str().as_bytes())
+                    .map_err(|e| e.to_string())?;
+                let to =
+                    CString::new(destination.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+                if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } != 0 {
+                    return Err(std::io::Error::last_os_error().to_string());
+                }
+            }
+            #[cfg(target_os = "linux")]
+            crate::linux_platform::rename_directory(
+                staged.path(),
+                destination,
+                libc::RENAME_EXCHANGE,
+            )
+            .map_err(|error| error.to_string())?;
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            return Err("Replacing an installed skill is unavailable on this platform.".into());
+        } else {
+            fs::rename(staged.path(), destination).map_err(|e| e.to_string())?;
+        }
+        fs::File::open(parent)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| e.to_string())
+    }
 }
 
 pub fn install_mirrors(
@@ -313,8 +355,11 @@ fn recover_installation(db: &rusqlite::Connection, key: &str, journal: &Value) -
         );
         safe_directory(root, path.parent().ok_or("Missing parent")?)?;
         if path.exists() {
+            // The copies never hold the operating-system metadata these may.
             let current = json!(installed_files(path)?);
-            if current != original["files"] && current != journal["desired"] {
+            if current != skill_files(&original["files"])
+                && current != skill_files(&journal["desired"])
+            {
                 let mut resource = crate::governance::resource(
                     db,
                     journal["resourceId"].as_str().ok_or("Missing resource")?,
@@ -379,4 +424,22 @@ pub(crate) fn recover_project_installations(
         crate::sync::record_result(db, &format!("{id}:{key}"), result)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod relative_path_tests {
+    use super::*;
+
+    #[test]
+    fn local_components_use_portable_separators() {
+        let nested = Path::new("folder with space")
+            .join("nested")
+            .join("résumé.md");
+        assert_eq!(
+            portable_relative(&nested).unwrap(),
+            "folder with space/nested/résumé.md"
+        );
+        assert!(portable_relative(Path::new("")).is_err());
+        assert!(portable_relative(Path::new("../outside")).is_err());
+    }
 }

@@ -29,7 +29,7 @@ if (import.meta.env.DEV) {
     config:
       step === "setup"
         ? null
-        : { apiUrl: "https://preview.invalid", syncMinutes: 15 },
+        : { apiUrl: "https://preview.invalid", syncMinutes: 5 },
     projects: [],
     resources: [],
     bindings: [],

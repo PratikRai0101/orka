@@ -278,7 +278,6 @@ await test(
           skill: false,
           plan: false,
           session: true,
-          env: false,
         },
       };
       local

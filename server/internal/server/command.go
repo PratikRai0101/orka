@@ -45,6 +45,15 @@ func Command(ctx context.Context, args []string) error {
 			return fmt.Errorf("serve takes no arguments")
 		}
 		return run(ctx, env)
+	case "serve-hosted-mcp":
+		if Edition != "managed" || len(args) != 0 {
+			return fmt.Errorf("serve-hosted-mcp takes no arguments and requires the managed image")
+		}
+		ctx, cancel := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
+		defer cancel()
+		return runHostedMCPGateway(ctx, env)
+	case "health-monitor":
+		return runHealthMonitor(ctx, env)
 	case "healthcheck":
 		_, err := getJSON(ctx, "http://127.0.0.1:"+envOr(env, "PORT", "8080")+"/health")
 		return err
@@ -61,6 +70,11 @@ func Command(ctx context.Context, args []string) error {
 			return err
 		}
 		return checkDeployment(config, len(args) == 2 && args[1] == "--cloud")
+	case "verify-candidate":
+		if len(args) != 0 || Edition != "managed" {
+			return fmt.Errorf("verify-candidate takes no arguments and requires the managed image")
+		}
+		return verifyCandidate(ctx, env)
 	case "verify-deployment":
 		if len(args) != 1 {
 			return fmt.Errorf("usage: orka-server verify-deployment FILE")
@@ -69,7 +83,7 @@ func Command(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return verifyDeployment(ctx, "https://"+config["DOMAIN"], config["DASHBOARD_URL"])
+		return verifyDeployment(ctx, "https://"+config["DOMAIN"], config["DASHBOARD_URL"], config["ORKA_HOSTED_MCP_ENABLED"])
 	case "check-data-root":
 		if len(args) != 1 {
 			return fmt.Errorf("usage: orka-server check-data-root FILE")
@@ -127,9 +141,19 @@ func Command(ctx context.Context, args []string) error {
 				return fmt.Errorf("unknown migration option")
 			}
 		}
+		external, err := managedMigrationMode(env)
+		if err != nil {
+			return err
+		}
+		if external {
+			if len(args) != 0 {
+				return fmt.Errorf("--reset-ledger is unavailable during managed rollout")
+			}
+			return store.migrateManaged(ctx)
+		}
 		return store.Migrate(ctx, includes(args, "--reset-ledger"))
 	case "help", "--help", "-h":
-		fmt.Println("orka-server [serve|version|healthcheck|doctor|create-user|migrate|migrate-sources|prune-session-history|check-deployment|verify-deployment]")
+		fmt.Println("orka-server [serve|serve-hosted-mcp|version|healthcheck|doctor|create-user|migrate|migrate-sources|prune-session-history|check-deployment|verify-candidate|verify-deployment]")
 		return nil
 	default:
 		return fmt.Errorf("unknown command %q; run orka-server help", action)
@@ -141,6 +165,25 @@ func envOr(env map[string]string, key, def string) string {
 	}
 	return def
 }
+
+func apiPort(env map[string]string) (int, error) {
+	port, err := strconv.Atoi(envOr(env, "PORT", "8080"))
+	if err != nil || port < 1 || port > 65535 {
+		return 0, fmt.Errorf("PORT must be between 1 and 65535")
+	}
+	return port, nil
+}
+
+func managedMigrationMode(env map[string]string) (bool, error) {
+	if Edition != "managed" || env["ORKA_MANAGED_MIGRATIONS"] == "" {
+		return false, nil
+	}
+	if env["ORKA_MANAGED_MIGRATIONS"] != "external" {
+		return false, fmt.Errorf("ORKA_MANAGED_MIGRATIONS must be external or unset")
+	}
+	return true, nil
+}
+
 func run(parent context.Context, env map[string]string) error {
 	ctx, cancel := signal.NotifyContext(parent, syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
@@ -152,6 +195,10 @@ func run(parent context.Context, env map[string]string) error {
 	env = cloneStrings(env)
 	if Edition == "oss" {
 		env["DEPLOYMENT_MODE"] = "self-hosted"
+	}
+	externalMigrations, err := managedMigrationMode(env)
+	if err != nil {
+		return err
 	}
 	settings, err := SettingsFromEnv(env, Edition == "managed")
 	if err != nil {
@@ -167,7 +214,12 @@ func run(parent context.Context, env map[string]string) error {
 	}
 	defer store.Pool.Close()
 	store.Resolver = memory
-	if err = store.Migrate(ctx, false); err != nil {
+	if externalMigrations {
+		err = store.checkManagedMigrations(ctx)
+	} else {
+		err = store.Migrate(ctx, false)
+	}
+	if err != nil {
 		return err
 	}
 	github, err := GitHubSettingsFromEnv(env)
@@ -176,26 +228,79 @@ func run(parent context.Context, env map[string]string) error {
 	}
 	api := NewAPI(store, settings, env["AUTH_URL"])
 	api.Repositories = &GitHub{Store: store, Settings: github}
-	port, err := strconv.Atoi(envOr(env, "PORT", "8080"))
-	if err != nil || port < 1 || port > 65535 {
-		return fmt.Errorf("PORT must be between 1 and 65535")
+	if settings.Mode == "cloud" {
+		analytics, err := postHogSettings(env)
+		if err != nil {
+			log.Printf("product_analytics_disabled: %s", err)
+		} else {
+			api.analytics = newProductAnalytics(analytics)
+			store.analytics = api.analytics
+			if api.analytics != nil {
+				go api.analytics.run(ctx)
+			}
+		}
+		if settings.blobLinkKey == nil {
+			log.Print("blob_links_disabled: signed blob links are off until ORKA_BLOB_LINK_KEY is set")
+		}
+	}
+	port, err := apiPort(env)
+	if err != nil {
+		return err
 	}
 	listener, err := net.Listen("tcp", net.JoinHostPort("0.0.0.0", strconv.Itoa(port)))
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	server := &http.Server{Handler: api, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
+	handler, err := startHealthTraffic(ctx, api, env)
+	if err != nil {
+		return err
+	}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
+	publicationStopped := make(chan struct{})
+	go func() {
+		defer close(publicationStopped)
+		if len(settings.desktopUpdateKey) > 0 {
+			worker := desktopPublicationWorker{
+				store: store, client: desktopUpdateHTTPClient(),
+				key: settings.desktopUpdateKey, token: settings.desktopUpdateActionsToken,
+			}
+			worker.run(ctx)
+		}
+	}()
+	intakeStopped := make(chan struct{})
+	go func() {
+		defer close(intakeStopped)
+		intakeContext := ctx
+		if settings.teamCompactSessions {
+			intakeContext = teamCompactSessionContext(ctx)
+		}
+		store.workIntake(intakeContext)
+	}()
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
 		timer := time.NewTicker(time.Minute)
 		defer timer.Stop()
 		retentionCursor := ""
+		var handoffCursor handoffCleanupCursor
 		purger := ProjectPurger{Store: store}
 		for {
 			purger.Tick(ctx)
+			store.resourceRetentionTick(ctx)
 			store.cleanupBlobs(ctx)
+			handoffCursor = store.cleanupHandoffs(ctx, handoffCursor)
+			if err := store.cleanupSyncRequests(ctx); err != nil {
+				log.Print("sync_request_cleanup_pending")
+			}
+			if err := store.cleanupIntake(ctx); err != nil {
+				log.Print("intake_cleanup_pending")
+			}
+			if settings.Mode == "cloud" || settings.hostedMCP != nil {
+				if err := store.cleanupHostedMCP(ctx); err != nil {
+					log.Print("hosted_mcp_cleanup_pending")
+				}
+			}
 			stats, err := store.pruneSessionHistoryBatch(ctx, true, retentionCursor)
 			if err != nil {
 				log.Print("session_retention_cleanup_pending")
@@ -221,13 +326,31 @@ func run(parent context.Context, env map[string]string) error {
 		defer c()
 		if err := server.Shutdown(shutdown); err != nil {
 			_ = server.Close()
+			return
 		}
+		// A successful drain means no handler can start another welcome.
+		// Each send has its own ten-second deadline.
+		api.welcomes.Wait()
 	}()
+	if memory.shadowEnabled {
+		// Finish HTTP shutdown before cancelling the observer so the last committed
+		// requests are counted. Cancellation also stops an in-flight provider call.
+		shadowContext, stopShadow := context.WithCancel(context.WithoutCancel(ctx))
+		shadowStopped := make(chan struct{})
+		store.memoryShadow = newMemoryShadow(memory.Shadow())
+		go func() {
+			defer close(shadowStopped)
+			store.memoryShadow.run(shadowContext)
+		}()
+		defer func() { stopShadow(); <-shadowStopped }()
+	}
 	log.Printf("orka_server_ready edition=%s port=%d", Edition, port)
 	err = server.Serve(listener)
 	cancel()
 	<-shutdownDone
 	<-stopped
+	<-publicationStopped
+	<-intakeStopped
 	if err == http.ErrServerClosed {
 		return nil
 	}
@@ -242,7 +365,11 @@ func memorySettings(env map[string]string) (*JevResolver, error) {
 	if key == "" {
 		key = trim(env["TYPESAFE_API_KEY"])
 	}
-	return &JevResolver{Enabled: enabled == "true", APIKey: key}, nil
+	shadow := envOr(env, "MEMORY_JEV_SHADOW_ENABLED", "false")
+	if shadow != "true" && shadow != "false" {
+		return nil, fmt.Errorf("MEMORY_JEV_SHADOW_ENABLED must be true or false")
+	}
+	return &JevResolver{Enabled: enabled == "true", APIKey: key, shadowEnabled: shadow == "true" && enabled == "true" && key != ""}, nil
 }
 func getJSON(ctx context.Context, endpoint string) (any, error) {
 	response, err := requestHTTP(ctx, "GET", endpoint, nil, nil, 15*time.Second)
@@ -327,6 +454,12 @@ func checkDeployment(env map[string]string, cloud bool) error {
 	env["PUBLIC_URL"] = "https://" + domain
 	cloud = cloud || env["DEPLOYMENT_MODE"] == "cloud"
 	if cloud {
+		if _, err := postHogSettings(env); err != nil {
+			return err
+		}
+		if err := checkHealthConfig(env); err != nil {
+			return err
+		}
 		env["DEPLOYMENT_MODE"] = "cloud"
 		env["GITHUB_ENABLED"] = "true"
 		env["MAGIC_LINK_ENABLED"] = "true"
@@ -360,22 +493,48 @@ func checkDeployment(env map[string]string, cloud bool) error {
 	fmt.Printf("Configuration valid for %s. Provider credentials and sender verification still require a live sign-in smoke test.\nGitHub callback: %s/auth/callback\nDesktop redirect: orka://auth/callback\n", settings.Mode, settings.browserURL())
 	return nil
 }
-func verifyDeployment(ctx context.Context, origin, dashboard string) error {
+func verifyManagedCapabilities(ctx context.Context, origin, dashboard, hostedMCP string) error {
+	if _, err := getJSON(ctx, origin+"/health"); err != nil {
+		return err
+	}
+	instance, err := getJSON(ctx, origin+"/v2/instance")
+	if err != nil {
+		return err
+	}
+	auth := field(instance, "auth")
+	if number(field(instance, "version")) != 1 || text(field(instance, "mode")) != "cloud" || !flag(field(auth, "github")) || !flag(field(auth, "magicLink")) {
+		return fmt.Errorf("managed auth capabilities check failed")
+	}
+	if dashboard != "" && text(field(auth, "browserOrigin")) != dashboard {
+		return fmt.Errorf("managed dashboard origin was not advertised")
+	}
+	if hostedMCP != "" && (number(field(instance, "hostedMcp")) == 1) != (hostedMCP == "true") {
+		return fmt.Errorf("managed Hosted MCP capability does not match the deployment configuration")
+	}
+	if hostedMCP == "true" {
+		if metadata, err := getJSON(ctx, origin+hostedMCPResourceMetadata); err != nil || text(field(metadata, "resource")) == "" {
+			return fmt.Errorf("Hosted MCP OAuth resource metadata is unavailable")
+		}
+	}
+	return nil
+}
+
+func verifyCandidate(ctx context.Context, env map[string]string) error {
+	port, err := apiPort(env)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return verifyManagedCapabilities(ctx, "http://127.0.0.1:"+strconv.Itoa(port), env["DASHBOARD_URL"], env["ORKA_HOSTED_MCP_ENABLED"])
+}
+
+func verifyDeployment(ctx context.Context, origin, dashboard, hostedMCP string) error {
 	return retry(ctx, 6, 5*time.Second, func() error {
-		if _, err := getJSON(ctx, origin+"/health"); err != nil {
+		if err := verifyManagedCapabilities(ctx, origin, dashboard, hostedMCP); err != nil {
 			return err
-		}
-		v, err := getJSON(ctx, origin+"/v2/instance")
-		if err != nil {
-			return err
-		}
-		if number(field(v, "version")) != 1 || text(field(v, "mode")) != "cloud" || !flag(field(field(v, "auth"), "github")) || !flag(field(field(v, "auth"), "magicLink")) {
-			return fmt.Errorf("managed auth capabilities check failed")
 		}
 		if dashboard != "" {
-			if text(field(field(v, "auth"), "browserOrigin")) != dashboard {
-				return fmt.Errorf("managed dashboard origin was not advertised")
-			}
 			if health, err := getJSON(ctx, dashboard+"/health"); err != nil || !flag(field(health, "ok")) {
 				return fmt.Errorf("public dashboard health check failed")
 			}

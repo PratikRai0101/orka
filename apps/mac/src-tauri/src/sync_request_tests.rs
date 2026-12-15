@@ -55,7 +55,12 @@ fn a_stopped_registered_worker_leaves_one_scoped_retry_and_tells_the_user_how_to
     db::set(&f.db, "background", &json!(true)).unwrap();
     assert!(!db::daemon_running().unwrap());
     let error = crate::commands::rescan_project(project.into()).unwrap_err();
-    assert!(error.contains("Allow Orka in macOS Login Items"), "{error}");
+    let recovery_hint = if cfg!(target_os = "macos") {
+        "Allow Orka in macOS Login Items"
+    } else {
+        "Turn off background sync in Settings"
+    };
+    assert!(error.contains(recovery_hint), "{error}");
     let jobs = queue(&f);
     assert_eq!(jobs.len(), 1);
     assert_user(&jobs[0], project, "retry");

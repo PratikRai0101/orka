@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { detailGalleryFixture } from "./fixtures/detail-gallery.js";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
 import { startupFixture } from "./fixtures/startup.js";
@@ -27,17 +27,17 @@ function removeNewerApis(page: Page, bridgeUsesStructuredClone = false) {
   }, bridgeUsesStructuredClone);
 }
 
-test("startup reaches the welcome screen on the macOS 12.0 API baseline", async ({
+test("startup reaches sign-in on the macOS 12.0 API baseline", async ({
   page,
 }) => {
   await removeNewerApis(page);
   await startupFixture(page);
   expect(await page.evaluate(() => typeof [].at)).toBe("undefined");
   await expect(
-    page.getByRole("button", { name: "Sign In", exact: true }),
+    page.getByRole("button", { name: "Continue with email" }),
   ).toBeEnabled();
   await expect(
-    page.getByRole("heading", { name: "Get started with Orka" }),
+    page.getByRole("heading", { name: "Sign in to Thencee" }),
   ).toBeVisible();
 });
 

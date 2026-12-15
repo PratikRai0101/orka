@@ -1,6 +1,4 @@
 import React from "react";
-import { isTauri } from "@tauri-apps/api/core";
-import { invoke } from "../platform/product-command.js";
 import Markdown, { type Components } from "react-markdown";
 import { diffLines } from "diff";
 import type { Inspection } from "../../types.js";
@@ -15,7 +13,7 @@ import {
   markdownRemarkPlugins,
 } from "./markdown-blocks.js";
 import { LoadingRegion } from "../ui/loading-region.js";
-import { useToasts } from "../ui/toasts.js";
+import { WebLink } from "../ui/web-link.js";
 
 const sampleInspection: Inspection = {
   content:
@@ -23,37 +21,6 @@ const sampleInspection: Inspection = {
   previous: "Earlier project notes",
   paths: [],
 };
-
-function MarkdownWebLink({
-  href,
-  children,
-}: {
-  href: string;
-  children: React.ReactNode;
-}) {
-  const { notify } = useToasts();
-  const open = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    if (event.button > 1 || !isTauri()) return;
-    event.preventDefault();
-    void invoke("open_web_link", { url: href }).catch(() =>
-      notify({
-        kind: "error",
-        title: "Couldn’t open the link in your browser.",
-      }),
-    );
-  };
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={open}
-      onAuxClick={open}
-    >
-      {children}
-    </a>
-  );
-}
 
 export const markdownComponents: Components = {
   aside: MarkdownCallout,
@@ -67,12 +34,7 @@ export const markdownComponents: Components = {
       )}
     </li>
   ),
-  a: ({ href, children }) =>
-    href && /^https?:\/\//i.test(href) ? (
-      <MarkdownWebLink href={href}>{children}</MarkdownWebLink>
-    ) : (
-      <span title={href}>{children}</span>
-    ),
+  a: WebLink,
   img: ({ alt }) => (
     <span className="markdown-image-note">
       Image: {alt || "Untitled image"}

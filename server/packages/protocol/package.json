@@ -1,6 +1,6 @@
 {
   "name": "@portable/protocol",
-  "version": "0.7.4",
+  "version": "0.7.36",
   "type": "module",
   "exports": {
     ".": "./dist/index.js",

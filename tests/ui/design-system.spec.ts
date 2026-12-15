@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test.js";
 
 test("a primary button has distinct press feedback with reduced motion", async ({
   page,

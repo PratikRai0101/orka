@@ -5,12 +5,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Pool } from "pg";
-import { change, type EnvVersion, type Resource } from "@portable/protocol";
+import { change, type Resource } from "@portable/protocol";
 import { Store } from "./bridge/store.js";
 import { Blobs, bytesHash } from "./fixtures/blobs.js";
 import { createApi } from "./bridge/main.js";
 import { authSettings } from "./bridge/auth.js";
-import { identity, version } from "./fixtures/env-fixtures.js";
 
 for (const mode of ["cloud", "self-hosted"] as const)
   await test(`source removal preserves shared history and prevents reconnection (${mode})`, async () => {
@@ -97,37 +96,6 @@ for (const mode of ["cloud", "self-hosted"] as const)
         });
       const first = upload(sources[0].id);
       assert.equal((await api("/v2/sync/push", first)).status, 200);
-      const envAuthor = identity(owner);
-      const envCall = (operation: string, input: unknown) => {
-        const call = {
-          format: 1,
-          deviceId: envAuthor.device.id,
-          time: Date.now(),
-          nonce: randomUUID(),
-          operation,
-          input,
-        };
-        return api("/v2/env/action", {
-          call,
-          signature: envAuthor.signature(call),
-        });
-      };
-      const envMutate = (
-        next: EnvVersion,
-        previous?: EnvVersion,
-        requestId = randomUUID(),
-      ) =>
-        envCall("mutate", {
-          requestId,
-          expectedRevision: previous?.manifest.revision ?? 0,
-          expectedAccessRevision: previous?.manifest.accessRevision ?? 0,
-          version: next,
-        });
-      assert.equal((await envCall("enroll", envAuthor.device)).status, 200);
-      const firstEnv = version(envAuthor, project, { sourceId: sources[0].id });
-      const envRequestId = randomUUID();
-      const envCreated = await envMutate(firstEnv, undefined, envRequestId);
-      assert.equal(envCreated.status, 200);
       await pool.query(
         "insert into orka.source_repositories values($1,$2,$3,1)",
         [
@@ -172,9 +140,6 @@ for (const mode of ["cloud", "self-hosted"] as const)
         (await api("/v2/projects/sources/remove", remove)).value,
         removed.value,
       );
-      const envReplay = await envMutate(firstEnv, undefined, envRequestId);
-      assert.equal(envReplay.status, 200);
-      assert.deepEqual(envReplay.value, envCreated.value);
       const catalog = (await api("/v2/projects", undefined, member)).value;
       const source = catalog
         .find((item: { id: string }) => item.id === project)
@@ -244,20 +209,6 @@ for (const mode of ["cloud", "self-hosted"] as const)
       assert.equal(
         (await api("/v2/sync/push", upload(sources[0].id))).status,
         409,
-      );
-      assert.equal(
-        (await envMutate(version(envAuthor, project, {}, firstEnv), firstEnv))
-          .status,
-        409,
-      );
-      assert.equal(
-        (
-          await envCall("read", {
-            projectId: project,
-            setId: firstEnv.manifest.setId,
-          })
-        ).status,
-        200,
       );
       assert.equal((await api("/v2/sync/push", first)).status, 200);
       assert.equal(
