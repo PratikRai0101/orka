@@ -96,6 +96,8 @@ export async function settingsFixture(
     pluginUpdateStatusDelay?: number;
     pluginAccount?: PluginAccount | null;
     deferPluginChecks?: boolean;
+    /** Holds member list answers until the test calls `settingsControls.finishCatalog()`. */
+    deferCatalog?: boolean;
     pluginSessionCount?: number;
     pluginUpdates?: {
       status: PluginUpdateStatus;
@@ -509,6 +511,12 @@ export async function settingsFixture(
       deferPluginCheck("connection");
       deferPluginCheck("plugins");
     }
+    let finishCatalog = () => {};
+    const pendingCatalog = options.deferCatalog
+      ? new Promise<void>((resolve) => {
+          finishCatalog = resolve;
+        })
+      : undefined;
     const controls = {
       codexTrust: options.codexTrust,
       restoreError: options.restoreError ?? "",
@@ -558,6 +566,7 @@ export async function settingsFixture(
         finishPluginChecks.delete(check);
         pluginChecks.delete(check);
       },
+      finishCatalog,
       handoffs: Array.isArray(options.handoffs)
         ? clone(options.handoffs)
         : options.handoffs === "empty"
@@ -1201,6 +1210,7 @@ export async function settingsFixture(
                 result.rolePolicies.member.memory = "none";
               }
               await wait(controls.delay);
+              await pendingCatalog;
               if (controls.failRefresh) throw new Error("Members unavailable");
               return result;
             }

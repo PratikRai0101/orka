@@ -1946,7 +1946,10 @@ test("slow loading stays inert, announces once, permits navigation, and ignores 
   page,
 }, info) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const settings = await settingsFixture(page, { delay: 9000 });
+  // The app asks for the member list when the project loads, and Members
+  // waits on that request. Hold its answer rather than delaying it: a delay
+  // starts before Members opens, so its answer can come before the notice.
+  const settings = await settingsFixture(page, { deferCatalog: true });
   await button(settings, "Members").click();
   await expect(settings.getByRole("status")).toHaveText("Loading members…");
   await expect(button(settings, "Invite member")).toHaveCount(0);
@@ -1966,7 +1969,12 @@ test("slow loading stays inert, announces once, permits navigation, and ignores 
   await expect(
     settings.getByRole("textbox", { name: "Project name", exact: true }),
   ).toBeEditable();
-  await page.waitForTimeout(1100);
+  await page.evaluate(() => (window as any).settingsControls.finishCatalog());
+  // The query notifies the app in a timer after the answer. Two timers later,
+  // the app has rendered whatever the late answer changes.
+  await page.evaluate(
+    () => new Promise((resolve) => setTimeout(() => setTimeout(resolve))),
+  );
   await expect(
     settings.getByRole("heading", { name: "General", exact: true }),
   ).toBeVisible();
