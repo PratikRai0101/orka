@@ -56,7 +56,7 @@
   },
   {
     "name": "list_projects",
-    "description": "List the signed-in user's active Orka projects. Choose the correct project before reading context or teammate sessions.",
+    "description": "List the signed-in user's active Orka projects with the user's knowledge role in each: a contributor publishes to the team, a consumer only reads, and null means the project has not converted to knowledge roles. Choose the correct project before reading context or teammate sessions.",
     "scope": "orka.read",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -352,9 +352,7 @@
       },
       "required": [
         "projectId",
-        "goal",
-        "sessionIds",
-        "resourceIds"
+        "goal"
       ],
       "additionalProperties": false
     }

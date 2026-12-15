@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
+  appendFile,
   copyFile,
   mkdir,
   mkdtemp,
@@ -11,6 +12,7 @@ import {
   rename,
   rm,
   stat,
+  writeFile,
 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,27 +21,13 @@ import { parseEnv } from "node:util";
 import { legacyMigrationNames } from "../bridge/migrations.js";
 
 const source = resolve(process.argv[2] ?? ".");
+const expectedMigrationLedger = (
+  await readdir(join(source, "packages/server-core/migrations"))
+)
+  .filter((name) => name.endsWith(".sql"))
+  .sort()
+  .join("\n");
 const temporary = await mkdtemp(join(tmpdir(), "orka-readme-e2e-"));
-const expectedMigrations = [
-  "001_initial.sql",
-  "002_github_repositories.sql",
-  "003_email_invitations.sql",
-  "004_mcp_operations.sql",
-  "005_source_removal.sql",
-  "006_github_authorization_completion.sql",
-  "007_session_retention.sql",
-  "008_project_soft_delete.sql",
-  "009_project_tombstones.sql",
-  "010_unscored_memory_holds.sql",
-  "015_source_remote_key.sql",
-  "027_source_merge.sql",
-  "029_inbox.sql",
-  "030_inbox_message_metadata.sql",
-  "031_inbox_replies.sql",
-  "032_inbox_source_agent.sql",
-  "033_inbox_agent_identity.sql",
-  "035_feedback.sql",
-].join("\n");
 const installation = join(temporary, "server");
 const recovery = join(temporary, "recovery");
 const operatorImage = process.env.ORKA_TEST_OPERATOR_IMAGE;
@@ -146,6 +134,158 @@ const login = async (origin: string, account: Account) =>
       password: account.password,
     })
   ).json()) as Session;
+
+// The consent page is a browser form. Redirects stay unfollowed to read them.
+async function browser(
+  origin: string,
+  path: string,
+  form?: [string, string][],
+  cookie = "",
+) {
+  return fetch(origin + path, {
+    method: form ? "POST" : "GET",
+    redirect: "manual",
+    headers: {
+      Origin: origin,
+      Connection: "close",
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
+    body: form ? new URLSearchParams(form) : undefined,
+    signal: AbortSignal.timeout(15000),
+  });
+}
+
+// Connects an agent through Hosted MCP's built-in consent page, approving the
+// preselected access, and returns a function that calls a tool.
+async function connectAgent(
+  origin: string,
+  account: Account,
+  callback: string,
+) {
+  const { client_id: client } = (await (
+    await api(
+      origin,
+      "/hosted-mcp/oauth/register",
+      {
+        client_name: "README agent",
+        redirect_uris: [callback],
+        token_endpoint_auth_method: "none",
+      },
+      undefined,
+      201,
+    )
+  ).json()) as { client_id: string };
+  const verifier = randomBytes(32).toString("base64url");
+  const resource = origin + "/mcp/hosted";
+  const authorization = await browser(
+    origin,
+    "/hosted-mcp/oauth/authorize?" +
+      new URLSearchParams({
+        client_id: client,
+        redirect_uri: callback,
+        response_type: "code",
+        resource,
+        state: "readme",
+        code_challenge_method: "S256",
+        code_challenge: createHash("sha256")
+          .update(verifier)
+          .digest("base64url"),
+      }),
+  );
+  assert.equal(authorization.status, 303);
+  const transaction = new URL(
+    authorization.headers.get("location") ?? "",
+  ).searchParams.get("transaction");
+  assert.ok(transaction);
+  const signIn = await browser(origin, "/hosted-mcp/consent", [
+    ["transaction", transaction],
+    ["action", "signin"],
+    ["email", account.email],
+    ["password", account.password],
+  ]);
+  assert.equal(signIn.status, 303);
+  const cookie = signIn.headers
+    .getSetCookie()
+    .map((line) => line.split(";")[0])
+    .join("; ");
+  const page = await (
+    await browser(
+      origin,
+      `/hosted-mcp/consent?transaction=${transaction}`,
+      undefined,
+      cookie,
+    )
+  ).text();
+  const proof = /name="proof" value="([^"]+)"/.exec(page)?.[1];
+  assert.ok(proof, "The consent page must ask for approval");
+  const approval: [string, string][] = [
+    ["transaction", transaction],
+    ["proof", proof],
+    ["action", "approve"],
+  ];
+  for (const [, name, value] of page.matchAll(
+    /<input type="checkbox" name="([^"]+)" value="([^"]+)" checked>/g,
+  ))
+    approval.push([name, value]);
+  assert.ok(
+    approval.some(([name]) => name === "personalCloud"),
+    "Consent must preselect the account's Only me items",
+  );
+  const approved = await browser(
+    origin,
+    "/hosted-mcp/consent",
+    approval,
+    cookie,
+  );
+  assert.equal(approved.status, 303);
+  const code = new URL(approved.headers.get("location") ?? "").searchParams.get(
+    "code",
+  );
+  assert.ok(code);
+  const exchange = await fetch(origin + "/hosted-mcp/oauth/token", {
+    method: "POST",
+    headers: { Connection: "close" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      client_id: client,
+      resource,
+      code,
+      code_verifier: verifier,
+      redirect_uri: callback,
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+  assert.equal(exchange.status, 200);
+  const { access_token: access } = (await exchange.json()) as {
+    access_token: string;
+  };
+  return async (name: string, args: Record<string, unknown>) => {
+    const response = await fetch(resource, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${access}`,
+        Connection: "close",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    assert.equal(response.status, 200);
+    const reply = (await response.json()) as {
+      result?: { isError?: boolean; structuredContent?: unknown };
+    };
+    assert.ok(
+      reply.result && !reply.result.isError,
+      `${name} failed: ${JSON.stringify(reply)}`,
+    );
+    return reply.result.structuredContent as Record<string, unknown>;
+  };
+}
 
 try {
   try {
@@ -260,7 +400,7 @@ try {
     );
   helper(installation, "status");
   helper(installation, "doctor");
-  assert.equal(migrationLedger(installation), expectedMigrations);
+  assert.equal(migrationLedger(installation), expectedMigrationLedger);
   console.log(
     "Fresh setup, repeated setup, port changes and diagnostics passed.",
   );
@@ -286,6 +426,7 @@ try {
   assert.equal(instance.auth.magicLink, false);
   await api(origin, "/v2/projects", undefined, undefined, 401);
   await api(origin, "/auth/admin/users", {}, undefined, 404);
+  await api(origin, "/v2/desktop-updates", undefined, undefined, 404);
   const project = (await (
     await api(
       origin,
@@ -296,31 +437,12 @@ try {
   ).json()) as { id: string };
   const pullPath = `/v2/sync/pull?projectId=${project.id}&cursor=0&governance=1`;
   await api(origin, pullPath, undefined, member.access_token, 403);
-  const capabilities = await (
-    await api(
-      origin,
-      "/v2/projects/capabilities",
-      undefined,
-      session.access_token,
-    )
-  ).json();
-  assert.equal(capabilities.sourceRemoteKey, 1);
-  assert.equal(capabilities.sourceRepositoryRecovery, undefined);
   const sourceId = randomUUID(),
     deviceId = randomUUID();
-  const remoteKey = createHash("sha256")
-    .update("orka-remote-v1:github.com/example/desktop")
-    .digest("hex");
   await api(
     origin,
     "/v2/projects/sources",
     { projectId: project.id, sources: [{ id: sourceId, name: "example" }] },
-    session.access_token,
-  );
-  await api(
-    origin,
-    "/v2/projects/action",
-    { action: "set-source-remote", projectId: project.id, sourceId, remoteKey },
     session.access_token,
   );
   await api(
@@ -386,18 +508,6 @@ try {
   ).json()) as { token: string };
   await api(origin, "/v2/join", { token: invite.token }, member.access_token);
   const verifyContent = async (base: string, token: string) => {
-    const catalog = (await (
-      await api(base, "/v2/projects", undefined, token)
-    ).json()) as {
-      id: string;
-      sources: { id: string; remoteKey?: string }[];
-    }[];
-    assert.equal(
-      catalog
-        .find((row) => row.id === project.id)
-        ?.sources.find((source) => source.id === sourceId)?.remoteKey,
-      remoteKey,
-    );
     const pulled = (await (
       await api(base, pullPath, undefined, token)
     ).json()) as { events: { resource: { resourceId: string } }[] };
@@ -420,6 +530,36 @@ try {
   console.log(
     "Two-account sign-in, invitation, governed sync and blob isolation passed.",
   );
+  // The member downloads through a signed link, without a header. The API
+  // signs with a key of its own, so the cold restart below ends the link.
+  const fetchLink = (url: string) =>
+    fetch(url, {
+      headers: { Connection: "close" },
+      signal: AbortSignal.timeout(15000),
+    });
+  const { blobLinks } = (await (await api(origin, "/v2/instance")).json()) as {
+    blobLinks?: number;
+  };
+  assert.equal(blobLinks, 1);
+  const signed = (await (
+    await api(
+      origin,
+      "/v2/blobs/links",
+      { projectId: project.id, hashes: [hash] },
+      member.access_token,
+    )
+  ).json()) as { links: { url: string }[]; missing: string[] };
+  assert.deepEqual(signed.missing, []);
+  const memberLink = signed.links[0].url;
+  const download = await fetchLink(memberLink);
+  assert.equal(download.status, 200);
+  assert.equal(await download.text(), text);
+  // The cold restart below turns on Hosted MCP.
+  const callback = "http://127.0.0.1:9/callback";
+  await appendFile(
+    envPath,
+    `\nORKA_HOSTED_MCP_ENABLED=true\nORKA_HOSTED_MCP_REDIRECT_URIS=${callback}\n`,
+  );
   helper(installation, "stop");
   helper(installation, "start");
   const refreshed = (await (
@@ -430,6 +570,56 @@ try {
   await verifyContent(origin, refreshed.access_token);
   console.log(
     "Cold restart, session refresh and persisted shared content passed.",
+  );
+  assert.equal((await fetchLink(memberLink)).status, 403);
+
+  const capabilities = (await (
+    await api(origin, "/v2/instance")
+  ).json()) as Record<string, unknown>;
+  for (const capability of [
+    "privateCloud",
+    "oneSpace",
+    "itemCapture",
+    "teamCompactSessions",
+    "hostedMcp",
+  ])
+    assert.equal(capabilities[capability], 1, `${capability} is missing`);
+  const onlyMe = {
+    id: randomUUID(),
+    kind: "memory",
+    title: "Release checklist",
+    projectId: project.id,
+    content: { text: "Check the release notes before tagging.\n" },
+  };
+  const saved = (await (
+    await api(origin, "/v2/cloud/private-items", onlyMe, refreshed.access_token)
+  ).json()) as { revision: number };
+  const tool = await connectAgent(origin, owner, callback);
+  const listed = (await tool("search_resources", { projectId: project.id }))
+    .items as { id: string; audience: string }[];
+  assert.deepEqual(
+    listed.map(({ id, audience }) => [id, audience]).sort(),
+    [
+      [change.resource.resourceId, "team"],
+      [onlyMe.id, "personal"],
+    ].sort(),
+  );
+  const read = await tool("read_project_resource", {
+    audience: "personal",
+    resourceId: onlyMe.id,
+    expectedRevision: saved.revision,
+  });
+  assert.equal(read.text, onlyMe.content.text);
+  assert.equal(read.audience, "personal");
+  const verifyOnlyMe = async (base: string, token: string) => {
+    const item = (await (
+      await api(base, `/v2/cloud/private-items/${onlyMe.id}`, undefined, token)
+    ).json()) as { content: { text: string }; projectId: string };
+    assert.equal(item.content.text, onlyMe.content.text);
+    assert.equal(item.projectId, project.id);
+  };
+  console.log(
+    "Hosted MCP listed the team's item and the owner's Only me item together and read the Only me item.",
   );
   const backup = join(temporary, "verified-backup");
   helper(installation, "backup", backup);
@@ -449,9 +639,115 @@ try {
     "delete from orka.schema_migrations; insert into orka.schema_migrations(name) values " +
       legacyMigrationNames.map((name) => `('${name}')`).join(","),
   ]);
+  // An upgrade loads the release's Caddyfile into a running Caddy without
+  // restarting it. Run Caddy for this installation on the previous release's
+  // Caddyfile, which had no log filter. Git and tar replace a file with a new
+  // one, which a running container's bind mount doesn't show.
+  const caddyfile = join(installation, "deploy/ec2/Caddyfile");
+  const released = await readFile(caddyfile, "utf8");
+  const previous = released.replace(/^\{\n[\s\S]*?^\}\n\n/m, "");
+  assert.ok(!previous.includes("log {") && previous.includes("reverse_proxy"));
+  // Releases 0.7.22 to 0.7.33 shipped that file unchanged, so an archive
+  // installation's upgrade may replace it.
+  assert.ok(
+    (await readFile(caddyfile + ".shipped", "utf8"))
+      .split("\n")
+      .includes(createHash("sha256").update(previous).digest("hex")),
+    "The previous release's Caddyfile must be listed as shipped",
+  );
+  const replaceCaddyfile = async (content: string) => {
+    await writeFile(caddyfile + ".next", content);
+    await rename(caddyfile + ".next", caddyfile);
+  };
+  await replaceCaddyfile(previous);
+  const caddyPort = await availablePort();
+  const caddyOverride = join(temporary, "caddy.yml");
+  await writeFile(
+    caddyOverride,
+    `services:\n  caddy:\n    environment:\n      DOMAIN: http://127.0.0.1\n    ports: !override ["127.0.0.1:${caddyPort}:80"]\n    healthcheck:\n      interval: 1s\n`,
+  );
+  const composeFiles = (
+    parseEnv(await readFile(envPath, "utf8")).COMPOSE_FILE ?? ""
+  )
+    .split(":")
+    .flatMap((file) => ["-f", file]);
+  compose(installation, [
+    ...composeFiles,
+    "-f",
+    caddyOverride,
+    "up",
+    "-d",
+    "--no-deps",
+    "--wait",
+    "caddy",
+  ]);
+  const caddy = compose(installation, ["ps", "-q", "caddy"]).trim();
+  const caddyStarted = () =>
+    run(installation, "docker", [
+      "inspect",
+      "--format",
+      "{{.State.StartedAt}}",
+      caddy,
+    ]).trim();
+  const caddyLogging = () =>
+    compose(installation, [
+      "exec",
+      "-T",
+      "caddy",
+      "wget",
+      "-q",
+      "-O",
+      "-",
+      "http://127.0.0.1:2019/config/logging",
+    ]).trim();
+  const started = caddyStarted();
+  assert.equal(caddyLogging(), "null");
+  assert.equal(
+    (await fetch(`http://127.0.0.1:${caddyPort}/health`)).status,
+    200,
+  );
+  // A checkout pulls the new file first. An archive installation keeps its
+  // old one, and the upgrade takes the new one from the image.
+  if (!operatorImage) await replaceCaddyfile(released);
   helper(installation, "upgrade", "--reset-ledger");
-  assert.equal(migrationLedger(installation), expectedMigrations);
+  assert.equal(migrationLedger(installation), expectedMigrationLedger);
   await verifyContent(origin, (await login(origin, owner)).access_token);
+  await verifyOnlyMe(origin, (await login(origin, owner)).access_token);
+  assert.equal(await readFile(caddyfile, "utf8"), released);
+  assert.ok(
+    !(await readdir(join(installation, "deploy/ec2"))).includes(
+      "Caddyfile.new",
+    ),
+    "An unchanged Caddyfile needs no Caddyfile.new",
+  );
+  if (operatorImage) {
+    // A later image-only upgrade knows this file from the image's list of
+    // shipped Caddyfiles, or from upgrade's record of what it installed.
+    assert.equal(
+      run(installation, "docker", [
+        "run",
+        "--rm",
+        "--entrypoint",
+        "cat",
+        operatorImage,
+        "/usr/share/orka/Caddyfile.shipped",
+      ]),
+      await readFile(caddyfile + ".shipped", "utf8"),
+    );
+    assert.equal(
+      await readFile(
+        join(installation, ".runtime/installed-caddyfile.sha256"),
+        "utf8",
+      ),
+      createHash("sha256").update(released).digest("hex") + "\n",
+    );
+  }
+  assert.match(caddyLogging(), /"value":"\/join\/REDACTED"/);
+  assert.equal(caddyStarted(), started, "The upgrade restarted Caddy");
+  assert.equal(
+    (await fetch(`http://127.0.0.1:${caddyPort}/health`)).status,
+    200,
+  );
   console.log(
     "README setup, repeated setup, credentials, teammate join, real sync, cold restart, verified backup and upgrade passed.",
   );
@@ -478,7 +774,7 @@ try {
     "--port",
     String(recoveryPort),
   );
-  assert.equal(migrationLedger(recovery), expectedMigrations);
+  assert.equal(migrationLedger(recovery), expectedMigrationLedger);
   const recoveredOrigin = `http://127.0.0.1:${recoveryPort}`;
   await verifyContent(
     recoveredOrigin,
@@ -488,8 +784,19 @@ try {
     recoveredOrigin,
     (await login(recoveredOrigin, teammate)).access_token,
   );
+  await verifyOnlyMe(
+    recoveredOrigin,
+    (await login(recoveredOrigin, owner)).access_token,
+  );
+  await api(
+    recoveredOrigin,
+    `/v2/cloud/private-items/${onlyMe.id}`,
+    undefined,
+    (await login(recoveredOrigin, teammate)).access_token,
+    404,
+  );
   console.log(
-    "Full recovery into fresh Compose volumes passed: original accounts, memberships, instructions and blobs restored.",
+    "Full recovery into fresh Compose volumes passed: original accounts, memberships, instructions, Only me items and blobs restored.",
   );
 } finally {
   for (const instance of instances.reverse()) {

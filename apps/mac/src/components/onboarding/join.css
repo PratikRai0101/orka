@@ -1,0 +1,23 @@
+.ob-join .ob-button.ob-join__busy.ui-button:disabled {
+  border-color: transparent;
+  background: var(--action-solid);
+  color: var(--text-on-solid);
+  opacity: 0.6;
+}
+.ob-join__busy {
+  gap: 6px;
+}
+.ob-join__loader {
+  flex-shrink: 0;
+  color: var(--blue-text);
+}
+
+.ob-join .ob-toast {
+  width: 100%;
+}
+
+@media (min-width: 1440px) and (min-height: 900px) {
+  .modal.toast-host-modal.ob-modal.ob-join {
+    top: 147px;
+  }
+}

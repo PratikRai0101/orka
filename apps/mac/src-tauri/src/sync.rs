@@ -418,25 +418,37 @@ pub(crate) async fn read_preview_blob<T>(
     fetched_blob(request, hash, size, consume).await
 }
 pub fn apply_event(db: &rusqlite::Connection, event: &Value) -> Result<()> {
+    apply_resource_event(db, event, false)
+}
+
+pub(crate) fn apply_receipt_event(db: &rusqlite::Connection, event: &Value) -> Result<()> {
+    apply_resource_event(db, event, true)
+}
+
+fn apply_resource_event(db: &rusqlite::Connection, event: &Value, receipt: bool) -> Result<()> {
     let r = &event["resource"];
     let project = r["projectId"].as_str().ok_or("Missing project")?;
     let id = r["resourceId"].as_str().ok_or("Missing resource")?;
-    let current = db::rows(db, "SELECT value FROM resources WHERE id=?", &[&id])?
-        .into_iter()
-        .next();
+    let current = db::rows(
+        db,
+        "SELECT value FROM resources WHERE id=? AND project=?",
+        &[&id, &project],
+    )?
+    .into_iter()
+    .next();
     if current
         .as_ref()
         .is_none_or(|c| c["revision"].as_u64().unwrap_or(0) <= r["revision"].as_u64().unwrap_or(0))
     {
         let mut next = r.clone();
-        if next["access"].is_null() {
-            if let Some(access) = current
-                .as_ref()
-                .and_then(|c| c.get("access"))
-                .filter(|a| !a.is_null())
-            {
-                next["access"] = access.clone();
-            }
+        // A write receipt omits the viewer's access. A pull carries the
+        // authoritative view, including any change in effective permission.
+        if let Some(access) = current
+            .as_ref()
+            .and_then(|current| current.get("access"))
+            .filter(|access| receipt && next["access"].is_null() && access.is_object())
+        {
+            next["access"] = access.clone();
         }
         db::upsert(db, "resources", id, project, &next)?;
         if r["source"] == "pi" && r["deleted"] == true {
@@ -463,7 +475,7 @@ pub fn apply_event(db: &rusqlite::Connection, event: &Value) -> Result<()> {
     if let Some(related) = event["related"].as_array() {
         for e in related {
             let e = json!({"resource":e["resource"],"conflicts":e["conflicts"]});
-            apply_event(db, &e)?;
+            apply_resource_event(db, &e, receipt)?;
         }
     }
     if !event["activity"].is_null() {
@@ -1467,8 +1479,8 @@ fn automatic_skill_binding(
         .map(|(_, files)| indexer::manifest_hash(files))
         .collect();
     let empty = indexer::manifest_hash(&json!([]));
-    let base = indexer::manifest_hash(&binding["base"]["files"]);
-    let incoming = indexer::manifest_hash(&resource["files"]);
+    let base = indexer::local_manifest_hash("skill", &binding["base"]["files"]);
+    let incoming = indexer::local_manifest_hash("skill", &resource["files"]);
     if guards
         .iter()
         .any(|hash| hash != &empty && hash != &base && hash != &incoming)
@@ -1503,13 +1515,10 @@ fn guard_unbound_destinations(
     if unbound.is_empty() {
         return Ok(());
     }
-    let incoming = indexer::manifest_hash(&resource["files"]);
+    let kind = resource["kind"].as_str().ok_or("Missing kind")?;
+    let incoming = indexer::local_manifest_hash(kind, &resource["files"]);
     let empty = indexer::manifest_hash(&json!([]));
-    let current = live_hash(
-        &json!({"paths":unbound,"base":resource}),
-        resource["kind"].as_str().ok_or("Missing kind")?,
-        root,
-    )?;
+    let current = live_hash(&json!({"paths":unbound,"base":resource}), kind, root)?;
     if current
         .iter()
         .any(|hash| hash != &empty && hash != &incoming)
@@ -1775,7 +1784,7 @@ fn materialize_install(
     }
     if b["paths"].is_array() && !(kind == "memory" && resource["source"] == "codex") {
         let expected = b["writeGuard"].as_str().unwrap_or("");
-        let base = indexer::manifest_hash(&b["base"]["files"]);
+        let base = indexer::local_manifest_hash(kind, &b["base"]["files"]);
         if live_hash(
             &b,
             kind,
@@ -1883,6 +1892,8 @@ fn materialize_install(
                 root.join(".agents/skills").join(&name),
                 root.join(".claude/skills").join(&name),
             ];
+            // A Team skill takes the place of an Only me copy delivered there.
+            crate::private_cloud::delivery::yield_to_team(db, &paths)?;
             guard_unbound_destinations(&b, resource, &root, &paths)?;
             packages::install_mirrors(db, project, id, &paths, files)?;
             paths
@@ -1976,7 +1987,7 @@ fn materialize_install(
     Ok(())
 }
 
-fn shared_script_approval(
+pub(crate) fn shared_script_approval(
     db: &rusqlite::Connection,
     project: &str,
     resource: &str,
@@ -2532,8 +2543,69 @@ pub(crate) fn settle_sign_in(db: &rusqlite::Connection) -> Result<()> {
     .map_err(|error| error.to_string())
 }
 
-fn preflight_project(db: &rusqlite::Connection, project: &Value, retry_only: bool) -> Result<()> {
-    if !retry_only {
+/// Whether the scan of `project`'s files waits for this cache's first pull of
+/// it. A scan gives an item the ID of the team's item at its path when this
+/// cache knows one, and otherwise an ID its path gives. Before the first pull
+/// it knows none, so a governed project would take a checkout's copy of a
+/// team item with another ID for a new item, which the service refuses to
+/// create. Such a project shares its edits only after a pull anyway. One that
+/// isn't governed sends its edits before it pulls, so its scan comes first.
+pub(crate) fn scan_awaits_pull(db: &rusqlite::Connection, project: &Value) -> Result<bool> {
+    if project["governed"] != true {
+        return Ok(false);
+    }
+    db.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM cursors WHERE project=?)",
+        [project["id"].as_str().ok_or("Missing project")?],
+        |row| row.get(0),
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// Scans `p` for edits to share, or with `check_only` only checks its
+/// folders, and records how that went. Returns whether it finished.
+async fn scan_project(
+    db: &mut rusqlite::Connection,
+    p: &Value,
+    check_only: bool,
+    reconcile: bool,
+) -> Result<bool> {
+    let label = if check_only {
+        "Checking local files"
+    } else {
+        "Checking for new local changes"
+    };
+    progress(db, label, crate::projects::display_name(p), 0, None)?;
+    let scan = scan_off_runtime(db, p, move |db, p| {
+        run_preflight_scan(db, p, check_only, reconcile)
+    })
+    .await;
+    let scanned = scan.is_ok();
+    record_result(db, p["id"].as_str().ok_or("Missing project")?, scan)?;
+    Ok(scanned)
+}
+
+/// Queues the memories and skills of `p` that a scan marked for sharing.
+fn queue_marked(db: &rusqlite::Connection, p: &Value) -> Result<()> {
+    let project = p["id"].as_str().ok_or("Missing project")?;
+    record_result(
+        db,
+        &format!("{project}:sharing"),
+        crate::context_sharing::queue_waiting(db, p),
+    )
+}
+
+/// Notes that `project` was scanned in full, which onboarding waits for.
+fn note_first_scan(db: &rusqlite::Connection, project: &str) -> Result<()> {
+    db::set(db, &format!("firstScan:{project}"), &json!(db::now()))
+}
+
+/// Scans `project` for edits to share after the pull, or with `check_only`
+/// only checks its folders. A scan first drops the creates of items the team
+/// has under another ID, so it takes their files for the team's items.
+fn preflight_project(db: &rusqlite::Connection, project: &Value, check_only: bool) -> Result<()> {
+    if !check_only {
+        crate::governance::retire_shadowed_creates(db, project)?;
         let mut discovery = project.clone();
         discovery["deferAutomaticSharing"] = json!(true);
         return indexer::scan_with_progress(db, &discovery);
@@ -2566,11 +2638,11 @@ fn preflight_project(db: &rusqlite::Connection, project: &Value, retry_only: boo
 fn run_preflight_scan(
     db: &rusqlite::Connection,
     project: &Value,
-    retry_only: bool,
+    check_only: bool,
     reconcile: bool,
 ) -> Result<()> {
     crate::host::get().check_checkout()?;
-    let scan = || preflight_project(db, project, retry_only);
+    let scan = || preflight_project(db, project, check_only);
     if reconcile {
         crate::scan_cache::reconcile(scan)
     } else {
@@ -2883,6 +2955,16 @@ struct SyncPass<'a> {
     /// What a headless pass moved, by project. Only headless passes count.
     moved: Option<&'a mut HashMap<String, Moved>>,
     project_feed_read: bool,
+    /// The uploads this pass has tried, by project. A later drain of the
+    /// pass leaves them to the next pass, and sends only as many more as the
+    /// project's batch has room for.
+    tried: HashMap<String, HashSet<Value>>,
+    /// The projects this pass scanned after their pull, which the app's pass
+    /// drains again too.
+    rescanned: HashSet<String>,
+    /// The projects whose first scan waits for their first pull in this
+    /// pass, which notes the first scan once it ran.
+    first_scans: HashSet<String>,
 }
 
 /// Counts one change in `project` for a headless pass.
@@ -2974,6 +3056,9 @@ impl<'a> SyncPass<'a> {
             reconciliation_progress: HashMap::new(),
             moved: None,
             project_feed_read: false,
+            tried: HashMap::new(),
+            rescanned: HashSet::new(),
+            first_scans: HashSet::new(),
         }
     }
 
@@ -3005,6 +3090,7 @@ impl<'a> SyncPass<'a> {
             || self.drain_outbox(p).await?.is_break()
             || self.pull_project(p).await?.is_break()
             || boundary(self.db, project)?.is_break()
+            || self.drain_untried(p).await?.is_break()
         {
             return Ok(Break(()));
         }
@@ -3116,11 +3202,12 @@ impl<'a> SyncPass<'a> {
             0,
             None,
         )?;
-        let reconcile = !retry_only
+        let check_only = retry_only || scan_awaits_pull(db, p)?;
+        let reconcile = !check_only
             && syncs_since_reconciliation(db, p["id"].as_str().ok_or("Missing project")?)?
                 == RECONCILE_AFTER;
         match scan_off_runtime(db, p, move |db, p| {
-            run_preflight_scan(db, p, retry_only, reconcile)
+            run_preflight_scan(db, p, check_only, reconcile)
         })
         .await
         {
@@ -3144,12 +3231,15 @@ impl<'a> SyncPass<'a> {
                             }
                         }
                     }
+                    // A scan that waits for the first pull follows it, in the
+                    // pass that makes it, which notes the first scan then.
                     if waiting.is_none() {
-                        db::set(
-                            db,
-                            &format!("firstScan:{}", p["id"].as_str().unwrap_or("")),
-                            &json!(db::now()),
-                        )?;
+                        let id = p["id"].as_str().unwrap_or("");
+                        if check_only {
+                            self.first_scans.insert(id.to_owned());
+                        } else {
+                            note_first_scan(db, id)?;
+                        }
                     }
                 }
                 record_result(db, p["id"].as_str().unwrap_or(""), Ok(()))?;
@@ -3171,6 +3261,8 @@ impl<'a> SyncPass<'a> {
         if crate::projects::foreground_waiting()? {
             return Ok(Break(()));
         }
+        // Before the service, which may be out of reach, and before any scan.
+        crate::private_cloud::delivery::protect_copies();
         progress(db, "Connecting to sync service", None, 0, None)?;
         let origin = db::get(db, "config")?["apiUrl"]
             .as_str()
@@ -3198,7 +3290,9 @@ impl<'a> SyncPass<'a> {
         }
         crate::projects::merge_catalog(db, &projects)?;
         let origin = origin.as_str();
-        // Only me items are listed for the Library. A failure leaves the last list.
+        // Only me items are listed for the Library and delivered to this
+        // machine. A failure leaves the last list, and what was delivered
+        // unless the account can no longer read the items.
         let _ = crate::private_cloud::reconcile(db, &capabilities, owner, origin).await;
         if !standalone {
             crate::sources::backfill_remote_pins(db, &capabilities, |body| async move {
@@ -3294,6 +3388,7 @@ impl<'a> SyncPass<'a> {
             return Ok(Continue(()));
         }
         let blocked_projects = &mut self.blocked;
+        let tried = self.tried.entry(project.to_owned()).or_default();
         let mut outbox = ProjectOutbox::open(db, project)?;
         let mut queued = outbox.eligible(db, p)?;
         let origin = db::get(db, "config")?["apiUrl"]
@@ -3314,12 +3409,13 @@ impl<'a> SyncPass<'a> {
                 })
                 .map(|q| q["id"].clone()),
         );
-        let uploads = outbox.batch(&queued);
+        let uploads = outbox.batch(&queued, tried);
         let mut team_session_capabilities = None;
         if !uploads.is_empty() {
             self.preflight_at.remove(project);
         }
         for (index, original) in uploads.iter().enumerate() {
+            tried.insert(original["id"].clone());
             let mut q = (*original).clone();
             if crate::projects::foreground_waiting()? || SyncQueue::cancelled(db, project)? {
                 return Ok(Break(()));
@@ -3557,6 +3653,8 @@ impl<'a> SyncPass<'a> {
                 api_as(owner, "POST", path, Some(&input)).await.map(Some)
             }
             .await;
+            // Sending a session can queue it again under a new ID.
+            tried.insert(q["id"].clone());
             crate::host::get().check_checkout()?;
             if let (Ok(Some(receipt)), Some(status)) = (&result, q["memoryDecisionStatus"].as_str())
             {
@@ -3705,6 +3803,36 @@ impl<'a> SyncPass<'a> {
         Ok(Continue(()))
     }
 
+    /// Sends the uploads of `p` that a headless pass queued but hasn't tried
+    /// once it has pulled, such as the memories and skills that sharing queues
+    /// after the pull. The pass may be the last, as a CI job's is. The app's
+    /// worker sends them with the project's next job, unless the pass scanned
+    /// the project only after its pull, as on its first pull: then a new
+    /// session or plan would wait for that job. It drains again only for an
+    /// upload the drain would send, within the project's batch.
+    async fn drain_untried(&mut self, p: &Value) -> Stage {
+        let project = p["id"].as_str().ok_or("Missing project")?;
+        if self.moved.is_none() && !self.rescanned.contains(project) {
+            return Ok(Continue(()));
+        }
+        let outbox = ProjectOutbox::open(self.db, project)?;
+        // An upload held for a memory review waits, as the drain's check of
+        // the reviews leaves it, since no decision came in the first drain.
+        let queued: Vec<_> = outbox
+            .eligible(self.db, p)?
+            .into_iter()
+            .map(|mut q| {
+                q["waitForMemoryReview"] = json!(crate::memory_upload_review::held(&q));
+                q
+            })
+            .collect();
+        let tried = self.tried.get(project).cloned().unwrap_or_default();
+        if outbox.batch(&queued, &tried).is_empty() {
+            return Ok(Continue(()));
+        }
+        self.drain_outbox(p).await
+    }
+
     async fn pull_project(&mut self, p: &Value) -> Stage {
         if boundary(&*self.db, p["id"].as_str().unwrap_or(""))?.is_break() {
             return Ok(Break(()));
@@ -3721,6 +3849,7 @@ impl<'a> SyncPass<'a> {
             return Ok(Continue(()));
         }
         let project = p["id"].as_str().ok_or("Missing project")?;
+        let scan_after_pull = !retry_only && scan_awaits_pull(db, p)?;
         let completed = if retry_only {
             0
         } else {
@@ -3735,23 +3864,12 @@ impl<'a> SyncPass<'a> {
                 .get(project)
                 .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
             && validate_preflight_folders(p);
-        let scan = if preflight_fresh {
-            Ok(())
+        let scanned = if preflight_fresh {
+            record_result(db, project, Ok(()))?;
+            true
         } else {
-            progress(
-                db,
-                "Checking for new local changes",
-                crate::projects::display_name(p),
-                0,
-                None,
-            )?;
-            scan_off_runtime(db, p, move |db, p| {
-                run_preflight_scan(db, p, retry_only, reconcile_on_pull)
-            })
-            .await
+            scan_project(db, p, retry_only || scan_after_pull, reconcile_on_pull).await?
         };
-        let scanned = scan.is_ok();
-        record_result(db, project, scan)?;
         if !scanned {
             return Ok(Continue(()));
         }
@@ -3798,12 +3916,11 @@ impl<'a> SyncPass<'a> {
         if crate::projects::foreground_waiting()? || boundary(db, project)?.is_break() {
             return Ok(Break(()));
         }
+        // The pull can bring an item the team has at the path of a create a
+        // scan made before, which the service would refuse.
+        let retired = crate::governance::retire_shadowed_creates(db, p)?;
         if !retry_only {
-            record_result(
-                db,
-                &format!("{project}:sharing"),
-                crate::context_sharing::queue_waiting(db, p),
-            )?;
+            queue_marked(db, p)?;
         }
         if db::get(&db::open()?, "user")? != owner {
             return Err("Account changed; sync will restart with its own cache".into());
@@ -3896,6 +4013,22 @@ impl<'a> SyncPass<'a> {
             return Ok(Break(()));
         }
         crate::host::get().check_checkout()?;
+        // This cache knows the team's items now, so the scan that waited for
+        // the first pull, or one after creates were dropped, takes a
+        // checkout's copy of one for that item.
+        if !retry_only && (scan_after_pull || retired > 0) {
+            let scanned = scan_project(db, p, false, reconcile_on_pull).await?;
+            if crate::projects::foreground_waiting()? || boundary(db, project)?.is_break() {
+                return Ok(Break(()));
+            }
+            if scanned {
+                queue_marked(db, p)?;
+                self.rescanned.insert(project.to_owned());
+                if self.first_scans.remove(project) {
+                    note_first_scan(db, project)?;
+                }
+            }
+        }
         if !retry_only {
             record_result(
                 db,
@@ -4047,6 +4180,11 @@ async fn sync_workspace(
             return Ok(WorkspaceSync::Yielded);
         }
     }
+    for (p, _) in &local {
+        if pass.drain_untried(p).await?.is_break() {
+            return Ok(WorkspaceSync::Yielded);
+        }
+    }
     pass.finish().await?;
     let db = pass.db;
     let has_errors: bool = db
@@ -4058,9 +4196,9 @@ async fn sync_workspace(
 }
 
 /// A headless pass over one project, like the daemon's project job: it checks
-/// the project's files, sends its queued uploads and pulls its updates. It
-/// registers the device and refreshes the project list first, so it finds a
-/// project joined since the last full pass.
+/// the project's files, sends its queued uploads and pulls its updates, then
+/// sends what the pull queued. It registers the device and refreshes the
+/// project list first, so it finds a project joined since the last full pass.
 async fn sync_one_project(
     db: &mut rusqlite::Connection,
     owner: &str,
@@ -4095,8 +4233,9 @@ async fn sync_one_project(
     .next()
     .ok_or("Missing project")?;
     if let Err(error) = connection {
-        // Unconnected, it still queues the project's local edits, as the
-        // daemon's job does before it reaches the service.
+        // Unconnected, it still checks the project's files and queues their
+        // edits, as the daemon's job does before it reaches the service. A
+        // governed project this cache hasn't pulled has its folders checked.
         let (p, waiting) = sync_ready_view(pass.db, &p)?;
         return match pass.check_files(&p, waiting).await? {
             Break(()) => Ok(WorkspaceSync::Yielded),
@@ -4167,6 +4306,25 @@ pub(crate) fn signed_out(error: &str) -> bool {
                 | "Sync authentication: Sign in required"
                 | "Sync authentication: Session is invalid"
         )
+}
+
+/// A fixed word for a failed sync that is safe to report without its message.
+pub(crate) fn error_kind(error: &str) -> &'static str {
+    if offline_error(error) {
+        return "network";
+    }
+    if signed_out(error) {
+        return "auth";
+    }
+    match SyncError(error).status() {
+        Some(408) => "network",
+        Some(403) => "access",
+        Some(409 | 412) => "conflict",
+        Some(429) => "rate_limited",
+        Some(500..=599) => "server",
+        _ if SyncError(error).access().is_some() => "access",
+        _ => "other",
+    }
 }
 
 fn failed_status(previous: &Value, error: &str) -> Value {
@@ -4616,8 +4774,15 @@ impl<'p> ProjectOutbox<'p> {
             .collect())
     }
 
-    fn batch<'q>(&self, queued: &'q [Value]) -> Vec<&'q Value> {
-        select_uploads(queued, self.cursor)
+    /// The uploads of `queued` to send next, leaving out those the pass has
+    /// `tried`, which count toward its batch.
+    fn batch<'q>(&self, queued: &'q [Value], tried: &HashSet<Value>) -> Vec<&'q Value> {
+        select_uploads(
+            queued,
+            self.cursor,
+            tried,
+            UPLOAD_BATCH.saturating_sub(tried.len()),
+        )
     }
 
     fn advance(&mut self, db: &rusqlite::Connection, sequence: &Value) -> Result<()> {
@@ -4651,7 +4816,18 @@ pub(crate) fn project_held_error(error: &str) -> bool {
     SyncError(error).holds()
 }
 
-fn select_uploads(queued: &[Value], cursor: i64) -> Vec<&Value> {
+/// The most uploads of a project that a pass sends.
+const UPLOAD_BATCH: usize = 100;
+
+/// At most `limit` uploads of `queued` to send, from the one after `cursor`:
+/// the first queued for each item, unless it waits for a memory review or is
+/// one of the `tried`.
+fn select_uploads<'q>(
+    queued: &'q [Value],
+    cursor: i64,
+    tried: &HashSet<Value>,
+    limit: usize,
+) -> Vec<&'q Value> {
     let mut resources = HashSet::new();
     let mut uploads: Vec<_> = queued
         .iter()
@@ -4661,12 +4837,14 @@ fn select_uploads(queued: &[Value], cursor: i64) -> Vec<&Value> {
                 .as_str()
                 .or_else(|| input["resourceId"].as_str())
                 .or_else(|| q["id"].as_str());
-            resources.insert((q["project"].as_str(), resource)) && q["waitForMemoryReview"] != true
+            resources.insert((q["project"].as_str(), resource))
+                && q["waitForMemoryReview"] != true
+                && !tried.contains(&q["id"])
         })
         .collect();
     let start = uploads.partition_point(|q| q["sequence"].as_i64().unwrap_or(0) <= cursor);
     uploads.rotate_left(start);
-    uploads.truncate(100);
+    uploads.truncate(limit);
     uploads
 }
 
@@ -4752,26 +4930,34 @@ impl Presence {
 
     async fn send(bodies: Vec<Value>, post: impl AsyncFn(Value) -> Result<()>) -> Result<()> {
         for body in bodies {
-            if crate::projects::foreground_waiting()? {
-                break;
-            }
             let _ = post(body).await;
         }
         Ok(())
     }
 }
 
+/// Tells the service which projects and sessions are active on this Mac. It
+/// reads them with the workspace held shared, beside project syncs, and
+/// sends them holding no lock: each request is for the account and service
+/// it read them for, and none is sent once either changes.
 async fn heartbeat() -> Result<()> {
     if crate::projects::foreground_waiting()? {
         return Ok(());
     }
-    let _lock = crate::projects::lock()?;
-    let db = db::open()?;
-    let user = db::get(&db, "user")?;
-    let owner = user.as_str().ok_or("Sign in required")?;
-    let bodies = Presence::bodies(&db)?;
+    let (owner, origin, bodies) = {
+        let _lock = crate::projects::wait_for_shared_lock(Duration::ZERO)?
+            .ok_or("A sync or account change is in progress")?;
+        let db = db::open()?;
+        let owner = db::get(&db, "user")?;
+        let owner = owner.as_str().ok_or("Sign in required")?.to_owned();
+        let origin = db::get(&db, "config")?["apiUrl"]
+            .as_str()
+            .ok_or("Configure the service")?
+            .to_owned();
+        (owner, origin, Presence::bodies(&db)?)
+    };
     Presence::send(bodies, async |body| {
-        api_as(owner, "POST", "/v2/presence", Some(&body))
+        api_at(&owner, &origin, "POST", "/v2/presence", Some(&body))
             .await
             .map(|_| ())
     })
@@ -4882,6 +5068,9 @@ pub(crate) async fn run_mode(foreground: bool) {
             .and_then(|db| crate::onboarding::snapshot(&db))
             .is_ok_and(|value| value["active"] == true);
         let onboarding_sync = crate::onboarding::sync_running().unwrap_or(false);
+        if reconnect && !onboarding_active && !onboarding_sync {
+            crate::onboarding::resume_sync();
+        }
         if !user.is_empty() && !onboarding_active && !onboarding_sync {
             let queued = db::open().and_then(|db| {
                 let now = SyncQueue::now();
@@ -5398,6 +5587,61 @@ mod queue_tests {
         assert_eq!(*seen.lock().unwrap(), ["a", "b", "c"]);
     }
 
+    #[test]
+    fn the_presence_heartbeat_runs_beside_syncs_and_holds_no_lock_while_it_posts() {
+        let _guard = crate::tests::SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(verify_presence_locks());
+    }
+
+    async fn verify_presence_locks() {
+        use crate::test_http::{read_request, respond};
+
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        crate::test_support::install_memory_keychain();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let owner = uuid::Uuid::new_v4().to_string();
+        db::set(&db::open().unwrap(), "config", &json!({"apiUrl":origin})).unwrap();
+        crate::auth::test_session(
+            &json!({"user":{"id":owner},"access_token":"fixture","refresh_token":"fixture"}),
+        )
+        .unwrap();
+        db::upsert(
+            &db::open().unwrap(),
+            "projects",
+            "a",
+            "",
+            &json!({"id":"a"}),
+        )
+        .unwrap();
+        // A project's sync holds the workspace shared and its project.
+        let sync = crate::projects::try_lock_scope(Some("a")).unwrap().unwrap();
+        let service = async {
+            let (socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .expect("No presence during a project's sync")
+                .unwrap();
+            drop(sync);
+            let mut socket = tokio::io::BufReader::new(socket);
+            let (route, body) = read_request(&mut socket).await;
+            assert_eq!(route, "POST /v2/presence");
+            assert_eq!(body["projectId"], "a");
+            // While the service answers, an account-wide sync or an account
+            // change can start.
+            assert!(crate::projects::try_lock_scope(None).unwrap().is_some());
+            respond(socket, 200, &json!({})).await;
+        };
+        let (beat, ()) = tokio::join!(heartbeat(), service);
+        beat.unwrap();
+    }
+
     #[tokio::test]
     async fn project_and_retry_prepare_session_redaction_without_rebuilding_other_projects() {
         for retry_only in [false, true] {
@@ -5692,6 +5936,8 @@ mod queue_tests {
         assert_eq!(queued[0]["value"]["expectedRevision"], 1);
         assert!(indexer::binding(pass.db, &other_resource).unwrap()["copyRequest"].is_null());
 
+        // The job runs again, in a pass of its own.
+        let mut pass = SyncPass::new(&mut db, &owner, None);
         assert_eq!(
             pass.sync_project(&project).await.unwrap_err(),
             "Configure the service"
@@ -5805,17 +6051,37 @@ mod queue_tests {
         let mut queue: Vec<_> = (1..=101)
             .map(|sequence| queued(sequence, &format!("memory-{sequence}")))
             .collect();
-        let first = select_uploads(&queue, 0);
+        fn select(queue: &[Value], cursor: i64) -> Vec<&Value> {
+            select_uploads(queue, cursor, &HashSet::new(), UPLOAD_BATCH)
+        }
+        let first = select(&queue, 0);
         assert_eq!(first.len(), 100);
         let cursor = first.last().unwrap()["sequence"].as_i64().unwrap();
         assert_eq!(cursor, 100);
-        assert_eq!(select_uploads(&queue, cursor)[0]["sequence"], 101);
+        assert_eq!(select(&queue, cursor)[0]["sequence"], 101);
         queue.retain(|q| q["sequence"] != cursor);
-        let next = select_uploads(&queue, cursor);
+        let next = select(&queue, cursor);
         assert_eq!(next.len(), 100);
         assert_eq!(next[0]["sequence"], 101);
         assert_eq!(next[1]["sequence"], 1);
-        assert_eq!(select_uploads(&queue, 1000)[0]["sequence"], 1);
+        assert_eq!(select(&queue, 1000)[0]["sequence"], 1);
+    }
+
+    /// A drain leaves out the uploads its pass tried before it fills the
+    /// batch, and a tried upload still claims its item.
+    #[test]
+    fn batches_leave_out_tried_uploads_before_they_are_capped() {
+        let mut queue: Vec<_> = (1..=150)
+            .map(|sequence| queued(sequence, &format!("memory-{sequence}")))
+            .collect();
+        queue.push(queued(151, "memory-1"));
+        let tried: HashSet<_> = queue[..100].iter().map(|q| q["id"].clone()).collect();
+        let rest = select_uploads(&queue, 100, &tried, 100);
+        assert_eq!(rest.len(), 50);
+        assert!(rest
+            .iter()
+            .all(|q| (101..=150).contains(&q["sequence"].as_i64().unwrap())));
+        assert_eq!(select_uploads(&queue, 100, &tried, 20).len(), 20);
     }
 
     fn outbox_db(projects: &[&str]) -> (tempfile::TempDir, rusqlite::Connection) {
@@ -6218,7 +6484,7 @@ mod queue_tests {
         let outbox = ProjectOutbox::open(db, project).unwrap();
         let queued = outbox.queued(db).unwrap();
         outbox
-            .batch(&queued)
+            .batch(&queued, &HashSet::new())
             .iter()
             .map(|q| q["sequence"].as_i64().unwrap())
             .collect()
@@ -6344,7 +6610,7 @@ mod queue_tests {
         later["path"] = json!("/v2/sessions/resolve");
         later["value"] = json!({"resourceId":"blocked"});
         let queue = vec![queued(1, "blocked"), queued(2, "independent"), later];
-        let batch = select_uploads(&queue, 1);
+        let batch = select_uploads(&queue, 1, &HashSet::new(), UPLOAD_BATCH);
         assert_eq!(
             batch
                 .iter()

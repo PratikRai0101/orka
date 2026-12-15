@@ -321,7 +321,10 @@ fn deletion_state(db: &Connection, project: &Value, resource: &Value) -> Result<
             resource["kind"].as_str().ok_or("Missing category")?,
             root,
         )?;
-        let base = indexer::manifest_hash(&binding["base"]["files"]);
+        let base = indexer::local_manifest_hash(
+            resource["kind"].as_str().unwrap_or_default(),
+            &binding["base"]["files"],
+        );
         if guards.iter().enumerate().any(|(i, hash)| {
             hash != &base
                 && Some(hash.as_str())
@@ -435,7 +438,7 @@ pub(crate) fn complete_delete(
     }
     let result = json!({"status":if receipt["conflict"] == true {"conflict"} else {"deleted"},"resourceId":resource["resourceId"],"revision":resource["revision"],"requestId":preview["request"]["id"],"localRemoval":"sync_or_review","automaticSharingChanged":false});
     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
-    sync::apply_event(&tx, &receipt["event"])?;
+    sync::apply_receipt_event(&tx, &receipt["event"])?;
     let mut saved = preview.clone();
     saved["result"] = result.clone();
     db::set(

@@ -625,43 +625,38 @@ for (const width of [1160, 900]) {
     await expect(item).toBeVisible();
     await page.evaluate(() => {
       (window as unknown as LibraryWindow).library.catalogErrors = [
-        "Sample project: Ambiguous native history segments; source preserved",
+        "Sample project: Session exceeds 128 MB; source preserved",
       ];
     });
-    await page
-      .getByRole("button", { name: "Refresh local items", exact: true })
-      .click();
-    const banner = page.locator(".resource-discovery-status");
-    const alert = banner.getByRole("alert");
-    await expect(alert).toContainText(
-      "Some local sessions couldn’t be checked",
-    );
-    await expect(alert).toContainText("Ambiguous native history segments");
-    await expect(banner).not.toContainText("Couldn’t refresh");
-    const action = banner.getByRole("button", {
-      name: "Check again",
+    const refresh = page.getByRole("button", {
+      name: "Refresh local items",
       exact: true,
     });
-    await expect(action).toBeEnabled();
-    await expect(banner.getByRole("button", { name: "Try again" })).toHaveCount(
-      0,
-    );
+    await refresh.click();
+    const banner = page.locator(".resource-discovery-status");
+    const alert = banner.getByRole("alert");
+    await expect(alert).toHaveText("Some local sessions couldn’t be read");
+    const diagnostic = banner.getByText("Session exceeds 128 MB", {
+      exact: false,
+    });
+    await expect(diagnostic).toBeHidden();
+    const details = banner.getByText("Details", { exact: true });
+    await details.focus();
+    await details.press("Enter");
+    await expect(diagnostic).toBeVisible();
+    await expect(banner.getByRole("button", { name: /again/i })).toHaveCount(0);
 
     await page.evaluate(() => {
       (window as unknown as LibraryWindow).library.deferCatalog = true;
     });
-    await action.click();
-    await expect(
-      banner.getByRole("button", { name: "Checking…", exact: true }),
-    ).toBeDisabled();
+    await refresh.click();
+    await expect(refresh).toBeDisabled();
     await page.evaluate(() =>
       (window as unknown as LibraryWindow).library.finishCatalog?.(),
     );
-    await expect(action).toBeEnabled();
-    await expect(alert).toContainText(
-      "Some local sessions couldn’t be checked",
-    );
-    await expect(banner).not.toContainText("Couldn’t refresh");
+    await expect(refresh).toBeEnabled();
+    await expect(alert).toHaveText("Some local sessions couldn’t be read");
+    await expect(diagnostic).toBeVisible();
     await expect(item).toBeVisible();
     expect(
       await banner.evaluate(
@@ -673,7 +668,7 @@ for (const width of [1160, 900]) {
     await page.evaluate(() => {
       (window as unknown as LibraryWindow).library.catalogErrors = [];
     });
-    await action.click();
+    await refresh.click();
     await page.evaluate(() =>
       (window as unknown as LibraryWindow).library.finishCatalog?.(),
     );
@@ -695,7 +690,7 @@ test("the discovery warning follows the latest refresh, manual or automatic", as
   ).toBeVisible();
   const banner = page.locator(".resource-discovery-status");
   const title = banner.locator(".resource-discovery-title");
-  const action = banner.getByRole("button");
+  const retry = banner.getByRole("button", { name: "Try again", exact: true });
   const library = (update: Partial<LibraryWindow["library"]>) =>
     page.evaluate(
       (update) =>
@@ -706,7 +701,7 @@ test("the discovery warning follows the latest refresh, manual or automatic", as
   await library({ failCatalog: true });
   await page.clock.runFor(70_000);
   await expect(title).toHaveText("Couldn’t refresh local sessions");
-  await expect(action).toHaveText("Try again");
+  await expect(retry).toBeEnabled();
 
   await library({
     failCatalog: false,
@@ -715,20 +710,21 @@ test("the discovery warning follows the latest refresh, manual or automatic", as
     ],
   });
   await page.clock.runFor(70_000);
-  await expect(banner).toContainText("Ambiguous native history segments");
-  await expect(title).toHaveText("Some local sessions couldn’t be checked");
-  await expect(action).toHaveText("Check again");
+  await expect(title).toHaveText("Some local sessions couldn’t be read");
+  await expect(retry).toHaveCount(0);
 
   await library({ failCatalog: true });
   await page
     .getByRole("button", { name: "Refresh local items", exact: true })
     .click();
   await expect(title).toHaveText("Couldn’t refresh local sessions");
-  await expect(action).toHaveText("Try again");
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(retry).toBeEnabled();
   await library({ failCatalog: false });
   await page.clock.runFor(70_000);
-  await expect(title).toHaveText("Some local sessions couldn’t be checked");
-  await expect(action).toHaveText("Check again");
+  await expect(title).toHaveText("Some local sessions couldn’t be read");
+  await expect(retry).toHaveCount(0);
 });
 
 test("empty discovery failures explain the error and offer a retry", async ({
@@ -780,9 +776,15 @@ test("partial discovery errors wrap inside the banner with the sidebar collapsed
   });
   await page.getByRole("button", { name: /^Plans/ }).click();
   const banner = page.locator(".resource-discovery-status");
-  await expect(banner).toContainText(
+  await expect(banner.getByRole("alert")).toHaveText(
+    "Some local plans couldn’t be read",
+  );
+  const diagnostic = banner.getByText(
     "One repository is temporarily unavailable.",
   );
+  await expect(diagnostic).toBeHidden();
+  await banner.getByText("Details", { exact: true }).click();
+  await expect(diagnostic).toBeVisible();
   await page
     .getByRole("button", { name: "Collapse sidebar", exact: true })
     .click();

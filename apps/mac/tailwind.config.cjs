@@ -42,10 +42,7 @@ module.exports = {
       inverse: "var(--text-on-solid)",
       selected: "var(--state-pressed)",
       surface: {
-        primary: "var(--surface-primary)",
-        secondary: "var(--surface-secondary)",
         tertiary: "var(--surface-tertiary)",
-        stroke: "var(--border-default)",
       },
     },
     extend: {
@@ -84,56 +81,6 @@ module.exports = {
           letterSpacing: "var(--body-sm-letter-spacing)",
         },
       ],
-      base: [
-        "var(--body-md-font-size)",
-        {
-          lineHeight: "var(--body-md-line-height)",
-          letterSpacing: "var(--body-md-letter-spacing)",
-        },
-      ],
-      lg: [
-        "var(--body-lg-font-size)",
-        {
-          lineHeight: "var(--body-lg-line-height)",
-          letterSpacing: "var(--body-lg-letter-spacing)",
-        },
-      ],
-      xl: [
-        "var(--body-xl-font-size)",
-        {
-          lineHeight: "var(--body-xl-line-height)",
-          letterSpacing: "var(--body-xl-letter-spacing)",
-        },
-      ],
-      "2xl": [
-        "var(--heading-sm-font-size)",
-        {
-          lineHeight: "var(--heading-sm-line-height)",
-          letterSpacing: "var(--heading-sm-letter-spacing)",
-        },
-      ],
-      "3xl": [
-        "var(--heading-md-font-size)",
-        {
-          lineHeight: "var(--heading-md-line-height)",
-          letterSpacing: "var(--heading-md-letter-spacing)",
-        },
-      ],
-      "4xl": [
-        "var(--heading-lg-font-size)",
-        {
-          lineHeight: "var(--heading-lg-line-height)",
-          letterSpacing: "var(--heading-lg-letter-spacing)",
-        },
-      ],
-      "heading-lg": [
-        "var(--heading-lg-font-size)",
-        {
-          lineHeight: "var(--heading-lg-line-height)",
-          letterSpacing: "var(--heading-lg-letter-spacing)",
-          fontWeight: "var(--heading-lg-font-weight)",
-        },
-      ],
       "heading-md": [
         "var(--heading-md-font-size)",
         {
@@ -148,22 +95,6 @@ module.exports = {
           lineHeight: "var(--heading-sm-line-height)",
           letterSpacing: "var(--heading-sm-letter-spacing)",
           fontWeight: "var(--heading-sm-font-weight)",
-        },
-      ],
-      "body-xl": [
-        "var(--body-xl-font-size)",
-        {
-          lineHeight: "var(--body-xl-line-height)",
-          letterSpacing: "var(--body-xl-letter-spacing)",
-          fontWeight: "var(--body-xl-font-weight)",
-        },
-      ],
-      "body-lg": [
-        "var(--body-lg-font-size)",
-        {
-          lineHeight: "var(--body-lg-line-height)",
-          letterSpacing: "var(--body-lg-letter-spacing)",
-          fontWeight: "var(--body-lg-font-weight)",
         },
       ],
       "body-md": [

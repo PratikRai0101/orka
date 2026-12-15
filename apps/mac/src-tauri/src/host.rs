@@ -24,6 +24,10 @@ pub(crate) trait AssistantConnection: Sync {
 /// A bearer token on its way from a `TokenSource`.
 pub(crate) type TokenFuture<'a> = Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>>;
 
+/// A usage event sent at most once per account, key and window:
+/// `(name, key, window)`.
+pub(crate) type LimitedSignal = (String, String, std::time::Duration);
+
 /// Supplies the bearer token for an account at a service origin.
 pub(crate) trait TokenSource: Sync {
     /// A current token, refreshed first when it is about to expire.
@@ -58,14 +62,24 @@ pub(crate) trait Host: Sync {
     fn account_changing(&self, reason: &str) -> Result<()>;
     /// Runs after the signed-in account or the service changed.
     fn account_changed(&self);
-    /// Records a usage event for `account` at the service `origin`.
-    fn record_usage(&self, account: &str, origin: &str, name: &'static str);
+    /// Records usage events for `account` at the service `origin` in one batch.
+    fn record_usage(
+        &self,
+        account: &str,
+        origin: &str,
+        names: &[&str],
+        limited: Option<LimitedSignal>,
+    );
     /// Whether an app update is being installed, so background sync waits.
+    /// Whether a newer build is taking over: the app installs an update, or
+    /// thencee pinned another copy in place of the engine that runs. Background
+    /// sync then stops waiting, so the new one can run.
     fn update_pending(&self) -> bool;
     /// The profile this process runs. Hook and agent commands pass it back
     /// with `--profile`, and device IDs and service names include it.
     fn profile(&self) -> &str;
-    /// The program that hooks and agents run to call back into the app.
+    /// The program that hooks and agents run to call back into the app, or
+    /// for the thencee engine into thencee.
     fn executable(&self) -> std::io::Result<PathBuf>;
     /// What the service at `origin` supports, as its `/v2/instance` reports.
     /// A service that answers 401 or 404 there predates that route, and gets
@@ -79,6 +93,19 @@ pub(crate) trait Host: Sync {
     /// until the action ends, so that a process that runs one action for an
     /// agent can send it before exiting.
     fn record_outcome(&self, account: &str, origin: &str, name: &'static str);
+    /// Turns on background sync. Only the app runs a background agent.
+    fn turn_on_background_sync(&self) -> Result<Background> {
+        Err("Only the app can turn on background sync.".into())
+    }
+}
+
+/// What turning background sync on or off came to. macOS can refuse to start the
+/// agent until the person allows it under Login Items.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Background {
+    Set,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    NeedsLoginItem,
 }
 
 static HOST: OnceLock<&'static dyn Host> = OnceLock::new();

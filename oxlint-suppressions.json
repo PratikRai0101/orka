@@ -72,9 +72,6 @@
     }
   },
   "apps/mac/src/components/library/resource-index.tsx": {
-    "react/no-array-index-key": {
-      "count": 2
-    },
     "react/no-unstable-nested-components": {
       "count": 2
     }
@@ -98,21 +95,7 @@
       "count": 1
     }
   },
-  "apps/mac/src/components/onboarding/onboarding.tsx": {
-    "jsx-a11y/img-redundant-alt": {
-      "count": 1
-    },
-    "react/purity": {
-      "count": 1
-    },
-    "typescript/no-unnecessary-type-conversion": {
-      "count": 1
-    }
-  },
   "apps/mac/src/components/onboarding/profile-step.tsx": {
-    "jsx-a11y/img-redundant-alt": {
-      "count": 1
-    },
     "typescript/no-base-to-string": {
       "count": 1
     },
@@ -120,14 +103,9 @@
       "count": 4
     }
   },
-  "apps/mac/src/components/onboarding/recovery-step.tsx": {
-    "react/no-array-index-key": {
-      "count": 1
-    }
-  },
   "apps/mac/src/components/onboarding/use-onboarding.ts": {
     "promise/no-callback-in-promise": {
-      "count": 2
+      "count": 1
     }
   },
   "apps/mac/src/components/platform/workspace-cache.test.tsx": {
@@ -423,11 +401,6 @@
       "count": 5
     }
   },
-  "tests/ui/auth.spec.ts": {
-    "unicorn/prefer-array-find": {
-      "count": 2
-    }
-  },
   "tests/ui/browser-handoff.spec.ts": {
     "unicorn/prefer-array-find": {
       "count": 1
@@ -482,11 +455,6 @@
   "tests/ui/metadata-loading.spec.ts": {
     "typescript/require-array-sort-compare": {
       "count": 2
-    }
-  },
-  "tests/ui/onboarding.spec.ts": {
-    "unicorn/prefer-array-find": {
-      "count": 11
     }
   },
   "tests/ui/plugin-connections.spec.ts": {

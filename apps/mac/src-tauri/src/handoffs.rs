@@ -740,12 +740,44 @@ struct Session {
     source: &'static str,
     native_id: Option<String>,
     records: Vec<Value>,
+    original_turns: Option<Vec<Turn>>,
+}
+
+impl Session {
+    fn turns(&self, include_tools: bool) -> Result<Vec<Turn>> {
+        match &self.original_turns {
+            Some(turns) => Ok(turns.clone()),
+            None => transcript(&self.records, include_tools),
+        }
+    }
+
+    fn original_conversation_hash(&self) -> Result<Option<String>> {
+        self.original_turns
+            .as_ref()
+            .map(|turns| {
+                serde_json::to_vec(turns)
+                    .map(|bytes| db::digest(&bytes))
+                    .map_err(|error| error.to_string())
+            })
+            .transpose()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum HandoffSessionSelection {
+    Original {
+        local_content_revision: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        conversation_hash: Option<String>,
+    },
+    Snapshot(SessionSnapshotSelection),
 }
 
 fn session(
     db: &Connection,
     id: &str,
-    snapshot: Option<&SessionSnapshotSelection>,
+    selection: Option<&HandoffSessionSelection>,
 ) -> Result<Session> {
     Uuid::parse_str(id).map_err(|_| "Invalid session")?;
     let resource = local_resources::resource(db, id)?;
@@ -755,26 +787,43 @@ fn session(
     {
         return Err(SESSION_UNAVAILABLE.into());
     }
-    if local_resources::has_oversized_native_session(db, &resource)? {
-        return Err(crate::history::SESSION_SIZE_ERROR.into());
-    }
-    let read = match snapshot {
-        Some(snapshot) => {
-            transcript::validated_session_snapshot(db, id, snapshot).map_err(|e| {
-                if e == transcript::SESSION_SNAPSHOT_CHANGED {
-                    REVIEW_CHANGED.to_owned()
-                } else {
-                    e
-                }
-            })?
+    let (resource, records, original_turns) = match selection {
+        Some(HandoffSessionSelection::Original {
+            local_content_revision,
+            ..
+        }) => {
+            if !resource["oversizedLocalSession"].is_object() {
+                return Err(REVIEW_CHANGED.into());
+            }
+            let turns = transcript::original_handoff_turns(db, &resource, local_content_revision)
+                .map_err(|error| match error.as_str() {
+                transcript::SNAPSHOT_INVALIDATED => REVIEW_CHANGED.into(),
+                _ => error,
+            })?;
+            (resource, Vec::new(), Some(turns))
         }
-        None => transcript::inspection_source(db, id, None)?.read(db)?,
+        _ => {
+            if local_resources::has_oversized_native_session(db, &resource)? {
+                return Err(crate::history::SESSION_SIZE_ERROR.into());
+            }
+            let read = match selection {
+                Some(HandoffSessionSelection::Snapshot(snapshot)) => {
+                    transcript::validated_session_snapshot(db, id, snapshot).map_err(|error| {
+                        if error == transcript::SESSION_SNAPSHOT_CHANGED {
+                            REVIEW_CHANGED.to_owned()
+                        } else {
+                            error
+                        }
+                    })?
+                }
+                _ => transcript::inspection_source(db, id, None)?.read(db)?,
+            };
+            if read.resource["deleted"] == true || read.resource["access"]["mode"] == "hidden" {
+                return Err(SESSION_UNAVAILABLE.into());
+            }
+            (read.resource.clone(), read.records()?.into_owned(), None)
+        }
     };
-    if read.resource["deleted"] == true || read.resource["access"]["mode"] == "hidden" {
-        return Err(SESSION_UNAVAILABLE.into());
-    }
-    let records = read.records()?.into_owned();
-    let resource = read.resource;
     let source = match resource["source"].as_str() {
         Some("claude") => "claude",
         Some("codex") => "codex",
@@ -800,6 +849,7 @@ fn session(
         source,
         native_id,
         records,
+        original_turns,
     })
 }
 
@@ -1016,23 +1066,36 @@ fn message_count(turns: &[Turn]) -> usize {
 #[derive(Serialize, Deserialize)]
 struct HandoffSnapshot {
     #[serde(flatten)]
-    selection: SessionSnapshotSelection,
+    selection: HandoffSessionSelection,
     title: String,
 }
 
 pub(crate) fn candidates_with(
     db: &Connection,
     session_id: &str,
-    selection: Option<&SessionSnapshotSelection>,
+    selection: Option<&HandoffSessionSelection>,
     include_skills: bool,
 ) -> Result<Value> {
     let session = session(db, session_id, selection)?;
     let title = clamp_title(&SessionRedactor::text(&session_title(&session)));
-    let snapshot = HandoffSnapshot {
-        selection: SessionSnapshotSelection::hashed(
-            selection.and_then(|s| s.conflict_id.clone()),
+    let selection = match selection {
+        Some(HandoffSessionSelection::Original {
+            local_content_revision,
+            ..
+        }) => HandoffSessionSelection::Original {
+            local_content_revision: local_content_revision.clone(),
+            conversation_hash: session.original_conversation_hash()?,
+        },
+        _ => HandoffSessionSelection::Snapshot(SessionSnapshotSelection::hashed(
+            selection.and_then(|selection| match selection {
+                HandoffSessionSelection::Snapshot(snapshot) => snapshot.conflict_id.clone(),
+                _ => None,
+            }),
             transcript::session_snapshot_hash(&session.resource),
-        ),
+        )),
+    };
+    let snapshot = HandoffSnapshot {
+        selection,
         title: title.clone(),
     };
     let project_id = session.project["id"].as_str().ok_or("Missing project")?;
@@ -1040,7 +1103,7 @@ pub(crate) fn candidates_with(
         Some(native) => native::handoff_session_memories(db, project_id, native)?,
         None => Vec::new(),
     };
-    let turns = transcript(&session.records, true)?;
+    let turns = session.turns(true)?;
     // Preselect what the session demonstrably relies on: root instructions and
     // the memories its answers cite. Memories delivered by Orka's prompt hook
     // were matched against each whole prompt, so they follow unselected.
@@ -1219,9 +1282,22 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
     if title != request.snapshot.title {
         return Err(REVIEW_CHANGED.into());
     }
-    let include_tools =
-        request.include_tools && crate::agent_sessions::reads_tool_calls(session.source);
-    let mut turns = transcript(&session.records, include_tools)?;
+    if let HandoffSessionSelection::Original {
+        conversation_hash, ..
+    } = &request.snapshot.selection
+    {
+        // Some filesystems cannot distinguish a same-size edit from the
+        // reviewed file stamp. Require the exact dialogue reviewed in preview.
+        if conversation_hash.is_none()
+            || *conversation_hash != session.original_conversation_hash()?
+        {
+            return Err(REVIEW_CHANGED.into());
+        }
+    }
+    let include_tools = session.original_turns.is_none()
+        && request.include_tools
+        && crate::agent_sessions::reads_tool_calls(session.source);
+    let mut turns = session.turns(include_tools)?;
     if message_count(&turns) == 0 {
         return Err("This session has no readable conversation to hand off.".into());
     }
@@ -1641,7 +1717,7 @@ pub(crate) async fn revoke_with(
 
 pub(crate) fn candidates_command(
     session_id: &str,
-    snapshot: Option<&SessionSnapshotSelection>,
+    snapshot: Option<&HandoffSessionSelection>,
     account: Option<String>,
     origin: Option<String>,
     include_skills: bool,
@@ -1665,7 +1741,7 @@ where
 
 pub async fn handoff_candidates(
     session_id: String,
-    session_snapshot: Option<SessionSnapshotSelection>,
+    session_snapshot: Option<HandoffSessionSelection>,
     account_id: Option<String>,
     service_origin: Option<String>,
     include_skills: Option<bool>,

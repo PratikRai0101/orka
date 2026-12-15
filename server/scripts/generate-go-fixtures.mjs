@@ -71,6 +71,22 @@ for (const scope of ["", "src", "a/../b", "a\u0080b", "a//b", "a/", " a"])
     scope,
     provider: "manual",
   });
+for (const provider of [
+  "codex",
+  "claude",
+  "pi",
+  "opencode",
+  "antigravity",
+  "manual",
+  "cursor",
+  "OpenCode",
+  "",
+])
+  check("memoryMetadata", memoryMetadata, {
+    topic: "topic",
+    scope: "",
+    provider,
+  });
 const file = {
   path: "content.md",
   hash: "a".repeat(64),
@@ -160,6 +176,43 @@ for (const source of ["opencode", "antigravity"]) {
   ])
     check("resourceInput", resourceInput, candidate);
 }
+for (const source of ["pi", "opencode", "antigravity"]) {
+  const plan = {
+    ...resource,
+    kind: "plan",
+    source,
+    logicalPath: `${source}/plans/feature.md`,
+  };
+  for (const candidate of [
+    plan,
+    { ...plan, deleted: true, files: [] },
+    { ...plan, logicalPath: "claude/plans/feature.md" },
+    { ...plan, logicalPath: `${source}/plans/feature.txt` },
+    { ...plan, logicalPath: `copies/${plan.resourceId}` },
+    { ...plan, files: [file, { ...file, path: "notes.md" }] },
+    { ...plan, files: [{ ...file, path: "session.jsonl" }] },
+    { ...plan, files: [{ ...file, executable: true }] },
+    { ...plan, files: [{ ...file, size: 1_000_001 }] },
+    { ...plan, kind: "memory", logicalPath: `${source}/memory.md` },
+    {
+      ...plan,
+      kind: "skill",
+      logicalPath: "tool",
+      files: [{ ...file, path: "SKILL.md" }],
+    },
+    {
+      ...resource,
+      logicalPath: `knowledge/${resource.resourceId}.md`,
+      memory: { topic: "topic", scope: "", provider: source },
+    },
+  ])
+    check("resourceInput", resourceInput, candidate);
+}
+check("resourceInput", resourceInput, {
+  ...resource,
+  logicalPath: `knowledge/${resource.resourceId}.md`,
+  memory: { topic: "topic", scope: "", provider: "cursor" },
+});
 const copyRequest = {
   version: 2,
   id: resource.resourceId,

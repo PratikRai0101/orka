@@ -18774,6 +18774,87 @@
       "valid": true
     },
     {
+      "name": "memoryMetadata",
+      "value": {
+        "topic": "topic",
+        "scope": "",
+        "provider": "codex"
+      },
+      "valid": true
+    },
+    {
+      "name": "memoryMetadata",
+      "value": {
+        "topic": "topic",
+        "scope": "",
+        "provider": "claude"
+      },
+      "valid": true
+    },
+    {
+      "name": "memoryMetadata",
+      "value": {
+        "topic": "topic",
+        "scope": "",
+        "provider": "pi"
+      },
+      "valid": true
+    },
+    {
+      "name": "memoryMetadata",
+      "value": {
+        "topic": "topic",
+        "scope": "",
+        "provider": "opencode"
+      },
+      "valid": true
+    },
+    {
+      "name": "memoryMetadata",
+      "value": {
+        "topic": "topic",
+        "scope": "",
+        "provider": "antigravity"
+      },
+      "valid": true
+    },
+    {
+      "name": "memoryMetadata",
+      "value": {
+        "topic": "topic",
+        "scope": "",
+        "provider": "manual"
+      },
+      "valid": true
+    },
+    {
+      "name": "memoryMetadata",
+      "value": {
+        "topic": "topic",
+        "scope": "",
+        "provider": "cursor"
+      },
+      "valid": false
+    },
+    {
+      "name": "memoryMetadata",
+      "value": {
+        "topic": "topic",
+        "scope": "",
+        "provider": "OpenCode"
+      },
+      "valid": false
+    },
+    {
+      "name": "memoryMetadata",
+      "value": {
+        "topic": "topic",
+        "scope": "",
+        "provider": ""
+      },
+      "valid": false
+    },
+    {
       "name": "resourceInput",
       "value": {
         "resourceId": "12345678-1234-4123-8123-123456789012",
@@ -19399,6 +19480,763 @@
           }
         ],
         "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "pi",
+        "logicalPath": "pi/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "pi",
+        "logicalPath": "pi/plans/feature.md",
+        "title": "Instructions",
+        "files": [],
+        "deleted": true
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "pi",
+        "logicalPath": "claude/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "pi",
+        "logicalPath": "pi/plans/feature.txt",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "pi",
+        "logicalPath": "copies/12345678-1234-4123-8123-123456789012",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "pi",
+        "logicalPath": "pi/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          },
+          {
+            "path": "notes.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "pi",
+        "logicalPath": "pi/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "pi",
+        "logicalPath": "pi/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": true
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "pi",
+        "logicalPath": "pi/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 1000001,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "memory",
+        "source": "pi",
+        "logicalPath": "pi/memory.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "skill",
+        "source": "pi",
+        "logicalPath": "tool",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "SKILL.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "memory",
+        "source": "shared",
+        "logicalPath": "knowledge/12345678-1234-4123-8123-123456789012.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false,
+        "memory": {
+          "topic": "topic",
+          "scope": "",
+          "provider": "pi"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "opencode",
+        "logicalPath": "opencode/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "opencode",
+        "logicalPath": "opencode/plans/feature.md",
+        "title": "Instructions",
+        "files": [],
+        "deleted": true
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "opencode",
+        "logicalPath": "claude/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "opencode",
+        "logicalPath": "opencode/plans/feature.txt",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "opencode",
+        "logicalPath": "copies/12345678-1234-4123-8123-123456789012",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "opencode",
+        "logicalPath": "opencode/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          },
+          {
+            "path": "notes.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "opencode",
+        "logicalPath": "opencode/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "opencode",
+        "logicalPath": "opencode/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": true
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "opencode",
+        "logicalPath": "opencode/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 1000001,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "memory",
+        "source": "opencode",
+        "logicalPath": "opencode/memory.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "skill",
+        "source": "opencode",
+        "logicalPath": "tool",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "SKILL.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "memory",
+        "source": "shared",
+        "logicalPath": "knowledge/12345678-1234-4123-8123-123456789012.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false,
+        "memory": {
+          "topic": "topic",
+          "scope": "",
+          "provider": "opencode"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "antigravity",
+        "logicalPath": "antigravity/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "antigravity",
+        "logicalPath": "antigravity/plans/feature.md",
+        "title": "Instructions",
+        "files": [],
+        "deleted": true
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "antigravity",
+        "logicalPath": "claude/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "antigravity",
+        "logicalPath": "antigravity/plans/feature.txt",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "antigravity",
+        "logicalPath": "copies/12345678-1234-4123-8123-123456789012",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "antigravity",
+        "logicalPath": "antigravity/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          },
+          {
+            "path": "notes.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "antigravity",
+        "logicalPath": "antigravity/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "antigravity",
+        "logicalPath": "antigravity/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": true
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "plan",
+        "source": "antigravity",
+        "logicalPath": "antigravity/plans/feature.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 1000001,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "memory",
+        "source": "antigravity",
+        "logicalPath": "antigravity/memory.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "skill",
+        "source": "antigravity",
+        "logicalPath": "tool",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "SKILL.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "memory",
+        "source": "shared",
+        "logicalPath": "knowledge/12345678-1234-4123-8123-123456789012.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false,
+        "memory": {
+          "topic": "topic",
+          "scope": "",
+          "provider": "antigravity"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "memory",
+        "source": "shared",
+        "logicalPath": "knowledge/12345678-1234-4123-8123-123456789012.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false,
+        "memory": {
+          "topic": "topic",
+          "scope": "",
+          "provider": "cursor"
+        }
       },
       "valid": false
     },

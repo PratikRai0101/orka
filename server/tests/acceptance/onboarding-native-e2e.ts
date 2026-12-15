@@ -212,13 +212,13 @@ try {
   const photo =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=";
   await onboarding("save-profile", {
-    displayName: "Pratham",
+    displayName: "Ada",
     jobRole: "Designer",
     avatarData: photo,
     avatarUrl: null,
   });
   const savedProfile = await api("/v2/profile");
-  assert.equal(savedProfile.displayName, "Pratham");
+  assert.equal(savedProfile.displayName, "Ada");
   assert.equal(savedProfile.jobRole, "Designer");
   assert.equal(savedProfile.avatarData, photo);
   const folders = [

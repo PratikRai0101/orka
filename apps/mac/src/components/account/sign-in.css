@@ -1,0 +1,258 @@
+.signin-methods {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+.signin-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 20px;
+  font-size: var(--onboarding-small-font-size);
+  line-height: var(--onboarding-small-line-height);
+  letter-spacing: var(--onboarding-small-letter-spacing);
+  color: var(--text-tertiary);
+}
+.signin-or::before,
+.signin-or::after {
+  flex: 1;
+  height: 1px;
+  background: var(--surface-tertiary);
+  content: "";
+}
+.signin-switch {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  margin: 0;
+  font-size: var(--onboarding-small-font-size);
+  line-height: var(--onboarding-small-line-height);
+  letter-spacing: var(--onboarding-small-letter-spacing);
+  color: var(--text-tertiary);
+}
+.signin-code {
+  display: flex;
+  gap: 12px;
+}
+.ob-shell .signin-code input {
+  width: 44px;
+  height: 56px;
+  padding: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--onboarding-radius-digit);
+  background: var(--surface-secondary);
+  font-family: inherit;
+  font-size: var(--onboarding-centred-title-font-size);
+  line-height: var(--onboarding-centred-title-line-height);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+  text-align: center;
+  caret-color: var(--text-primary);
+  outline: none;
+}
+.ob-shell .signin-code input:focus-visible {
+  border-color: var(--border-focus);
+}
+.signin-code-actions {
+  display: flex;
+  gap: 12px;
+}
+.signin-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  width: 100%;
+}
+
+.signin-visual {
+  --signin-visual-scale: 0.7;
+  --signin-visual-nudge: 1px;
+  --signin-visual-answer-nudge: 1px;
+  --signin-visual-prompt-width: 334.72px;
+  --signin-visual-bubble-line: 1.6;
+  position: absolute;
+  top: 177px;
+  left: 39px;
+  display: flex;
+  flex-direction: column;
+  width: 667px;
+  height: 660px;
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-overlay);
+  background: linear-gradient(
+    to bottom,
+    var(--surface-secondary) 0%,
+    var(--surface-secondary) 72%,
+    transparent 100%
+  );
+  font-size: var(--onboarding-body-font-size);
+  letter-spacing: var(--onboarding-body-letter-spacing);
+  color: var(--text-primary);
+  transform: scale(var(--signin-visual-scale));
+  transform-origin: 0 0;
+}
+.signin-visual p {
+  margin: 0;
+}
+.signin-visual__bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 49px;
+  padding: 14px;
+  border-bottom: 1px solid var(--border-default);
+  font-size: var(--onboarding-small-font-size);
+  line-height: var(--onboarding-small-line-height);
+  letter-spacing: 0;
+  color: var(--text-tertiary);
+}
+.signin-visual__bar i {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  background: var(--surface-tertiary);
+}
+.signin-visual__bar span {
+  position: relative;
+  top: var(--signin-visual-nudge);
+  margin-left: 14px;
+}
+.signin-visual__messages {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  top: var(--signin-visual-nudge);
+  gap: 26px;
+  padding: 32px 64px 44px 32px;
+}
+.signin-visual__row {
+  display: flex;
+  justify-content: flex-end;
+}
+.signin-visual__bubble {
+  padding: 10px 14px;
+  border-radius: var(--onboarding-radius-bubble);
+  background: var(--surface-tertiary);
+  line-height: var(--signin-visual-bubble-line);
+}
+.signin-visual__bubble--prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+  width: var(--signin-visual-prompt-width);
+}
+.signin-visual__fit {
+  width: calc(var(--narrow) * 1px / var(--signin-visual-scale));
+  white-space: nowrap;
+}
+.signin-visual__bubble--prompt b {
+  font-weight: var(--font-weight-regular);
+  color: var(--blue-text);
+}
+.signin-visual__mark {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  overflow: hidden;
+  border-radius: var(--onboarding-radius-chip);
+}
+.signin-visual__mark.is-small {
+  width: 13px;
+  height: 13px;
+}
+.signin-visual__mark img:first-child {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  filter: brightness(0.8);
+}
+.signin-visual__mark img:last-child {
+  position: relative;
+  width: 9px;
+  height: 9px;
+}
+.signin-visual__mark.is-small img:last-child {
+  width: 7.313px;
+  height: 7.313px;
+}
+.signin-visual__answer {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 536px;
+}
+.signin-visual__answer p {
+  position: relative;
+  top: var(--signin-visual-answer-nudge);
+  line-height: var(--onboarding-body-line-height);
+  font-weight: var(--font-weight-medium);
+  white-space: pre-wrap;
+}
+.signin-visual__sources {
+  display: flex;
+  gap: 6px;
+}
+.signin-visual__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 5px 10px 5px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-full);
+  font-size: var(--onboarding-small-font-size);
+  line-height: var(--onboarding-small-line-height);
+  letter-spacing: 0;
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.signin-visual__pill img {
+  border-radius: var(--radius-full);
+}
+.signin-visual__pill strong {
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+}
+.signin-visual__pill em {
+  font-style: normal;
+  font-weight: var(--font-weight-regular);
+  color: var(--text-tertiary);
+}
+.signin-visual__working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: var(--onboarding-body-line-height);
+  font-style: italic;
+}
+.signin-visual__working > span:last-child {
+  background: var(--onboarding-shimmer-wash);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+@media (min-width: 1440px) and (min-height: 900px) {
+  .signin-visual__fit {
+    width: calc(var(--wide) * 1px);
+  }
+  .signin-visual {
+    --signin-visual-scale: 1;
+    --signin-visual-nudge: 0px;
+    --signin-visual-answer-nudge: 0px;
+    --signin-visual-prompt-width: 333px;
+    --signin-visual-bubble-line: 22px;
+    top: 221px;
+    left: 56px;
+  }
+}

@@ -21,7 +21,7 @@ import { SettingsAccount } from "./settings-account.js";
 import { Modal } from "../ui/modal.js";
 import { PermissionSelect } from "../access/permission-select.js";
 import { SettingsHeading, type SettingsEditor } from "./settings-shared.js";
-import { useSettingsQuery } from "./use-settings-query.js";
+import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 
 type Profile = AccountProfile & { email?: string };
 const sample: Profile = {
@@ -133,7 +133,7 @@ export const SettingsProfile = forwardRef<
   const user = state.user,
     service = state.config?.apiUrl;
   const context = useCallback(() => ({ user, service }), [user, service]);
-  const load = useCallback(async () => {
+  const load = async () => {
     const profile = await invoke<Profile>("onboarding_command", {
       action: "profile",
       input: {},
@@ -142,8 +142,12 @@ export const SettingsProfile = forwardRef<
     if (typeof profile?.displayName !== "string")
       throw new Error("The service returned an invalid profile.");
     return profile;
-  }, [context]);
-  const query = useSettingsQuery(load, state.accountProfile ?? null);
+  };
+  const query = useWorkspaceQuery(
+    ["profile"],
+    load,
+    state.accountProfile ?? null,
+  );
   const [baseline, setBaseline] = useState<Profile | null>(
     state.accountProfile ?? null,
   );

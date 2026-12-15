@@ -127,6 +127,7 @@ const openMemoryHold = "payload->>'decisionKind'='memory_conflict' and payload->
 // Suggestions cannot suppress an accepted memory. A former publisher's retained
 // upload must also stop affecting readers if their access has since been revoked.
 func (s *Store) disputedMemoryIDs(q *Queries, project string) []string {
+	defer q.asAccount()()
 	ids := []string{}
 	rows := q.Rows("select author,payload,content from orka.review_requests where project_id=$1 and "+openMemoryHold+
 		" and coalesce(content->>'suggestion','false')='false' order by payload->>'resourceId'", project)
@@ -197,6 +198,7 @@ func (s *Store) applyProvedMemory(q *Queries, user string, change Object) bool {
 		return false
 	}
 	q.Exec("release savepoint proved_memory")
+	q.productSignals = append(q.productSignals, attempt.productSignals...)
 	q.memoryChanges = append(q.memoryChanges, attempt.memoryChanges...)
 	return q.err == nil
 }

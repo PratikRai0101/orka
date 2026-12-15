@@ -73,13 +73,13 @@ async function startWindow(
     },
     { decorated, platform },
   );
-  await page.setViewportSize({ width: 900, height: 640 });
+  await page.setViewportSize({ width: 1160, height: 800 });
   await page.goto("/");
   if (platform)
     await expect(
       page.getByRole("heading", { name: "Your projects" }),
     ).toBeVisible();
-  else await expect(page.getByRole("status")).toHaveText("Loading…");
+  else await expect(page.getByRole("status")).toHaveText("Opening Thencee");
 }
 
 test("undecorated windows keep accessible controls during startup", async ({
@@ -106,11 +106,11 @@ test("undecorated windows keep accessible controls during startup", async ({
     "toggle_maximize",
     "close",
   ]);
-  expect(await page.locator(".app-startup").boundingBox()).toMatchObject({
-    width: 900,
+  expect(await page.locator(".ob-shell").boundingBox()).toMatchObject({
+    width: 1160,
   });
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(
-    640,
+    800,
   );
 });
 
@@ -139,8 +139,8 @@ for (const platform of ["windows", "linux"] as const) {
     const status = header.locator(".sync-status");
     const controls = header.getByRole("group", { name: "Window controls" });
     for (const [width, height] of [
-      [900, 640],
       [1160, 800],
+      [1440, 900],
     ]) {
       await page.setViewportSize({ width, height });
       await expect(status).toBeVisible();

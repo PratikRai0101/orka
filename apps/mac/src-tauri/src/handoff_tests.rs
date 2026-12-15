@@ -1219,6 +1219,119 @@ async fn oversized_native_session_cannot_update_or_create_a_handoff() {
 }
 
 #[tokio::test]
+async fn oversized_claude_handoff_uses_the_reviewed_current_dialogue() {
+    use std::io::Write;
+
+    let mut f = Fixture::new();
+    let browser = "http://localhost:3000";
+    let link = format!("{browser}/handoff/{}", "a".repeat(64));
+    let service = Service::start(
+        vec![
+            instance(browser),
+            (
+                "POST /v2/handoffs".into(),
+                201,
+                json!({"id":uuid::Uuid::new_v4(),"url":link}),
+            ),
+        ],
+        None,
+    )
+    .await;
+    let mut input = signed_in(&mut f, &service.url);
+    save_project(&mut f, false);
+    let credential = format!("sk-{}", "a".repeat(32));
+    let (native_id, mut records) = claude_records(&[
+        user(json!("Original question")),
+        assistant(
+            json!([{"type":"text","text":format!("Latest answer using {credential}")},
+            {"type":"tool_use","id":"tool-1","name":"Bash","input":{"command":"private-command"}}]),
+        ),
+        user(json!([{"type":"tool_result","tool_use_id":"tool-1","content":"private output"}])),
+    ]);
+    for record in &mut records {
+        record["cwd"] = json!(f.root);
+    }
+    let directory = native::claude_home().unwrap().join("projects/fixture");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(format!("{native_id}.jsonl"));
+    let mut file = fs::File::create(&path).unwrap();
+    file.write_all(&native::encode(&records[..1])).unwrap();
+    let padding = native::encode(&[json!({"type":"progress","detail":"x".repeat(1024 * 1024)})]);
+    for _ in 0..=crate::history::MAX_FILE / padding.len() as u64 {
+        file.write_all(&padding).unwrap();
+    }
+    assert!(file.metadata().unwrap().len() > crate::history::MAX_FILE);
+    file.write_all(&native::encode(&records[1..])).unwrap();
+    drop(file);
+
+    let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    assert_eq!(catalog["errors"], json!([]));
+    let id = catalog["resources"][0]["resourceId"].as_str().unwrap();
+    let review = || async {
+        let opened = serde_json::to_value(
+            crate::transcript::open_transcript(id.into(), None, Some(true))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(opened["sessionSnapshot"], Value::Null);
+        let selection =
+            serde_json::from_value(json!({"localContentRevision":opened["localContentRevision"]}))
+                .unwrap();
+        crate::handoffs::candidates_with(&f.db, id, Some(&selection), false).unwrap()
+    };
+
+    input["sessionId"] = json!(id);
+    input["requestId"] = json!(uuid::Uuid::new_v4());
+    input["includeToolCalls"] = json!(true);
+    let candidates = review().await;
+    assert_eq!(candidates["session"]["messageCount"], 2);
+    assert_eq!(candidates["session"]["toolCallCount"], 0);
+    select_preview(&mut input, &candidates);
+    assert!(service.routes().is_empty(), "review makes no request");
+
+    let more = json!({"type":"user","message":{"role":"user","content":"After the first review"},
+        "sessionId":native_id,"cwd":f.root});
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    file.write_all(&native::encode(&[more])).unwrap();
+    assert_eq!(
+        handoffs::create(input.clone()).await.unwrap_err(),
+        handoffs::REVIEW_CHANGED
+    );
+    assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
+
+    let before = crate::scan_cache::FileStamp::of(&path).unwrap();
+    let current = review().await;
+    // The file stamp and title can still match after a same-size edit on a
+    // filesystem that only exposes modification time. A stale dialogue hash
+    // must never authorize a send even when the revision check succeeds.
+    input["sessionSnapshot"]["localContentRevision"] =
+        current["sessionSnapshot"]["localContentRevision"].clone();
+    assert_eq!(
+        handoffs::create(input.clone()).await.unwrap_err(),
+        handoffs::REVIEW_CHANGED
+    );
+    assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
+    select_preview(&mut input, &current);
+    let receipt = handoffs::create(input).await.unwrap();
+    assert_eq!(receipt["url"], link);
+    assert_eq!(receipt["messageCount"], 3);
+    assert_eq!(receipt["redactionCount"], 1);
+    let upload = service.body("POST /v2/handoffs").unwrap();
+    assert_eq!(upload["includeToolCalls"], false);
+    assert_eq!(
+        upload["turns"],
+        json!([
+            {"role":"user","text":"Original question"},
+            {"role":"assistant","text":"Latest answer using [REDACTED]"},
+            {"role":"user","text":"After the first review"},
+        ])
+    );
+    assert!(f.outbox().is_empty());
+    assert_eq!(crate::scan_cache::FileStamp::of(&path), Some(before));
+}
+
+#[tokio::test]
 async fn create_handoff_posts_the_reviewed_payload_and_validates_the_link() {
     let mut f = Fixture::new();
     let id = uuid::Uuid::new_v4().to_string();
@@ -1526,6 +1639,97 @@ async fn desktop_mcp_browser_handoffs_require_separate_consent_and_dispatch_to_t
         serde_json::from_slice::<Value>(&requests[1]).unwrap(),
         json!({"name":"create_handoff","arguments":create_args})
     );
+}
+
+#[tokio::test]
+async fn claude_handoffs_need_only_a_project_and_a_goal() {
+    use crate::plugin_connection;
+    use crate::plugin_process::{AssistantApp, Peer, ProcessIdentity};
+    use uuid::Uuid;
+
+    let mut f = Fixture::new();
+    let project_id = f.project["id"].clone();
+    let source_id = Uuid::new_v4().to_string();
+    let decision_id = Uuid::new_v4().to_string();
+    let envelope = |content: Value| json!({"structuredContent":content,"content":[{"type":"text","text":content.to_string()}]});
+    let excerpt = crate::memory_context::format_decision("Keep the fixture.", "It is synthetic.");
+    let decision = json!({"id":decision_id,"sourceId":source_id,"kind":"memory","revision":1});
+    let mut item = decision.clone();
+    item["scope"] = json!("");
+    item["truncated"] = json!(false);
+    item["excerpt"] = json!(excerpt);
+    let decisions = envelope(json!({"items":[item],"nextCursor":null}));
+    let handoff = envelope(json!({"sources":[]}));
+    let decided = envelope(json!({"sources":[decision]}));
+    let mut capabilities = instance("http://localhost:3000");
+    capabilities.2["desktopConnector"] = json!(1);
+    let tools = "POST /v2/connector/tools";
+    let service = Service::start(
+        vec![
+            capabilities,
+            (tools.into(), 200, handoff.clone()),
+            (tools.into(), 200, decisions.clone()),
+            (tools.into(), 200, decided.clone()),
+            (tools.into(), 200, decisions),
+        ],
+        None,
+    )
+    .await;
+    signed_in(&mut f, &service.url);
+    let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
+    let peer = Peer {
+        helper: identity.clone(),
+        assistant: identity,
+    };
+    let (id, secret) = (Uuid::new_v4().to_string(), "d".repeat(64));
+    let request = plugin_connection::initialize_session(
+        &id,
+        &secret,
+        "Fixture",
+        &peer,
+        Some(AssistantApp::ClaudeCode),
+    )
+    .unwrap();
+    plugin_connection::plugin_authorization(
+        "approve".into(),
+        json!({"requestId":request["requestId"],"scopes":["orka.read"]}),
+    )
+    .await
+    .unwrap();
+
+    // The service defaults both selection lists to empty.
+    let minimal = json!({"projectId":project_id,"goal":"Continue the fixture."});
+    let result = crate::plugin_mcp::call_session(&id, &secret, "prepare_claude_handoff", &minimal)
+        .await
+        .unwrap();
+    assert_eq!(result, handoff);
+    // A decision source's decisions join the empty resource selection.
+    let mut with_decisions = minimal.clone();
+    with_decisions["decisionSourceId"] = json!(source_id);
+    let result =
+        crate::plugin_mcp::call_session(&id, &secret, "prepare_claude_handoff", &with_decisions)
+            .await
+            .unwrap();
+    assert_eq!(result, decided);
+    let calls: Vec<Value> = service
+        .raw_bodies(tools)
+        .iter()
+        .map(|body| serde_json::from_slice(body).unwrap())
+        .collect();
+    let mut selected = minimal.clone();
+    selected["resourceIds"] = json!([decision_id]);
+    assert_eq!(calls.len(), 4);
+    assert_eq!(
+        calls[0],
+        json!({"name":"prepare_claude_handoff","arguments":minimal})
+    );
+    assert_eq!(
+        calls[2],
+        json!({"name":"prepare_claude_handoff","arguments":selected})
+    );
+    for check in [&calls[1], &calls[3]] {
+        assert_eq!(check["name"], "get_project_context");
+    }
 }
 
 #[tokio::test]

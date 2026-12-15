@@ -449,16 +449,16 @@ impl Lock {
 }
 
 /// Tries to take the lock on `lock`, the file at `path`, once. For the one
-/// beside Git's exclude file, debug builds fail with the OS error that
-/// `THENCEE_TEST_LOCK_ERROR` names, as a file system that can't lock files
-/// would, since tests can't mount one.
+/// beside Git's exclude file and the pinned copy's, debug builds fail with
+/// the OS error that `THENCEE_TEST_LOCK_ERROR` names, as a file system that
+/// can't lock files would, since tests can't mount one.
 fn try_lock(lock: &fs::File, path: &Path) -> std::result::Result<(), fs::TryLockError> {
     // Unit tests honour it in release builds too.
     #[cfg(any(debug_assertions, test))]
     if let Some(code) = std::env::var("THENCEE_TEST_LOCK_ERROR")
         .ok()
         .and_then(|code| code.parse().ok())
-        .filter(|_| path.ends_with(EXCLUDE_LOCK))
+        .filter(|_| path.ends_with(EXCLUDE_LOCK) || path.ends_with(crate::pin::LOCK))
     {
         return Err(fs::TryLockError::Error(io::Error::from_raw_os_error(code)));
     }

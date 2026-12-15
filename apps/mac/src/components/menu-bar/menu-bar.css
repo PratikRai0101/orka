@@ -86,9 +86,7 @@ html[data-system-tray] {
   font-variant-numeric: tabular-nums;
 }
 .menu-bar-progress .menu-bar-detail {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @apply truncate;
 }
 .menu-bar-status progress {
   display: block;
@@ -167,15 +165,49 @@ html[data-system-tray] {
     transform: rotate(360deg);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .menu-bar-spinning {
-    animation: none;
-  }
-}
 @media (prefers-reduced-transparency: reduce) {
   .menu-bar-panel {
     background: var(--surface-secondary);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+  }
+}
+
+@media (prefers-color-scheme: light) {
+  html.menu-bar-window {
+    color-scheme: light;
+    --surface-secondary: var(--consent-light-surface);
+    --surface-tertiary: var(--consent-light-raised);
+    --border-default: var(--consent-light-border);
+    --border-focus: var(--consent-light-focus);
+    --text-primary: var(--consent-light-text);
+    --text-tertiary: var(--consent-light-muted);
+    --text-disabled: var(--consent-light-focus);
+    --action-solid: var(--consent-light-action);
+    --action-solid-hover: var(--consent-light-action-hover);
+    --text-on-solid: var(--consent-light-on-action);
+    --state-hover: var(--consent-light-hover);
+    --state-pressed: var(--consent-light-pressed);
+  }
+
+  .menu-bar-panel {
+    --text-secondary: var(--consent-light-secondary);
+    border-color: var(--border-default);
+    background: var(--surface-secondary);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .menu-bar-counts {
+    border-top-color: var(--border-default);
+  }
+
+  .menu-bar-status progress,
+  .menu-bar-status progress::-webkit-progress-bar {
+    background: var(--border-default);
+  }
+
+  .menu-bar-error {
+    color: var(--text-primary);
   }
 }

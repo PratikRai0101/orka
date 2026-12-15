@@ -1,8 +1,16 @@
 package server
 
+// preservedReview reports whether a pending proposal was kept by a migration
+// to role policies or a conversion to knowledge roles.
 func (s *Store) preservedReview(q *Queries, request Object) bool {
-	return q.One("select 1 from orka.policy_migrations where project_id=$1 and previous->'pending' @> $2::jsonb", request["projectId"], string(jsonBytes([]any{Object{"id": request["id"], "payload": Object{"author": request["author"], "previewHash": request["previewHash"], "type": "change", "policyRevision": number(request["policyRevision"]) - 1}}}))) != nil
+	return q.One(`select 1 from orka.policy_migrations where project_id=$1 and previous->'pending' @> $2::jsonb
+		union all select 1 from orka.knowledge_role_conversions where project_id=$1 and previous->'pending' @> $2::jsonb`, request["projectId"], string(jsonBytes([]any{Object{"id": request["id"], "payload": Object{"author": request["author"], "previewHash": request["previewHash"], "type": "change", "policyRevision": number(request["policyRevision"]) - 1}}}))) != nil
 }
+
+// A converted project refuses role policy changes from older desktops with
+// 422, not 409: they reload and retry on 409.
+const knowledgeRolesUpdate = "This project now uses knowledge roles. Update Orka to change who can publish."
+
 func (s *Store) legacySnapshot(q *Queries, project string) Object {
 	state := q.One("select governed,policy,policy_revision from orka.projects where id=$1", project)
 	if state["policy"] != nil {
@@ -25,7 +33,8 @@ func (s *Store) rolePolicyAction(q *Queries, user, action string, input Object) 
 		return Object{"policies": p["rolePolicies"], "policyRevision": p["policyRevision"], "role": p["role"], "owner": p["owner"]}
 	case "migration-preview":
 		q.Parse(input, scopeShape(nil))
-		if !q.Require(flag(p["owner"]), 403, "Only the Owner can review migration") || !q.Require(p["rolePolicies"] == nil, 409, "This project already uses role policies") {
+		if !q.Require(flag(p["owner"]), 403, "Only the Owner can review migration") || !q.Require(!flag(p["knowledgeRoles"]), 422, knowledgeRolesUpdate) ||
+			!q.Require(p["rolePolicies"] == nil, 409, "This project already uses role policies") {
 			return nil
 		}
 		previous := s.legacySnapshot(q, project)
@@ -59,7 +68,8 @@ func (s *Store) rolePolicyAction(q *Queries, user, action string, input Object) 
 			q.Require(text(prior["author"]) == user && text(prior["request_hash"]) == Hash(v), 409, "Operation ID reused with different choices")
 			return prior["result"]
 		}
-		if !q.Require(number(v["expectedPolicyRevision"]) == number(p["policyRevision"]), 409, "Permissions changed; review the latest values") {
+		if !q.Require(!flag(p["knowledgeRoles"]), 422, knowledgeRolesUpdate) ||
+			!q.Require(number(v["expectedPolicyRevision"]) == number(p["policyRevision"]), 409, "Permissions changed; review the latest values") {
 			return nil
 		}
 		if p["rolePolicies"] == nil {
@@ -68,8 +78,7 @@ func (s *Store) rolePolicyAction(q *Queries, user, action string, input Object) 
 				return nil
 			}
 			q.Exec("insert into orka.policy_migrations(project_id,author,previous) values($1,$2,$3)", project, user, previous)
-			q.Exec("delete from orka.member_policy where project_id=$1 and class <> 'env'", project)
-			q.Exec("update orka.review_requests set payload=jsonb_set(payload,'{policyRevision}',to_jsonb($2::bigint)) where project_id=$1 and payload->>'status'='pending' and payload->>'type'='change' and payload->>'decisionKind' is distinct from 'memory_conflict' and (payload->>'policyRevision')::bigint=$3", project, number(p["policyRevision"])+1, p["policyRevision"])
+			retireCategoryRules(q, project, number(p["policyRevision"]))
 		} else if !q.Require(v["migrationHash"] == nil, 409, "Migration already completed; refresh permissions") {
 			return nil
 		}
@@ -92,13 +101,18 @@ func (s *Store) rolePolicyAction(q *Queries, user, action string, input Object) 
 			if !q.Require(flag(p["owner"]), 403, "Only the Owner can appoint Admins or transfer ownership") || !q.Require(p["rolePolicies"] != nil, 409, "Review role migration first") || !q.Require(v["userId"] != nil && text(v["userId"]) != user, 400, "Choose another current member") {
 				return nil
 			}
-			target := q.One("select role from orka.members where project_id=$1 and user_id=$2", project, v["userId"])
+			target := q.One(`select m.role,exists(select 1 from orka.agent_seats a where a.project_id=m.project_id and a.id=m.user_id) as agent
+				from orka.members m where m.project_id=$1 and m.user_id=$2`, project, v["userId"])
 			if !q.Require(target != nil && text(target["role"]) != "owner", 400, "Choose another current member") {
+				return nil
+			}
+			if !q.Require(!flag(target["agent"]), 422, "Agent seats cannot hold an Owner or Admin role") {
 				return nil
 			}
 			if action == "transfer-ownership" {
 				q.Exec("update orka.members set role='member' where project_id=$1 and user_id=$2", project, user)
-				q.Exec("update orka.members set role='owner' where project_id=$1 and user_id=$2", project, v["userId"])
+				// The Owner is always a contributor.
+				q.Exec("update orka.members set role='owner',knowledge_role='contributor' where project_id=$1 and user_id=$2", project, v["userId"])
 				q.Exec("update orka.projects set created_by=$2 where id=$1", project, v["userId"])
 			} else {
 				if !q.Require(v["role"] != nil, 400, "Choose a role") {

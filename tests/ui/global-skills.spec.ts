@@ -1,5 +1,11 @@
 import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
+import { expectPreviewOf, previewCard } from "./fixtures/preview-card.js";
+import {
+  addSkillsButton as trigger,
+  addSkillsCheckbox as pick,
+  addSkillsPopover as popover,
+} from "./fixtures/skills-index.js";
 
 async function fixture(page: Page, mode = "normal") {
   await page.addInitScript((mode) => {
@@ -442,15 +448,6 @@ async function fixture(page: Page, mode = "normal") {
   await page.getByRole("button", { name: /^Skills/ }).click();
 }
 
-const trigger = (page: Page) =>
-  page.getByRole("button", { name: /^Add (global )?skills$/i });
-const popover = (page: Page) =>
-  page.getByRole("dialog", { name: "Add global skills", exact: true });
-const pick = (page: Page, name: string) =>
-  popover(page).getByRole("checkbox", {
-    name: `Select skill: ${name}`,
-    exact: true,
-  });
 const rows = (page: Page) => page.locator(".index-table tbody tr");
 const calls = (page: Page, name: string) =>
   page.evaluate(
@@ -499,8 +496,7 @@ for (const viewport of [
       dialog.getByRole("button", { name: "Add 1 skill", exact: true }),
     ).toBeEnabled();
     await pick(page, "Code review").focus();
-    const peek = dialog.getByRole("tooltip");
-    await expect(peek).toBeVisible();
+    const peek = await expectPreviewOf(page, pick(page, "Code review"), null);
     expect((await peek.boundingBox())!.x).toBeGreaterThanOrEqual(0);
     const box = (await dialog.boundingBox())!;
     expect(box.width).toBe(380);
@@ -546,12 +542,14 @@ for (const viewport of [
         assistants === "Codex" ? 0 : 1,
       );
     }
-    const peek = dialog.getByRole("tooltip");
+    const peek = previewCard(page);
     await pick(page, "Code review").focus();
+    await expectPreviewOf(page, pick(page, "Code review"), null);
     await expect(peek).toContainText("/Users/test/.codex/skills/review");
     await expect(peek.getByText("Codex", { exact: true })).toHaveCount(0);
     await search.fill("update");
     await pick(page, "Team update").focus();
+    await expectPreviewOf(page, pick(page, "Team update"), null);
     await expect(peek).toContainText("/Users/test/.agents/skills/team-update");
     await expect(peek.getByText(shared, { exact: true })).toBeVisible();
     await expect(pick(page, "Team update")).toHaveAccessibleDescription(
@@ -621,9 +619,9 @@ test("the picker ranks cached usage first and applies a fresh ranking", async ({
   await expect(names.nth(0)).toHaveText("Extra skill 0");
   await expect(names.nth(1)).toHaveText("Writing guide");
   await pick(page, "Writing guide").focus();
-  await expect(dialog.getByRole("tooltip")).toContainText(
-    "Detected in 12 chats",
-  );
+  await expect(
+    await expectPreviewOf(page, pick(page, "Writing guide"), null),
+  ).toContainText("Detected in 12 chats");
 });
 
 test("the picker waits for keyboard focus to leave the list before reordering", async ({
@@ -712,7 +710,7 @@ test("chat counts show for skills that Codex or Claude load and for any skill a 
   const search = dialog.getByRole("searchbox", {
     name: "Search global skills",
   });
-  const peek = dialog.getByRole("tooltip");
+  const peek = previewCard(page);
   for (const [name, usage] of [
     ["Migration writer", "Detected in 5 chats"],
     ["Team update", "Detected in 2 chats"],
@@ -740,7 +738,7 @@ test("hover and focus open a skill's details beside the popover", async ({
   await trigger(page).click();
   const dialog = popover(page);
   await dialog.locator(".add-skills-row", { hasText: "Code review" }).hover();
-  const peek = dialog.getByRole("tooltip");
+  const peek = await expectPreviewOf(page, pick(page, "Code review"), null);
   await expect(peek).toContainText("Code review");
   await expect(peek).toContainText(
     "Review changes with supporting scripts and references.",
@@ -847,7 +845,7 @@ test("a skill's description opens on hover and marks global imports", async ({
   await fixture(page, "local");
   const row = rows(page).first();
   await row.hover();
-  const peek = row.getByRole("tooltip");
+  const peek = await expectPreviewOf(page, row.locator(".index-table-open"));
   await expect(peek).toContainText("From your global skills");
 });
 

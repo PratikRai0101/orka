@@ -130,6 +130,53 @@ function swallowDismissingClick() {
     document.addEventListener(type, listener, true);
 }
 
+const fadingOverlays = ".item-menu-content, .resource-actions-popover";
+const scrollOffsets = new WeakMap<Element, number>();
+
+function fadeOutClosedOverlays(records: MutationRecord[]) {
+  for (const { removedNodes, previousSibling: previous } of records)
+    for (const node of removedNodes) {
+      const overlay = node instanceof HTMLElement && node.firstElementChild;
+      if (!overlay || node.hasAttribute("inert")) continue;
+      if (!overlay.matches(fadingOverlays)) continue;
+      const copy = node.cloneNode(true) as HTMLElement;
+      copy.setAttribute("inert", "");
+      copy.setAttribute("aria-hidden", "true");
+      for (const element of copy.querySelectorAll("[id]"))
+        element.removeAttribute("id");
+      if (!("inert" in HTMLElement.prototype)) {
+        for (const element of copy.querySelectorAll<HTMLElement>(
+          "[tabindex], [autofocus], [contenteditable], a[href], button, input, select, textarea",
+        )) {
+          element.removeAttribute("autofocus");
+          element.tabIndex = -1;
+        }
+      }
+      const after = previous?.parentNode === document.body;
+      document.body.insertBefore(copy, after ? previous.nextSibling : null);
+      const fading = copy.firstElementChild!;
+      fading.setAttribute("data-state", "closed");
+      fading.scrollTop = scrollOffsets.get(overlay) ?? 0;
+      void Promise.allSettled(
+        fading.getAnimations().map((animation) => animation.finished),
+      ).then(() => copy.remove());
+    }
+}
+
+if (typeof Element !== "undefined" && "getAnimations" in Element.prototype) {
+  new MutationObserver(fadeOutClosedOverlays).observe(document.body, {
+    childList: true,
+  });
+  document.addEventListener(
+    "scroll",
+    ({ target }) => {
+      if (target instanceof Element && target.matches(fadingOverlays))
+        scrollOffsets.set(target, target.scrollTop);
+    },
+    true,
+  );
+}
+
 export function ItemContextMenu({
   actions,
   label,

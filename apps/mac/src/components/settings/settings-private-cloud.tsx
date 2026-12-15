@@ -1,10 +1,10 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import type { Snapshot } from "../../types.js";
 import { invoke } from "../platform/product-command.js";
 import { Button } from "../ui/button.js";
 import { Switch } from "../ui/switch.js";
 import { usePrivateCapture } from "./use-private-capture.js";
-import { useSettingsQuery } from "./use-settings-query.js";
+import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 
 type Preference = { allowMcpRead: boolean };
 type BulkResult = {
@@ -61,7 +61,7 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
   const [pending, setPending] = useState<"access" | "save" | null>(null);
   const [error, setError] = useState("");
   const [result, setResult] = useState<BulkResult | null>(null);
-  const load = useCallback(async () => {
+  const preference = useWorkspaceQuery(["private-cloud"], async () => {
     if (!user || !service) return null;
     const caps = await invoke<{ privateCloudBulk?: number }>(
       "auth_capabilities",
@@ -74,8 +74,7 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
       action: "private-cloud-settings",
       context: { user, service },
     });
-  }, [user, service]);
-  const preference = useSettingsQuery(load);
+  });
   if (!preference.data && !preference.error) return null;
 
   async function changeAccess(allowMcpRead: boolean) {

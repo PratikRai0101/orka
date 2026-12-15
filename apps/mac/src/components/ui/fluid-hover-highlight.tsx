@@ -2,13 +2,9 @@
 // https://www.fluidfunctionalism.com/docs/fluid-hover
 "use client";
 
-import {
-  motion,
-  AnimatePresence,
-  useReducedMotion,
-  type Transition,
-} from "motion/react";
+import { motion, AnimatePresence, type Transition } from "motion/react";
 import { spring } from "../../lib/springs.js";
+import { useUiMotion } from "./use-ui-motion.js";
 import type {
   ItemRect,
   UseFluidHoverReturn,
@@ -41,7 +37,6 @@ export type FluidHoverHighlightProps = (
   transition?: Transition | false;
 };
 
-const fade: Transition = { duration: spring.fast.duration };
 const snap: Transition = { duration: 0 };
 
 export function toTarget(rect: ItemRect) {
@@ -54,7 +49,7 @@ export function resolveHighlightTransition(
 ): Transition {
   const positional =
     transition === false || reduceMotion ? snap : (transition ?? spring.fast);
-  return { ...positional, opacity: fade };
+  return { ...positional, opacity: snap };
 }
 
 export function resolveHighlightSource(props: FluidHoverHighlightProps): {
@@ -75,7 +70,7 @@ export function resolveHighlightSource(props: FluidHoverHighlightProps): {
 export function FluidHoverHighlight(props: FluidHoverHighlightProps) {
   const { from, className, transition } = props;
   const { rect, session } = resolveHighlightSource(props);
-  const reduceMotion = useReducedMotion() ?? false;
+  const { reduced, transition: fadeOut } = useUiMotion("--motion-duration-150");
   return (
     <AnimatePresence>
       {rect && (
@@ -85,10 +80,10 @@ export function FluidHoverHighlight(props: FluidHoverHighlightProps) {
           className={["fluid-hover-highlight", className]
             .filter(Boolean)
             .join(" ")}
-          initial={{ opacity: 0, ...toTarget(from ?? rect) }}
+          initial={{ opacity: 1, ...toTarget(from ?? rect) }}
           animate={{ opacity: 1, ...toTarget(rect) }}
-          exit={{ opacity: 0, transition: spring.fast.exit }}
-          transition={resolveHighlightTransition(transition, reduceMotion)}
+          exit={{ opacity: 0, transition: fadeOut }}
+          transition={resolveHighlightTransition(transition, reduced)}
         />
       )}
     </AnimatePresence>

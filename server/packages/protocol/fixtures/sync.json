@@ -1,0 +1,122 @@
+{
+  "heartbeatRequest": {
+    "deviceId": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+    "appVersion": "0.3.36",
+    "projects": [
+      {
+        "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+        "cursor": 1234,
+        "policyRevision": 7
+      },
+      { "projectId": "c81e728d-9d4c-4f63-af06-7f89cc14862c", "cursor": 0 }
+    ],
+    "completed": [
+      {
+        "requestId": "a87ff679-a2f3-471d-a181-a67b7542122c",
+        "outcome": "synced"
+      },
+      {
+        "requestId": "e4da3b7f-bbce-4345-9777-2b0674a318d5",
+        "outcome": "failed",
+        "error": "The network is unavailable."
+      }
+    ],
+    "lastRun": {
+      "finishedAt": "2026-12-10T09:59:30.000Z",
+      "outcome": "synced",
+      "trigger": "request",
+      "projects": 2,
+      "error": null
+    }
+  },
+  "heartbeatResponse": {
+    "changed": ["c4ca4238-a0b9-4382-8dcc-509a6f75849b"],
+    "joined": ["eccbc87e-4b5c-42fe-a830-8fd9f2a7baf3"],
+    "requests": [
+      {
+        "id": "1679091c-5a88-4faf-afb5-e6087eb1b2dc",
+        "projectIds": ["c4ca4238-a0b9-4382-8dcc-509a6f75849b"],
+        "full": false,
+        "requestedAt": "2026-12-10T10:00:00.000Z",
+        "client": "Claude Code"
+      }
+    ],
+    "nextHeartbeatSeconds": 60
+  },
+  "invalidHeartbeatRequests": [
+    {},
+    { "deviceId": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f" },
+    {
+      "deviceId": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+      "projects": [
+        { "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b", "cursor": -1 }
+      ]
+    },
+    {
+      "deviceId": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+      "projects": [],
+      "completed": [
+        {
+          "requestId": "a87ff679-a2f3-471d-a181-a67b7542122c",
+          "outcome": "expired"
+        }
+      ]
+    },
+    {
+      "deviceId": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+      "projects": [],
+      "presence": []
+    }
+  ],
+  "reportRequest": {
+    "deviceId": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+    "outcome": "held",
+    "projects": [
+      {
+        "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+        "written": 3,
+        "unchanged": 40,
+        "held": 1,
+        "failed": 0
+      }
+    ],
+    "error": null
+  },
+  "reportResponse": { "ok": true },
+  "invalidReportRequests": [
+    {
+      "deviceId": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+      "outcome": "expired",
+      "projects": []
+    },
+    {
+      "deviceId": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+      "outcome": "synced",
+      "projects": [
+        {
+          "projectId": "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+          "written": -1,
+          "unchanged": 0,
+          "held": 0,
+          "failed": 0
+        }
+      ]
+    },
+    {
+      "deviceId": "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f",
+      "outcome": "synced",
+      "projects": [],
+      "trigger": "manual"
+    }
+  ],
+  "errors": {
+    "unregisteredDevice": {
+      "status": 403,
+      "body": { "error": "Register this device first" }
+    },
+    "notGranted": {
+      "status": 403,
+      "body": { "error": "Project access denied", "code": "not_granted" }
+    }
+  }
+}

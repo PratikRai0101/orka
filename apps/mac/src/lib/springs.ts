@@ -5,7 +5,6 @@ export const spring = {
     type: "spring" as const,
     duration: 0.08,
     bounce: 0,
-    exit: { duration: 0.06 },
   },
   moderate: {
     type: "spring" as const,

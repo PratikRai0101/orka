@@ -5,6 +5,7 @@ import {
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
 import { skillFixture } from "./fixtures/skill-detail.js";
+import { settled } from "./fixtures/preview-card.js";
 import type { SessionLaunchOption } from "../../apps/mac/src/components/library/use-resource-actions.js";
 import type { AccessMode } from "@portable/protocol";
 import type { Snapshot, SyncProgress } from "../../apps/mac/src/types.js";
@@ -1099,6 +1100,7 @@ for (const viewport of [
       await resourceMenu(page, "Private session notes", "Share with team…");
       const dialog = page.getByRole("dialog");
       await page.evaluate(() => document.fonts.ready);
+      await settled(dialog);
       const geometry = () =>
         dialog.evaluate((el) =>
           [

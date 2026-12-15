@@ -21,7 +21,7 @@ pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&overview])?;
     // Create the WebView during setup to avoid WebView2 reentrancy from a tray event.
     let location = format!("index.html?menu-bar=1&system-tray={}", std::env::consts::OS);
-    let panel = panel_builder(app, "Orka sync overview", &location)
+    let panel = panel_builder(app, "Thencee sync overview", &location)
         .background_color(Color(18, 18, 18, 255));
     #[cfg(target_os = "linux")]
     let panel = {
@@ -38,7 +38,7 @@ pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
     let panel = panel.build()?;
     let tray = TrayIconBuilder::with_id(tray_id())
         .icon(tauri::include_image!("icons/32x32.png"))
-        .tooltip("Orka · Sync and activity")
+        .tooltip("Thencee · Sync and activity")
         .menu(&menu)
         .on_menu_event(|app, event| {
             if event.id() == OVERVIEW {

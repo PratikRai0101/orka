@@ -164,7 +164,7 @@ jobs:
           key: ui-map-${{ github.sha }}
           restore-keys: ui-map-
           path: artifacts/ui-map.json
-      - name: Stage one map for all six shards
+      - name: Stage one map for every shard
         run: |
           input="$RUNNER_TEMP/ui-shard-input"
           map=artifacts/ui-map.json
@@ -188,7 +188,7 @@ jobs:
           retention-days: 3
           if-no-files-found: error
   frontend-ui-1:
-    name: Frontend Chromium (1/6)
+    name: Frontend Chromium (1/8)
     needs: frontend-ui-input
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -223,7 +223,7 @@ jobs:
             git fetch --no-tags --filter=blob:none --depth=1 origin "$(jq -r .commit "$map")"
           fi
           mkdir -p artifacts/ui-plan
-          bun scripts/ui-plan.ts --shards 6 --shard "$SHARD" --map "$map" $changed --out "$RUNNER_TEMP/tests.txt" --summary artifacts/ui-plan/plan.json
+          bun scripts/ui-plan.ts --shards 8 --shard "$SHARD" --map "$map" $changed --out "$RUNNER_TEMP/tests.txt" --summary artifacts/ui-plan/plan.json
           echo "tests=$(grep -c . "$RUNNER_TEMP/tests.txt")" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/playwright
         if: steps.plan.outputs.tests != '0'
@@ -268,7 +268,7 @@ jobs:
         with:
           seconds: ${{ github.ref == 'refs/heads/main' && 1080 || 720 }}
   frontend-ui-2:
-    name: Frontend Chromium (2/6)
+    name: Frontend Chromium (2/8)
     needs: frontend-ui-input
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -276,7 +276,7 @@ jobs:
       SHARD: 2
     steps: *chromium-steps
   frontend-ui-3:
-    name: Frontend Chromium (3/6)
+    name: Frontend Chromium (3/8)
     needs: frontend-ui-input
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -284,7 +284,7 @@ jobs:
       SHARD: 3
     steps: *chromium-steps
   frontend-ui-4:
-    name: Frontend Chromium (4/6)
+    name: Frontend Chromium (4/8)
     needs: frontend-ui-input
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -292,7 +292,7 @@ jobs:
       SHARD: 4
     steps: *chromium-steps
   frontend-ui-5:
-    name: Frontend Chromium (5/6)
+    name: Frontend Chromium (5/8)
     needs: frontend-ui-input
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -300,12 +300,28 @@ jobs:
       SHARD: 5
     steps: *chromium-steps
   frontend-ui-6:
-    name: Frontend Chromium (6/6)
+    name: Frontend Chromium (6/8)
     needs: frontend-ui-input
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       SHARD: 6
+    steps: *chromium-steps
+  frontend-ui-7:
+    name: Frontend Chromium (7/8)
+    needs: frontend-ui-input
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SHARD: 7
+    steps: *chromium-steps
+  frontend-ui-8:
+    name: Frontend Chromium (8/8)
+    needs: frontend-ui-input
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SHARD: 8
     steps: *chromium-steps
   frontend:
     # Require each shard directly because a matrix result can hide a runner cancellation.
@@ -319,6 +335,8 @@ jobs:
       - frontend-ui-4
       - frontend-ui-5
       - frontend-ui-6
+      - frontend-ui-7
+      - frontend-ui-8
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -332,7 +350,7 @@ jobs:
             ."pull-request-description".result ==
               (if $event == "pull_request" then "success" else "skipped" end)
             and
-              (del(."pull-request-description") | length == 8 and all(.[]; .result == "success"))
+              (del(."pull-request-description") | length == 10 and all(.[]; .result == "success"))
           ' <<< "$NEEDS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -345,7 +363,7 @@ jobs:
           pattern: ui-plan-*
           path: ${{ runner.temp }}/ui-plan
       - name: Prove the shards together ran every planned test
-        run: bun scripts/ui-plan.ts --shards 6 --verify "$RUNNER_TEMP/ui-plan"
+        run: bun scripts/ui-plan.ts --shards 8 --verify "$RUNNER_TEMP/ui-plan"
   ui-map:
     name: Record which tests run which code
     # A manual run on main exercises the same coverage checks as a push.
@@ -358,6 +376,8 @@ jobs:
         frontend-ui-4,
         frontend-ui-5,
         frontend-ui-6,
+        frontend-ui-7,
+        frontend-ui-8,
       ]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -415,29 +435,65 @@ jobs:
         id: rust
         with:
           components: rustfmt, clippy
+      # The packaging build targets the app's minimum macOS, and C build
+      # scripts rerun whenever that target changes. With one target for every
+      # Cargo command, the native checks and packaging share one build of
+      # those crates instead of rebuilding them, and the seeded cache matches.
+      - name: Build for the app's minimum macOS version
+        run: echo "MACOSX_DEPLOYMENT_TARGET=$(jq -r .bundle.macOS.minimumSystemVersion apps/mac/src-tauri/tauri.conf.json)" >> "$GITHUB_ENV"
+      # Build scripts record absolute paths under the checkout, so outputs
+      # from another checkout path, such as before a repository rename, fail
+      # the build. The workspace path keeps those caches apart.
       - name: Restore Cargo dependencies and build outputs
         id: cargo
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          key: ${{ runner.os }}-${{ runner.arch }}-native-desktop-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/mac/src-tauri/Cargo.lock', 'apps/mac/src-tauri/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-native-desktop-${{ github.workspace }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/mac/src-tauri/Cargo.lock', 'apps/mac/src-tauri/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-native-desktop-${{ steps.rust.outputs.cachekey }}-
-            ${{ runner.os }}-${{ runner.arch }}-native-checks-${{ steps.rust.outputs.cachekey }}-
+            ${{ runner.os }}-${{ runner.arch }}-native-desktop-${{ github.workspace }}-${{ steps.rust.outputs.cachekey }}-
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             apps/mac/src-tauri/target/
       # Recovery builds in a temporary directory and the license check reads
-      # dependency metadata. Native Rust fixtures still run serially.
+      # dependency metadata. Native Rust fixtures share process-wide
+      # environment variables, so each test process runs them one at a time.
+      # Many of the slowest wait out timeouts, so two processes split the
+      # tests, each on one core: one runs the modules in `slow`, about half
+      # the time, and the other skips them. `slow` must name at least one
+      # module, or both processes run every test. Meanwhile, on one more core
+      # at a lower priority, Clippy checks thencee's engine companion, which
+      # the CLI release builds without the desktop feature, in its own target
+      # directory.
       - name: Run macOS Rust, recovery, and license checks
+        id: native-checks
         shell: bash
         run: |
           (
             cd apps/mac/src-tauri
-            cargo fmt --all --check &&
-              cargo test --workspace --locked -- --test-threads=1 &&
-              cargo clippy --workspace --locked --all-targets -- -D warnings
+            cargo fmt --all --check || exit 1
+            CARGO_TARGET_DIR=target/engine nice cargo clippy --locked --no-default-features -j 1 -- -D warnings \
+              > "$RUNNER_TEMP/engine-clippy.log" 2>&1 &
+            engine_pid=$!
+            slow=(tests::agent_session_sharing_tests:: tests::selective_sharing_tests:: headless_sync:: tests::handoff_tests:: sync_heartbeat::)
+            skip=()
+            for module in "${slow[@]}"; do skip+=(--skip "$module"); done
+            status=0
+            if cargo test --workspace --locked --no-run; then
+              cargo test --workspace --locked -- --test-threads=1 "${slow[@]}" \
+                > "$RUNNER_TEMP/slow-tests.log" 2>&1 &
+              slow_pid=$!
+              cargo test --workspace --locked -- --test-threads=1 "${skip[@]}" || status=1
+              wait "$slow_pid" || status=1
+              cat "$RUNNER_TEMP/slow-tests.log"
+            else
+              status=1
+            fi
+            [ "$status" = 0 ] && cargo clippy --workspace --locked --all-targets -- -D warnings || status=1
+            wait "$engine_pid" || status=1
+            cat "$RUNNER_TEMP/engine-clippy.log"
+            exit "$status"
           ) &
           rust_pid=$!
           DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer scripts/test-macos-recovery.sh &
@@ -465,8 +521,10 @@ jobs:
         run: bun scripts/profile-e2e.ts
       - run: bun run test:repository-access
       - run: bun run test:source-pin
+      # Seed even when a budget or packaging step failed, so that one slow
+      # run on main does not leave every later run without a cache.
       - name: Seed the Cargo cache from main
-        if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.native-checks.outcome == 'success' && github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           key: ${{ steps.cargo.outputs.cache-primary-key }}

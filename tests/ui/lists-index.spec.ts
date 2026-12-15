@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "./support/test.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
+import { expectPreviewOf, listBody } from "./fixtures/preview-card.js";
 
 const rows = (page: Page) => page.locator(".index-table tbody tr");
 const pills = (page: Page) => page.locator(".index-status-pill");
@@ -458,6 +459,62 @@ test("hovering or focusing a session row prefetches its messages", async ({
   expect(await prefetched()).not.toContain("session-9");
 });
 
+test("hovering a plan row warms its peek path, its content and the reader, so opening them reads nothing again", async ({
+  page,
+}) => {
+  const readerRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/src/components/reader/resource-detail.tsx"))
+      readerRequests.push(request.url());
+  });
+  await open(page, "Plans");
+  const name = page.getByRole("button", {
+    name: "Release checklist for 0.3.19",
+    exact: true,
+  });
+  const id = await name.getAttribute("data-resource-id");
+  const reads = () =>
+    page.evaluate(() =>
+      (window as any).listsCalls.flatMap(
+        ({ name, args }: { name: string; args: any }) =>
+          name === "inspect_resource"
+            ? [`content ${args.id}`]
+            : name === "resource_command" && args.action === "paths"
+              ? [`path ${args.input.resourceId}`]
+              : [],
+      ),
+    );
+  expect(await reads()).toEqual([]);
+  expect(readerRequests).toEqual([]);
+  await name.hover();
+  await page.mouse.move(0, 0);
+  await expect
+    .poll(async () => (await reads()).sort())
+    .toEqual([`content ${id}`, `path ${id}`]);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await expect.poll(() => readerRequests.length).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (name: string, args: unknown) => {
+      if (name !== "inspect_resource" && name !== "resource_command")
+        return invoke(name, args);
+      w.listsCalls.push({ name, args });
+      return new Promise(() => {});
+    };
+  });
+  await name.hover();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "~/.claude/plans/release-checklist-for-0-3-19.md",
+  );
+  await name.click();
+  await expect(
+    page.getByRole("article", { name: "Rendered Markdown" }),
+  ).toContainText("Notes");
+  await expect(page.getByText("Loading content…")).toHaveCount(0);
+  expect((await reads()).sort()).toEqual([`content ${id}`, `path ${id}`]);
+});
+
 test("several hundred sessions list without a pager and scroll under a fixed toolbar", async ({
   page,
 }) => {
@@ -476,10 +533,9 @@ test("several hundred sessions list without a pager and scroll under a fixed too
 
 const peekOf = async (page: Page, title: string) => {
   await page.mouse.move(0, 0);
-  await page.getByRole("button", { name: title, exact: true }).hover();
-  const peek = page.getByRole("tooltip");
-  await expect(peek).toBeVisible();
-  return peek;
+  const name = page.getByRole("button", { name: title, exact: true });
+  await name.hover();
+  return expectPreviewOf(page, name);
 };
 
 test("at 900 × 640 a long title truncates in its row and a long path's peek stays inside the list", async ({
@@ -528,23 +584,21 @@ test("at 900 × 640 a long title truncates in its row and a long path's peek sta
       body.scrollTo({ top: top + row.offsetHeight - (view.height - room) });
     }, room);
     await title.hover();
-    const peek = page.getByRole("tooltip");
+    const peek = await expectPreviewOf(page, title);
     await expect(peek).toHaveAttribute("data-side", side);
-    const fit = await peek.evaluate((element) => {
+    const list = (await listBody(page).boundingBox())!;
+    const fit = await peek.evaluate((element, list) => {
       const box = element.getBoundingClientRect();
-      const list = element
-        .closest(".resource-index-body")!
-        .getBoundingClientRect();
       const path = element.querySelector(".index-table-peek-path")!;
       return {
-        insideList: box.bottom <= list.bottom && box.top >= list.top,
+        insideList: box.bottom <= list.y + list.height && box.top >= list.y,
         insideWindow:
           box.left >= 0 &&
           box.right <= window.innerWidth &&
           box.bottom <= window.innerHeight,
         pathWhole: path.scrollWidth <= path.clientWidth,
       };
-    });
+    }, list);
     expect(fit).toEqual({
       insideList: true,
       insideWindow: true,
@@ -616,7 +670,7 @@ test("same-title session plans remain distinguishable at the minimum window", as
       await suffix.evaluate((element) => element.clientWidth),
     );
     await plan.hover();
-    const peek = page.locator(".index-table").getByRole("tooltip");
+    const peek = await expectPreviewOf(page, plan);
     await expect(peek).toContainText("From a session");
     await expect(peek).toContainText(path);
   }

@@ -25,6 +25,10 @@ pub enum Command {
     },
     Logout,
     Status,
+    Install {
+        force: bool,
+    },
+    Uninstall,
     OnlyMe(commands::OnlyMeAction),
     Link {
         project: Option<String>,
@@ -77,6 +81,8 @@ Commands:
                     Sign in with a ticket from an assistant connected to Hosted MCP
   logout            Revoke this machine's sign-in and forget it
   status            Show the sign-in, its access and expiry, and linked checkouts
+  install [--force] Pin this thencee in ~/.thencee/bin for prompt hooks and background sync
+  uninstall         Remove the pinned copy from ~/.thencee/bin
   only-me [status | review | off]
                     View or change automatic Only me saving for your account
   link [--project <id>]
@@ -103,32 +109,48 @@ Options:
   -V, --version     Show the version
 
 Exit codes: 0 ok, 1 error, 2 usage, 3 sign-in needed or expired,
-4 sync blocked by the installed desktop, 5 desktop updating, 6 desktop busy.
+4 sync blocked by the installed desktop, 5 desktop updating, 6 desktop busy,
+7 background sync stopped for an updated thencee.
 ";
 
 pub fn help(command: Option<&str>) -> String {
     let text = match command {
-        Some("login") => "Usage: thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]\n\nSwaps a single-use ticket from your assistant for a 30-day credential and keeps it\nin the system keychain. --server defaults to THENCEE_SERVER or https://api.tryorka.ai.\n--replace switches to a different account or server.\n",
+        Some("login") => "Usage: thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]\n\nSwaps a single-use ticket from your assistant for a 30-day credential and keeps it\nin the system keychain. --server defaults to THENCEE_SERVER or https://api.thencee.com.\nA sign-in to Orka Cloud keeps its address, https://api.tryorka.ai included,\nunless --replace comes with --server or THENCEE_SERVER.\n--replace switches to a different account or server.\n",
         Some("logout") => "Usage: thencee logout\n\nRevokes the stored credential on the server and removes it from this machine.\nLinked checkouts are kept.\n",
-        Some("status") => "Usage: thencee status\n\nShows the server, account, access, expiry and linked checkouts. Works offline\nwith the last known state.\n",
+        Some("status") => "Usage: thencee status\n\nShows the server, account, access, expiry and linked checkouts. Works offline\nwith the last known state. Also shows the pinned copy in ~/.thencee/bin.\n",
+        Some("install") => "Usage: thencee install [--force]\n\nCopies this thencee, with its engine if it has one, to ~/.thencee/bin. Prompt\nhooks and background sync run that copy, so they start without the network.\nA newer thencee that npm starts replaces it; an older one leaves it, unless\nyou use --force. Moves hooks and background sync that an earlier thencee set\nup to the copy.\n",
+        Some("uninstall") => "Usage: thencee uninstall\n\nRemoves the pinned copy and ~/.thencee/bin. Prompt hooks and background sync\nthat run it stop until you install it again: remove them first with\nthencee hook remove and thencee daemon uninstall.\n",
         Some("only-me") => "Usage: thencee only-me [status | review | off]\n\nStatus shows the account’s automatic Only me setting. Review asks for your\nchoice in a terminal. Off stops automatic saves across your devices.\n",
         Some("link") => "Usage: thencee link [--project <id>]\n\nBinds the current Git checkout to a project. Without --project, thencee finds the\nproject by the checkout's Git remote.\n",
         Some("pull") => "Usage: thencee pull\n\nWrites the linked project's shared memory, instructions, skills and plans into\nthis checkout. Files you changed are kept; incoming versions go next to them.\n",
         Some("sync") => "Usage: thencee sync [--project <id>] [--server <origin>] [--account <id>] [--full] [--engine [--publish]] [--wait <seconds>]\n\nSyncs through the installed Orka app, without opening a window. Without the app,\nrefreshes the current linked checkout. Use --full to fetch all files again.\nUse --engine to run the optional standalone sync engine. Add --publish for\nautomatic Team sharing of local memories and skills in this checkout.\nThe optional --wait controls how long the full engine waits for another operation.\n",
         Some("approve") => "Usage: thencee approve <skill> [--project <id>]\n\nAsks for terminal confirmation before approving a shared skill's current scripts.\nUses the linked checkout's project unless you specify another granted project.\nUse the name or resource ID listed by thencee pull or sync.\n",
-        Some("daemon") => "Usage: thencee daemon <enable [--engine [--publish]] | status | uninstall>\n\nManages background sync for your linked checkouts on a machine without Orka.\nUse --engine for checkouts set up with thencee sync --engine. Add --publish for\nbackground Team sharing of local memories and skills. Install is an alias for\nenable. Uses the sign-in saved by thencee login.\n",
-        Some("hook") => "Usage: thencee hook install|remove claude|codex\n\nInstalls or removes the provider's local prompt hook in this linked checkout.\nRun thencee pull or sync to refresh authorized project memory locally.\n",
+        Some("daemon") => "Usage: thencee daemon <enable [--engine [--publish]] | status | uninstall>\n\nManages background sync for your linked checkouts on a machine without Orka.\nUse --engine for checkouts set up with thencee sync --engine. Add --publish for\nbackground Team sharing of local memories and skills. Install is an alias for\nenable. Uses the sign-in saved by thencee login. The scheduler runs the copy\nthat enable pins in ~/.thencee/bin.\n",
+        Some("hook") => "Usage: thencee hook install|remove claude|codex\n\nInstalls or removes the provider's local prompt hook in this linked checkout.\nThe hook runs the copy that install pins in ~/.thencee/bin. Run thencee pull\nor sync to refresh authorized project memory locally.\n",
         Some("share") => "Usage: thencee share <path> [--project <id>]\n\nShares one file or skill folder with the linked project, or with --project.\nNeeds a sign-in that can save changes.\n",
-        Some("join") => "Usage: thencee join <invite link | token>\n\nShows the invite's project, role and expiry, opens the join page in your browser,\nand says what to do next. Joining happens in the browser; thencee never joins\nfor you. It prints the link too, in case the page doesn't show. A bare token goes\nto THENCEE_SERVER, the signed-in server or https://api.tryorka.ai.\n",
+        Some("join") => "Usage: thencee join <invite link | token>\n\nShows the invite's project, role and expiry, opens the join page in your browser,\nand says what to do next. Joining happens in the browser; thencee never joins\nfor you. It prints the link too, in case the page doesn't show. A bare token goes\nto THENCEE_SERVER, the signed-in server or https://api.thencee.com.\n",
         Some("open") => "Usage: thencee open <handoff link | session ID> [--project <id>] [--out <file> | --native <codex|claude>]\n\nSaves a browser handoff link's prompt, or a team session as a Markdown handoff,\nfor a new conversation with your assistant. A link needs no sign-in. A session\nneeds a sign-in with session access and its project from the checkout or --project.\nIn a linked checkout a handoff saves to .thencee/handoffs/ and preserves earlier files.\n--out saves to the named Markdown file. On a machine without Orka, --native\nmakes a new local Codex or Claude Code session from a Team session\nin the current Git checkout. It prints the resume command.\n",
         _ => USAGE,
     };
     text.into()
 }
 
-const COMMANDS: [&str; 13] = [
-    "login", "logout", "status", "only-me", "link", "pull", "sync", "approve", "daemon", "hook",
-    "share", "join", "open",
+const COMMANDS: [&str; 15] = [
+    "login",
+    "logout",
+    "status",
+    "install",
+    "uninstall",
+    "only-me",
+    "link",
+    "pull",
+    "sync",
+    "approve",
+    "daemon",
+    "hook",
+    "share",
+    "join",
+    "open",
 ];
 const VALUE_OPTIONS: [&str; 8] = [
     "--ticket",
@@ -221,6 +243,10 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
         },
         "logout" => Command::Logout,
         "status" => Command::Status,
+        "install" => Command::Install {
+            force: options.flag("--force")?,
+        },
+        "uninstall" => Command::Uninstall,
         "only-me" => Command::OnlyMe(match rest.first().map(String::as_str) {
             None | Some("status") => commands::OnlyMeAction::Status,
             Some("review") => commands::OnlyMeAction::Review,
@@ -642,6 +668,32 @@ mod tests {
             message(&["-x"]),
             "Unknown option -x. Run `thencee help` for usage."
         );
+    }
+
+    #[test]
+    fn install_takes_force_and_uninstall_nothing() {
+        assert_eq!(
+            parse_words(&["install"]).unwrap().command,
+            Command::Install { force: false }
+        );
+        assert_eq!(
+            parse_words(&["install", "--force", "--json"])
+                .unwrap()
+                .command,
+            Command::Install { force: true }
+        );
+        assert_eq!(
+            parse_words(&["uninstall"]).unwrap().command,
+            Command::Uninstall
+        );
+        for words in [
+            &["install", "now"][..],
+            &["install", "--force=yes"],
+            &["uninstall", "--force"],
+        ] {
+            let error = parse_words(words).unwrap_err();
+            assert_eq!(error.kind, crate::error::Kind::Usage, "{words:?}");
+        }
     }
 
     #[test]

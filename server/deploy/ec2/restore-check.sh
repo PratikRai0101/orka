@@ -17,7 +17,15 @@ done
 docker exec "$name" createdb -U postgres restored
 docker exec "$name" psql -U postgres -d restored -v ON_ERROR_STOP=1 -c 'create role supabase_auth_admin; create role orka_api;'
 docker exec -i "$name" pg_restore -U postgres -d restored --no-owner --exit-on-error < "$input/database.dump"
-docker exec "$name" psql -U postgres -d restored -At -F ' ' -c 'select project_id,hash,size from orka.blobs' > "$stage/manifest"
+docker exec -i "$name" psql -U postgres -d restored -XAt -v ON_ERROR_STOP=1 -F ' ' > "$stage/manifest" <<'SQL'
+select project_id,hash,size from orka.blobs;
+-- Backups taken before migration 018 have only project blobs.
+select to_regclass('orka.handoffs') is not null as has_handoffs \gset
+\if :has_handoffs
+select 'handoffs/' || id, payload_hash, payload_bytes from orka.handoffs
+where revoked_at is null and expires_at > now();
+\endif
+SQL
 archive="$input/blobs.tar.gz"
 [ -f "$archive" ] || archive="$input/blobs.tar"
 python3 "$(dirname "$0")/verify-blobs.py" "$archive" "$stage/manifest"

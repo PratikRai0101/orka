@@ -1663,7 +1663,7 @@ fn late_owner_approval_holds_the_replaced_request_after_content_id_reuse() {
 }
 
 #[test]
-fn member_memory_edits_auto_queue_after_push_receipt_without_access() {
+fn member_memory_edits_wait_for_access_and_preserve_it_across_receipts() {
     let f = fixture("publish");
     let project = f.project["id"].as_str().unwrap();
     db::set(
@@ -1684,14 +1684,18 @@ fn member_memory_edits_auto_queue_after_push_receipt_without_access() {
     let first = queued(&f);
     assert_eq!(first["path"], context_sharing::QUEUE_PATH);
 
-    // Push receipts from /v2/sync/push omit the per-user access object until pull.
     publish(&f, &first, 1);
     assert!(f.outbox().is_empty());
     let stored = f.resources().remove(0);
     assert!(stored["access"].is_null());
 
-    // A follow-up edit before pull must still auto-queue instead of falling back to manual publish.
     fs::write(&native, "Updated member learning\n").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+
+    let mut accessible = stored.clone();
+    accessible["access"] = json!({"mode": "publish", "create": "publish"});
+    sync::apply_event(&f.db, &json!({"resource": accessible, "conflicts": []})).unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     let second = queued(&f);
     assert_eq!(second["path"], context_sharing::QUEUE_PATH);
@@ -1701,9 +1705,9 @@ fn member_memory_edits_auto_queue_after_push_receipt_without_access() {
         first["value"]["resource"]["resourceId"]
     );
 
-    // If a pull records a per-resource restriction, a receipt without access must preserve it.
-    let mut restricted = stored.clone();
-    restricted["revision"] = json!(2);
+    publish(&f, &second, 2);
+    let mut restricted = f.resources().remove(0);
+    assert_eq!(restricted["access"]["mode"], "publish");
     restricted["access"] = json!({"mode": "read", "create": "publish"});
     sync::apply_event(&f.db, &json!({"resource": restricted, "conflicts": []})).unwrap();
     publish(&f, &second, 2);

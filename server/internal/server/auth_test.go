@@ -64,6 +64,8 @@ func assertEmailDocument(t *testing.T, content string) {
 	}
 }
 
+const wantSignInEmailSignOff = "If you weren't expecting it, ignore this email."
+
 func TestGoTrueEmailTemplate(t *testing.T) {
 	res := authRequest(&API{}, http.MethodGet, "/email-template", "", nil)
 	if res.Code != http.StatusOK || res.Header().Get("Content-Type") != "text/html; charset=utf-8" {
@@ -73,6 +75,9 @@ func TestGoTrueEmailTemplate(t *testing.T) {
 	assertEmailDocument(t, content)
 	if !strings.Contains(content, `href="{{ .ConfirmationURL }}"`) || !strings.Contains(content, "{{ .Token }}") {
 		t.Errorf("GoTrue placeholders missing: %s", content)
+	}
+	if !strings.Contains(content, wantSignInEmailSignOff) {
+		t.Error("GoTrue template is missing the sign-in email sign-off")
 	}
 }
 
@@ -138,6 +143,9 @@ func TestEmailHookAuthenticatesPayloadAndDelivery(t *testing.T) {
 		if !strings.Contains(content, "/auth/confirm") || !strings.Contains(content, "orka%3A%2F%2Fauth%2Fcallback") || strings.Contains(content, "attacker") {
 			t.Fatalf("unsafe sign-in content: %s", content)
 		}
+		if !strings.Contains(content, wantSignInEmailSignOff) {
+			t.Errorf("desktop sign-in %s is missing the sign-off", format)
+		}
 	}
 	assertEmailDocument(t, text(first.body["html"]))
 	plugin := payload("https://orka.example/mcp/connect")
@@ -156,7 +164,13 @@ func TestEmailHookAuthenticatesPayloadAndDelivery(t *testing.T) {
 	if err := api.emailHook(context.Background(), browser, signed(browser, time.Now())); err != nil {
 		t.Fatal(err)
 	}
-	browserHTML := text((<-deliveries).body["html"])
+	browserMail := (<-deliveries).body
+	for _, format := range []string{"text", "html"} {
+		if !strings.Contains(text(browserMail[format]), wantSignInEmailSignOff) {
+			t.Errorf("browser sign-in %s is missing the sign-off", format)
+		}
+	}
+	browserHTML := text(browserMail["html"])
 	assertEmailDocument(t, browserHTML)
 	if !strings.Contains(browserHTML, "Open this link in the browser") || strings.Contains(browserHTML, "123456") {
 		t.Errorf("expected browser sign-in without an email code: %s", browserHTML)

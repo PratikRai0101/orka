@@ -6,6 +6,7 @@ maxWarnings = 0
 randomize = true
 pathIgnorePatterns = [
   "tests/ui/**",
+  "tests/pixel/**",
   "tests/e2e/**",
   "server/**",
   "**/node_modules/**",

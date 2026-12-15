@@ -34,6 +34,11 @@ pub(crate) struct Scope {
 }
 
 impl Scope {
+    /// The checkout this scope belongs to.
+    pub(crate) fn root(&self) -> &str {
+        &self.root
+    }
+
     /// Keep an existing provider installation usable after adding the full
     /// binding to snapshots. An old snapshot itself must refresh first.
     pub(crate) fn matches_registration(&self, registration: &Self) -> bool {

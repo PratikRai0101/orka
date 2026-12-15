@@ -3,12 +3,21 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::borrow::Cow;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 const SERVICE: &str = "intakeService";
 const QUEUE_SERVICE: &str = "intakeQueueService";
 const MAX_ACKS: usize = 200;
 const RETENTION_SECONDS: i64 = 90 * 24 * 60 * 60;
+const RECENT: usize = 20;
+/// The most receipts read to find the latest upload of `RECENT` items. A few
+/// sessions that upload all day can hold hundreds of the newest receipts, and
+/// the list still fills from the items behind them.
+const RECENT_WALK: usize = 2000;
+/// When the service decided a receipt, in microseconds, or the second this Mac
+/// saw a summary. `intake_receipts_decided` indexes this expression.
+const DECIDED: &str = "coalesce(decided_at,seen_at*1000000)";
 
 /// Remember support only for the service that supplied the capability.
 pub(crate) fn remember_service(db: &Connection, origin: &str, enabled: bool) -> Result<()> {
@@ -171,6 +180,65 @@ pub(crate) fn record_summary(db: &Connection, change: &Value, reply: &Value) -> 
     )
     .map(drop)
     .map_err(|error| error.to_string())
+}
+
+/// The latest decided upload of each item in `projects`, a query of project
+/// IDs, newest first. Null while the configured service doesn't record receipts.
+pub(crate) fn recent(db: &Connection, origin: &str, projects: &str) -> Result<Value> {
+    if !supported(db, origin)? {
+        return Ok(Value::Null);
+    }
+    let mut walk = db
+        .prepare(&recent_walk(projects))
+        .map_err(|error| error.to_string())?;
+    let mut receipts = walk.query([]).map_err(|error| error.to_string())?;
+    let (mut items, mut latest) = (HashSet::new(), Vec::new());
+    while latest.len() < RECENT {
+        let Some(receipt) = receipts.next().map_err(|error| error.to_string())? else {
+            break;
+        };
+        let item: (String, Option<String>) = (
+            receipt.get(1).map_err(|error| error.to_string())?,
+            receipt.get(2).map_err(|error| error.to_string())?,
+        );
+        if items.insert(item) {
+            latest.push(
+                receipt
+                    .get::<_, i64>(0)
+                    .map_err(|error| error.to_string())?,
+            );
+        }
+    }
+    let rowids = latest
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(db::rows(
+        db,
+        &format!(
+            "SELECT json_object('id',id,'projectId',project,
+                'resourceId',json_extract(value,'$.resourceId'),'kind',json_extract(value,'$.kind'),
+                'outcome',json_extract(value,'$.outcome'),'reason',json_extract(value,'$.reason'),
+                'decidedAt',strftime('%Y-%m-%dT%H:%M:%SZ',{DECIDED}/1000000,'unixepoch'))
+             FROM intake_receipts WHERE rowid IN ({rowids})
+             ORDER BY {DECIDED} DESC,project DESC,rowid DESC"
+        ),
+        &[],
+    )?
+    .into())
+}
+
+/// The snapshot runs this every few seconds, so it walks the
+/// `intake_receipts_decided` index newest first instead of sorting the table,
+/// and skips other projects' receipts in the index. It reads only what tells
+/// the items apart; `recent` builds the JSON for the receipts it keeps.
+fn recent_walk(projects: &str) -> String {
+    format!(
+        "SELECT rowid,project,json_extract(value,'$.resourceId') FROM intake_receipts
+         WHERE project IN ({projects}) AND json_extract(value,'$.outcome')<>'queued'
+         ORDER BY {DECIDED} DESC,project DESC,rowid DESC LIMIT {RECENT_WALK}"
+    )
 }
 
 /// The next oldest bounded batch of durable acknowledgements. A server that
@@ -398,6 +466,284 @@ mod tests {
             [change["projectId"].as_str().unwrap()],
         );
         assert_eq!(pending(&db).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn recent_lists_the_latest_decided_uploads_in_visible_projects() {
+        let root = tempfile::tempdir().unwrap();
+        let db = db::open_at(root.path()).unwrap();
+        let origin = "https://service.example";
+        let projects = "SELECT id FROM projects WHERE coalesce(json_extract(value,'$.hidden'),0)=0";
+        let (visible, hidden) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        for (id, hide) in [(&visible, false), (&hidden, true)] {
+            db::upsert(&db, "projects", id, "", &json!({"id": id, "hidden": hide})).unwrap();
+        }
+        // A service that doesn't advertise intake shows nothing new.
+        assert_eq!(recent(&db, origin, projects).unwrap(), Value::Null);
+        remember_service(&db, origin, true).unwrap();
+        assert_eq!(recent(&db, origin, projects).unwrap(), json!([]));
+        assert_eq!(
+            recent(&db, "https://other.example", projects).unwrap(),
+            Value::Null
+        );
+
+        let decided: Vec<Value> = (0..RECENT + 1)
+            .map(|second| {
+                let mut decision = receipt();
+                decision["projectId"] = json!(visible);
+                decision["outcome"] = json!("kept");
+                decision["reason"] = Value::Null;
+                decision["decidedAt"] = json!(format!("2026-12-11T01:00:{second:02}Z"));
+                decision
+            })
+            .collect();
+        let mut elsewhere = receipt();
+        elsewhere["projectId"] = json!(hidden);
+        elsewhere["decidedAt"] = json!("2026-12-11T02:00:00Z");
+        // Delivered newest first, so only the decision time can order them.
+        let delivered: Vec<&Value> = decided.iter().rev().collect();
+        answered(&db, &Value::Null, &json!({"receipts": delivered})).unwrap();
+        answered(&db, &Value::Null, &json!({"receipts": [elsewhere]})).unwrap();
+        // Summaries this Mac saw after those decisions: one still queued, one settled.
+        let upload = |kind: &str| {
+            json!({
+                "id": Uuid::new_v4().to_string(),
+                "projectId": visible,
+                "resource": {"resourceId": Uuid::new_v4().to_string(), "kind": kind},
+            })
+        };
+        let (queued, unchanged) = (upload("plan"), upload("skill"));
+        let (queued_id, unchanged_id) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        record_summary(
+            &db,
+            &queued,
+            &json!({"id": queued_id, "outcome": "queued", "reason": null}),
+        )
+        .unwrap();
+        record_summary(
+            &db,
+            &unchanged,
+            &json!({"id": unchanged_id, "outcome": "dropped", "reason": "unchanged"}),
+        )
+        .unwrap();
+
+        let listed = recent(&db, origin, projects).unwrap();
+        let listed = listed.as_array().unwrap();
+        assert_eq!(listed.len(), RECENT);
+        // A summary carries the time this Mac saw it.
+        let mut summary = listed[0].clone();
+        let seen = summary
+            .as_object_mut()
+            .unwrap()
+            .remove("decidedAt")
+            .unwrap();
+        let seen = chrono::DateTime::parse_from_rfc3339(seen.as_str().unwrap()).unwrap();
+        assert!((chrono::Utc::now() - seen.to_utc()).num_seconds() < 60);
+        assert_eq!(
+            summary,
+            json!({
+                "id": unchanged_id,
+                "projectId": visible,
+                "resourceId": unchanged["resource"]["resourceId"],
+                "kind": "skill",
+                "outcome": "dropped",
+                "reason": "unchanged",
+            })
+        );
+        let newest_first: Vec<&Value> = decided.iter().rev().take(RECENT - 1).collect();
+        assert_eq!(
+            listed[1..].iter().map(|row| &row["id"]).collect::<Vec<_>>(),
+            newest_first
+                .iter()
+                .map(|row| &row["id"])
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            listed[1],
+            json!({
+                "id": decided[RECENT]["id"],
+                "projectId": visible,
+                "resourceId": decided[RECENT]["resourceId"],
+                "kind": "session",
+                "outcome": "kept",
+                "reason": null,
+                "decidedAt": "2026-12-11T01:00:20Z",
+            })
+        );
+    }
+
+    #[test]
+    fn recent_shows_each_item_once_at_its_latest_upload() {
+        let root = tempfile::tempdir().unwrap();
+        let db = db::open_at(root.path()).unwrap();
+        let origin = "https://service.example";
+        remember_service(&db, origin, true).unwrap();
+        let project = Uuid::new_v4().to_string();
+        db::upsert(&db, "projects", &project, "", &json!({"id": project})).unwrap();
+        let (quiet, busy) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        let upload = |resource: &str, outcome: &str, reason: Value, decided: String| {
+            let mut decision = receipt();
+            decision["projectId"] = json!(project);
+            decision["resourceId"] = json!(resource);
+            decision["kind"] = json!("skill");
+            decision["outcome"] = json!(outcome);
+            decision["reason"] = reason;
+            decision["decidedAt"] = json!(decided);
+            decision
+        };
+        let refused = upload(
+            &quiet,
+            "rejected",
+            json!("skill_merge_conflict"),
+            "2026-12-11T01:00:00Z".into(),
+        );
+        let merged = upload(&quiet, "merged", Value::Null, "2026-12-11T01:00:01Z".into());
+        // An item that uploads more often than the list is long.
+        let busy_uploads: Vec<Value> = (0..RECENT * 2)
+            .map(|minute| {
+                upload(
+                    &busy,
+                    "kept",
+                    Value::Null,
+                    format!("2026-12-11T02:{minute:02}:00Z"),
+                )
+            })
+            .collect();
+        answered(&db, &Value::Null, &json!({"receipts": [refused, merged]})).unwrap();
+        answered(&db, &Value::Null, &json!({"receipts": busy_uploads})).unwrap();
+
+        assert_eq!(
+            recent(&db, origin, "SELECT id FROM projects").unwrap(),
+            json!([
+                {
+                    "id": busy_uploads[RECENT * 2 - 1]["id"],
+                    "projectId": project,
+                    "resourceId": busy,
+                    "kind": "skill",
+                    "outcome": "kept",
+                    "reason": null,
+                    "decidedAt": "2026-12-11T02:39:00Z",
+                },
+                {
+                    "id": merged["id"],
+                    "projectId": project,
+                    "resourceId": quiet,
+                    "kind": "skill",
+                    "outcome": "merged",
+                    "reason": null,
+                    "decidedAt": "2026-12-11T01:00:01Z",
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn recent_fills_the_list_from_items_behind_busy_ones() {
+        let root = tempfile::tempdir().unwrap();
+        let db = db::open_at(root.path()).unwrap();
+        let origin = "https://service.example";
+        remember_service(&db, origin, true).unwrap();
+        let project = Uuid::new_v4().to_string();
+        db::upsert(&db, "projects", &project, "", &json!({"id": project})).unwrap();
+        let items = |count: usize| -> Vec<String> {
+            (0..count).map(|_| Uuid::new_v4().to_string()).collect()
+        };
+        let (quiet, busy) = (items(40), items(3));
+        let upload = |resource: &str, second: usize| {
+            let mut decision = receipt();
+            decision["projectId"] = json!(project);
+            decision["resourceId"] = json!(resource);
+            decision["outcome"] = json!("kept");
+            decision["reason"] = Value::Null;
+            decision["decidedAt"] = json!(format!(
+                "2026-12-11T00:{:02}:{:02}Z",
+                second / 60,
+                second % 60
+            ));
+            decision
+        };
+        // 40 items uploaded once, then three sessions that upload all day.
+        let once: Vec<Value> = (0..40).map(|n| upload(&quiet[n], n)).collect();
+        let often: Vec<Value> = (0..210).map(|n| upload(&busy[n % 3], 100 + n)).collect();
+        for receipts in [&once[..], &often[..100], &often[100..]] {
+            answered(&db, &Value::Null, &json!({"receipts": receipts})).unwrap();
+        }
+
+        let listed = recent(&db, origin, "SELECT id FROM projects").unwrap();
+        let expected: Vec<Value> = busy
+            .iter()
+            .rev()
+            .chain(quiet[23..].iter().rev())
+            .map(|item| json!(item))
+            .collect();
+        assert_eq!(
+            listed
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["resourceId"].clone())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+
+    #[test]
+    fn recent_walks_an_index_instead_of_sorting_every_receipt() {
+        let root = tempfile::tempdir().unwrap();
+        let db = db::open_at(root.path()).unwrap();
+        let mut plan = db
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                recent_walk("SELECT id FROM projects")
+            ))
+            .unwrap();
+        let steps = plan
+            .query_map([], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(
+            steps
+                .iter()
+                .any(|step| step == "SCAN intake_receipts USING INDEX intake_receipts_decided"),
+            "{steps:?}"
+        );
+        assert!(
+            !steps.iter().any(|step| step.contains("TEMP B-TREE")),
+            "{steps:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn snapshot_lists_receipts_only_from_a_service_that_records_them() {
+        let f = crate::tests::Fixture::new();
+        let origin = "https://receipts.example";
+        db::set(&f.db, "config", &json!({"apiUrl": origin})).unwrap();
+        let mut decision = receipt();
+        decision["projectId"] = f.project["id"].clone();
+        answered(&f.db, &Value::Null, &json!({"receipts": [decision]})).unwrap();
+        assert!(crate::commands::snapshot().unwrap()["receipts"].is_null());
+
+        remember_service(&f.db, origin, true).unwrap();
+        let receipts = crate::commands::snapshot().unwrap()["receipts"].clone();
+        assert_eq!(receipts.as_array().map(Vec::len), Some(1));
+        assert_eq!(receipts[0]["id"], decision["id"]);
+        assert_eq!(receipts[0]["outcome"], "held");
+        assert_eq!(receipts[0]["reason"], "conflict");
+
+        // A hidden project's uploads leave the list with the project.
+        let mut project = f.project.clone();
+        project["hidden"] = json!(true);
+        db::upsert(
+            &f.db,
+            "projects",
+            project["id"].as_str().unwrap(),
+            "",
+            &project,
+        )
+        .unwrap();
+        assert_eq!(crate::commands::snapshot().unwrap()["receipts"], json!([]));
     }
 
     #[test]

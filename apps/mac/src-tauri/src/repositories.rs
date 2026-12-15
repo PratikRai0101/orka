@@ -460,7 +460,7 @@ async fn clone_job(
         } else {
             "repository_clone_failed"
         };
-        crate::host::get().record_usage(&context.user, &context.service, name);
+        crate::host::get().record_usage(&context.user, &context.service, &[name], None);
     }
     settle(
         &context,

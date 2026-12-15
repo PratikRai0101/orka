@@ -1,21 +1,31 @@
+// Without the desktop feature only the thencee engine runs, so the app's
+// engine functions go unused.
+#![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 mod account_profile;
 mod agent_sessions;
 mod antigravity_sessions;
+#[cfg(feature = "desktop")]
 mod app_record;
 mod attention;
+#[cfg(feature = "desktop")]
 mod auth;
+#[cfg(feature = "desktop")]
 mod bundles;
 mod claude_import;
 mod codex_import;
 mod codex_skills;
 mod codex_trust;
+#[cfg(feature = "desktop")]
 mod commands;
 pub(crate) mod compat;
 mod context_sharing;
 mod db;
+#[cfg(feature = "desktop")]
 mod desktop_usage;
 mod device_metadata;
+#[cfg(feature = "desktop")]
 mod doctor;
+#[cfg(feature = "desktop")]
 mod engine_commands;
 mod git_artifacts;
 mod global_skills;
@@ -24,16 +34,19 @@ mod handoffs;
 mod headless_sync;
 mod history;
 mod host;
+#[cfg(feature = "desktop")]
 mod inbox;
 mod indexer;
 mod intake_receipts;
 #[cfg(target_os = "linux")]
 mod linux_platform;
 mod local_resources;
+#[cfg(feature = "desktop")]
 mod main_window;
 mod memory_context;
 mod memory_upload;
 mod memory_upload_review;
+#[cfg(feature = "desktop")]
 mod menu_bar;
 mod native;
 mod onboarding;
@@ -41,15 +54,21 @@ mod opencode_sessions;
 mod packages;
 mod pi_sessions;
 mod plans;
+#[cfg(feature = "desktop")]
 #[cfg_attr(not(unix), path = "plugin_broker_unavailable.rs")]
 mod plugin_broker;
+#[cfg(feature = "desktop")]
 mod plugin_connection;
+#[cfg(feature = "desktop")]
 mod plugin_mcp;
 mod plugin_operations;
+#[cfg(feature = "desktop")]
 mod plugin_process;
+#[cfg(feature = "desktop")]
 #[cfg_attr(not(unix), path = "plugin_update_unavailable.rs")]
 mod plugin_update;
 mod private_cloud;
+#[cfg(feature = "desktop")]
 mod profiles;
 mod projects;
 mod repair;
@@ -57,6 +76,7 @@ mod repositories;
 mod resource_commands;
 mod scan_cache;
 mod selective_sharing;
+#[cfg(feature = "desktop")]
 mod session_cleanup;
 mod session_forks;
 mod session_launcher;
@@ -64,6 +84,7 @@ mod session_presentation;
 mod session_redaction;
 mod session_translation;
 mod settings;
+#[cfg(feature = "desktop")]
 mod settings_lifecycle;
 mod skill_decision;
 mod skill_reconciliation;
@@ -77,7 +98,7 @@ mod sync_schedule;
 mod team_compact_session;
 #[cfg(test)]
 mod test_http;
-#[cfg(any(test, debug_assertions))]
+#[cfg(all(feature = "desktop", any(test, debug_assertions)))]
 mod test_support;
 #[cfg(all(test, unix))]
 mod tests;
@@ -86,21 +107,27 @@ mod transcript;
 pub(crate) mod tests {
     pub(crate) static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 }
+#[cfg(feature = "desktop")]
 mod updates;
 mod upload_review;
 #[cfg(windows)]
 mod windows_platform;
 mod worktree_integration;
 mod worktrees;
+#[cfg(feature = "desktop")]
 use serde_json::json;
-#[cfg(debug_assertions)]
+#[cfg(all(feature = "desktop", debug_assertions))]
 use serde_json::Value;
+#[cfg(feature = "desktop")]
 use std::io::Read;
+#[cfg(feature = "desktop")]
 use tauri::Manager;
 
 /// The app's side of the calls the sync engine makes upward.
+#[cfg(feature = "desktop")]
 struct DesktopHost;
 
+#[cfg(feature = "desktop")]
 impl host::Host for DesktopHost {
     fn tokens(&self) -> &dyn host::TokenSource {
         &auth::SessionTokens
@@ -111,8 +138,14 @@ impl host::Host for DesktopHost {
     fn account_changed(&self) {
         transcript::close_all();
     }
-    fn record_usage(&self, account: &str, origin: &str, name: &'static str) {
-        desktop_usage::native_event(account, origin, name);
+    fn record_usage(
+        &self,
+        account: &str,
+        origin: &str,
+        names: &[&str],
+        limited: Option<host::LimitedSignal>,
+    ) {
+        desktop_usage::native_events(account, origin, names, limited);
     }
     fn update_pending(&self) -> bool {
         updates::installation_pending()
@@ -132,6 +165,9 @@ impl host::Host for DesktopHost {
     fn record_outcome(&self, account: &str, origin: &str, name: &'static str) {
         desktop_usage::governance_event(account, origin, name);
     }
+    fn turn_on_background_sync(&self) -> db::Result<host::Background> {
+        commands::set_background(true)
+    }
 }
 
 /// The host for tests, which have no entry point to register one.
@@ -143,15 +179,64 @@ pub(crate) fn test_host() -> &'static dyn host::Host {
 /// Prepares the profile as the app starts, before anything syncs or a
 /// Settings save: an interval still on the former default moves to the
 /// current one.
+#[cfg(feature = "desktop")]
 fn prepare_profile(db: &rusqlite::Connection) {
     let _ = sync_schedule::adopt_default(db);
 }
 
+/// Runs an agent's `--orka-context` call on its JSON input. The process exits
+/// as soon as it prints the result, so the call holds the action's outcome
+/// event and sends it before it returns.
+#[cfg(feature = "desktop")]
+fn context_call(raw: &str) -> db::Result<serde_json::Value> {
+    desktop_usage::start_context();
+    let v = serde_json::from_str::<serde_json::Value>(raw).map_err(|e| e.to_string())?;
+    let action = v["action"].as_str().ok_or("Missing action")?.to_string();
+    if ![
+        "context",
+        "catalog",
+        "resource",
+        "drafts",
+        "draft",
+        "save-candidate",
+        "submit-draft",
+        "refresh-draft",
+        "request-access",
+        "requests",
+        "request",
+        "reconcile-history",
+    ]
+    .contains(&action.as_str())
+    {
+        return Err("This agent operation is unavailable".into());
+    }
+    tokio::runtime::Runtime::new()
+        .map_err(|e| e.to_string())?
+        .block_on(async {
+            let result = governance::governance_command(action, v["input"].clone()).await;
+            if result.is_ok() {
+                desktop_usage::finish_context().await;
+            }
+            result
+        })
+}
+
 fn main() {
-    let mut args = std::env::args().collect::<Vec<_>>();
+    let args = std::env::args().collect::<Vec<_>>();
     if let Some(code) = standalone_engine::run(&args) {
         std::process::exit(code);
     }
+    #[cfg(feature = "desktop")]
+    desktop(args);
+    #[cfg(not(feature = "desktop"))]
+    {
+        eprintln!("This build runs only the thencee engine.");
+        std::process::exit(2);
+    }
+}
+
+#[cfg(feature = "desktop")]
+fn desktop(mut args: Vec<String>) {
     host::register(&DesktopHost);
     if let Err(error) = profiles::initialize(&mut args) {
         eprintln!("{error}");
@@ -271,40 +356,7 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "--orka-context") {
         let mut raw = String::new();
         let _ = std::io::stdin().take(2_000_000).read_to_string(&mut raw);
-        let result = serde_json::from_str::<serde_json::Value>(&raw)
-            .map_err(|e| e.to_string())
-            .and_then(|v| {
-                let action = v["action"].as_str().ok_or("Missing action")?.to_string();
-                if ![
-                    "context",
-                    "catalog",
-                    "resource",
-                    "drafts",
-                    "draft",
-                    "save-candidate",
-                    "submit-draft",
-                    "refresh-draft",
-                    "request-access",
-                    "requests",
-                    "request",
-                    "reconcile-history",
-                ]
-                .contains(&action.as_str())
-                {
-                    return Err("This agent operation is unavailable".into());
-                }
-                tokio::runtime::Runtime::new()
-                    .map_err(|e| e.to_string())?
-                    .block_on(async {
-                        let result =
-                            governance::governance_command(action, v["input"].clone()).await;
-                        if result.is_ok() {
-                            desktop_usage::finish_context().await;
-                        }
-                        result
-                    })
-            });
-        match result {
+        match context_call(&raw) {
             Ok(value) => println!("{value}"),
             Err(error) => {
                 println!("{}", json!({"status":"awaiting_permission","error":error}));
@@ -460,6 +512,7 @@ fn main() {
             }
             #[cfg(unix)]
             _app.manage(plugin_broker::start().map_err(std::io::Error::other)?);
+            tauri::async_runtime::spawn(settings::pull_opt_out());
             onboarding::resume_sync();
             sync::start_foreground();
             profiles::watch_focus_requests(_app.handle().clone());
@@ -510,9 +563,10 @@ fn main() {
                 engine_commands::project_command,
                 engine_commands::settings_command,
                 commands::configure,
-                commands::sign_in,
+                commands::sign_in_problem,
                 commands::switch_service,
                 commands::auth_capabilities,
+                commands::sign_in,
                 commands::begin_sign_in,
                 commands::pending_email_sign_in,
                 commands::complete_sign_in,

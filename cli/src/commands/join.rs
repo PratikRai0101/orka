@@ -8,7 +8,7 @@ use super::{
     Output, Signed,
 };
 use crate::api::{self, Api};
-use crate::config::{self, DEFAULT_SERVER};
+use crate::config::{self, Config, DEFAULT_SERVER};
 use crate::credentials::{self, TOKEN_VARIABLE};
 use crate::desktop::{self, APP};
 use crate::error::{Error, Result};
@@ -25,7 +25,11 @@ use std::{
 };
 
 /// Orka Cloud's Dashboard, whose join links are for Orka Cloud's service.
-const DASHBOARD: &str = "https://dashboard.tryorka.ai";
+const DASHBOARD_ORIGINS: [&str; 3] = [
+    "https://app.thencee.com",
+    "https://app.tryorka.ai",
+    "https://dashboard.tryorka.ai",
+];
 
 /// The app's `parseProjectInvite` message, with "Pass" where the app's
 /// text field says "Paste".
@@ -58,14 +62,10 @@ pub fn join(link: String) -> Result<Output> {
         }
     );
     let opened = browse(&url);
-    // A stored sign-in that has expired needs a new one, as every command
-    // that uses it says.
     let signed_in = if credentials::token_variable_set() {
         token_accepted(&server)
     } else {
-        config.session.as_ref().is_some_and(|session| {
-            session.server == server && !days_left(&session.expires_at).is_some_and(|days| days < 0)
-        })
+        signed_in_to(&config, &server)
     };
     let app = desktop::installed().is_some_and(|found| found.app);
     let next = next_steps(&page, opened, &server, signed_in, app);
@@ -152,7 +152,7 @@ fn invite(input: &str) -> Result<(String, Option<String>)> {
     .to_owned();
     if url.scheme() != "orka" {
         let origin = link_server(&url).ok_or_else(invalid)?;
-        let server = if origin == DASHBOARD {
+        let server = if DASHBOARD_ORIGINS.contains(&origin.as_str()) {
             DEFAULT_SERVER.to_owned()
         } else {
             origin
@@ -193,15 +193,26 @@ fn is_token(text: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Whether `THENCEE_TOKEN` holds a credential for `server` that `server`
-/// accepts. A credential for another server isn't sent there. The invite
-/// doesn't name the token's server, so thencee takes it as any command here
-/// would. Without `THENCEE_SERVER` it's Orka Cloud's, which thencee says,
-/// unless this checkout is linked on another server or this machine is
-/// signed in to one. Then thencee uses the token nowhere and says why.
+/// Whether this machine's stored sign-in is for `server`'s service. One that
+/// has expired needs a new one, as every command that uses it says.
+fn signed_in_to(config: &Config, server: &str) -> bool {
+    config.session.as_ref().is_some_and(|session| {
+        config::same_service(&session.server, server)
+            && !days_left(&session.expires_at).is_some_and(|days| days < 0)
+    })
+}
+
+/// Whether `THENCEE_TOKEN` holds a credential for `server`'s service that the
+/// credential's own server accepts. A credential for another service isn't
+/// sent. The invite doesn't name the token's server, so thencee takes it as
+/// any command here would. Without `THENCEE_SERVER` it's Orka Cloud's, unless
+/// this checkout is linked on another server or this machine is signed in to
+/// one. Then thencee uses the token nowhere and says why.
 fn token_accepted(server: &str) -> bool {
     match Signed::load(linked_here().ok().flatten().as_deref()) {
-        Ok(mut signed) => signed.credential.server == server && signed.refresh().is_ok(),
+        Ok(mut signed) => {
+            config::same_service(&signed.credential.server, server) && signed.refresh().is_ok()
+        }
         Err(error) => {
             let _ = writeln!(io::stderr(), "{}", error.message);
             false
@@ -482,6 +493,24 @@ mod tests {
         invite(input).ok()
     }
 
+    /// Orka Cloud's former address is still Orka Cloud, so a sign-in at
+    /// either address counts for an invite to the other.
+    #[test]
+    fn a_sign_in_to_orka_cloud_counts_at_either_address() {
+        const FORMER: &str = "https://api.tryorka.ai";
+        let session = |server: &str, expires_at: &str| -> Config {
+            serde_json::from_value(json!({"session":{"server":server,"accountId":"account","expiresAt":expires_at,"grant":null,"store":"file","signedInAt":"2026-12-09T00:00:00Z"}}))
+                .unwrap()
+        };
+        let (later, earlier) = ("2099-01-01T00:00:00Z", "2026-01-01T00:00:00Z");
+        assert!(signed_in_to(&session(FORMER, later), DEFAULT_SERVER));
+        assert!(signed_in_to(&session(DEFAULT_SERVER, later), FORMER));
+        let self_hosted = session("https://orka.example.com", later);
+        assert!(!signed_in_to(&self_hosted, DEFAULT_SERVER));
+        assert!(!signed_in_to(&session(FORMER, earlier), DEFAULT_SERVER));
+        assert!(!signed_in_to(&Config::default(), DEFAULT_SERVER));
+    }
+
     #[test]
     fn invites_come_in_four_forms() {
         let token = || TOKEN.to_owned();
@@ -494,17 +523,19 @@ mod tests {
         );
         assert_eq!(
             parsed(&format!("https://api.tryorka.ai/join/{TOKEN}")),
-            Some((token(), Some(DEFAULT_SERVER.into())))
+            Some((token(), Some("https://api.tryorka.ai".into())))
         );
         assert_eq!(
             parsed(&format!("http://localhost:8080/join/{TOKEN}")),
             Some((token(), Some("http://localhost:8080".into())))
         );
-        // The Dashboard's join page is for Orka Cloud's service.
-        assert_eq!(
-            parsed(&format!("https://dashboard.tryorka.ai/join/{TOKEN}")),
-            Some((token(), Some(DEFAULT_SERVER.into())))
-        );
+        // Each managed Dashboard hostname links to the managed service.
+        for dashboard in DASHBOARD_ORIGINS {
+            assert_eq!(
+                parsed(&format!("{dashboard}/join/{TOKEN}")),
+                Some((token(), Some(DEFAULT_SERVER.into())))
+            );
+        }
         // The app's link, with or without its server.
         assert_eq!(
             parsed(&format!(

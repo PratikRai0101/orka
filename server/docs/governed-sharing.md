@@ -24,6 +24,13 @@ Migration 005 clears historical delegation without broadening file access. Exist
 resource overrides remain enforced internally; current clients expose category
 controls only. Creation rights are represented as a Can add new items checkbox.
 
+A project that uses [knowledge roles](compatibility.md#knowledge-roles) replaces
+category defaults and member overrides with each seat's role: a contributor
+publishes and adds, and a consumer reads. A resource override can only lower that
+access. A consumer's refused write carries `code: "knowledge_role_consumer"`. Sync and
+sharing keep its message, which released desktops match, while Hosted MCP and
+the connector say the user is a consumer and whom to ask.
+
 Instructions are classified from validated `memory/shared/instructions/...`
 identities; curated knowledge uses `memory/shared/knowledge/<resourceId>.md`.
 Provider identity never determines privacy. Session originals retain creator-only

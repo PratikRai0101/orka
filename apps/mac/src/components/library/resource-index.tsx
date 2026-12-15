@@ -8,7 +8,6 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import type { ProjectResource as Resource } from "../../types.js";
 import { IconButton } from "../ui/icon-button.js";
 import { Button } from "../ui/button.js";
@@ -47,8 +46,7 @@ import { sessionTree } from "../sessions/session-tree.js";
 import { IndexToolbar, useFilterCategories } from "./index-toolbar.js";
 import type { IndexStatus } from "../skills/skill-status.js";
 import { useMemberLabel } from "../access/member-names.js";
-import { SessionMessagesQuery } from "../sessions/use-session-messages.js";
-import { useWorkspaceScope } from "../platform/workspace-cache.js";
+import { useRowIntent } from "./resource-menu.js";
 
 export interface ResourceIndexProps {
   skillSummaries: SkillSummaries;
@@ -104,8 +102,7 @@ export function ResourceIndex({
   onOpen: openResource,
 }: ResourceIndexProps) {
   const memberName = useMemberLabel(user);
-  const client = useQueryClient();
-  const scope = useWorkspaceScope();
+  const rowIntent = useRowIntent();
   const { notify } = useToasts();
   const discoveryErrors = discoveryResult?.errors ?? [];
   const discoveryFailed = !resources.length && discoveryErrors.length > 0;
@@ -393,6 +390,21 @@ export function ResourceIndex({
     target?.focus();
     onFocusHandled?.();
   }, [focusResource, onFocusHandled]);
+  const discoveryDetails = (
+    <details className="resource-load-details">
+      <summary>
+        <ChevronRightIcon
+          className="resource-load-details-chevron"
+          size={14}
+          aria-hidden="true"
+        />
+        Details
+      </summary>
+      {discoveryErrors.map((error) => (
+        <p key={error}>{error}</p>
+      ))}
+    </details>
+  );
   return (
     <section
       className={`resource-index${floatingAction && !toolbarAction ? (inlineAction ? " resource-index--inline-action" : " resource-index--floating-action") : ""}`}
@@ -425,19 +437,18 @@ export function ResourceIndex({
                   ? `Checking local ${noun}…`
                   : refreshFailed
                     ? `Couldn’t refresh local ${noun}`
-                    : `Some local ${noun} couldn’t be checked`}
+                    : `Some local ${noun} couldn’t be read`}
               </p>
-              <p className="resource-discovery-message">
-                Previously discovered items are still available.
-              </p>
-              {!refreshing &&
-                discoveryErrors.map((error, index) => (
-                  <p className="resource-discovery-message" key={index}>
+              {refreshFailed &&
+                !refreshing &&
+                discoveryErrors.map((error) => (
+                  <p className="resource-discovery-message" key={error}>
                     {error}
                   </p>
                 ))}
             </div>
-            {onRefreshLocal && (
+            {!refreshFailed && discoveryDetails}
+            {refreshFailed && onRefreshLocal && (
               <Button
                 size="sm"
                 variant="tertiary"
@@ -447,11 +458,7 @@ export function ResourceIndex({
                 <span className={refreshing ? "sync-activity-icon" : ""}>
                   <Icon icon={RefreshCwIcon} size="sm" />
                 </span>
-                {refreshing
-                  ? "Checking…"
-                  : refreshFailed
-                    ? "Try again"
-                    : "Check again"}
+                {refreshing ? "Checking…" : "Try again"}
               </Button>
             )}
           </div>
@@ -484,21 +491,7 @@ export function ResourceIndex({
             title={`Couldn’t load ${noun}`}
             description={`Orka couldn’t check this Mac for ${noun}.`}
             announce
-            details={
-              <details className="resource-load-details">
-                <summary>
-                  <ChevronRightIcon
-                    className="resource-load-details-chevron"
-                    size={14}
-                    aria-hidden="true"
-                  />
-                  Details
-                </summary>
-                {discoveryErrors.map((error, index) => (
-                  <p key={index}>{error}</p>
-                ))}
-              </details>
-            }
+            details={discoveryDetails}
             actions={
               onRefreshLocal && (
                 <Button
@@ -584,12 +577,7 @@ export function ResourceIndex({
             busy={kind === "skill" ? undefined : loading}
             focusResource={focusResource}
             onOpen={onOpen}
-            onRowIntent={
-              kind === "session"
-                ? (session) =>
-                    void SessionMessagesQuery.prefetch(client, scope, session)
-                : undefined
-            }
+            onRowIntent={rowIntent}
             titleTrailing={(resource) =>
               kind === "session" &&
               isFork(resource) && (

@@ -22,7 +22,9 @@ type Queries struct {
 	ctx             context.Context
 	db              queryer
 	err             error
+	productSignals  []committedSignal
 	pullPermissions *pullPermissions
+	shadowEpisodes  []memoryShadowEpisode
 	memoryChanges   []Object
 }
 
@@ -118,10 +120,15 @@ func dbValue(v any) any {
 	}
 }
 
+type committedSignal struct{ account, name string }
+
 type Store struct {
-	Pool     *pgxpool.Pool
-	Blobs    BlobStore
-	Resolver MemoryResolver
+	handoffBlobs handoffBlobs
+	analytics    *productAnalytics
+	memoryShadow *memoryShadow
+	Pool         *pgxpool.Pool
+	Blobs        BlobStore
+	Resolver     MemoryResolver
 }
 
 func Open(ctx context.Context, url, root string) (*Store, error) {
@@ -134,7 +141,7 @@ func Open(ctx context.Context, url, root string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{Pool: pool, Blobs: &Blobs{Root: root}, Resolver: &JevResolver{}}, nil
+	return &Store{Pool: pool, Blobs: &Blobs{Root: root}, handoffBlobs: handoffBlobs{root}, Resolver: &JevResolver{}}, nil
 }
 func (s *Store) read(ctx context.Context, fn func(*Queries) any) (any, error) {
 	q := &Queries{ctx: ctx, db: s.Pool}
@@ -142,7 +149,10 @@ func (s *Store) read(ctx context.Context, fn func(*Queries) any) (any, error) {
 	return result, q.err
 }
 func (s *Store) transaction(ctx context.Context, fn func(*Queries) any) (any, error) {
-	tx, err := s.Pool.Begin(ctx)
+	return s.transactionWithOptions(ctx, pgx.TxOptions{}, fn)
+}
+func (s *Store) transactionWithOptions(ctx context.Context, options pgx.TxOptions, fn func(*Queries) any) (any, error) {
+	tx, err := s.Pool.BeginTx(ctx, options)
 	if err != nil {
 		return nil, err
 	}
@@ -156,11 +166,22 @@ func (s *Store) transaction(ctx context.Context, fn func(*Queries) any) (any, er
 	for i := 0; i < len(q.memoryChanges) && q.err == nil; i++ {
 		s.reconcileMemoryHolds(q, q.memoryChanges[i])
 	}
+	if q.err == nil {
+		q.Check(tx.Commit(ctx))
+	}
 	if q.err != nil {
+		if len(q.shadowEpisodes) > 0 {
+			s.memoryShadow.rolledBack.Add(uint64(len(q.shadowEpisodes)))
+		}
 		return nil, q.err
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return nil, err
+	for _, episode := range q.shadowEpisodes {
+		s.memoryShadow.submit(episode)
+	}
+	if s.analytics != nil {
+		for _, event := range q.productSignals {
+			s.analytics.trackUsage(sourceAPI, event.account, "", time.Now(), usageSignal{event: event.name})
+		}
 	}
 	return result, nil
 }

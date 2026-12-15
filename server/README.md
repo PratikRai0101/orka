@@ -24,7 +24,44 @@ unpublished image is available. Maintainers generate an archive from the selecte
 image using `npm run package:operator -- registry.example/orka:version` and publish
 it with the matching image digest. Image updates use
 `sh ./orka-server upgrade --image registry.example/orka:new-version`; the helper
-verifies a backup before changing the installed image.
+verifies a backup before changing the installed image, then loads that image's
+`deploy/ec2/Caddyfile` into the running Caddy and installs it.
+
+It replaces your Caddyfile only if the file is unchanged: a release shipped it,
+as the lists of shipped Caddyfiles in the archive and the image say, or upgrade
+installed it, as `.runtime/installed-caddyfile.sha256` records. If you changed
+the file, for example to add a site, headers or TLS settings, upgrade keeps it,
+saves the release's version beside it as `deploy/ec2/Caddyfile.new` and
+continues. If Caddy rejects the release's file, upgrade stops, keeps yours and
+saves the rejected one as `deploy/ec2/Caddyfile.rejected`. If the image has no
+Caddyfile, upgrade says so and leaves yours as it is. It keeps
+`deploy/ec2/Caddyfile` current even when `CADDY_CONFIG` names another file.
+
+Upgrade then checks the file Caddy loads for every line of the release's log
+filter and lists the lines it lacks. Without them, Caddy can write invite
+links, signed blob links, sign-in tokens and keys to its log when it can't
+reach the API. Copy what you need from `Caddyfile.new`, or from `Caddyfile` for
+a file that `CADDY_CONFIG` names, such as the `log` block at its top. If your
+`log` block has an older `request>uri query { … }` filter, remove it: a regexp
+added after it silently replaces it, and one added before it stops the file
+from loading. Then check your file and load it from the installation directory:
+
+```sh
+docker compose exec -T caddy caddy validate --config - --adapter caddyfile < deploy/ec2/Caddyfile
+docker compose exec -T caddy caddy reload --config - --adapter caddyfile < deploy/ec2/Caddyfile
+```
+
+If the file doesn't load, Caddy keeps its previous configuration.
+
+The helper in an archive from before signed blob links installs no Caddyfile.
+Extract the new release's archive over the installation directory first,
+leaving out your Caddyfile so the new helper can check it. The archive holds no
+`.env` or `.runtime`, so your configuration and data stay:
+
+```sh
+tar -xzf orka-server.tar.gz --strip-components=1 --exclude='*/deploy/ec2/Caddyfile' -C /path/to/orka-server
+sh ./orka-server upgrade --image registry.example/orka:new-version
+```
 
 ## Quick start: try it on your computer
 
@@ -54,7 +91,7 @@ and Intel Macs with macOS 12 or later. Open Orka, choose **Connect to your serve
 `http://127.0.0.1:8080`, and sign in with that email and the generated password.
 Create/connect a project and choose what to share as usual.
 
-Use **Inbox** in the desktop app to send an account-private message or leave a
+Use **Inbox** in the desktop app to send an Only me message or leave a
 handoff for the members of a team project. Both destinations are stored on this
 server. Open a message and reply to continue its conversation with the same
 people. The desktop connector can use the inbox when you approve its inbox
@@ -123,8 +160,9 @@ sh ./orka-server user teammate@example.com
 
 This writes that user's generated login to the private file named in the output.
 Read it locally and deliver it through your usual secure channel. Then invite
-the account to a project from Orka. Server accounts and project membership are
-separate; public registration is disabled by default.
+the account to a project from Orka. Your teammate can open the invite link in a
+browser and join there with that login, or join in the Orka app. Server accounts
+and project membership are separate; public registration is disabled by default.
 
 Your owner login is saved in `.runtime/accounts/owner.json` with mode 0600.
 Store the password securely. You can remove the local login file after saving it;
@@ -158,8 +196,11 @@ sh ./orka-server upgrade
 
 Upgrade takes and verifies a backup before rebuilding/restarting. A failed backup
 blocks the upgrade. It does not fetch source or rotate credentials automatically.
-Check sign-in and sync afterwards. An image rollback alone cannot reverse a
-destructive database migration.
+In public mode, it then loads the new `deploy/ec2/Caddyfile` into the running
+Caddy, which keeps serving without a restart. If the file doesn't load, Caddy
+keeps its previous configuration and upgrade stops with the error. `start`
+leaves a running Caddy as it is. Check sign-in and sync afterwards. An image
+rollback alone cannot reverse a destructive database migration.
 
 ### Move an existing migration ledger to the baseline
 
@@ -231,6 +272,37 @@ conflicting edits remain queued until optional JEV is enabled and configured;
 disabling JEV does not silently discard conflicts.
 See [memory consolidation](docs/memory-consolidation.md).
 
+Desktops share plans from Pi, OpenCode and Antigravity only after you set
+`ORKA_ASSISTANT_PLANS=true` in `.env` and run `sh ./orka-server start`. Leave it
+`false` until everyone in your projects runs a desktop that can read these
+plans: desktop 0.3.35 and earlier report a sync error for each one. See
+[compatibility](docs/compatibility.md#memory-attribution-and-plans-from-pi-opencode-and-antigravity).
+
+Team sessions are shared as readable transcripts, without tool calls unless a
+person's account includes them. To share native sessions instead, set
+`ORKA_TEAM_COMPACT_SESSIONS=false` in `.env` (`0`, `off` and `no`, in any case,
+work too) and run `sh ./orka-server start`. Desktop 0.3.27 and earlier can't
+share sessions with the team while readable sessions are on. If anyone in your
+projects still runs one, set `false` before you upgrade, and remove it once
+everyone has updated. Turning it off after the upgrade also works, but sessions
+already shared as readable transcripts can't be updated until it's on again.
+In reviewed projects, decide pending session suggestions before changing the
+setting either way, which includes upgrading without setting `false`: a
+session suggested before the change can only be rejected after it. See
+[compatibility](docs/compatibility.md#compact-team-sessions-by-default).
+
+The API signs 15-minute blob download links with `ORKA_BLOB_LINK_KEY`. Left
+blank, each API process makes a random key when it starts, so a restart ends
+the links already handed out. If more than one API process serves your domain,
+for example behind a load balancer, set the same key on each, made with
+`openssl rand -hex 32`. Otherwise a link signed by one process fails at
+another. Behind a load balancer or proxy of your own in front of Caddy, every
+client counts as that proxy's address, so all of them share the per-address
+limits on asking for links and on refused links. The API and the bundled Caddy
+keep a link's query out of their logs. A load balancer or proxy of your own
+logs separately, so keep query strings out of its logs too. See
+[compatibility](docs/compatibility.md#signed-blob-links).
+
 ## Troubleshooting
 
 - **Docker unavailable:** start Docker Desktop, or check the Docker daemon and
@@ -265,6 +337,10 @@ private configuration/history, and refuses to overwrite local source edits.
 Use `--candidate` only for explicit local validation of uncommitted work. Public
 users build entirely from the checked-in snapshot; no private access is needed.
 Implementation plans are local notes and are not included in source releases.
+
+The export also leaves out Orka Cloud's staff details. A managed build compiled
+from the public source therefore has no Dashboard owner and sends no welcome
+email. A self-hosted server has no Dashboard and never sends the welcome email.
 
 ## Direct Compose and development
 
@@ -329,3 +405,81 @@ Preserve [Go dependency notices](GO_THIRD_PARTY_NOTICES.md) when distributing it
 Optional [GitHub repository connections](docs/github-repositories.md) let members
 clone authorized repositories from Orka and request missing access. They use the
 same GitHub App as sign-in, with separate user and repository consent.
+
+## Optional Hosted MCP for cloud agents
+
+Hosted MCP is disabled by default on self-hosted servers (`ORKA_HOSTED_MCP_ENABLED=false`).
+To let cloud agents such as Grok Bot connect over Streamable HTTP and OAuth 2.1
+without a managed Dashboard, configure a public HTTPS domain (`PUBLIC_URL`) and set:
+
+```sh
+ORKA_HOSTED_MCP_ENABLED=true
+ORKA_HOSTED_MCP_REDIRECT_URIS=https://www.cursor.com/agents/mcp/oauth/callback,https://grok.com/connectors-oauth-exchange-code/
+# Optional: pre-enable specific team project UUIDs
+# ORKA_HOSTED_MCP_PROJECT_IDS=
+# Optional: let connections sign in the thencee CLI
+# ORKA_HOSTED_MCP_CLI_LOGIN=false
+# Optional: the published thencee package that the sync and sign-in commands run
+# ORKA_THENCEE_PACKAGE=
+# Optional: answer clients that speak MCP revision 2026-07-28, with team skills
+# ORKA_HOSTED_MCP_SKILLS_EXTENSION=false
+```
+
+When enabled in self-hosted mode, `/hosted-mcp/oauth/authorize` redirects to the
+server's built-in consent page at `/hosted-mcp/consent`, where users sign in with
+their server email and password to review access before approving the connection.
+Orka preselects eligible destinations and permissions, including each user's
+Only me items and session conversations. An agent with Only me items reads the
+user's Only me items from all their projects, not only the selected ones, and
+lists them beside the team's items, marked as visible only to that user. Nobody
+else reads them, including project owners. To share saved session tool calls
+and results, enable them under
+**Advanced permissions**. Use the same controls to limit access or choose up to
+100 team projects when more are available. New OAuth requests that omit
+`scope` or send an empty value ask for read and write access. The consent page preselects Inbox
+management when writes are requested and an eligible destination is available.
+Clients can request `orka.read` to connect with read access. New projects
+have team access on, and project owners can turn it off or back on at
+`/hosted-mcp/connections`.
+Disabling a project removes it from existing grants. Re-enabling it requires
+fresh consent. Users can review and revoke their own connections on the same
+page, or revoke directly via `/hosted-mcp/oauth/revoke`. **Choose projects**
+there changes a connection's team projects, for example after joining a
+project. Saving is fresh consent to each chosen project.
+
+Projects created before team access was on by default keep their setting. To
+turn it on for those that never had one, run the
+[one-time script](deploy/ec2/README.md#hosted-mcp-for-existing-projects) from
+the server directory after upgrading. Set `ORKA_HOSTED_MCP_PROJECT_IDS` to its
+value in `.env`, or to an empty value if `.env` doesn't set it. The script
+refuses to run without it:
+
+```sh
+export PSQL="docker compose exec -T db psql -U postgres -d orka"
+export ORKA_HOSTED_MCP_PROJECT_IDS="" # the value in .env, if it sets one
+scripts/enable-hosted-mcp-for-existing-projects.sh --dry-run
+scripts/enable-hosted-mcp-for-existing-projects.sh
+```
+
+Set `ORKA_HOSTED_MCP_CLI_LOGIN=true` to let connections sign in the thencee
+CLI. The consent page then offers "Sign in the thencee CLI" and, for clients
+that request writes, "Save changes from the thencee CLI". Neither is
+preselected. The connection's `create_cli_login` tool gives the user a
+single-use command, and thencee keeps a credential that lasts 30 days with the
+connection's access. Users see each sign-in under its connection at
+`/hosted-mcp/connections` and can sign it out there. Revoking the connection
+ends its sign-ins. See
+[thencee CLI sign-in](docs/authentication.md#thencee-cli-sign-in).
+
+The `sync` tool asks the user's running Orka apps to sync. With CLI sign-in on,
+set `ORKA_THENCEE_PACKAGE` to the published thencee npm package and version
+range, such as `thencee@^0.2`, and the tool also returns a thencee command that
+syncs the assistant's own machine. The `create_cli_login` command then runs the
+same package. While it is unset, `sync` returns no command and the sign-in
+command runs `npx thencee`. Move the range only after the matching version is
+published.
+
+Set `ORKA_HOSTED_MCP_SKILLS_EXTENSION=true` to also answer clients that speak
+MCP revision 2026-07-28, and serve them team skills through the MCP Skills
+extension. Clients that start with `initialize` work as before. See
+[MCP revision 2026-07-28](docs/authentication.md#mcp-revision-2026-07-28).

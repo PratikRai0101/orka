@@ -63,7 +63,6 @@ pub(super) async fn run(
     name: &str,
     args: &Value,
 ) -> Result<Value> {
-    let _operation = crate::projects::lock()?;
     binding.check_current()?;
     let instance = sync::api_at(
         &binding.account_id,

@@ -56,17 +56,17 @@ const signedOut: Snapshot = {
   background: null,
 };
 const signIn = () =>
-  screen.queryByRole("heading", { name: "Get started with Orka" });
+  screen.queryByRole("heading", { name: "Sign in to Thencee" });
 
 test("a signed-in launch never shows sign-in before the snapshot resolves", async () => {
   const snapshot = launch();
   expect(signIn()).toBeNull();
-  expect(screen.getByRole("status").textContent).toContain("Loading");
+  expect(screen.getByRole("status").textContent).toBe("Opening Thencee");
   await act(async () =>
     snapshot.resolve({ ...signedOut, user: "user@example.com" }),
   );
   expect(signIn()).toBeNull();
-  expect(screen.queryByText("Loading…")).toBeNull();
+  expect(screen.queryByText("Opening Thencee")).toBeNull();
 });
 
 test("a signed-out snapshot shows the sign-in form", async () => {
@@ -90,7 +90,7 @@ test("a failed first snapshot shows an error and can recover on retry", async ()
   expect(signIn()).toBeTruthy();
 });
 
-test("a browser without the desktop app explains how to open Orka", async () => {
+test("a browser without the desktop app explains how to open Thencee", async () => {
   const snapshot = launch();
   await act(async () =>
     snapshot.reject(
@@ -113,7 +113,7 @@ test("a production browser shows only the desktop app requirement", async () => 
   const snapshot = launch();
   await act(async () => snapshot.reject(new Error("No desktop bridge")));
   expect(screen.getByRole("alert").textContent).toBe(
-    "Orka loads your workspace in the desktop app.",
+    "Thencee loads your workspace in the desktop app.",
   );
   expect(screen.queryByRole("link")).toBeNull();
 });

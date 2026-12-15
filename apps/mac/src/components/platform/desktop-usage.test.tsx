@@ -283,7 +283,10 @@ test("records a confirmed launch when the reader changes before it finishes", as
   );
   let resume = Promise.resolve();
   act(() => {
-    resume = actions.result.current.resume();
+    resume = actions.result.current.resume({
+      tool: "claude",
+      destination: "desktop",
+    });
   });
   actions.rerender({ revision: 2 });
   await act(async () => {
@@ -294,23 +297,28 @@ test("records a confirmed launch when the reader changes before it finishes", as
   expect(onNotice).not.toHaveBeenCalled();
   expect(batches().flatMap(({ events }) => events)).toEqual([
     "session_resume_started",
-    "session_resumed",
+    "session_resumed:claude:desktop",
   ]);
 });
 
 test.each([
-  [{ opened: true }, undefined, false, "session_resumed"],
-  [
-    { opened: false, manualCommand: "private command" },
-    undefined,
-    false,
-    false,
-  ],
-  [{ opened: true, handoff: "private path" }, undefined, false, false],
+  [{ opened: true }, "terminal", false, "session_resumed:codex:terminal"],
+  [{ opened: false, manualCommand: "private command" }, "warp", false, false],
+  [{ opened: true, handoff: "private path" }, "terminal", false, false],
   [{ opened: true }, "iterm2", false, false],
-  [{ opened: true }, undefined, true, false],
-  [{ opened: true, forked: true }, undefined, true, "session_forked"],
-  [{ opened: true, forked: true }, undefined, false, "session_resumed"],
+  [{ opened: true }, "terminal", true, false],
+  [
+    { opened: true, forked: true },
+    "iterm2",
+    true,
+    "session_forked:codex:iterm2",
+  ],
+  [
+    { opened: true, forked: true },
+    "desktop",
+    false,
+    "session_resumed:codex:desktop",
+  ],
 ] as const)(
   "only reports a confirmed session resume or explicit fork from the foreground",
   async (reply, destination, fork, reported) => {
@@ -337,11 +345,8 @@ test.each([
         ),
       },
     );
-    const target = destination
-      ? { tool: "codex" as const, destination }
-      : undefined;
     await act(async () => {
-      await actions.result.current.resume(target, fork);
+      await actions.result.current.resume({ tool: "codex", destination }, fork);
     });
     await advance(2_000);
     expect(batches()).toEqual([
@@ -392,4 +397,76 @@ test("ignores a retained source connection action after the account changes", as
       events: ["source_picker_opened", "source_connected"],
     },
   ]);
+});
+
+test.each([
+  ["keep", "conflict-1", false, "conflict_resolved:session:keep"],
+  ["override", "conflict-1", true, "conflict_resolved:session:override"],
+  ["copy", "conflict-1", true, "conflict_resolved:session:copy"],
+  ["copy", null, false, undefined],
+] as const)(
+  "records a queued %s conflict choice once the native side accepts it",
+  async (action, conflictId, recovery, reported) => {
+    const actions = renderHook(
+      () =>
+        useResourceActions({
+          act: async (run) => {
+            await run();
+          },
+          resource,
+          user: "alice",
+          onNotice: () => {},
+          scope: "private-project",
+        }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <DesktopUsageProvider state={alice}>{children}</DesktopUsageProvider>
+        ),
+      },
+    );
+    await act(async () => {
+      await actions.result.current.sessionAction(
+        action,
+        conflictId,
+        "candidate",
+        recovery,
+      );
+    });
+    await advance(2_000);
+    expect(native.invoke).toHaveBeenCalledWith(
+      recovery ? "resolve_session_recovery" : "session_action",
+      expect.anything(),
+    );
+    expect(batches().flatMap(({ events }) => events)).toEqual(
+      reported ? [reported] : [],
+    );
+  },
+);
+
+test("does not record a conflict choice the native side refused", async () => {
+  native.invoke.mockImplementation(async (command) => {
+    if (command === "session_action") throw new Error("offline");
+  });
+  const actions = renderHook(
+    () =>
+      useResourceActions({
+        act: async (run) => {
+          await run().catch(() => {});
+        },
+        resource,
+        user: "alice",
+        onNotice: () => {},
+        scope: "private-project",
+      }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <DesktopUsageProvider state={alice}>{children}</DesktopUsageProvider>
+      ),
+    },
+  );
+  await act(async () => {
+    await actions.result.current.sessionAction("keep", "conflict-1", "current");
+  });
+  await advance(2_000);
+  expect(batches()).toEqual([]);
 });

@@ -122,6 +122,21 @@ export interface SyncQueueEntry {
   notBefore: string | null;
   cancelRequested?: boolean;
 }
+export interface HeldOnlyMeSkill {
+  projectId: string;
+  id: string;
+  title: string;
+  installed: boolean;
+}
+export interface SyncReceipt {
+  id: string;
+  projectId: string;
+  resourceId: string;
+  kind: "memory" | "instructions" | "plan" | "skill" | "session";
+  outcome: "kept" | "merged" | "held" | "dropped" | "rejected";
+  reason: string | null;
+  decidedAt: string;
+}
 export interface Snapshot {
   sessionFilesNoticePending?: boolean;
   syncMinutesMigrated?: boolean;
@@ -130,6 +145,7 @@ export interface Snapshot {
     import("./components/onboarding/model.js").AccountProfile | null;
   localSkills?: ProjectResource[];
   privateItems?: string[];
+  onlyMeHeld?: HeldOnlyMeSkill[];
   drafts?: LocalDraft[];
   reviewRequests?: ReviewRequest[];
   governance?: {
@@ -174,6 +190,7 @@ export interface Snapshot {
     /** Native identified a temporary upload failure eligible for automatic retry. */
     transientFailure?: boolean;
   }[];
+  receipts?: SyncReceipt[] | null;
   errors: { source: string; error: string }[];
   sync: {
     online: boolean;
@@ -225,6 +242,16 @@ export type SessionSnapshotSelection =
         files: Pick<Resource["files"][number], "path" | "hash">[];
       };
     };
+
+export type LocalHandoffSelection = {
+  localContentRevision: string;
+  conversationHash?: string;
+  conflictId?: never;
+};
+
+export type HandoffSessionSelection =
+  | (SessionSnapshotSelection & { localContentRevision?: never })
+  | LocalHandoffSelection;
 
 export interface SessionTranscriptOpen {
   readerId: string;

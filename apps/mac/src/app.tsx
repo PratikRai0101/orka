@@ -40,6 +40,7 @@ import type { IconGlyph } from "./components/ui/icons.js";
 import { useWebViewMenuPolicy } from "./hooks/use-web-view-menu-policy.js";
 import { isMemoryConflict } from "./lib/features.js";
 import { isTauri } from "@tauri-apps/api/core";
+import { onboardingEvents } from "./components/platform/onboarding-events.js";
 import { invoke } from "./components/platform/product-command.js";
 import { listen } from "@tauri-apps/api/event";
 import { Modal } from "./components/ui/modal.js";
@@ -104,8 +105,15 @@ import {
   useRefreshInbox,
 } from "./components/inbox/use-inbox.js";
 import { Onboarding } from "./components/onboarding/onboarding.js";
-import { onboardingCommand } from "./components/onboarding/use-onboarding.js";
-import { SignInForm } from "./components/account/sign-in-form.js";
+import { HomeSetup } from "./components/onboarding/home-setup.js";
+import { firstSyncPill } from "./components/onboarding/model.js";
+import { SyncPill } from "./components/ui/onboarding/sync-pill.js";
+import { SignIn } from "./components/account/sign-in.js";
+import {
+  OnboardingButton,
+  OnboardingCentred,
+  OnboardingShell,
+} from "./components/ui/onboarding/shell.js";
 import { SyncMenu } from "./components/sync/sync-menu.js";
 import {
   SidebarUpdate,
@@ -195,50 +203,66 @@ const projectUsageScreens: Record<ProjectPage, ProductScreen> = {
 export function App() {
   useWebViewMenuPolicy();
   const workspace = useWorkspace();
-  if (!workspace.hasSnapshot)
+  if (!workspace.hasSnapshot && workspace.refreshError && !isTauri())
     return (
       <main className="app-startup" data-tauri-drag-region>
         <div className="app-startup__content">
-          {workspace.refreshError && !isTauri() ? (
-            <>
-              <p className="content-message" role="alert">
-                Orka loads your workspace in the desktop app.
-                {import.meta.env.DEV && (
-                  <>
-                    {" "}
-                    On macOS, run{" "}
-                    <code className="whitespace-nowrap">
-                      bun run dev:profile
-                    </code>{" "}
-                    from this repository.
-                  </>
-                )}
-              </p>
-              {import.meta.env.DEV && (
-                <a
-                  className="content-message underline"
-                  href="/onboarding-preview.html"
-                >
-                  Open the onboarding preview
-                </a>
-              )}
-            </>
-          ) : workspace.refreshError ? (
-            <>
-              <p className="content-message" role="alert">
-                Could not load Orka: {workspace.refreshError}
-              </p>
-              <Button onClick={() => void workspace.refresh().catch(() => {})}>
-                Try again
-              </Button>
-            </>
-          ) : (
-            <p className="content-message" role="status">
-              Loading…
-            </p>
+          <p className="content-message" role="alert">
+            Thencee loads your workspace in the desktop app.
+            {import.meta.env.DEV && (
+              <>
+                {" "}
+                On macOS, run{" "}
+                <code className="whitespace-nowrap">
+                  bun run dev:profile
+                </code>{" "}
+                from this repository.
+              </>
+            )}
+          </p>
+          {import.meta.env.DEV && (
+            <a
+              className="content-message underline"
+              href="/onboarding-preview.html"
+            >
+              Open the onboarding preview
+            </a>
           )}
         </div>
       </main>
+    );
+  if (!workspace.hasSnapshot)
+    return (
+      <OnboardingShell
+        centred
+        frame={workspace.refreshError ? "startup_failed" : "startup_loading"}
+      >
+        {workspace.refreshError ? (
+          <OnboardingCentred
+            title="Thencee couldn’t start"
+            lines={
+              <p className="ob-centred__line" role="alert">
+                {workspace.refreshError}
+              </p>
+            }
+          >
+            <OnboardingButton
+              variant="primary"
+              wide
+              onClick={() => {
+                onboardingEvents.control("startup", "try_again");
+                void workspace.refresh().catch(() => {});
+              }}
+            >
+              Try again
+            </OnboardingButton>
+          </OnboardingCentred>
+        ) : (
+          <div role="status">
+            <OnboardingCentred title="Opening Thencee" />
+          </div>
+        )}
+      </OnboardingShell>
     );
   return (
     <WorkspaceCacheProvider state={workspace.state}>
@@ -299,6 +323,7 @@ function WorkspaceApp({
   const [inboxHeaderActions, setInboxHeaderActions] =
     useState<HTMLDivElement | null>(null);
   const inboxOpen = inboxScope === workspaceScope;
+  const firstSync = firstSyncPill(state.onboarding);
   const inboxAccount =
     state.user && state.config?.apiUrl
       ? { accountId: state.user, serviceOrigin: state.config.apiUrl }
@@ -887,11 +912,10 @@ function WorkspaceApp({
   if (!state.user)
     return (
       <>
-        <SignInForm
+        <SignIn
           account={account}
-          busy={busy}
+          run={run}
           error={error || refreshError}
-          act={act}
           invite={
             setup.dialog === "join"
               ? { serviceUrl: setup.inviteService, onCancel: setup.close }
@@ -904,7 +928,7 @@ function WorkspaceApp({
         <ToastViewport />
       </>
     );
-  if (state.onboarding?.active && setup.dialog !== "join")
+  if (state.onboarding?.active)
     return (
       <>
         <Onboarding
@@ -912,6 +936,11 @@ function WorkspaceApp({
           state={state}
           refresh={refresh}
           onComplete={setProject}
+          invite={
+            setup.dialog === "join"
+              ? { link: setup.input, onClose: setup.close }
+              : undefined
+          }
         />
         {updatesDialog}
         {connectorsDialog}
@@ -999,16 +1028,6 @@ function WorkspaceApp({
         return act(
           () => invoke("retry_uploads", { projectId: action.projectId }),
           { errorTitle: "Couldn’t retry uploads" },
-        );
-      case "resumeSetup":
-        return act(
-          () =>
-            onboardingCommand(
-              "resume-setup",
-              {},
-              { user: state.user, service: state.config?.apiUrl },
-            ),
-          { errorTitle: "Couldn’t reopen project setup" },
         );
       case "reconnect":
         return act(() =>
@@ -1402,6 +1421,17 @@ function WorkspaceApp({
               <>
                 <SyncMenu
                   key={`${workspaceScope}:${syncDetailsRequest}`}
+                  badge={
+                    firstSync && tab === "home" && !settings && !inboxOpen
+                      ? {
+                          label:
+                            firstSync === "syncing"
+                              ? "Syncing"
+                              : "Needs attention",
+                          content: <SyncPill state={firstSync} quiet />,
+                        }
+                      : undefined
+                  }
                   projectId={project}
                   triggerRef={syncStatusTrigger}
                   open={syncOpen}
@@ -1559,23 +1589,48 @@ function WorkspaceApp({
                     onRefresh={refresh}
                   />
                 ) : tab === "home" ? (
-                  <ProjectHome
+                  <HomeSetup
                     key={projectScope}
-                    scope={workspaceScope}
-                    titleCache={titleCache}
+                    state={state}
                     project={selectedProject}
-                    user={state.user}
                     resources={catalogResources}
-                    pendingCounts={localCatalog.pendingCounts}
-                    onNavigate={(kind) => {
-                      setTab(kind);
-                      setResource("");
+                    refresh={refresh}
+                    actions={{
+                      settings: openSettings,
+                      projectSettings: (section) =>
+                        openProjectSettings(selectedProject.id, section),
+                      repository: () => setRepositorySetup(selectedProject.id),
+                      sessions: () => {
+                        setTab("session");
+                        setResource("");
+                      },
+                      open: (item) => {
+                        setTab(item.kind);
+                        openResource(item.resourceId);
+                      },
                     }}
-                    onOpen={(item) => {
-                      setTab(item.kind);
-                      openResource(item.resourceId);
-                    }}
-                  />
+                  >
+                    {({ checklist, toast }) => (
+                      <ProjectHome
+                        scope={workspaceScope}
+                        titleCache={titleCache}
+                        project={selectedProject}
+                        user={state.user}
+                        resources={catalogResources}
+                        pendingCounts={localCatalog.pendingCounts}
+                        checklist={checklist}
+                        overlay={toast}
+                        onNavigate={(kind) => {
+                          setTab(kind);
+                          setResource("");
+                        }}
+                        onOpen={(item) => {
+                          setTab(item.kind);
+                          openResource(item.resourceId);
+                        }}
+                      />
+                    )}
+                  </HomeSetup>
                 ) : selected ? (
                   <ResourceDetail
                     key={`${workspaceScope}:${selected.resourceId}`}
@@ -1583,7 +1638,6 @@ function WorkspaceApp({
                     accessRequest={accessRequest}
                     resource={selected}
                     displayTitle={displayTitle(selected)}
-                    skillSummary={skillSummaries[skillSummaryKey(selected)]}
                     project={selectedProject}
                     user={state.user}
                     deviceId={state.deviceId}

@@ -41,7 +41,7 @@ jobs:
       BUILD_TARGET: ${{ inputs.target }}
       SIGNING_MODE: ${{ inputs.signing }}
       BUNDLE_DIR: apps/mac/src-tauri/target/${{ inputs.target }}/release/bundle
-      VITE_ORKA_CLOUD_URL: ${{ vars.ORKA_CLOUD_URL || 'https://api.tryorka.ai' }}
+      VITE_ORKA_CLOUD_URL: ${{ vars.ORKA_CLOUD_URL || 'https://api.thencee.com' }}
     steps:
       - name: Validate build options and signing configuration
         env:
@@ -113,11 +113,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
           targets: ${{ inputs.target == 'universal-apple-darwin' && 'aarch64-apple-darwin,x86_64-apple-darwin' || inputs.target }}
+      # Build outputs hold absolute paths under the checkout; see ci.yml.
       - name: Cache Cargo dependencies and build outputs
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ inputs.target }}-${{ hashFiles('apps/mac/src-tauri/Cargo.lock', 'apps/mac/src-tauri/Cargo.toml') }}
-          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ github.workspace }}-${{ inputs.target }}-${{ hashFiles('apps/mac/src-tauri/Cargo.lock', 'apps/mac/src-tauri/Cargo.toml') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ github.workspace }}-
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
@@ -179,7 +180,7 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          ORKA_UPDATE_FEED_URL: ${{ vars.ORKA_UPDATE_FEED_URL || 'https://raw.githubusercontent.com/whysosaket/orka/desktop-updates/macos.json' }}
+          ORKA_UPDATE_FEED_URL: ${{ vars.ORKA_UPDATE_FEED_URL || 'https://raw.githubusercontent.com/quaylabshq/thencee/desktop-updates/macos.json' }}
           ORKA_UPDATE_PUBLIC_KEY: ${{ vars.ORKA_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail

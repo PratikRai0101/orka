@@ -48,3 +48,22 @@ await test("desktop event names match the native contract and each connector too
     assert.deepEqual(tools, names);
   }
 });
+
+await test("onboarding sends only the new step events, and the old names are gone", () => {
+  const rows = readFileSync(
+    new URL("../apps/mac/src-tauri/src/product-events.txt", import.meta.url),
+    "utf8",
+  )
+    .split("\n")
+    .map((line) => line.split(/\s+/)[1])
+    .filter((name) => name?.startsWith("onboarding_"));
+  assert.deepEqual(rows, [
+    "onboarding_step_shown",
+    "onboarding_step_completed",
+    "onboarding_step_skipped",
+    "onboarding_control_used",
+    "onboarding_toast_shown",
+    "onboarding_choice_made",
+    "onboarding_finished",
+  ]);
+});

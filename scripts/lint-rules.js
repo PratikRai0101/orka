@@ -276,7 +276,12 @@ const noColorLiteral = {
   },
 };
 
-const rendererEntryFiles = ["app.tsx", "main.tsx", "onboarding-preview.ts"];
+const rendererEntryFiles = [
+  "app.tsx",
+  "main.tsx",
+  "onboarding-preview.ts",
+  "onboarding-2-foundation.tsx",
+];
 const rendererEntryModules = new Set(
   rendererEntryFiles.map((file) => path.posix.parse(file).name),
 );

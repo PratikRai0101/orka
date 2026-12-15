@@ -463,7 +463,8 @@ pub fn plans_destination(root: &Path, resource: &Value) -> Result<PathBuf> {
 }
 
 // The destinations sync::materialize_install picks for a first install of a
-// current item, with no local binding or edits.
+// current item, with no local binding or edits. packages::install leaves out
+// a skill's operating-system metadata.
 fn materialize(project: &Value, resource: &Value) -> Result<Vec<(PathBuf, Value)>> {
     if !matches(project, resource) {
         return Ok(vec![]);
@@ -498,7 +499,11 @@ fn materialize(project: &Value, resource: &Value) -> Result<Vec<(PathBuf, Value)
         ];
         let mut written = Vec::new();
         for path in paths {
-            for file in files {
+            for file in files.iter().filter(|file| {
+                !file["path"]
+                    .as_str()
+                    .is_some_and(orka_core::paths::is_os_metadata)
+            }) {
                 written.push((
                     path.join(safe_relative(file["path"].as_str().ok_or("Missing path")?)?),
                     file.clone(),

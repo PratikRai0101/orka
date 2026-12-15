@@ -1,6 +1,6 @@
 //! Exact script versions and approval markers shared by thencee and Orka.
 
-use orka_core::digest;
+use orka_core::{digest, paths::is_os_metadata};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
@@ -11,10 +11,12 @@ use std::{
 
 pub type Manifest<'a> = BTreeMap<&'a str, (&'a str, bool)>;
 
+/// The scripts among a skill's files. Operating-system metadata is no part of
+/// a skill and is never installed, so it is no script, whatever its bit.
 pub fn manifest<'a>(files: impl IntoIterator<Item = (&'a str, &'a str, bool)>) -> Manifest<'a> {
     files
         .into_iter()
-        .filter(|(path, _, executable)| script(path, *executable))
+        .filter(|(path, _, executable)| !is_os_metadata(path) && script(path, *executable))
         .map(|(path, hash, executable)| (path, (hash, executable)))
         .collect()
 }
@@ -140,6 +142,30 @@ mod tests {
         assert_ne!(
             marker(home, scope, &fingerprint(&changed), "approved"),
             stored
+        );
+    }
+
+    #[test]
+    fn operating_system_metadata_is_no_script() {
+        let metadata = [
+            (".DS_Store", "finder", true),
+            ("scripts/.DS_Store", "finder", false),
+            ("scripts/._run.py", "apple-double", false),
+            ("__MACOSX/scripts/run.py", "archive", true),
+            ("Thumbs.db", "explorer", false),
+            ("desktop.ini", "explorer", true),
+            (".directory", "dolphin", false),
+        ];
+        let scripts = [("scripts/run.py", "old-digest", false)];
+        assert!(manifest(metadata).is_empty());
+        assert_eq!(
+            fingerprint(&manifest(scripts.into_iter().chain(metadata))),
+            fingerprint(&manifest(scripts))
+        );
+        assert_eq!(
+            manifest([(".ds_store", "not-metadata", false)]).len(),
+            1,
+            "names match in exact case"
         );
     }
 }

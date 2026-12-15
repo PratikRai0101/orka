@@ -406,7 +406,7 @@ async fn a_restore_sends_held_rows_as_ordinary_uploads() {
         let queued = outbox.queued(&f.db).unwrap();
         assert_eq!(
             outbox
-                .batch(&queued)
+                .batch(&queued, &Default::default())
                 .iter()
                 .map(|row| row["id"].clone())
                 .collect::<Vec<_>>(),
@@ -456,7 +456,7 @@ async fn a_catalog_restore_queues_a_local_sync_and_hands_off_the_held_row() {
     let queued = outbox.queued(&f.db).unwrap();
     assert_eq!(
         outbox
-            .batch(&queued)
+            .batch(&queued, &Default::default())
             .iter()
             .map(|row| row["id"].clone())
             .collect::<Vec<_>>(),
@@ -503,7 +503,7 @@ async fn a_row_without_the_held_marker_still_loads_and_is_kept() {
     let outbox = ProjectOutbox::open(&f.db, &f.id).unwrap();
     let queued = outbox.queued(&f.db).unwrap();
     assert!(outbox
-        .batch(&queued)
+        .batch(&queued, &Default::default())
         .iter()
         .any(|row| row["id"] == "legacy"));
 }
@@ -628,7 +628,7 @@ async fn three_edits_while_deleted_coalesce_into_one_row_with_the_latest_content
     let queued = outbox.queued(&f.db).unwrap();
     assert_eq!(
         outbox
-            .batch(&queued)
+            .batch(&queued, &Default::default())
             .iter()
             .map(|row| row["id"].clone())
             .collect::<Vec<_>>(),

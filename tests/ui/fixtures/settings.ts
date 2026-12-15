@@ -1,5 +1,6 @@
 import { expect, type Page } from "../support/test.js";
 import type { PluginAccount } from "../../../apps/mac/src/components/connectors/plugin-authorization.js";
+import type { HostedConnection } from "../../../apps/mac/src/components/settings/settings-hosted-connections.js";
 import type { PluginUpdateStatus } from "../../../apps/mac/src/components/settings/settings-plugin-updates.js";
 import type { Project, ProjectSharing } from "../../../apps/mac/src/types.js";
 
@@ -56,6 +57,9 @@ export async function settingsFixture(
     refusePrivateSaving?: boolean;
     /** Why Save all as Only me skipped some sessions on this service. */
     privateCloudServiceUpdate?: string;
+    accountPreferences?: boolean;
+    analyticsOptOut?: boolean;
+    failAnalyticsSave?: boolean;
     disabledProjects?: Project[];
     openSettings?: boolean;
     websiteRole?: "owner" | "admin" | "member";
@@ -96,6 +100,8 @@ export async function settingsFixture(
     pluginUpdateStatusDelay?: number;
     pluginAccount?: PluginAccount | null;
     deferPluginChecks?: boolean;
+    /** Holds member list answers until the test calls `settingsControls.finishCatalog()`. */
+    deferCatalog?: boolean;
     pluginSessionCount?: number;
     pluginUpdates?: {
       status: PluginUpdateStatus;
@@ -112,6 +118,16 @@ export async function settingsFixture(
       removeMessage?: string;
       removeConnector?: boolean;
       afterRemoveError?: PluginUpdateStatus["hosts"][number];
+    };
+    /** The service offers Hosted MCP and lists the account's connections. */
+    hostedConnections?: {
+      connections?: HostedConnection[];
+      projectsWithHostedMcpOff?: string[];
+      manageUrl?: string | null;
+      /** The first read fails with this error. */
+      error?: string;
+      /** Reads wait for `settingsControls.finishHostedConnections()`. */
+      defer?: boolean;
     };
     role?: "owner" | "admin" | "member";
     queued?: boolean;
@@ -482,6 +498,7 @@ export async function settingsFixture(
         : null,
       captureKinds: ["session", "skill", "memory"],
     };
+    let analyticsOptOut = options.analyticsOptOut ?? false;
     const calls: { command: string; args: any }[] = [];
     const operations = new Map<string, unknown>();
     let failedSharing = false,
@@ -494,6 +511,12 @@ export async function settingsFixture(
     const pendingPluginInstall = options.pluginUpdates?.deferInstall
       ? new Promise<void>((resolve) => {
           finishPluginInstall = resolve;
+        })
+      : undefined;
+    let finishHostedConnections = () => {};
+    const pendingHostedConnections = options.hostedConnections?.defer
+      ? new Promise<void>((resolve) => {
+          finishHostedConnections = resolve;
         })
       : undefined;
     type PluginCheck = "connection" | "plugins";
@@ -509,6 +532,12 @@ export async function settingsFixture(
       deferPluginCheck("connection");
       deferPluginCheck("plugins");
     }
+    let finishCatalog = () => {};
+    const pendingCatalog = options.deferCatalog
+      ? new Promise<void>((resolve) => {
+          finishCatalog = resolve;
+        })
+      : undefined;
     const controls = {
       codexTrust: options.codexTrust,
       restoreError: options.restoreError ?? "",
@@ -551,6 +580,8 @@ export async function settingsFixture(
       pluginUpdateResults: options.pluginUpdates?.results ?? [],
       pluginInstallError: options.pluginUpdates?.installError ?? false,
       pluginRemoveError: options.pluginUpdates?.removeError ?? false,
+      hostedConnectionsError: options.hostedConnections?.error ?? "",
+      finishHostedConnections: () => finishHostedConnections(),
       finishPluginInstall,
       deferPluginCheck,
       finishPluginCheck: (check: PluginCheck) => {
@@ -558,6 +589,7 @@ export async function settingsFixture(
         finishPluginChecks.delete(check);
         pluginChecks.delete(check);
       },
+      finishCatalog,
       handoffs: Array.isArray(options.handoffs)
         ? clone(options.handoffs)
         : options.handoffs === "empty"
@@ -1050,10 +1082,51 @@ export async function settingsFixture(
               throw new Error("This service is unavailable. Try again.");
             return {
               auth: { password: true, github: true, magicLink: true },
+              ...(options.hostedConnections && {
+                hostedMcp: 1,
+                hostedMcpServer: { url: "https://mcp.test.orka/mcp" },
+              }),
               ...(options.privateCloudBulk && { privateCloudBulk: 1 }),
+              ...((window as any).connectionReverts && {
+                connectionReverts: 1,
+              }),
+              ...(options.accountPreferences && { accountPreferences: 1 }),
             };
           }
           if (command === "settings_command") {
+            if (args.action === "hosted-connections") {
+              if (
+                args.context?.user !== state.user ||
+                args.context?.service !== state.config.apiUrl
+              )
+                throw "Account or service changed. Reopen Settings.";
+              await pendingHostedConnections;
+              if (controls.hostedConnectionsError) {
+                const error = controls.hostedConnectionsError;
+                controls.hostedConnectionsError = "";
+                throw error;
+              }
+              const hosted = options.hostedConnections!;
+              return {
+                hostedMcp: true,
+                manageUrl:
+                  hosted.manageUrl === undefined
+                    ? "https://dashboard.test.orka/connections"
+                    : hosted.manageUrl,
+                connections: clone(hosted.connections ?? []),
+                projectsWithHostedMcpOff: clone(
+                  hosted.projectsWithHostedMcpOff ?? [],
+                ),
+              };
+            }
+            if (args.action === "connection-revert") {
+              if (
+                args.context?.user !== state.user ||
+                args.context?.service !== state.config.apiUrl
+              )
+                throw "Account or service changed. Reopen Settings.";
+              return (window as any).connectionReverts.handle(args.input);
+            }
             if (args.action === "acknowledge-session-files-notice") {
               if (
                 options.failSessionFilesNotice ||
@@ -1063,6 +1136,14 @@ export async function settingsFixture(
                 throw new Error("Couldn’t save the notice");
               state.sessionFilesNoticePending = false;
               return null;
+            }
+            if (args.action === "analytics-preference")
+              return { analyticsOptOut };
+            if (args.action === "set-analytics-preference") {
+              if (options.failAnalyticsSave)
+                throw new Error("Couldn’t save the analytics setting.");
+              analyticsOptOut = args.input.analyticsOptOut;
+              return { analyticsOptOut };
             }
             if (args.action === "private-cloud-settings")
               return { allowMcpRead };
@@ -1190,6 +1271,7 @@ export async function settingsFixture(
                 result.rolePolicies.member.memory = "none";
               }
               await wait(controls.delay);
+              await pendingCatalog;
               if (controls.failRefresh) throw new Error("Members unavailable");
               return result;
             }

@@ -514,6 +514,18 @@ fn unchanged_items_are_not_shared_again() {
         run.stdout,
         "Already shared; no changes to “review” in Team.\n"
     );
+    // Nor is the metadata that Finder, Explorer and archives leave behind,
+    // `Icon\r` included where the file system allows its name.
+    let mut metadata = vec![".DS_Store", "Thumbs.db", "__MACOSX/._SKILL.md"];
+    if cfg!(unix) {
+        metadata.push("Icon\r");
+    }
+    for name in metadata {
+        checkout.write(&format!("{path}/{name}"), "metadata");
+    }
+    let run = home.run(&checkout.root, &["share", &path, "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.json()["status"], "already_shared");
     assert!(service.server.requests()[before..]
         .iter()
         .all(|request| request.method == "GET"));

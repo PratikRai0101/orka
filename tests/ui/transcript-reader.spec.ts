@@ -67,14 +67,21 @@ async function checkPrependAnchor(
     hasText: "Exact last line",
   });
   // Rendering the end range precedes the virtualizer's scroll correction.
-  // Start the backward scroll only after the last line has landed in view.
+  // Start the backward scroll only after the last line has landed in view and
+  // the jump has stopped scrolling for 200 ms. The virtualizer forgets the
+  // scroll direction 150 ms after the last scroll event (its
+  // `isScrollingResetDelay`), reading the position as it does. A scroll
+  // written just before then loses its direction, the scroll event that
+  // follows is dropped as a repeat, and the reader never asks for the
+  // preceding range.
   await expect
     .poll(() =>
       lastBlock.evaluate(async (block) => {
         const reader = block.closest(".detail-reader")!;
         const top = reader.scrollTop;
         const height = reader.scrollHeight;
-        for (let frame = 0; frame < 4; frame++) {
+        const start = performance.now();
+        while (performance.now() - start < 200) {
           await new Promise<void>((resolve) =>
             requestAnimationFrame(() => resolve()),
           );

@@ -76,7 +76,14 @@ export const memoryMetadata = z
             ) &&
             p.split("/").every((v) => v !== "" && v !== "." && v !== "..")),
       ),
-    provider: z.enum(["codex", "claude", "manual"]),
+    provider: z.enum([
+      "codex",
+      "claude",
+      "pi",
+      "opencode",
+      "antigravity",
+      "manual",
+    ]),
     mirrorOf: z.uuid().optional(),
     supersedes: z.array(z.uuid()).max(20).default([]),
   })
@@ -136,6 +143,8 @@ export type ManagementLog = {
     | "permissions.updated"
     | "permissions.reset"
     | "permissions.sharing_locked"
+    | "permissions.knowledge_roles_converted"
+    | "permissions.knowledge_role_changed"
     | "access.granted"
     | "env.replaced"
     | "request.created"
@@ -151,6 +160,7 @@ export type ManagementLog = {
   category?: PolicyClass | "env";
   mode?: AccessMode;
   canAdd?: boolean;
+  knowledgeRole?: "contributor" | "consumer";
 };
 
 export const revokeInvite = z

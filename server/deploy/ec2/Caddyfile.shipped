@@ -1,0 +1,12 @@
+# SHA-256 of every deploy/ec2/Caddyfile in this repository's history. The
+# operator archive and the OSS image ship this list. An archive's upgrade
+# replaces an installed Caddyfile only when it is one of these or the one
+# upgrade installed, so a file with local changes stays. Add the new hash
+# whenever the Caddyfile changes; npm test checks this list against the
+# history.
+90cba676315bf280398bac18c69d57cb7e111d8e12862946ec535dd253803fb1
+f5ef5a9eb7c3b980ec7d91ecbc5d2413e0f0d583395ae89abd7b594ad38e8c67
+29f7c1c90651f051b9383546a5d55752d1eb9549c51f439c21beabf35888aece
+38fb6ed75d6d905bd0ac9c8922dbf1313d80dd1f3e0a113f8e477a3db16d0484
+fb8dca1d2fcbd1695fde8f8f2a6f20387dc5fb0bbf426e6bc918b490df924b30
+c6fedb0d804a912bc01137d6af0439fa1e84642f94a0e411ea0c39113e2d527d

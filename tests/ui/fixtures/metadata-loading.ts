@@ -142,7 +142,7 @@ export async function metadataLoadingFixture(page: Page) {
   });
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Recent Updates", exact: true }),
+    page.getByRole("heading", { name: "Recent updates", exact: true }),
   ).toBeVisible();
 }
 

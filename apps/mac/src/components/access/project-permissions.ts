@@ -2,6 +2,7 @@ import { defaultProjectRules } from "@portable/protocol";
 import { displayText } from "../library/resource-presentation.js";
 import { invoke } from "../platform/product-command.js";
 import type { FileManifestEntry } from "../reader/diff-model.js";
+import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 import type { KnowledgeRole, ProjectMember } from "../../types.js";
 import type {
   AccessMode,
@@ -59,6 +60,26 @@ export const governanceCall = <T>(
   action: string,
   input: Record<string, unknown>,
 ) => invoke<T>("governance_command", { action, input });
+export function useGovernanceCatalog(
+  projectId: string,
+  revision?: number | string,
+  enabled?: boolean,
+) {
+  return useWorkspaceQuery(
+    ["governance-catalog", projectId],
+    async () => {
+      const catalog = await governanceCall<GovernanceCatalog>("catalog", {
+        projectId,
+      });
+      if (!Array.isArray(catalog.members))
+        throw new Error("The service returned an invalid member list.");
+      return { ...catalog, requests: catalog.requests ?? [] };
+    },
+    null,
+    revision,
+    enabled,
+  );
+}
 export const activationRules = {
   ...defaultProjectRules,
   env: { mode: "read", create: "suggest", canShare: false },

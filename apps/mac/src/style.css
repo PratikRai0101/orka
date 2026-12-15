@@ -124,11 +124,9 @@
   cursor: pointer;
 }
 .source-folder-path {
+  @apply truncate;
   display: block;
   color: var(--text-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .source-scan-message {
   color: var(--text-secondary);
@@ -273,9 +271,9 @@
     justify-content: center;
     gap: var(--button-sm-gap);
     transition:
-      opacity 160ms cubic-bezier(0.23, 1, 0.32, 1),
-      filter 160ms cubic-bezier(0.23, 1, 0.32, 1),
-      transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+      opacity var(--motion-duration-150) var(--motion-ease),
+      filter var(--motion-duration-150) var(--motion-ease),
+      transform var(--motion-duration-150) var(--motion-ease);
   }
   .copy-link-success,
   .copy-link-button[data-copied="true"] .copy-link-default {
@@ -380,7 +378,7 @@
     pointer-events: none;
   }
   .sidebar-toggle {
-    transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+    transition: transform var(--motion-duration-100) var(--motion-ease);
   }
   .sidebar-toggle:active:not(:focus-visible) {
     transform: scale(0.97);
@@ -549,8 +547,7 @@
     border-radius: var(--radius-surface);
     box-shadow: var(--shadow-workspace);
   }
-  .app > main > header,
-  .banner {
+  .app > main > header {
     @apply shrink-0;
   }
   header {
@@ -588,9 +585,6 @@
   }
   .actions {
     @apply flex flex-wrap items-center gap-2;
-  }
-  .spacer {
-    @apply flex-1;
   }
   .source-label {
     @apply inline-flex items-center gap-1.5 text-xs font-normal text-secondary;
@@ -854,15 +848,6 @@
   }
   .resource-actions-popover {
     @apply z-50 flex min-w-48 max-w-[calc(100vw-32px)] flex-col gap-1 rounded-lg bg-raised p-1.5 shadow-2xl;
-    transform-origin: var(--radix-popover-content-transform-origin);
-  }
-  .resource-actions-popover[data-state="open"][data-motion="pointer"] {
-    animation: project-menu-appear var(--motion-control-duration)
-      var(--motion-control-ease);
-  }
-  .resource-actions-popover[data-state="closed"][data-motion="pointer"] {
-    animation: popover-disappear var(--motion-popover-exit-duration) ease-in;
-    pointer-events: none;
   }
   .resource-actions-popover .ui-button {
     @apply w-full justify-start;
@@ -1074,13 +1059,6 @@
     text-decoration: none;
     display: inline-block;
   }
-  .banner {
-    @apply flex items-center justify-between gap-4 border-b border-line bg-panel px-7 py-3 text-body-xs;
-    overflow-wrap: anywhere;
-  }
-  .banner button {
-    @apply shrink-0;
-  }
   .error {
     @apply border-l-2 border-strong bg-raised text-foreground;
   }
@@ -1215,8 +1193,7 @@
   .project-sharing-copy {
     @apply flex min-w-0 flex-1 flex-col;
   }
-  .project-sharing-choice .permission-select-trigger,
-  .onboarding-flow__sharing-row .permission-select-trigger {
+  .project-sharing-choice .permission-select-trigger {
     width: auto;
     min-width: 164px;
     flex-shrink: 0;
@@ -1315,8 +1292,7 @@
   }
   .resource-detail,
   .resource-index-body,
-  .session-preview-status,
-  .banner {
+  .session-preview-status {
     @apply px-5;
   }
   .folder-connection {
@@ -1342,29 +1318,14 @@
   left: -100000px;
   top: 0;
 }
-@keyframes project-menu-appear {
-  from {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
 @keyframes sync-activity-spin {
   to {
     transform: rotate(360deg);
   }
 }
-@keyframes popover-disappear {
-  from {
-    opacity: 1;
-    transform: scale(1);
-  }
+@keyframes overlay-fade-out {
   to {
     opacity: 0;
-    transform: scale(0.97);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1732,11 +1693,9 @@
   border-radius: 6px;
 }
 .project-menu-item > span {
+  @apply truncate;
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .project-menu-item:focus-visible {
   outline-offset: -2px;

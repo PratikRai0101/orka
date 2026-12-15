@@ -383,7 +383,7 @@ fn a_bad_server_variable_is_named_without_its_value() {
         assert_eq!(run.code, 2, "{value}: {}{}", run.stdout, run.stderr);
         assert_eq!(
             run.stderr,
-            "thencee: THENCEE_SERVER isn't a valid server address. Set it to an https:// address, such as https://api.tryorka.ai.\n"
+            "thencee: THENCEE_SERVER isn't a valid server address. Set it to an https:// address, such as https://api.thencee.com.\n"
         );
         assert_eq!(browser.opened(), None);
     }

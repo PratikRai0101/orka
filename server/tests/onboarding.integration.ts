@@ -115,6 +115,62 @@ for (const mode of ["cloud", "self-hosted"])
       ).value;
       assert.equal(compatible.jobRole, detailed.value.jobRole);
       assert.equal(compatible.avatarData, detailed.value.avatarData);
+      // Agents and company are saved when sent, kept when omitted, and cleared when emptied.
+      const instanceProfile = (
+        (await fetch(origin + "/v2/instance").then((r) => r.json())) as {
+          profile: { agents: boolean; company: boolean };
+        }
+      ).profile;
+      assert.equal(instanceProfile.agents, true);
+      assert.equal(instanceProfile.company, true);
+      const listed = await api<{ agents: string[]; company: string }>(
+        owner,
+        "/v2/profile",
+        "PUT",
+        {
+          displayName: "Edited name",
+          source: "user",
+          agents: ["codex", "claude-code", "codex"],
+          company: " Acme Inc. ",
+        },
+      );
+      assert.equal(listed.status, 200);
+      assert.deepEqual(listed.value.agents, ["codex", "claude-code"]);
+      assert.equal(listed.value.company, "Acme Inc.");
+      await api(owner, "/v2/profile", "PUT", {
+        displayName: "Edited name",
+        source: "user",
+      });
+      const kept = (
+        await api<{ agents: string[]; company: string }>(owner, "/v2/profile")
+      ).value;
+      assert.deepEqual(kept.agents, ["codex", "claude-code"]);
+      assert.equal(kept.company, "Acme Inc.");
+      assert.equal(
+        (
+          await api(owner, "/v2/profile", "PUT", {
+            displayName: "Edited name",
+            source: "user",
+            agents: ["not-an-agent"],
+          })
+        ).status,
+        400,
+      );
+      const cleared = (
+        await api<{ agents: string[]; company: string | null }>(
+          owner,
+          "/v2/profile",
+          "PUT",
+          {
+            displayName: "Edited name",
+            source: "user",
+            agents: [],
+            company: "",
+          },
+        )
+      ).value;
+      assert.deepEqual(cleared.agents, []);
+      assert.equal(cleared.company, null);
       // Two clients editing the same confirmed profile cannot overwrite each other.
       const baseline = (await api<{ revision: string }>(owner, "/v2/profile"))
         .value;

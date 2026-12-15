@@ -35,6 +35,9 @@ export function serviceMessage(error: unknown): string {
   return String(error).replace(/^(?:Error:\s*)?(?:\d{3}:\s*)?/, "");
 }
 
+export const accountOrServiceChanged = (error: unknown) =>
+  /^(?:Error:\s*)?Account or service changed\b/.test(String(error));
+
 export const writeError = (error: string) =>
   /^(?:Error:\s*)?403: knowledge_role_consumer:/.test(error)
     ? consumerNotice

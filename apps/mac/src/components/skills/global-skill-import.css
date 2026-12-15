@@ -126,10 +126,8 @@
 }
 
 .add-skills-repository-select > span {
+  @apply truncate;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .add-skills-repository-select > svg {
@@ -236,11 +234,9 @@
 }
 
 .add-skills-name {
+  @apply truncate;
   min-width: 0;
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .add-skills-row[data-unavailable] .add-skills-name {
@@ -365,19 +361,8 @@
 .add-skills-peek {
   position: absolute;
   right: calc(100% + 9px);
-  display: flex;
   width: 300px;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  background: var(--surface-tertiary);
-  box-shadow: var(--shadow-tooltip);
-  color: var(--text-secondary);
-  font-size: 12px;
   line-height: 20px;
-  pointer-events: none;
 }
 
 .add-skills-peek > p {
@@ -421,10 +406,8 @@
 }
 
 .add-skills-peek-meta > span {
+  @apply truncate;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .add-skills-peek-meta[data-agents] > span {
@@ -443,17 +426,4 @@
 .add-skills-peek-meta[data-agents] > svg,
 .add-skills-peek-error > svg {
   margin-top: 4px;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .add-skills-peek {
-    animation: add-skills-peek-in var(--motion-control-duration)
-      var(--motion-control-ease);
-  }
-}
-
-@keyframes add-skills-peek-in {
-  from {
-    opacity: 0;
-  }
 }

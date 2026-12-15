@@ -51,6 +51,8 @@ await test("self-hosted setup generates private independent credentials and pres
     assert.equal(new Set(secrets).size, 4);
     assert.equal(env.DOMAIN, "orka.example.test");
     assert.equal(env.MEMORY_JEV_ENABLED, "false");
+    assert.equal(env.ORKA_ASSISTANT_PLANS, "false");
+    assert.equal(env.ORKA_TEAM_COMPACT_SESSIONS, "true");
     assert.equal(env.ORKA_SERVER_MODE, "public");
     assert.equal(env.COMPOSE_FILE, "compose.yml");
     assert.match(env.COMPOSE_PROJECT_NAME ?? "", /^orka-[a-f0-9]{8}$/);
@@ -155,7 +157,7 @@ await test(
         }).status,
         0,
       );
-      const config = (local: boolean) => {
+      const config = (local: boolean, env: NodeJS.ProcessEnv = {}) => {
         const result = spawnSync(
           "docker",
           [
@@ -171,7 +173,7 @@ await test(
             "--format",
             "json",
           ],
-          { encoding: "utf8" },
+          { encoding: "utf8", env: { ...process.env, ...env } },
         );
         assert.equal(result.status, 0, result.stderr);
         return JSON.parse(result.stdout);
@@ -220,6 +222,45 @@ await test(
       assert.equal(
         production.services.auth.environment.GOTRUE_EXTERNAL_GITHUB_ENABLED,
         "false",
+      );
+      assert.equal(
+        production.services.api.environment.ORKA_ASSISTANT_PLANS,
+        "false",
+      );
+      assert.equal(
+        config(false, { ORKA_ASSISTANT_PLANS: "true" }).services.api.environment
+          .ORKA_ASSISTANT_PLANS,
+        "true",
+      );
+      assert.equal(
+        production.services.api.environment.ORKA_TEAM_COMPACT_SESSIONS,
+        "true",
+      );
+      assert.equal(
+        config(false, { ORKA_TEAM_COMPACT_SESSIONS: "false" }).services.api
+          .environment.ORKA_TEAM_COMPACT_SESSIONS,
+        "false",
+      );
+      // An installation configured before compact sessions has no such line.
+      const configured = await readFile(join(directory, ".env"), "utf8");
+      const earlier = configured.replace(
+        /^ORKA_TEAM_COMPACT_SESSIONS=.*\n/m,
+        "",
+      );
+      assert.notEqual(earlier, configured);
+      await writeFile(join(directory, ".env"), earlier);
+      assert.equal(
+        config(false).services.api.environment.ORKA_TEAM_COMPACT_SESSIONS,
+        "true",
+      );
+      await writeFile(join(directory, ".env"), configured);
+      // Blank, the API signs blob links with a random key per process.
+      assert.equal(production.services.api.environment.ORKA_BLOB_LINK_KEY, "");
+      const linkKey = "0f".repeat(32);
+      assert.equal(
+        config(false, { ORKA_BLOB_LINK_KEY: linkKey }).services.api.environment
+          .ORKA_BLOB_LINK_KEY,
+        linkKey,
       );
       const local = config(true);
       assert.equal(local.services.api.ports[0].host_ip, "127.0.0.1");

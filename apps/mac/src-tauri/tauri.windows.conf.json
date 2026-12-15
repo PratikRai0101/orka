@@ -6,8 +6,8 @@
         "decorations": false,
         "width": 1160,
         "height": 800,
-        "minWidth": 900,
-        "minHeight": 640
+        "minWidth": 1160,
+        "minHeight": 800
       }
     ]
   },
@@ -17,7 +17,9 @@
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
       }
     }
   }

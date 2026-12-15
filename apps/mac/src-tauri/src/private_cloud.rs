@@ -8,11 +8,16 @@ use crate::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::Connection;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 use uuid::Uuid;
 
 #[path = "private_capture.rs"]
 pub(crate) mod capture;
+#[path = "private_delivery.rs"]
+pub(crate) mod delivery;
 
 const ITEMS: &str = "/v2/cloud/private-items";
 const FILED: &str = "/v2/cloud/private-items/projects";
@@ -20,6 +25,10 @@ const FILED_LIMIT: usize = 500;
 const PREFERENCES: &str = "/v2/cloud/session-preferences";
 const SNAPSHOT_CHANGED: &str = "This item changed. Review the updated copy before saving.";
 const TEAM_ITEM: &str = "The team already has this item.";
+/// A skill Orka installed from Only me items stays theirs: saving it here would
+/// copy it into whichever account is signed in.
+const DELIVERED: &str =
+    "Orka installed this skill from Only me items saved on another Mac, so it isn’t saved again from here.";
 /// The next sync publishes the item for the first time, and the team's copy
 /// then replaces an Only me copy saved now.
 const WAITING: &str =
@@ -180,6 +189,15 @@ fn snapshot(input: &Value, mode: SnapshotMode) -> Result<Value> {
         || (mode == SnapshotMode::Automatic && team_has(&db, &project, &resource)?)
     {
         return Err(TEAM_ITEM.into());
+    }
+    let folders: Vec<PathBuf> = resource["paths"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|path| path.as_str().map(PathBuf::from))
+        .collect();
+    if resource["kind"] == "skill" && delivery::delivered_copy(&id, &folders)? {
+        return Err(DELIVERED.into());
     }
     if resource["projectId"] != project["id"]
         || resource["owner"] != input["accountId"]
@@ -435,8 +453,13 @@ fn listing(db: &Connection, owner: &str, origin: &str) -> Result<Value> {
 
 /// Whether the signed-in account keeps an item as Only me, as the service last
 /// listed its items or this Mac saved one since. Until a service that keeps
-/// Only me items has listed them once, any item may be one of them.
-pub(crate) fn kept_only_me(db: &Connection, id: &str) -> Result<bool> {
+/// Only me items has listed them once, any item may be one of them. A skill
+/// copy that delivery placed here, under the item's ID or in one of its
+/// `folders`, stays Only me too, for whichever account or profile scans it.
+pub(crate) fn kept_only_me(db: &Connection, id: &str, folders: &[PathBuf]) -> Result<bool> {
+    if delivery::delivered_copy(id, folders)? {
+        return Ok(true);
+    }
     let (owner, config) = (db::get(db, "user")?, db::get(db, "config")?);
     let (Some(owner), Some(origin)) = (owner.as_str(), config["apiUrl"].as_str()) else {
         return Ok(false);
@@ -512,10 +535,10 @@ fn unfiled(db: &Connection, items: &[Value]) -> Result<BTreeMap<String, Vec<Stri
     Ok(projects)
 }
 
-/// Refreshes this Mac's list of the account's Only me items and files the ones
-/// saved before projects, on a service that files them. The list is reused for
-/// a while between syncs. It also notes whether the service keeps Only me
-/// items, so automatic sharing waits for their first listing.
+/// Refreshes this Mac's list of the account's Only me items, files the ones
+/// saved before projects, on a service that files them, and delivers them. The
+/// list is reused for a while between syncs. It also notes whether the service
+/// keeps Only me items, so automatic sharing waits for their first listing.
 pub(crate) async fn reconcile(
     db: &Connection,
     capabilities: &Value,
@@ -529,15 +552,17 @@ pub(crate) async fn reconcile(
         db::set(db, LISTING, &listing)?;
     }
     if !one_space {
-        return Ok(());
+        return delivery::withdraw(owner, origin);
     }
     let last = listing["listedAt"]
         .as_str()
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
     // Automatic sharing waits for the first listing, so each sync tries until
     // one succeeds. After that, a failed listing waits as long as a successful
-    // one before the next try.
+    // one before the next try, unless the connected folders changed since.
+    let folders = delivery::folders(db)?;
     if listing["complete"] == true
+        && listing["folders"] == folders
         && last.is_some_and(|at| {
             chrono::Utc::now().signed_duration_since(at)
                 < chrono::Duration::minutes(LISTING_MINUTES)
@@ -547,8 +572,17 @@ pub(crate) async fn reconcile(
     }
     let started = db::now();
     listing["listedAt"] = json!(started);
+    listing["folders"] = folders;
     db::set(db, LISTING, &listing)?;
-    let items = saved_items(owner, origin).await?;
+    let items = match saved_items(owner, origin).await {
+        Ok(items) => items,
+        Err(error) => {
+            if delivery::refused(&error) {
+                delivery::withdraw(owner, origin)?;
+            }
+            return Err(error);
+        }
+    };
     if crate::host::get().standalone_project().is_none() {
         for (project, ids) in unfiled(db, &items)? {
             for ids in ids.chunks(FILED_LIMIT) {
@@ -564,7 +598,32 @@ pub(crate) async fn reconcile(
             }
         }
     }
-    record_listing(db, owner, origin, &ids(&items), &started)
+    record_listing(db, owner, origin, &ids(&items), &started)?;
+    let delivered = delivery::deliver(owner, origin, &items).await;
+    if let Err(error) = &delivered {
+        // The listing counts once its items are delivered, so the next sync
+        // tries again when the service or the sign-in failed. A failure on
+        // this Mac waits for the next listing, which listing sooner can't
+        // fix. Automatic sharing knows the items meanwhile.
+        if sync::temporary_service_failure(error)
+            || sync::signed_out(error)
+            || error == ACCOUNT_CHANGED
+            || error == crate::host::CHECKOUT_CHANGED
+        {
+            relist(db)?;
+        }
+    }
+    delivered
+}
+
+/// Has the next sync list the account's Only me items again.
+fn relist(db: &Connection) -> Result<()> {
+    let mut listing = db::get(db, LISTING)?;
+    if listing["listedAt"].is_null() {
+        return Ok(());
+    }
+    listing["listedAt"] = Value::Null;
+    db::set(db, LISTING, &listing)
 }
 
 fn ids(items: &[Value]) -> BTreeSet<String> {
@@ -618,10 +677,54 @@ fn check_account(owner: &str, origin: &str) -> Result<rusqlite::Connection> {
     Ok(db)
 }
 
+/// The kinds each project keeps in the private cloud without being asked.
+const CHOSEN: &str = "privateKinds";
+
+pub(crate) fn choose(db: &Connection, project: &str, kinds: &[&str]) -> Result<()> {
+    let mut chosen = db::get(db, CHOSEN)?;
+    if !chosen.is_object() {
+        chosen = json!({});
+    }
+    if let Some(projects) = chosen.as_object_mut() {
+        projects.insert(project.into(), json!(kinds));
+    }
+    db::set(db, CHOSEN, &chosen)
+}
+
+/// A project with a saved onboarding choice can further narrow what the
+/// account's automatic capture settings allow.
+pub(crate) fn onboarding_kinds(db: &Connection) -> Result<Value> {
+    db::get(db, CHOSEN)
+}
+
+// Copies a user's explicit onboarding selections for these projects.
+pub(crate) async fn save_onboarding_choices(
+    owner: &str,
+    origin: &str,
+    projects: &[&str],
+) -> Result<()> {
+    let mut chosen = onboarding_kinds(&check_account(owner, origin)?)?;
+    let Some(selected) = chosen.as_object_mut() else {
+        return Ok(());
+    };
+    selected.retain(|project, kinds| {
+        projects.contains(&project.as_str())
+            && kinds.as_array().is_some_and(|kinds| !kinds.is_empty())
+    });
+    if selected.is_empty() {
+        return Ok(());
+    }
+    let summary = save_items(owner, origin, Some(chosen)).await?;
+    if summary["failed"].as_u64() != Some(0) || summary["scanErrors"].as_u64() != Some(0) {
+        return Err("Some items could not be copied to the private cloud. Retry sync.".into());
+    }
+    Ok(())
+}
+
 fn discover_bulk_items(
     owner: &str,
     origin: &str,
-    wanted: impl Fn(&str) -> bool,
+    wanted: impl Fn(&str, &str) -> bool,
 ) -> Result<(BTreeSet<(String, String)>, usize)> {
     let _guard = projects::lock()?;
     let db = check_account(owner, origin)?;
@@ -640,7 +743,7 @@ fn discover_bulk_items(
         }
         for kind in ["memory", "plan", "session", "skill"]
             .into_iter()
-            .filter(|kind| wanted(kind))
+            .filter(|kind| wanted(project_id, kind))
         {
             match crate::indexer::discover(&db, &project, kind) {
                 Ok(entries) => {
@@ -664,7 +767,9 @@ fn discover_bulk_items(
         for draft in drafts {
             let resource = &draft["resource"];
             if resource["owner"] == owner
-                && resource["kind"].as_str().is_some_and(&wanted)
+                && resource["kind"]
+                    .as_str()
+                    .is_some_and(|kind| wanted(project_id, kind))
                 && crate::sources::for_resource(&project, resource).is_some()
             {
                 if let Some(id) = resource["resourceId"].as_str() {
@@ -712,14 +817,22 @@ pub(crate) async fn bulk_command(
             let allow = input
                 .and_then(|value| value["allowMcpRead"].as_bool())
                 .ok_or("Choose whether to allow read-only MCP access")?;
-            sync::api_at(
+            let result = sync::api_at(
                 owner,
                 origin,
                 "PUT",
                 SETTINGS,
                 Some(&json!({"allowMcpRead": allow})),
             )
-            .await
+            .await;
+            if result.is_ok() {
+                let db = check_account(owner, origin)?;
+                // A pause takes delivered memories out of prompts on this Mac
+                // at once. Either way, the next sync delivers anew.
+                delivery::set_paused(&db, !allow)?;
+                relist(&db)?;
+            }
+            result
         } else {
             sync::api_at(owner, origin, "GET", SETTINGS, None).await
         };
@@ -727,17 +840,30 @@ pub(crate) async fn bulk_command(
         return result;
     }
 
+    save_items(owner, origin, None).await
+}
+
+async fn save_items(owner: &str, origin: &str, chosen: Option<Value>) -> Result<Value> {
     let _guard = BULK.try_lock().map_err(|_| "A save is already running.")?;
     let started = db::now();
     let mut saved_ids = ids(&saved_items(owner, origin).await?);
     let service = capabilities(owner, origin).await?;
+    if chosen.is_some() && !one_space(&service) {
+        return Err("This server cannot save private items to a selected project. Update the server before retrying.".into());
+    }
     let include_tools = preferences("cloud-session-preferences", owner, origin, None).await?
         ["includeToolCalls"]
         == true;
     let owner_scope = owner.to_owned();
     let origin_scope = origin.to_owned();
     let (items, scan_errors) = tokio::task::spawn_blocking(move || {
-        discover_bulk_items(&owner_scope, &origin_scope, |_| true)
+        discover_bulk_items(&owner_scope, &origin_scope, |project, kind| {
+            chosen.as_ref().is_none_or(|projects| {
+                projects[project]
+                    .as_array()
+                    .is_some_and(|kinds| kinds.iter().any(|value| value == kind))
+            })
+        })
     })
     .await
     .map_err(|error| error.to_string())??;
@@ -758,7 +884,7 @@ pub(crate) async fn bulk_command(
         let mut snapshot = match snapshot {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                if error == TEAM_ITEM || error == WAITING {
+                if error == TEAM_ITEM || error == WAITING || error == DELIVERED {
                     skipped += 1;
                 } else {
                     failed += 1;

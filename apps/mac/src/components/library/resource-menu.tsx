@@ -34,6 +34,7 @@ import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import { invoke } from "../platform/product-command.js";
 import { fileManagerAction } from "../platform/file-manager.js";
 import type {
+  HandoffSessionSelection,
   Project,
   ProjectResource,
   SessionSnapshotSelection,
@@ -51,9 +52,10 @@ import { Icon } from "../ui/icon.js";
 import { MarkdownMarkIcon } from "../ui/icons.js";
 import { SessionLauncher } from "../sessions/session-launcher.js";
 import { SessionMessagesQuery } from "../sessions/use-session-messages.js";
-import type {
-  ResourceComparison,
-  ResourceView,
+import {
+  resourceInspection,
+  type ResourceComparison,
+  type ResourceView,
 } from "../reader/use-resource-view.js";
 import { sourcePath } from "../projects/project-sources.js";
 import { inactiveReason } from "../projects/project-inactive.js";
@@ -109,6 +111,7 @@ interface ResourceMenuContextValue {
     options?: {
       uploadId?: string;
       sessionSelection?: SessionSnapshotSelection | null;
+      handoffSelection?: HandoffSessionSelection | null;
       returnFocus?: () => HTMLElement | null;
     },
   ) => void;
@@ -311,6 +314,7 @@ export function ResourceMenuProvider({
         kind: Exclude<ResourceRequest, "retry-upload">;
         resource: ProjectResource;
         sessionSelection?: SessionSnapshotSelection | null;
+        handoffSelection?: HandoffSessionSelection | null;
         returnFocus?: () => HTMLElement | null;
         scope: string;
       }
@@ -339,13 +343,13 @@ export function ResourceMenuProvider({
       (item) => !item.deleted && identity(item) === identity(resource),
     );
   const hasHandoffSession = (resource: ProjectResource) =>
-    !resource.oversizedLocalSession &&
     active.current &&
     scope.current === props.scope &&
     currentResources.current.some(
       (item) =>
         !item.deleted &&
-        !item.oversizedLocalSession &&
+        Boolean(item.oversizedLocalSession) ===
+          Boolean(resource.oversizedLocalSession) &&
         item.projectId === resource.projectId &&
         item.resourceId === resource.resourceId,
     );
@@ -360,7 +364,9 @@ export function ResourceMenuProvider({
       if (
         (kind === "share" && resource.oversizedLocalSession) ||
         (kind === "browser-handoff"
-          ? !hasHandoffSession(resource)
+          ? !hasHandoffSession(resource) ||
+            (resource.oversizedLocalSession &&
+              !options?.handoffSelection?.localContentRevision)
           : !isCurrent(resource))
       )
         return;
@@ -383,6 +389,7 @@ export function ResourceMenuProvider({
           resource,
           scope: props.scope,
           sessionSelection: options?.sessionSelection,
+          handoffSelection: options?.handoffSelection,
           returnFocus: options?.returnFocus,
         });
     },
@@ -457,7 +464,7 @@ export function ResourceMenuProvider({
             resource={request.resource}
             accountId={account}
             serviceOrigin={service}
-            sessionSelection={request.sessionSelection ?? undefined}
+            sessionSelection={request.handoffSelection ?? undefined}
             linkOrigin={browserHandoffOrigin}
             supportsSkills={currentCapabilities?.browserHandoffSkills ?? false}
             project={handoffProject}
@@ -524,7 +531,7 @@ export function useBrowserHandoff() {
     available,
     open: (
       resource: ProjectResource,
-      sessionSelection?: SessionSnapshotSelection,
+      handoffSelection?: HandoffSessionSelection,
       returnFocus?: () => HTMLElement | null,
     ) => {
       if (
@@ -533,26 +540,25 @@ export function useBrowserHandoff() {
         !resource.deleted
       )
         context.request("browser-handoff", resource, {
-          sessionSelection,
+          handoffSelection,
           returnFocus,
         });
     },
   };
 }
 
-/**
- * Where an item lives on this Mac: its repository folder, and, when asked
- * for, the files Copy local path reports. Neither exists off this Mac.
- */
-export function useLocalLocation(resource: ProjectResource, files: boolean) {
-  const context = useContext(ResourceMenuContext);
-  const scope = useWorkspaceScope();
+const localPaths = (
+  context: ResourceMenuContextValue | null,
+  scope: string,
+  resource: ProjectResource,
+) => {
   const project = context?.state.projects.find(
     (item) => item.id === resource.projectId,
   );
   const folder =
     (project && sourcePath(project, resource.sourceId)) || undefined;
-  const { data } = useQuery({
+  return {
+    folder,
     queryKey: [
       "local-paths",
       scope,
@@ -561,7 +567,6 @@ export function useLocalLocation(resource: ProjectResource, files: boolean) {
       resource.hash,
       folder,
     ],
-    enabled: files && Boolean(context && folder),
     queryFn: async () =>
       (
         await invoke<{ paths: string[] }>("resource_command", {
@@ -574,8 +579,37 @@ export function useLocalLocation(resource: ProjectResource, files: boolean) {
           },
         })
       ).paths,
-  });
+  };
+};
+
+/**
+ * Where an item lives on this Mac: its repository folder, and, when asked
+ * for, the files Copy local path reports. Neither exists off this Mac.
+ */
+export function useLocalLocation(resource: ProjectResource, files: boolean) {
+  const context = useContext(ResourceMenuContext);
+  const scope = useWorkspaceScope();
+  const { folder, ...query } = localPaths(context, scope, resource);
+  const { data } = useQuery({ ...query, enabled: files && Boolean(folder) });
   return { folder, files: data };
+}
+
+export function useRowIntent() {
+  const context = useContext(ResourceMenuContext);
+  const scope = useWorkspaceScope();
+  const client = useContext(QueryClientContext);
+  return (resource: ProjectResource) => {
+    void import("../reader/resource-detail.js");
+    if (!client) return;
+    if (resource.kind === "session")
+      return void SessionMessagesQuery.prefetch(client, scope, resource);
+    const { folder, ...paths } = localPaths(context, scope, resource);
+    if (folder && resource.kind !== "skill")
+      void client.query(paths).catch(() => {});
+    void client
+      .query(resourceInspection(scope, context?.state.deviceId, resource))
+      .catch(() => {});
+  };
 }
 
 export function resourceViewMenuActions(
@@ -624,7 +658,7 @@ function ResourceMenuTarget({
   resource: ProjectResource;
   file?: string;
   sessionSelection?: SessionSnapshotSelection | null;
-  handoffSelection?: SessionSnapshotSelection | null;
+  handoffSelection?: HandoffSessionSelection | null;
   extraActions?: ItemMenuAction[];
   returnFocus?: () => HTMLElement | null;
   children: (actions: ItemMenuAction[]) => React.ReactNode;
@@ -884,7 +918,7 @@ function ResourceMenuTarget({
     });
   if (
     resource.kind === "session" &&
-    !oversized &&
+    (!oversized || Boolean(handoffSelection?.localContentRevision)) &&
     !resource.deleted &&
     handoffSelection !== null &&
     context.browserHandoffOrigin
@@ -896,7 +930,7 @@ function ResourceMenuTarget({
       disabled: context.busy,
       onSelect: () =>
         context.request("browser-handoff", resource, {
-          sessionSelection: handoffSelection,
+          handoffSelection,
           returnFocus,
         }),
     });
@@ -981,7 +1015,7 @@ export function ResourceItemMenu({
   resource: ProjectResource;
   file?: string;
   sessionSelection?: SessionSnapshotSelection | null;
-  handoffSelection?: SessionSnapshotSelection | null;
+  handoffSelection?: HandoffSessionSelection | null;
   extraActions?: ItemMenuAction[];
   flat?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -1024,7 +1058,7 @@ export function ResourceMenuButton({
   resource: ProjectResource;
   file?: string;
   sessionSelection?: SessionSnapshotSelection | null;
-  handoffSelection?: SessionSnapshotSelection | null;
+  handoffSelection?: HandoffSessionSelection | null;
   extraActions?: ItemMenuAction[];
   label?: string;
 }) {

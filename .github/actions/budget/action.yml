@@ -16,16 +16,31 @@ runs:
         BUDGET: ${{ inputs.seconds }}
         STARTED_AT: ${{ inputs.started-at }}
       run: |
+        now=$(date +%s)
         started=$STARTED_AT
-        if [ -z "$started" ]; then
+        # The jobs API can list this job's runner a few seconds after the job
+        # starts, so a short job may get here first. Wait up to 30 s for it.
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+          if [ -n "$started" ]; then
+            break
+          fi
+          if [ "$attempt" -gt 1 ]; then
+            sleep 3
+          fi
           started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-            --jq ".jobs[] | select(.runner_name == \"$RUNNER_NAME\" and .status == \"in_progress\") | .started_at | fromdateiso8601")
+            --jq ".jobs[] | select(.runner_name == \"$RUNNER_NAME\" and .status == \"in_progress\") | .started_at | fromdateiso8601") || started=
+        done
+        if [[ -z "$STARTED_AT" && ! "$started" =~ ^[0-9]+$ ]]; then
+          # The API can take longer still. The runner writes the event file as
+          # it sets up the job, so measure from that file instead.
+          started=$(stat -c %Y "$GITHUB_EVENT_PATH" 2>/dev/null || stat -f %m "$GITHUB_EVENT_PATH" 2>/dev/null) || started=
+          echo "::notice title=Job budget::The jobs API did not list this job, so the budget counts from its event file"
         fi
         if [[ ! "$started" =~ ^[0-9]+$ ]]; then
           echo "::error title=Job budget::Could not find a valid start time"
           exit 1
         fi
-        elapsed=$(( $(date +%s) - started ))
+        elapsed=$(( now - started ))
         if [ "$elapsed" -gt "$BUDGET" ]; then
           echo "::error title=Over budget::This job ran ${elapsed} s; its budget is ${BUDGET} s"
           exit 1

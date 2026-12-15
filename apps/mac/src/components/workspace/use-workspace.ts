@@ -27,6 +27,9 @@ const empty: Snapshot = {
   background: null,
 };
 
+const reasonOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
 export function useWorkspace() {
   const [state, setState] = useState(empty);
   const [queue, setQueue] = useState<{
@@ -119,7 +122,7 @@ export function useWorkspace() {
       return next;
     } catch (error) {
       if (active.current && current === generation.current) {
-        setRefreshError(String(error));
+        setRefreshError(reasonOf(error));
         throw error;
       }
     } finally {
@@ -196,7 +199,7 @@ export function useWorkspace() {
       try {
         if (!locked.current && !pendingSnapshot.current) await refresh();
       } catch (error) {
-        if (!stopped) setRefreshError(String(error));
+        if (!stopped) setRefreshError(reasonOf(error));
       } finally {
         if (!stopped) timer = window.setTimeout(() => void poll(), 3000);
       }

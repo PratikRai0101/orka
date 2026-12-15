@@ -11,7 +11,7 @@ use std::{
 };
 
 pub use orka_core::digest;
-pub use orka_core::paths::is_env_path;
+pub use orka_core::paths::{is_env_path, is_os_metadata};
 
 pub const ENV_FILE_ERROR: &str =
     "Secret files cannot be included in shared content. Local files are preserved.";
@@ -416,8 +416,9 @@ pub fn capture_file(path: &Path, name: &str) -> Result<Captured> {
     })
 }
 
-/// Mirrors `packages::directory`: every file in a skill folder, sorted by path,
-/// within the service's size limits and with no symlinks or ENV files.
+/// Mirrors `packages::directory`: every file in a skill folder but its
+/// operating-system metadata, sorted by path, within the service's size
+/// limits and with no symlinks or ENV files.
 pub fn directory(path: &Path) -> Result<Vec<Captured>> {
     if fs::symlink_metadata(path)
         .map_err(|error| Error::failed(format!("Can't read {}: {error}", display(path))))?
@@ -461,7 +462,8 @@ pub fn folder_hashes(root: &Path) -> Result<BTreeMap<String, String>> {
         .collect()
 }
 
-/// Every file below `root`, by portable relative path, with its path. A
+/// Every file below `root` but operating-system metadata, which is no part of
+/// anything thencee writes, by portable relative path, with its path. A
 /// symlink anywhere below it is an error.
 pub fn walk_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     let mut found = Vec::new();
@@ -482,7 +484,10 @@ pub fn walk_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
                 pending.push(path);
             } else if metadata.is_file() {
                 let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
-                found.push((portable_relative(relative)?, path));
+                // Before the name is checked, so `Icon\r` stays out too.
+                if !orka_core::paths::is_os_metadata_path(relative) {
+                    found.push((portable_relative(relative)?, path));
+                }
             }
         }
     }
@@ -619,6 +624,21 @@ mod tests {
         fs::create_dir_all(skill.join("scripts")).unwrap();
         fs::write(skill.join("SKILL.md"), "# Review\n").unwrap();
         fs::write(skill.join("scripts/check.sh"), "exit 0\n").unwrap();
+        // Operating-system metadata is no part of it, `Icon\r` included,
+        // whose name no path may have. Windows allows no such name.
+        fs::create_dir_all(skill.join("__MACOSX/scripts")).unwrap();
+        let mut metadata = vec![
+            ".DS_Store",
+            "._.env",
+            "__MACOSX/scripts/._check.sh",
+            "scripts/._check.sh",
+        ];
+        if cfg!(unix) {
+            metadata.push("Icon\r");
+        }
+        for name in metadata {
+            fs::write(skill.join(name), "metadata").unwrap();
+        }
         let files = directory(&skill).unwrap();
         let entries: Vec<_> = files.iter().map(|file| file.entry.clone()).collect();
         assert_eq!(

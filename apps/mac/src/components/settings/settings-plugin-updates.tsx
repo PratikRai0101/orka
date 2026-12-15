@@ -1,7 +1,8 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { Skeleton } from "skullet/react";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
+import { productAction } from "../platform/desktop-usage.js";
 import { invoke } from "../platform/product-command.js";
 
 const hostNames = {
@@ -13,6 +14,32 @@ const hostNames = {
 } as const;
 
 type PluginHost = keyof typeof hostNames;
+
+type Transport = "hosted" | "local";
+
+const hostedSignIn: Record<PluginHost, ReactNode> = {
+  codex: (
+    <>
+      Sign in with <code>codex mcp login orka</code>
+    </>
+  ),
+  claude: (
+    <>
+      Sign in with <code>/mcp</code>
+    </>
+  ),
+  opencode: (
+    <>
+      Sign in with <code>opencode mcp auth orka</code>
+    </>
+  ),
+  pi: (
+    <>
+      Sign in with <code>pi mcp login orka</code>
+    </>
+  ),
+  antigravity: "Sign in from MCP Servers → Authenticate",
+};
 
 interface PluginHostUpdate {
   host: PluginHost;
@@ -35,6 +62,9 @@ interface PluginHostUpdate {
     | "package_update_required"
     | "newer_package";
   installedVersion: string | null;
+  transport?: Transport;
+  transportChanged?: boolean;
+  switchHeld?: boolean;
   message?: string;
   kept?: string[];
   removable?: boolean;
@@ -45,6 +75,8 @@ export interface PluginUpdateStatus {
   bundledVersion: string;
   hosts: PluginHostUpdate[];
 }
+
+const moveOrka = "Move Orka to Applications and reopen it";
 
 const statusLabels: Record<PluginHostUpdate["status"], string> = {
   not_installed: "Not installed",
@@ -59,12 +91,40 @@ const statusLabels: Record<PluginHostUpdate["status"], string> = {
   installed: "Installed",
   install_error: "Couldn’t install",
   marketplace_conflict: "The local Orka marketplace name is already in use",
-  app_location_required: "Move Orka to Applications and reopen it to install",
+  app_location_required: `${moveOrka} to install`,
   default_profile_required: "Open the default Orka profile to install",
   host_update_required: "Update the command-line tools to install",
   package_update_required: "Update the local plugin package to install",
   newer_package: "Update Orka to use the newer local plugin package",
 };
+
+const currentPluginStatuses = new Set<PluginHostUpdate["status"]>([
+  "up_to_date",
+  "updated",
+  "installed",
+]);
+
+const transportNames: Record<Transport, string> = {
+  hosted: "Hosted MCP",
+  local: "the local connector",
+};
+
+function statusLabel({
+  status,
+  installedVersion,
+  transport,
+  switchHeld,
+}: Pick<
+  PluginHostUpdate,
+  "status" | "installedVersion" | "transport" | "switchHeld"
+>) {
+  if (status !== "app_location_required" || !installedVersion)
+    return statusLabels[status];
+  if (!transport) return moveOrka;
+  return switchHeld
+    ? `${moveOrka} to switch to ${transportNames[transport]}`
+    : `${moveOrka} to update`;
+}
 
 const sampleReport: PluginUpdateStatus = {
   bundledVersion: "0.0.0",
@@ -87,9 +147,27 @@ const unavailableReport: PluginUpdateStatus = {
 };
 
 type Action = "check" | "update" | "remove";
+type Status = PluginHostUpdate["status"];
+
+const updatable: ReadonlySet<Status> = new Set([
+  "update_available",
+  "package_update_required",
+  "error",
+]);
+
+const finished = (status: Status | undefined) =>
+  status === "installed" || status === "updated" || status === "up_to_date"
+    ? "done"
+    : status === undefined ||
+        status === "install_error" ||
+        status === "error" ||
+        status === "update_available"
+      ? "failed"
+      : "blocked";
 
 interface PluginState {
   report: PluginUpdateStatus | null;
+  reportService?: string;
   pending: Action | PluginHost | null;
   failed: Action | null;
   reason: string | null;
@@ -153,25 +231,40 @@ function removedNote({
   return `Removed Orka’s ${connectorRemoved ? `${plugin}, skills and connector` : `${plugin} and skills`} from ${hostNames[host]}${except}.${message ? ` ${message}` : ""}`;
 }
 
-async function run(action: "check" | "update") {
+function switchNotice(hosts: readonly PluginHost[], transport: Transport) {
+  const names = listFormat.format(hosts.map((host) => hostNames[host]));
+  const one = hosts.length === 1;
+  const connects = `${names} now ${one ? "connects" : "connect"}`;
+  return transport === "hosted"
+    ? `${connects} to Orka directly. Sign in once from ${one ? names : "each"}. Choose the projects ${one ? "it" : "they"} can use. Actions that only work on this Mac stay in the Orka app.`
+    : `${connects} through the Orka app on this Mac. Approve ${one ? "its request" : "each request"} here when ${one ? "it connects" : "they connect"}.`;
+}
+
+async function run(action: "check" | "update", service?: string) {
   if (pluginState.pending) return;
+  const record = productAction();
+  const updating =
+    action === "update"
+      ? (pluginState.report?.hosts ?? []).filter(({ status }) =>
+          updatable.has(status),
+        )
+      : [];
+  let settled: PluginHostUpdate[] = [];
   setPluginState({ pending: action, failed: null, removed: false });
   try {
     const result = await invoke<PluginUpdateStatus>(
       action === "check" ? "plugin_update_status" : "update_orka_plugins",
     );
-    const previous = pluginState.report;
+    const previous =
+      pluginState.reportService === service ? pluginState.report : null;
     const hosts = result.hosts.map<PluginHostUpdate>((host) => {
-      const old = previous?.hosts.find((entry) => entry.host === host.host);
       if (
-        action === "update" &&
         host.status === "unavailable" &&
-        (old?.status === "update_available" ||
-          old?.status === "package_update_required" ||
-          old?.status === "error")
+        updating.some((entry) => entry.host === host.host)
       ) {
         return { ...host, status: "error" };
       }
+      const old = previous?.hosts.find((entry) => entry.host === host.host);
       // Keep the reopen guidance while the native check confirms the same version.
       if (
         (host.status === "up_to_date" &&
@@ -183,15 +276,28 @@ async function run(action: "check" | "update") {
       }
       return host;
     });
-    setPluginState({ report: { ...result, hosts }, pending: null });
+    settled = hosts;
+    setPluginState({
+      report: { ...result, hosts },
+      reportService: service,
+      pending: null,
+    });
   } catch {
     setPluginState({ failed: action, pending: null });
   }
+  for (const { host } of updating)
+    record(
+      "plugin_install_finished",
+      host,
+      "update",
+      finished(settled.find((entry) => entry.host === host)?.status),
+    );
 }
 
 async function install(host: PluginHost) {
   const { report, pending, failed } = pluginState;
   if (!report || pending || failed === "check") return;
+  const record = productAction();
   setPluginState({ pending: host, removed: false });
   const result = await invoke<PluginHostUpdate>("install_orka_plugin", {
     host,
@@ -204,6 +310,7 @@ async function install(host: PluginHost) {
     result.status === "unavailable"
       ? { ...result, status: "install_error" }
       : result;
+  record("plugin_install_finished", host, "install", finished(outcome.status));
   const hosts = report.hosts.map((entry) =>
     entry.host === host ? outcome : entry,
   );
@@ -213,6 +320,7 @@ async function install(host: PluginHost) {
 async function remove(host: PluginHost) {
   const { report, pending, failed } = pluginState;
   if (!report || pending || failed === "check") return;
+  const record = productAction();
   setPluginState({
     pending: "remove",
     failed: null,
@@ -224,6 +332,7 @@ async function remove(host: PluginHost) {
     const result = await invoke<PluginHostUpdate>("remove_orka_plugin", {
       host,
     });
+    record("plugin_install_finished", host, "remove", "done");
     const hosts = report.hosts.map((entry) =>
       entry.host === result.host ? result : entry,
     );
@@ -233,6 +342,7 @@ async function remove(host: PluginHost) {
       removed: true,
     });
   } catch (error) {
+    record("plugin_install_finished", host, "remove", "failed");
     const latest = await invoke<PluginUpdateStatus>("plugin_update_status")
       .then(({ hosts }) => hosts.find((entry) => entry.host === host))
       .catch(() => undefined);
@@ -248,13 +358,14 @@ async function remove(host: PluginHost) {
   }
 }
 
-export function SettingsPluginUpdates() {
-  const { report, pending, failed, reason, removal, removed } =
+export function SettingsPluginUpdates({ service }: { service?: string }) {
+  const { report, reportService, pending, failed, reason, removal, removed } =
     useSyncExternalStore(subscribe, getPluginState);
+  const modesKnown = reportService === service;
 
   useEffect(() => {
-    void run("check");
-  }, []);
+    void run("check", service);
+  }, [service]);
 
   const hasUpdate = report?.hosts.some(
     ({ status }) =>
@@ -271,6 +382,19 @@ export function SettingsPluginUpdates() {
     ({ host, status }) =>
       host === "pi" && (status === "installed" || status === "updated"),
   )?.status;
+  const switched = (["hosted", "local"] as const).map((transport) => ({
+    transport,
+    hosts:
+      report?.hosts
+        .filter(
+          (entry) =>
+            modesKnown &&
+            entry.status === "updated" &&
+            entry.transportChanged &&
+            entry.transport === transport,
+        )
+        .map(({ host }) => host) ?? [],
+  }));
   const kept = report?.hosts
     .filter(({ status }) => status === "installed" || status === "updated")
     .flatMap((host) => host.kept ?? []);
@@ -318,7 +442,9 @@ export function SettingsPluginUpdates() {
               failed === "update"
             )
           }
-          onClick={() => void run(failed === "check" ? "check" : "update")}
+          onClick={() =>
+            void run(failed === "check" ? "check" : "update", service)
+          }
         >
           {pending === "update" && <ActivityIndicator />}
           {buttonText}
@@ -346,10 +472,26 @@ export function SettingsPluginUpdates() {
                     {installedVersion && status !== "not_found"
                       ? `${installedVersion} · `
                       : ""}
-                    {statusLabels[status]}
+                    {statusLabel({
+                      status,
+                      installedVersion,
+                      transport: modesKnown ? entry.transport : undefined,
+                      switchHeld: entry.switchHeld,
+                    })}
                     {status === "not_found" && entry.removable
                       ? " · Orka plugin files remain"
                       : ""}
+                    {modesKnown &&
+                      entry.transport &&
+                      currentPluginStatuses.has(status) && (
+                        <span className="connector-plugin-mode">
+                          {entry.transport === "hosted" ? (
+                            <>Hosted MCP · {hostedSignIn[host]}</>
+                          ) : (
+                            "Local connector · Approve its request here"
+                          )}
+                        </span>
+                      )}
                   </span>
                   {entry.removable && status !== "default_profile_required" && (
                     <Button
@@ -421,6 +563,13 @@ export function SettingsPluginUpdates() {
             {reloadPi === "updated" ? "update" : "extension"}.
           </p>
         </div>
+      )}
+      {switched.map(({ transport, hosts }) =>
+        hosts.length ? (
+          <div key={transport} className="connector-card-section">
+            <p aria-live="polite">{switchNotice(hosts, transport)}</p>
+          </div>
+        ) : null,
       )}
       {kept?.length ? (
         <div className="connector-card-section">

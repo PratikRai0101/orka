@@ -1,9 +1,9 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import type { Snapshot } from "../../types.js";
 import { invoke } from "../platform/product-command.js";
 import { Button } from "../ui/button.js";
 import { Switch } from "../ui/switch.js";
-import { useSettingsQuery } from "./use-settings-query.js";
+import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 
 type Preference = { includeToolCalls: boolean };
 type CloudPreference = Preference & { compactTeam: boolean };
@@ -19,7 +19,7 @@ export function SettingsCloudSessions({
   const service = state.config?.apiUrl;
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
-  const load = useCallback(async () => {
+  const preference = useWorkspaceQuery(["cloud-sessions"], async () => {
     if (!user || !service) return null;
     const capabilities = await invoke<{
       cloudSessionPreferences?: number;
@@ -34,8 +34,7 @@ export function SettingsCloudSessions({
       ...saved,
       compactTeam: capabilities.teamCompactSessions === 1,
     } satisfies CloudPreference;
-  }, [user, service]);
-  const preference = useSettingsQuery(load);
+  });
   if (!preference.data && !preference.error) return null;
 
   async function save(includeToolCalls: boolean) {

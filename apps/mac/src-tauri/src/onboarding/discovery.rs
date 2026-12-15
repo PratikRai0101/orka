@@ -314,6 +314,11 @@ fn git_dirs(path: &Path) -> Option<(PathBuf, PathBuf)> {
     };
     Some((directory, common))
 }
+/// The Git folder of the checkout at `path`, as its `.git` names it, whether
+/// or not Git can use it.
+pub(crate) fn named_git_directory(path: &Path) -> Option<PathBuf> {
+    git_dirs(path).map(|(directory, _)| directory)
+}
 fn resolved(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -363,6 +368,20 @@ pub(crate) fn has_worktree_metadata(path: &Path) -> bool {
                 .is_some_and(|name| name == "worktrees")
                 && dir.join("gitdir").is_file())
     })
+}
+
+/// The Git directory of the working tree at `path`, and the common directory
+/// of its repository, as Git finds them: from `.git`, a directory or a file
+/// naming one, and that directory's `commondir`. Unlike `registered_worktree`,
+/// this finds a linked worktree's own after it moved without Git. `None`
+/// unless Git would use them.
+pub(crate) fn git_directories(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let (directory, common) = git_dirs(path)?;
+    (directory.join("HEAD").is_file()
+        && common.join("objects").is_dir()
+        && common.join("refs").is_dir()
+        && (directory != common || !is_bare_git_directory(&common)))
+    .then_some((directory, common))
 }
 
 pub(crate) fn primary_common_dir(path: &Path) -> Option<PathBuf> {

@@ -6,7 +6,11 @@ use crate::{
 };
 use rusqlite::{named_params, params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
-use std::{collections::HashMap, sync::LazyLock, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
 
 pub(crate) const WORKSPACE: &str = "*";
 const OUTAGE: &str = "syncOutage";
@@ -107,6 +111,52 @@ fn outage(error: &str) -> bool {
         .split_once(':')
         .and_then(|(code, _)| code.parse::<u16>().ok());
     crate::sync::cloud_transport_error(error) || matches!(code, Some(500..=599))
+}
+
+/// The usage signal a settled job reports, with the key and window that limit
+/// it. Background failures go out at most once an hour per kind and background
+/// timings once a day. Manual timings go out once a minute per bucket, so one
+/// Sync now across many projects counts once. Windows start at delivery and
+/// reset when the app restarts.
+fn cycle_usage(
+    job: &Job,
+    manual: bool,
+    result: &Result<Outcome>,
+    elapsed: Duration,
+) -> Option<crate::host::LimitedSignal> {
+    match result {
+        Err(error) if !manual => {
+            let kind = crate::sync::error_kind(error);
+            let retry = match job.attempts + 1 {
+                1 => "1",
+                2 | 3 => "2_3",
+                _ => "4_plus",
+            };
+            let key = format!("sync_background_failed:{kind}");
+            Some((format!("{key}:{retry}"), key, Duration::from_secs(3_600)))
+        }
+        Ok(Outcome::Synced) if job.project != WORKSPACE => {
+            let duration = match elapsed.as_secs() {
+                0 => "lt_1s",
+                1..=4 => "1_5s",
+                5..=14 => "5_15s",
+                15..=59 => "15_60s",
+                _ => "60s_plus",
+            };
+            let trigger = if manual { "manual" } else { "background" };
+            let wire = format!("perf_sync_cycle:{trigger}:{duration}");
+            Some(if manual {
+                (wire.clone(), wire, Duration::from_secs(60))
+            } else {
+                (
+                    wire,
+                    "perf_sync_cycle:background".into(),
+                    Duration::from_secs(86_400),
+                )
+            })
+        }
+        _ => None,
+    }
 }
 
 fn iso(at: i64) -> Option<String> {
@@ -681,7 +731,9 @@ impl SyncQueue {
             Ok(start) => start,
             Err(error) => return self.put_back(&db, &job, "start", error, interval),
         };
+        let started = Instant::now();
         let result = run(&mut db, &job).await;
+        let elapsed = started.elapsed();
         let manual = job.project != WORKSPACE
             && job.attempts == 0
             && matches!(job.reason.as_str(), "sync now" | "retry" | "folder");
@@ -689,13 +741,16 @@ impl SyncQueue {
             Ok(cancelled) => cancelled,
             Err(error) => return self.put_back(&db, &job, "finish", error, interval),
         };
-        if manual && !cancelled {
-            match result {
-                Ok(Outcome::Synced) => scope.record_usage("sync_manual_completed"),
-                Err(_) => scope.record_usage("sync_manual_failed"),
-                _ => {}
-            }
+        if cancelled {
+            return Ok(true);
         }
+        let outcome = match (manual, &result) {
+            (true, Ok(Outcome::Synced)) => Some("sync_manual_completed"),
+            (true, Err(_)) => Some("sync_manual_failed"),
+            _ => None,
+        };
+        let limited = cycle_usage(&job, manual, &result, elapsed);
+        scope.record_usages(outcome.as_slice(), limited);
         Ok(true)
     }
 
@@ -797,6 +852,113 @@ mod tests {
 
     fn interval() -> Interval {
         Interval::from_config(&json!({"syncMinutes": 15}))
+    }
+
+    #[test]
+    fn a_settled_job_reports_a_fixed_word_for_its_failure_or_a_bucket_for_its_time() {
+        let job = |project: &str, attempts| Job {
+            project: project.into(),
+            priority: Priority::Timer as i64,
+            reason: "timer".into(),
+            requested_at: 0,
+            not_before: 0,
+            attempts,
+        };
+        let failed = |error: &str, attempts| {
+            cycle_usage(
+                &job("a", attempts),
+                false,
+                &Err(error.into()),
+                Duration::ZERO,
+            )
+        };
+        let hour = Duration::from_secs(3_600);
+        for (error, attempts, wire) in [
+            (
+                "503: Memory consolidation pending: jev_uncertain",
+                0,
+                "sync_background_failed:server:1",
+            ),
+            (
+                "Cloud unavailable; local work stays queued",
+                1,
+                "sync_background_failed:network:2_3",
+            ),
+            (
+                "401: Sign in required",
+                4,
+                "sync_background_failed:auth:4_plus",
+            ),
+            (
+                "403: not_member: You are not a member",
+                0,
+                "sync_background_failed:access:1",
+            ),
+            (
+                "410: project_deleted: Project deleted",
+                0,
+                "sync_background_failed:access:1",
+            ),
+            (
+                "409: Revision changed",
+                2,
+                "sync_background_failed:conflict:2_3",
+            ),
+            (
+                "429: Rate limited",
+                0,
+                "sync_background_failed:rate_limited:1",
+            ),
+            (
+                "No space left on /Users/alice/private-repo",
+                0,
+                "sync_background_failed:other:1",
+            ),
+        ] {
+            let (name, key, window) = failed(error, attempts).unwrap();
+            assert_eq!(name, wire);
+            assert_eq!(
+                (key.as_str(), window),
+                (wire.rsplit_once(':').unwrap().0, hour)
+            );
+            assert!(
+                serde_json::from_value::<crate::desktop_usage::UsageEvent>(json!(name)).is_ok()
+            );
+        }
+        assert_eq!(
+            cycle_usage(&job("a", 0), true, &Err("503: Down".into()), Duration::ZERO),
+            None,
+            "a manual failure is already sync_manual_failed"
+        );
+
+        let synced = |project: &str, manual, seconds| {
+            cycle_usage(
+                &job(project, 0),
+                manual,
+                &Ok(Outcome::Synced),
+                Duration::from_secs(seconds),
+            )
+        };
+        assert_eq!(
+            synced("a", false, 7),
+            Some((
+                "perf_sync_cycle:background:5_15s".into(),
+                "perf_sync_cycle:background".into(),
+                Duration::from_secs(86_400)
+            ))
+        );
+        for (seconds, bucket) in [(0, "lt_1s"), (4, "1_5s"), (59, "15_60s"), (600, "60s_plus")] {
+            let wire = format!("perf_sync_cycle:manual:{bucket}");
+            assert_eq!(
+                synced("a", true, seconds),
+                Some((wire.clone(), wire, Duration::from_secs(60)))
+            );
+        }
+        assert_eq!(synced(WORKSPACE, false, 1), None);
+        assert_eq!(
+            cycle_usage(&job("a", 0), false, &Ok(Outcome::Deferred), Duration::ZERO),
+            None
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
+import { expectPreviewOf } from "./fixtures/preview-card.js";
 
 async function fixture(page: Page, names = ["desktop", "backend"]) {
   await page.addInitScript((names) => {
@@ -239,7 +240,10 @@ for (const viewport of [
       await page.mouse.move(0, 0);
       if (kind === "skill") {
         await row.hover();
-        const peek = row.getByRole("tooltip");
+        const peek = await expectPreviewOf(
+          page,
+          row.locator(".index-table-open"),
+        );
         await expect(peek).toContainText("From your global skills");
         await expect(peek).toHaveCSS("opacity", "1");
       }

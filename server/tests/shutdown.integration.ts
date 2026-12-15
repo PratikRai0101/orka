@@ -1,18 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Pool } from "pg";
 
 await test(
-  "production executable drains authenticated requests before exiting",
-  { timeout: 20_000 },
+  "managed executable drains authenticated requests and their welcome sends before exiting",
+  { timeout: 90_000 },
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "orka-shutdown-"));
     const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -25,7 +25,16 @@ await test(
     const received = new Promise<void>((resolve) => {
       receivedAuth = resolve;
     });
+    let receiveWelcome!: (response: ServerResponse) => void;
+    const welcome = new Promise<ServerResponse>((resolve) => {
+      receiveWelcome = resolve;
+    });
     const auth = createServer((request, response) => {
+      if (request.method === "POST" && request.url === "/emails") {
+        request.resume();
+        receiveWelcome(response);
+        return;
+      }
       if (request.url !== "/user") {
         response.writeHead(404).end();
         return;
@@ -33,12 +42,31 @@ await test(
       receivedAuth();
       void held.then(() =>
         response.end(
-          JSON.stringify({ id: user, email: "shutdown@example.test" }),
+          JSON.stringify({
+            id: user,
+            email: "shutdown@example.test",
+            created_at: new Date().toISOString(),
+          }),
         ),
       );
     });
     let native: ChildProcess | undefined;
     try {
+      const binary = join(directory, "orka-managed");
+      // The public source leaves out internal/server/staff_managed.go, which sets
+      // the welcome sender, so the build links a placeholder that Orka Cloud's
+      // source replaces. Only the sender gates the send, and this test checks the
+      // drain, not the email.
+      const server = "github.com/whysosaket/orka-api/internal/server";
+      execFileSync("go", [
+        "build",
+        "-buildvcs=false",
+        "-tags=orka_managed",
+        `-ldflags=-X ${server}.Edition=managed -X ${server}.welcomeFrom=welcome@example.com`,
+        "-o",
+        binary,
+        "./cmd/orka-server",
+      ]);
       await new Promise<void>((resolve) =>
         auth.listen(0, "127.0.0.1", resolve),
       );
@@ -51,20 +79,19 @@ await test(
       const address = reserved.address();
       assert.ok(address && typeof address !== "string");
       await new Promise<void>((resolve) => reserved.close(() => resolve()));
-      native = spawn("artifacts/bin/orka-server", [], {
+      native = spawn(binary, [], {
         env: {
-          ...process.env,
+          PATH: process.env.PATH,
           DATABASE_URL: process.env.DATABASE_URL,
           BLOB_ROOT: join(directory, "blobs"),
           AUTH_URL: `http://127.0.0.1:${authAddress.port}`,
           PORT: String(address.port),
           PUBLIC_URL: `http://127.0.0.1:${address.port}`,
-          MCP_ENABLED: "false",
           MEMORY_JEV_ENABLED: "false",
-          GITHUB_ENABLED: "false",
-          GITHUB_REPOS_ENABLED: "false",
-          MAGIC_LINK_ENABLED: "false",
-          EMAIL_PROVIDER: "smtp",
+          RESEND_API_KEY: "fixture",
+          RESEND_API_URL: `http://127.0.0.1:${authAddress.port}`,
+          RESEND_FROM: "fixture@example.test",
+          SEND_EMAIL_HOOK_SECRET: "fixture",
         },
         stdio: ["ignore", "ignore", "pipe"],
       });
@@ -104,6 +131,20 @@ await test(
       );
       releaseAuth();
       assert.deepEqual(await result, { status: 200, body: [] });
+      const providerResponse = await Promise.race([
+        welcome,
+        exited.then(() =>
+          assert.fail("process exited before sending the welcome"),
+        ),
+      ]);
+      // HTTP shutdown polls active connections at intervals of up to 500 ms.
+      await delay(1_100);
+      assert.equal(
+        native.exitCode,
+        null,
+        "process exited while the provider was pending",
+      );
+      providerResponse.end('{"id":"fixture"}');
       const [code] = await exited;
       assert.equal(code, 0, log);
     } finally {

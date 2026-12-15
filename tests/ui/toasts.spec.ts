@@ -198,6 +198,64 @@ test("modal toast remains at the workspace bottom and supports focus and dismiss
   ).toBeFocused();
 });
 
+test("a showing toast keeps its place while a dialog grows in, then moves into the dialog", async ({
+  page,
+}) => {
+  type Sample = { centre: number; bottom: number; entering: boolean };
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await fixture(page);
+  await page.getByRole("button", { name: "Show info", exact: true }).click();
+  await expect(toast(page)).toBeVisible();
+  // The toast's resting place: centred in the workspace, 24px above its bottom.
+  const main = (await page.locator("main").boundingBox())!;
+  const centre = main.x + main.width / 2;
+  const bottom = main.y + main.height - 24;
+  await page.evaluate(() => {
+    const samples: Sample[] = [];
+    (window as unknown as { samples: Sample[] }).samples = samples;
+    // Samples the toast every frame from the dialog's first frame until its entry has finished.
+    new MutationObserver((_, observer) => {
+      const dialog = document.querySelector('[role="dialog"]');
+      if (!dialog) return;
+      observer.disconnect();
+      const sample = () => {
+        const box = document
+          .querySelector("[data-orka-toast]")
+          ?.getBoundingClientRect();
+        const entering = dialog.getAnimations().length > 0;
+        samples.push({
+          centre: box ? box.x + box.width / 2 : Number.NaN,
+          bottom: box?.bottom ?? Number.NaN,
+          entering,
+        });
+        if (entering || samples.length < 3) requestAnimationFrame(sample);
+      };
+      sample();
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await page.getByRole("button", { name: "Open dialog", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Toast review" });
+  await expect(dialog.getByRole("status")).toHaveText(
+    "Changes will save as a copy",
+  );
+  const samples = await page.evaluate(
+    () => (window as unknown as { samples: Sample[] }).samples,
+  );
+  expect(samples.some(({ entering }) => entering)).toBe(true);
+  for (const sample of samples) {
+    expect(Math.abs(sample.centre - centre)).toBeLessThan(1);
+    // The toast's own entry starts 4px low, both when it appears and when it moves into the dialog.
+    expect(sample.bottom - bottom).toBeGreaterThan(-1);
+    expect(sample.bottom - bottom).toBeLessThan(5);
+  }
+  await expect
+    .poll(async () => {
+      const box = (await toast(page).boundingBox())!;
+      return box.y + box.height;
+    })
+    .toBeCloseTo(bottom, 0);
+});
+
 test("inactive app pauses the timer; compact reduced-motion feedback remains accessible", async ({
   page,
 }) => {

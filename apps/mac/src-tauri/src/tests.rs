@@ -19,8 +19,12 @@ mod claude_memory_tests;
 mod codex_rollout_tests;
 #[path = "codex_trust_live_tests.rs"]
 mod codex_trust_live_tests;
+#[path = "connection_revert_tests.rs"]
+mod connection_revert_tests;
 #[path = "context_sharing_tests.rs"]
 mod context_sharing_tests;
+#[path = "hosted_connections_tests.rs"]
+mod hosted_connections_tests;
 #[cfg(target_os = "macos")]
 #[path = "session_storage_bench.rs"]
 mod session_storage_bench;
@@ -419,6 +423,8 @@ mod session_snapshot_tests;
 mod sharing_tests;
 #[path = "source_tests.rs"]
 mod source_tests;
+#[path = "tools_during_sync_tests.rs"]
+mod tools_during_sync_tests;
 #[path = "updates_tests.rs"]
 mod updates_tests;
 #[path = "upload_review_tests.rs"]
@@ -541,6 +547,48 @@ fn shared_workspace_wait_runs_beside_project_syncs_and_gives_up_on_exclusive_hol
     }
     assert!(!waiter.join().unwrap().unwrap());
     drop(exclusive);
+}
+
+#[test]
+fn scope_wait_runs_beside_other_projects_syncs_and_gives_up_busy() {
+    let f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let other_sync = crate::projects::try_lock_scope(Some("other"))
+        .unwrap()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let lock =
+        crate::projects::wait_for_scope(Some(&project), std::time::Duration::from_secs(5)).unwrap();
+    assert!(lock.is_some() && started.elapsed() < std::time::Duration::from_secs(1));
+    drop(lock);
+    // The whole workspace waits for every sync, and a project for its own.
+    // Neither asks the sync to yield.
+    let project_sync = crate::projects::try_lock_scope(Some(&project))
+        .unwrap()
+        .unwrap();
+    for scope in [None, Some(project.clone())] {
+        let started = std::time::Instant::now();
+        let waiter = std::thread::spawn(move || {
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(crate::projects::wait_for_scope_async(
+                    scope,
+                    std::time::Duration::from_millis(300),
+                ))
+                .err()
+        });
+        while !waiter.is_finished() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(5));
+            assert!(!crate::projects::foreground_waiting().unwrap());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(started.elapsed() >= std::time::Duration::from_millis(300));
+        assert!(waiter
+            .join()
+            .unwrap()
+            .is_some_and(|error| error.starts_with("A sync or project operation is in progress")));
+    }
+    drop((project_sync, other_sync));
 }
 
 #[test]
@@ -1940,6 +1988,263 @@ fn acknowledged_skill_edits_settle_both_mirrors_without_requeuing() {
         indexer::scan(&f.db, &f.project).unwrap();
         assert!(f.outbox().is_empty());
     }
+}
+#[test]
+fn operating_system_metadata_is_no_part_of_a_skill() {
+    let f = Fixture::new();
+    let directory = f.root.join(".agents/skills/test-skill");
+    let mirror = f.root.join(".claude/skills/test-skill");
+    let listed = |copy: &Path| -> Vec<String> {
+        let mut files: Vec<String> = walkdir::WalkDir::new(copy)
+            .into_iter()
+            .map(Result::unwrap)
+            .filter(|entry| entry.file_type().is_file())
+            .map(|entry| {
+                let relative = entry.path().strip_prefix(copy).unwrap();
+                relative.to_string_lossy().into_owned()
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    // Finder's, Explorer's and an archive's own files are never shared,
+    // `Icon\r` included, whose name no shared path may have.
+    fs::create_dir_all(directory.join("__MACOSX")).unwrap();
+    fs::write(directory.join("SKILL.md"), "skill").unwrap();
+    for metadata in [".DS_Store", "Icon\r", "Thumbs.db", "__MACOSX/._SKILL.md"] {
+        fs::write(directory.join(metadata), "metadata").unwrap();
+    }
+    indexer::scan(&f.db, &f.project).unwrap();
+    let queued = &f.outbox()[0]["resource"]["files"];
+    assert_eq!(queued.as_array().unwrap().len(), 1);
+    assert_eq!(queued[0]["path"], "SKILL.md");
+    let accepted = f.accept(&f.resources()[0]);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+
+    // Nor does a change to them change the skill.
+    fs::write(directory.join(".DS_Store"), "Finder").unwrap();
+    fs::write(mirror.join(".DS_Store"), "Finder").unwrap();
+    fs::write(mirror.join("desktop.ini"), "Explorer").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+
+    // A revision that an older app shared with them installs without them,
+    // whatever their executable bits, and is no local change once it has.
+    let file = |path: &str, bytes: &[u8], executable: bool| json!({"path":path,"hash":db::blob(bytes).unwrap(),"size":bytes.len(),"executable":executable});
+    let mut update = accepted.clone();
+    update["revision"] = json!(2);
+    update["files"] = json!([
+        file(".DS_Store", b"Finder", false),
+        file("SKILL.md", b"skill update", false),
+        file("__MACOSX/._SKILL.md", b"AppleDouble", false),
+        file("scripts/._run.sh", b"AppleDouble", true),
+    ]);
+    let id = update["resourceId"].as_str().unwrap();
+    db::upsert(
+        &f.db,
+        "resources",
+        id,
+        f.project["id"].as_str().unwrap(),
+        &update,
+    )
+    .unwrap();
+    sync::materialize(&f.db, &f.project, &update).unwrap();
+    for copy in [&directory, &mirror] {
+        assert_eq!(listed(copy), ["SKILL.md"]);
+        assert_eq!(
+            fs::read_to_string(copy.join("SKILL.md")).unwrap(),
+            "skill update"
+        );
+    }
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+    indexer::discover_handoff_skills(&f.db, &f.project).unwrap();
+    let local = crate::local_resources::discovered_skill(&f.db, &f.project, id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(local["revision"], 2);
+    assert!(local["localChanges"].is_null());
+}
+#[test]
+fn a_note_an_older_app_took_of_metadata_queues_no_upload() {
+    let f = Fixture::new();
+    let directory = f.root.join(".agents/skills/test-skill");
+    let mirror = f.root.join(".claude/skills/test-skill");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("SKILL.md"), "skill").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let accepted = f.accept(&f.resources()[0]);
+    // An older app noted its copies with Finder's file, which the shared
+    // revision lacks, as when the service dropped its upload as unchanged.
+    let mut noted = packages::directory(&directory).unwrap();
+    for copy in [&directory, &mirror] {
+        fs::write(copy.join(".DS_Store"), "Finder").unwrap();
+    }
+    noted.insert(
+        0,
+        json!({"path":".DS_Store","hash":db::blob(b"Finder").unwrap(),"size":6,"executable":false}),
+    );
+    let note = indexer::manifest_hash(&json!(noted));
+    let id = accepted["resourceId"].as_str().unwrap();
+    let mut binding = indexer::binding(&f.db, id).unwrap();
+    binding["lastSeenHash"] = json!(note);
+    binding["writeGuard"] = json!(note);
+    binding["guards"] = json!([note, note]);
+    db::upsert(
+        &f.db,
+        "bindings",
+        id,
+        f.project["id"].as_str().unwrap(),
+        &binding,
+    )
+    .unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+}
+/// The project as a capture-only scan sees it after the team deleted it.
+fn capture_only(f: &Fixture) -> Value {
+    let mut deleted = f.project.clone();
+    deleted["deletedAt"] = json!("2026-11-18T00:00:00Z");
+    deleted["archivedAt"] = deleted["deletedAt"].clone();
+    deleted["purgeAfter"] = json!((chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339());
+    let id = deleted["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", id, "", &deleted).unwrap();
+    deleted["captureOnly"] = json!(true);
+    deleted
+}
+/// Each queued or held skill upload: whether it deletes the skill, and the
+/// text of its one file.
+fn queued_skill(f: &Fixture) -> Vec<(Value, String)> {
+    f.outbox()
+        .iter()
+        .map(|change| {
+            let files = &change["resource"]["files"];
+            let text = files[0]["hash"].as_str().map_or_else(String::new, |hash| {
+                String::from_utf8(db::blob_read(hash).unwrap()).unwrap()
+            });
+            (change["resource"]["deleted"].clone(), text)
+        })
+        .collect()
+}
+#[test]
+fn a_skill_deleted_before_its_first_revision_installs_is_deleted() {
+    let f = Fixture::new();
+    let directory = f.root.join(".agents/skills/release");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("SKILL.md"), "Shared once").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    // The team published the first upload, but no pull installed it, so the
+    // skill's base is still the placeholder, which has no files.
+    let mut published = f.resources()[0].clone();
+    published["revision"] = json!(1);
+    f.db.execute("DELETE FROM outbox", []).unwrap();
+    sync::apply_event(&f.db, &json!({"resource":published,"conflicts":[]})).unwrap();
+    fs::remove_dir_all(&directory).unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(true), String::new())]);
+    assert!(sync::materialize(&f.db, &f.project, &published).is_err());
+    assert!(!directory.exists());
+}
+#[test]
+fn a_revert_of_an_edit_the_team_has_but_no_pull_installed_is_queued() {
+    let f = Fixture::new();
+    let skill = f.root.join(".agents/skills/release/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, "First").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let first = f.accept(&f.resources()[0]);
+    fs::write(&skill, "Edited").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    // The team published the edit as revision 2, but no pull installed it.
+    let mut edited = first.clone();
+    edited["files"] = f.outbox()[0]["resource"]["files"].clone();
+    edited["revision"] = json!(2);
+    f.db.execute("DELETE FROM outbox", []).unwrap();
+    sync::apply_event(&f.db, &json!({"resource":edited,"conflicts":[]})).unwrap();
+    fs::write(&skill, "First").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    // This checks only that the revert is queued and no pull overwrites it.
+    // The upload carries base revision 1, because only a pull moves a skill's
+    // base, so the service merges it with the edit and drops it as unchanged,
+    // and the next pull restores the edit. That end-to-end result depends on a
+    // separate follow-up.
+    assert_eq!(queued_skill(&f), [(json!(false), "First".to_string())]);
+    assert!(sync::materialize(&f.db, &f.project, &edited).is_err());
+    assert_eq!(fs::read_to_string(&skill).unwrap(), "First");
+}
+#[test]
+fn a_held_skill_deleted_before_a_restore_holds_its_deletion() {
+    let f = Fixture::new();
+    let deleted = capture_only(&f);
+    let directory = f.root.join(".agents/skills/release");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("SKILL.md"), "Held").unwrap();
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(false), "Held".to_string())]);
+    fs::remove_dir_all(&directory).unwrap();
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(true), String::new())]);
+}
+#[test]
+fn a_held_skill_edit_reverted_before_a_restore_holds_the_revert() {
+    let f = Fixture::new();
+    let copies =
+        [".agents", ".claude"].map(|tool| f.root.join(tool).join("skills/release/SKILL.md"));
+    fs::create_dir_all(copies[0].parent().unwrap()).unwrap();
+    fs::write(&copies[0], "Shared").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    f.accept(&f.resources()[0]);
+    let deleted = capture_only(&f);
+    for copy in &copies {
+        fs::write(copy, "Held edit").unwrap();
+    }
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(false), "Held edit".to_string())]);
+    for copy in &copies {
+        fs::write(copy, "Shared").unwrap();
+    }
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(false), "Shared".to_string())]);
+}
+#[test]
+fn a_retained_mirror_that_differs_only_in_metadata_detaches_no_draft() {
+    let f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap();
+    let file = |path: &str, bytes: &[u8]| json!({"path":path,"hash":db::blob(bytes).unwrap(),"size":bytes.len(),"executable":false});
+    // An older app recorded the mirror with Finder's file.
+    let mirror = json!([file(".DS_Store", b"Finder"), file("SKILL.md", b"base")]);
+    let retained = json!({"id":"retained","status":"retained","resource":{"resourceId":"skill","kind":"skill","files":mirror},"baseFiles":[file("SKILL.md", b"base")],"sharedFiles":[file("SKILL.md", b"shared")],"mirrors":[{"path":".agents/skills/skill","files":mirror}]});
+    db::upsert(&f.db, "drafts", "retained", project, &retained).unwrap();
+    crate::skill_reconciliation::detach_retained(&f.db, project, "skill").unwrap();
+    assert!(
+        db::rows(&f.db, "SELECT value FROM drafts WHERE id='retained'", &[])
+            .unwrap()
+            .is_empty()
+    );
+}
+#[test]
+fn an_apple_double_file_is_metadata_whatever_its_name_but_a_secret_file_is_refused() {
+    let f = Fixture::new();
+    let skill = f.root.join("skill");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(skill.join("SKILL.md"), "skill").unwrap();
+    // As thencee has it: `._.env` is the AppleDouble file of one, no secret.
+    fs::write(skill.join("._.env"), "AppleDouble").unwrap();
+    let files = packages::directory(&skill).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["path"], "SKILL.md");
+    // The scan cache keeps the folder, so the second read walks nothing.
+    let blobs = db::BlobStore::current().unwrap();
+    for _ in 0..2 {
+        let cached = crate::scan_cache::skill_directory(&f.db, &blobs, &skill).unwrap();
+        assert_eq!(cached, files);
+    }
+    assert_eq!(crate::scan_cache::skill_dir_reads(&skill), 1);
+    fs::write(skill.join(".env"), "TOKEN=1").unwrap();
+    assert!(packages::directory(&skill)
+        .unwrap_err()
+        .starts_with("Secret files"));
 }
 #[test]
 fn deleting_a_skill_mirror_produces_one_tombstone() {
@@ -3619,40 +3924,134 @@ fn completed_setup_keeps_a_disconnected_folder_visible_despite_an_old_scan() {
 }
 
 #[test]
-fn deferred_setup_resumes_its_saved_selection_without_starting_sync() {
+fn onboarding_checks_current_reads_and_does_not_treat_local_writes_as_saved() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let f = Fixture::new();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let service = format!("http://{}", listener.local_addr().unwrap());
+    let server = runtime.spawn(async move {
+        let response = r#"{"version":1,"auth":{"password":true}}"#;
+        loop {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            assert_eq!(line.trim_end(), "GET /v2/instance HTTP/1.1");
+            loop {
+                line.clear();
+                if socket.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            socket.get_mut().write_all(
+                format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).as_bytes(),
+            ).await.unwrap();
+        }
+    });
+    let user = db::get(&f.db, "user").unwrap();
+    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
+    let context = json!({"user":user,"service":service});
+    let call = |action: &str, input: Value| {
+        runtime.block_on(crate::onboarding::onboarding_command(
+            action.into(),
+            input,
+            Some(context.clone()),
+        ))
+    };
+    call(
+        "checkpoint",
+        json!({"step":"syncing","at":"agents","reviewed":true,"selected":[f.root],
+            "projects":[{"path":f.root,"name":"test","status":"syncing"}]}),
+    )
+    .unwrap();
+    crate::onboarding::agent_called("create_memory", true);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+
+    call("begin-agent-setup", json!({"kind":"read"})).unwrap();
+    let before = call("agents", json!({"kind":"read"})).unwrap();
+    assert_eq!(
+        before["activity"],
+        json!({"call":false,"read":false,"write":false})
+    );
+    assert_eq!(before["hosted"]["offered"], json!([]));
+    assert!(before["hosted"]["address"].is_null());
+
+    crate::onboarding::agent_called("get_profile", false);
+    assert_eq!(
+        call("agents", json!({"kind":"read"})).unwrap()["activity"],
+        json!({"call":true,"read":false,"write":false})
+    );
+    crate::onboarding::agent_called("list_projects", false);
+    assert_eq!(
+        call("agents", json!({"kind":"read"})).unwrap()["activity"],
+        json!({"call":true,"read":true,"write":false})
+    );
+    crate::onboarding::agent_called("create_memory", true);
+    assert_eq!(
+        call("agents", json!({"kind":"read"})).unwrap()["activity"],
+        json!({"call":false,"read":true,"write":false})
+    );
+
+    server.abort();
+
+    let none = json!({});
+    assert!(crate::plugin_mcp::writes("create_memory", &none));
+    assert!(crate::plugin_mcp::writes("share_selected", &none));
+    assert!(!crate::plugin_mcp::writes("list_projects", &none));
+    assert!(!crate::plugin_mcp::writes("search_resources", &none));
+}
+
+#[test]
+fn sharing_changed_after_sync_started_reaches_connected_projects_and_keeps_the_job_state() {
     let f = Fixture::new();
     let service = "http://127.0.0.1:1";
     let user = db::get(&f.db, "user").unwrap();
     db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
     let context = json!({"user":user,"service":service});
+    let id = f.project["id"].as_str().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let call = |action: &str, input: Value, scope: Value| {
+    let call = |action: &str, input: Value| {
         runtime.block_on(crate::onboarding::onboarding_command(
             action.into(),
             input,
-            Some(scope),
+            Some(context.clone()),
         ))
     };
-    let draft = json!({"step":"review","selected":[f.root],
-        "projects":[{"path":f.root,"name":"test"}],"reviewed":false});
-    call("checkpoint", draft.clone(), context.clone()).unwrap();
-    call("complete", json!({"defer":true}), context.clone()).unwrap();
-    let snapshot = crate::onboarding::snapshot(&f.db).unwrap();
-    assert_eq!(snapshot["active"], false);
-    assert_eq!(snapshot["setup"]["selected"], draft["selected"]);
-    assert!(db::get(&f.db, "syncRequest").unwrap().is_null());
-    assert!(call(
-        "resume-setup",
-        json!({}),
-        json!({"user":"another","service":service})
+    let on = |to: &str| json!({"on":true,"to":to});
+    call(
+        "checkpoint",
+        json!({"step":"syncing","at":"agents","reviewed":true,"selected":[f.root],
+            "share":{"session":on("team"),"skill":on("team"),"memory":on("team")},
+            "projects":[{"path":f.root,"name":"test","projectId":id,"status":"syncing"}]}),
     )
-    .is_err());
-    call("resume-setup", json!({}), context).unwrap();
-    let resumed = crate::onboarding::snapshot(&f.db).unwrap();
-    assert_eq!(resumed["active"], true);
-    assert_eq!(resumed["draft"]["selected"], draft["selected"]);
-    assert_eq!(resumed["draft"]["step"], "review");
-    assert!(db::get(&f.db, "syncRequest").unwrap().is_null());
+    .unwrap();
+
+    let moved = call("adjust", json!({"at":"prompt","step":"ready"})).unwrap();
+    assert_eq!(moved["at"], "prompt");
+    assert_eq!(moved["step"], "syncing");
+    assert_eq!(moved["projects"][0]["status"], "syncing");
+    assert!(call("adjust", json!({"at":"select"})).is_err());
+
+    let changed = call(
+        "adjust",
+        json!({"share":{"session":{"on":false,"to":"team"},"skill":on("private"),"memory":on("team")}}),
+    )
+    .unwrap();
+    assert_eq!(changed["at"], "prompt");
+    let project = db::rows(&f.db, "SELECT value FROM projects WHERE id=?", &[&id])
+        .unwrap()
+        .remove(0);
+    assert_eq!(project["sharing"]["session"], false);
+    assert_eq!(project["sharing"]["skill"], false);
+    assert_eq!(project["sharing"]["memory"], true);
+    assert_eq!(
+        db::get(&f.db, "privateKinds").unwrap()[id],
+        json!(["skill"])
+    );
 }
 
 #[test]
@@ -3956,4 +4355,235 @@ fn uninstalled_skill_keeps_its_frozen_request_through_restore() {
     db::upsert(&f.db, "projects", id, "", &f.project).unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(f.outbox(), submitted);
+}
+
+#[test]
+fn invites_go_out_in_one_action_and_fall_back_to_one_at_a_time_on_an_older_service() {
+    let f = Fixture::new();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let service = format!("http://{}", listener.local_addr().unwrap());
+    let user = db::get(&f.db, "user").unwrap();
+    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
+    crate::test_support::install_memory_keychain();
+    crate::auth::test_session(
+        &json!({"user":{"id":user},"access_token":"fixture","refresh_token":"fixture"}),
+    )
+    .unwrap();
+    let context = json!({"user":user,"service":service});
+    let call = |action: &str, input: Value| {
+        runtime.block_on(crate::onboarding::onboarding_command(
+            action.into(),
+            input,
+            Some(context.clone()),
+        ))
+    };
+    call(
+        "checkpoint",
+        json!({"step":"syncing","at":"invite","reviewed":true,"selected":[f.root],
+            "projects":[{"path":f.root,"name":"test","status":"syncing"}]}),
+    )
+    .unwrap();
+    let current = json!({"email":true,"batch":1,"maxEmails":2,"maxProjects":20});
+    let instance = |invites: &Value| {
+        (
+            "GET /v2/instance",
+            Value::Null,
+            200,
+            json!({"version":1,"auth":{},"invites":invites}),
+        )
+    };
+    let server = runtime.spawn(crate::test_http::serve(
+        listener,
+        vec![
+            instance(&current),
+            (
+                "GET /v2/invites/sent?projectIds=web,api",
+                Value::Null,
+                200,
+                json!({"invites":[
+                    {"email":"kai@acme.com","status":"sent","projectIds":["web"]},
+                    {"email":"noor@acme.com","status":"failed","projectIds":["web","api"]},
+                ]}),
+            ),
+            instance(&current),
+            (
+                "POST /v2/invites/batch",
+                json!({"projectIds":["web","api"],"emails":["Maya@acme.com","sam@acme"]}),
+                422,
+                json!({"error":"refused","code":"invite_recipients_refused","recipients":[
+                    {"email":"sam@acme","reason":"invalid"},
+                    {"email":"maya@acme.com","reason":"already_member","projectIds":["api"]},
+                ]}),
+            ),
+            instance(&current),
+            (
+                "POST /v2/invites/batch",
+                json!({"projectIds":["web"],"emails":["Maya@acme.com","sam@acme.com"]}),
+                200,
+                json!({"invites":[
+                    {"email":"maya@acme.com","status":"sent"},
+                    {"email":"sam@acme.com","status":"failed"},
+                ]}),
+            ),
+            (
+                "POST /v2/invites/batch",
+                json!({"projectIds":["web"],"emails":["lee@acme.com"]}),
+                200,
+                json!({"invites":[{"email":"lee@acme.com","status":"sent"}]}),
+            ),
+            instance(&current),
+            (
+                "POST /v2/invites/link",
+                json!({"projectIds":["web","api"]}),
+                200,
+                json!({"token":"fixture","projectIds":["web","api"]}),
+            ),
+            instance(&json!({"email":true})),
+            instance(&json!({"email":true})),
+            (
+                "POST /v2/invites",
+                json!({"projectId":"web","email":"maya@acme.com"}),
+                200,
+                json!({"sent":true,"email":"maya@acme.com"}),
+            ),
+            (
+                "POST /v2/invites",
+                json!({"projectId":"api","email":"maya@acme.com"}),
+                200,
+                json!({"sent":true,"email":"maya@acme.com"}),
+            ),
+            instance(&json!({"email":false})),
+        ],
+    ));
+
+    assert_eq!(
+        call("invites", json!({"projectIds":["web","api"]})).unwrap(),
+        json!({"email":true,"batch":true,"invited":[{"email":"kai@acme.com","projectIds":["web"]}]})
+    );
+    assert_eq!(
+        call(
+            "invite-send",
+            json!({"projectIds":["web","api"],"emails":["Maya@acme.com","sam@acme"]})
+        )
+        .unwrap(),
+        json!({"sent":[],"failed":[],"problems":[
+            {"email":"sam@acme","reason":"invalid"},
+            {"email":"Maya@acme.com","reason":"invited"},
+        ]})
+    );
+    assert_eq!(
+        call(
+            "invite-send",
+            json!({"projectIds":["web"],"emails":["Maya@acme.com","sam@acme.com","lee@acme.com"]})
+        )
+        .unwrap(),
+        json!({"sent":["Maya@acme.com","lee@acme.com"],"problems":[],"failed":["sam@acme.com"]})
+    );
+    assert_eq!(
+        call("invite-link", json!({"projectIds":["web","api"]})).unwrap(),
+        json!({"url":format!("{service}/join/fixture")})
+    );
+    assert_eq!(
+        call("invites", json!({"projectIds":["web","api"]})).unwrap(),
+        json!({"email":true,"batch":false,"invited":[]})
+    );
+    assert_eq!(
+        call(
+            "invite-send",
+            json!({"projectIds":["web","api"],"emails":["Maya@acme.com"]})
+        )
+        .unwrap(),
+        json!({"sent":["Maya@acme.com"],"problems":[],"failed":[]})
+    );
+    assert!(call("invite-link", json!({"projectIds":["web","api"]})).is_err());
+    runtime.block_on(server).unwrap();
+}
+
+#[tokio::test]
+async fn sign_in_uses_advertised_self_hosted_password_and_stores_the_session() {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    let fixture = Fixture::new();
+    crate::test_support::install_memory_keychain();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let user = uuid::Uuid::new_v4().to_string();
+    let account = user.clone();
+    let service = tokio::spawn(async move {
+        for (expected, response) in [
+            (
+                "GET /v2/instance HTTP/1.1",
+                json!({"version":1,"auth":{"password":true,"github":false,"emailCode":false}}),
+            ),
+            (
+                "POST /auth/token?grant_type=password HTTP/1.1",
+                json!({"user":{"id":account},"access_token":"fixture-access","refresh_token":"fixture-refresh"}),
+            ),
+        ] {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            assert_eq!(line.trim_end(), expected);
+            let mut length = 0;
+            loop {
+                line.clear();
+                if socket.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            if length > 0 {
+                let mut body = vec![0; length];
+                socket.read_exact(&mut body).await.unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&body).unwrap(),
+                    json!({"email":"maya@example.test","password":"fixture-password"})
+                );
+            }
+            let body = response.to_string();
+            socket
+                .get_mut()
+                .write_all(
+                    format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+                )
+                .await
+                .unwrap();
+        }
+    });
+    db::set(
+        &fixture.db,
+        "config",
+        &json!({"apiUrl":origin,"mode":"cloud"}),
+    )
+    .unwrap();
+    assert!(
+        crate::auth::sign_in("maya@example.test".into(), "fixture-password".into())
+            .await
+            .unwrap_err()
+            .contains("password-only self-hosted")
+    );
+    db::set(
+        &fixture.db,
+        "config",
+        &json!({"apiUrl":origin,"mode":"self-hosted"}),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::auth::sign_in(" maya@example.test ".into(), "fixture-password".into())
+            .await
+            .unwrap(),
+        json!({"signedIn":true})
+    );
+    service.await.unwrap();
+    assert_eq!(
+        crate::auth::session().unwrap()["access_token"],
+        "fixture-access"
+    );
+    assert_eq!(db::get(&db::open().unwrap(), "user").unwrap(), user);
 }

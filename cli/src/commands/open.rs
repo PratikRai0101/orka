@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const UNKNOWN: &str = "Pass a handoff link, such as https://dashboard.tryorka.ai/handoff/…, or a session ID from list_sessions.";
+const UNKNOWN: &str = "Pass a handoff link, such as https://app.thencee.com/handoff/…, or a session ID from list_sessions.";
 
 const NOT_OFFERED: &str = "This server doesn't offer opening sessions from thencee yet.";
 

@@ -203,7 +203,7 @@ pub fn run() {
                 )),
                 "handoff-candidates" => crate::handoffs::candidates_command(
                     field(&input, "sessionId")?,
-                    serde_json::from_value::<Option<crate::transcript::SessionSnapshotSelection>>(
+                    serde_json::from_value::<Option<crate::handoffs::HandoffSessionSelection>>(
                         input["sessionSnapshot"].clone(),
                     )
                     .map_err(|e| e.to_string())?

@@ -1,6 +1,6 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { invoke } from "../platform/product-command.js";
-import { useSettingsQuery } from "./use-settings-query.js";
+import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 
 type CaptureKind = "session" | "skill" | "memory";
 type Preference = {
@@ -19,14 +19,19 @@ export function usePrivateCapture(
 ) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const load = useCallback(async () => {
+  const load = async () => {
     if (!user || !service) return null;
     return invoke<Preference | null>("settings_command", {
       action: "private-capture-settings",
       context: { user, service },
     });
-  }, [user, service]);
-  const preference = useSettingsQuery(load, null, String(online));
+  };
+  const preference = useWorkspaceQuery(
+    ["private-capture"],
+    load,
+    null,
+    String(online),
+  );
 
   async function update(input: Update) {
     setPending(true);

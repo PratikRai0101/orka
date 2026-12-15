@@ -1,11 +1,28 @@
 use crate::db::{self, Result};
 pub use orka_core::paths::is_env_path;
+use orka_core::paths::{is_os_metadata, is_os_metadata_path};
 use serde_json::{json, Value};
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},
 };
 use walkdir::WalkDir;
+/// A skill's files without operating-system metadata, which is no part of a
+/// skill. The walk of a local copy never finds it and installs skip it, so a
+/// shared revision that still holds it is compared without it.
+pub fn skill_files(files: &Value) -> Value {
+    match files.as_array() {
+        Some(files) => json!(without_os_metadata(files)),
+        None => files.clone(),
+    }
+}
+fn without_os_metadata(files: &[Value]) -> Vec<Value> {
+    files
+        .iter()
+        .filter(|file| !file["path"].as_str().is_some_and(is_os_metadata))
+        .cloned()
+        .collect()
+}
 pub fn reject_env_files(files: &[Value]) -> Result<()> {
     if files
         .iter()
@@ -32,6 +49,10 @@ pub fn check_skill_directory(path: &Path) -> Result<()> {
             .path()
             .strip_prefix(path)
             .map_err(|_| "Unsafe skill folder")?;
+        // No part of the skill, as thencee has it: `._.env` is no secret file.
+        if is_os_metadata_path(relative) {
+            continue;
+        }
         if is_env_path(&relative.to_string_lossy()) {
             return Err(env_file_error());
         }
@@ -148,7 +169,7 @@ fn capture_file(path: &Path, name: &str, skill_package: bool) -> Result<Value> {
     Ok(json!({"path":name,"hash":hash,"size":bytes.len(),"executable":executable}))
 }
 
-fn env_file_error() -> String {
+pub(crate) fn env_file_error() -> String {
     "Secret files cannot be included in shared content. Local files are preserved.".into()
 }
 pub fn directory(path: &Path) -> Result<Vec<Value>> {
@@ -171,6 +192,10 @@ pub fn directory(path: &Path) -> Result<Vec<Value>> {
             continue;
         }
         let relative = e.path().strip_prefix(path).map_err(|e| e.to_string())?;
+        // Before the name is checked, so `Icon\r` stays out too.
+        if is_os_metadata_path(relative) {
+            continue;
+        }
         let rel = portable_relative(relative)?;
         let f = capture_file(e.path(), &rel, true)?;
         total += f["size"].as_u64().unwrap_or(0);
@@ -207,8 +232,11 @@ pub fn write_file(base: &Path, path: &Path, file: &Value) -> Result<()> {
     }
     Ok(())
 }
+/// Installs a skill at `destination` with `files`, but no operating-system
+/// metadata that its revision still holds.
 pub fn install(base: &Path, destination: &Path, files: &[Value]) -> Result<()> {
     reject_env_files(files)?;
+    let files = without_os_metadata(files);
     #[cfg(windows)]
     if fs::symlink_metadata(destination).is_ok() {
         return Err("Replacing an installed skill is unavailable on Windows".into());
@@ -225,7 +253,7 @@ pub fn install(base: &Path, destination: &Path, files: &[Value]) -> Result<()> {
         .prefix(".orka-stage-")
         .tempdir_in(parent)
         .map_err(|e| e.to_string())?;
-    for f in files {
+    for f in &files {
         let target = staged.path().join(safe_relative(
             f["path"].as_str().ok_or("Missing file path")?,
         )?);
@@ -327,8 +355,11 @@ fn recover_installation(db: &rusqlite::Connection, key: &str, journal: &Value) -
         );
         safe_directory(root, path.parent().ok_or("Missing parent")?)?;
         if path.exists() {
+            // The copies never hold the operating-system metadata these may.
             let current = json!(installed_files(path)?);
-            if current != original["files"] && current != journal["desired"] {
+            if current != skill_files(&original["files"])
+                && current != skill_files(&journal["desired"])
+            {
                 let mut resource = crate::governance::resource(
                     db,
                     journal["resourceId"].as_str().ok_or("Missing resource")?,

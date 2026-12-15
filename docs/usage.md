@@ -140,7 +140,7 @@ discovery excludes generated, runtime, backup and vendor folders and honors Git
 ignore rules. Local instruction candidates from excluded sources are dismissed
 with their contents retained; submitted requests are not changed.
 
-- Skills include `SKILL.md`, scripts, references, binary assets, and executable flags. Orka materializes both `.agents/skills/<name>` and `.claude/skills/<name>`, tracks both copies, and merges changes from either. Package limits are 200 files, 1 MB per file, and 4 MB total. Symlinks and unsafe paths are rejected.
+- Skills include `SKILL.md`, scripts, references, binary assets, and executable flags. Orka materializes both `.agents/skills/<name>` and `.claude/skills/<name>`, tracks both copies, and merges changes from either. Package limits are 200 files, 1 MB per file, and 4 MB total. Symlinks and unsafe paths are rejected. Operating-system metadata is no part of a skill: Finder's `.DS_Store` and `Icon\r`, macOS's `._` files, anything in `__MACOSX/`, `.Spotlight-V100/`, `.Trashes/` or `.fseventsd/`, and Windows's and Linux's `Thumbs.db`, `ehthumbs.db`, `desktop.ini` and `.directory`. Orka never shares or installs it, also from a version that an older app shared with it, and a change to it is no change to the skill.
 - In Skills, **Add skills** in the toolbar opens a popover under the button. It scans each assistant's own global skill folders, including nested skill folders: Codex's configured home (`CODEX_HOME`, otherwise `~/.codex`) under `skills`; Claude's configured home (`CLAUDE_CONFIG_DIR`, otherwise `~/.claude`) under `skills`; OpenCode's configuration folder (`opencode` inside an absolute `XDG_CONFIG_HOME`, otherwise inside `~/.config`) under `skills` and `skill`; Pi's agent folder (an absolute `PI_CODING_AGENT_DIR`, otherwise `~/.pi/agent`) under `skills`; and Antigravity's `~/.gemini/config/skills`, its IDE's legacy `~/.gemini/antigravity/skills`, and `~/.gemini/antigravity-cli/skills`, plus `~/.gemini/skills` when Antigravity's `agy` CLI is installed, because Gemini CLI uses that folder too. It also scans `~/.agents/skills`, which Codex, OpenCode, Pi, and Antigravity (app 2.36.0 and CLI 1.5.16 or later) all load. A skill there is shown for whichever of those four Orka finds installed on this Mac, and for Codex when it finds none. Antigravity counts when its `agy` CLI is found, and is assumed to be a current version. Its app and CLI load a skill in `~/.gemini/config/skills` over one with the same name in `~/.agents/skills`, so that shared copy is not shown for Antigravity. A skill's name is the `name` in its `SKILL.md`, or its folder name when that is missing. Folders that do not exist, or whose parent is a file, are skipped. Each row shows the assistants the skill belongs to. OpenCode, Pi, and Antigravity share a terminal icon. Search by name, tick one or more skills, and choose **Add N skills**. **Select all** applies to the current search; selections survive filtering. Pointing at or focusing a skill shows its description, file count, and path beside the popover, and names its assistants when any of them uses the terminal icon. The number of chats that used a skill is counted from Codex and Claude history. It is shown for skills that Codex or Claude loads, and for any other skill those chats used. Skills already in the project, or that cannot be read safely, are hidden until a search matches them; they then appear dimmed with the reason and cannot be selected. Every open reads the folders again. A batch scans once, waits for one workspace lock, and reports each result independently. Successful skills are installed and leave the list. A skill whose folder changed since the list was read stays selected with **Try again**; a failure that a retry cannot fix, such as a name already in the project, clears that selection and is explained in a toast. The popover cannot be closed while skills are being added. With more than one connected repository, **Add to repository** chooses the destination; changing it clears the selection and reads the folders again. Complete packages are copied into both project skill folders; global originals and existing project skills are preserved. If sync or another project operation is active, adding requests priority and waits up to five minutes instead of immediately failing. Sync yields between completed project scans, uploads, and resource updates, so the import can proceed without interrupting a write. A yielded sync resumes later and keeps its previous completed-sync status. Account, folder, and sharing settings are rechecked before copying; a wait timeout leaves files unchanged and can be retried. A connected project folder is required. With automatic Skills sharing enabled, imports queue automatically for publication, including projects with resource permissions. The server publishes directly when the user has permission; otherwise it creates an approval request only when suggestion permission allows it. The current server permissions are checked on upload, so cached publishing rights cannot bypass a later permission change. Offline work retries with the same saved request after restart. Choosing **Only when asked** pauses automatic uploads of queued imports. A confirmed upload marks the exact unchanged package as installed on its author’s Mac in the selected repository, including projects containing multiple repositories. After imports and incoming skill changes, Orka refreshes Codex’s skill catalogue using its app-server with `forceReload`. Refresh requests persist across restarts and failures appear in the project’s sync issues until a later retry succeeds; a refresh failure does not undo installation or repeat the cloud upload. Older Codex versions without this method retain filesystem discovery. Existing installed skills receive a one-time catalogue refresh after upgrading Orka. On teammates’ Macs, sync installs authorized shared skills and clean updates into both skill folders in the connected repository under either sharing choice. Existing local edits, conflicting copies, unsafe paths, and incomplete installations remain protected and appear as sync issues for resolution. Queued sharing does not appear as a manual candidate review. Permission and conflict failures stay visible in sync issues. Legacy projects continue to queue normal sync. Under **Only when asked**, additions stay on this Mac until explicitly shared. Local additions appear immediately in the main Skills tab, marked with a laptop icon for **On this Mac**, with readable package files. For imported global skills, the row description says **From your global skills** when pointed at or focused. The reader shows a **Global** badge. This local origin marker remains after sharing; earlier imports are recognized once by matching their package contents against a global skill, then cached without reading chat history. A fresh import of a previously deleted shared skill appears locally while the old shared deletion stays unchanged. They contribute to the sidebar count and are replaced by one shared row after publication. Rows and reader details distinguish **Sharing queued**, **Awaiting approval**, **Sharing paused**, and **Sharing blocked** from **On this Mac**. Sharing review remains separate from browsing.
 - The main Skills tab lists skills in a table: name, repository, who shared it, and one status. A people icon marks a skill **Shared with team** and a laptop icon one **On this Mac**. When a skill is in several states the most urgent status shows. **Search** matches skill names. **Filter** narrows by status, the person who shared a skill, repository, and location; several options can be ticked in one category, each active category shows as a chip, and **Clear all** removes them. **Sort** orders by name (the default), status, repository, shared by, or last updated, in either direction. Search, filters, and sort last while the app is open. Every row has a more button with the same actions as a right-click.
 - Plans include project Markdown files under `.codex/plans/` and `.claude/plans/`, plus Claude's project-relative `plansDirectory` from user, project, and local settings. Global native plan files are included only when a project session references them through provider metadata or tool inputs. Unreferenced global plans remain private. Codex proposals (`<proposed_plan>` and completed `Plan` events) and `update_plan` progress lists are extracted from complete session history, including paginated history. Claude `ExitPlanMode` inline plans are used when no referenced plan file is available. Each session keeps its latest proposal and progress list; prior revisions remain in shared snapshots.
@@ -150,7 +150,7 @@ with their contents retained; submitted requests are not changed.
 
 In a session, select **Transcript** to scroll through messages and tool records. More text loads as you scroll. If a read takes time, placeholder lines appear where the text will arrive. If a page fails to load, **Retry** keeps your place and reads that page again. If the session has changed, the reader opens the new version from the beginning. Use **Start** or **End** in the transcript header, or press Home or End while the transcript has focus. If the transcript exceeds the preview limit, use its download button to save the full ZIP. When previewing a conflict, **Download incoming version** saves the version on screen.
 
-Native sessions above the 128 MB upload limit appear in **Sessions**. For plain Codex, Claude Code, and Pi transcripts with self-contained history, Orka opens **Transcript** directly and reads the original file on this Mac as you scroll. Open compressed Codex transcripts and those with inherited history in Codex. Uploads, updates to the shared snapshot, and new browser handoffs are unavailable for the oversized version. If you shared an earlier snapshot, teammates can still open it.
+Native sessions above 128 MB appear in **Sessions** with the **Local transcript** status. For plain Codex, Claude Code, and Pi transcripts with self-contained history, Orka opens **Transcript** directly and reads the original file on this Mac as you scroll. Use **Share handoff link…** to share the reviewed conversation text within the browser handoff limits. Open compressed Codex transcripts and those with inherited history in Codex. The original stays on this Mac, and teammates can still open any earlier shared snapshot.
 
 Synced Codex and Claude Code sessions stay in Orka's library. Explicitly opening a cached session in its original provider adds a local native copy. Incoming revisions remain available in Orka and preserve existing native conversations. Copies imported by earlier Orka versions remain in place.
 
@@ -177,13 +177,13 @@ On an upgraded server with a public service URL, **Invite member** copies a brow
 
 ## Sync
 
-Open the sync status in the workspace header to see current activity at the bottom
+Open the sync status in the workspace header to see current activity at the top
 of the Sync panel. Local checks show the project and file being checked without
 estimating a percentage. Upload and apply batches show a progress bar and completed
 item count when their total is known; counts apply to the current phase. Connecting,
 pulling updates, and other work without a known total show activity text instead.
-The footer updates while the panel is open, stays visible below scrolling issues,
-and clears when the pass finishes or fails. The header shows **Syncing…** during
+This block updates while the panel is open, stays in place above the lists as they
+scroll, and shows the result when the pass ends. The header shows **Syncing…** during
 active work, so you can close and reopen the panel without losing progress.
 
 **Needs you** groups notifications by project. Projects with missing source
@@ -198,6 +198,17 @@ requests awaiting your decision. Your submissions awaiting a reviewer appear
 under **Up next**. Completed request decisions and session-copy notices remain
 available in history. Upload retries apply to the selected project. A version
 conflict still needs review against the current shared version.
+
+**Recent** lists the latest upload of up to 20 items, newest first, with what
+the service did with it and when: for example kept, merged with a teammate’s
+edit, waiting on the team, or refused and why. While an item still needs your
+choice in **Needs you**, its Recent row says so and has the same button. Recent
+appears when the service records upload decisions, and it has no count.
+
+The panel opens on **Needs you** when anything needs you, otherwise on **Up
+next** when anything is waiting, and otherwise on **Recent** if it lists
+anything. It stays on that tab while it’s open: a list that fills in the
+meantime shows its count on its tab instead.
 
 Older local draft snapshots move to history only when the accepted revision and
 the current local files establish that the installed version is current, with no
@@ -283,7 +294,7 @@ On a computer with the Orka app installed, thencee syncs through the app rather 
 - `--expect-account` and `--expect-service` name the account and service the sync is for. Orka compares them with its selected account and service before it takes a lock or writes anything. It compares service URLs with the scheme and host in lowercase, without a default port or trailing slash, as thencee writes them.
 - `--project` syncs one project the way Orka's own project sync does. It refreshes the project list first, so it finds a project joined since the last full sync. Then it checks the project's files for changes, sends its uploads and pulls its updates. Like the plugin's project sync, it records the project's own sync status, not the account's.
 - `--wait` sets how long to wait for other syncs and project operations, in all: 0 to 3600 seconds, 300 by default. The time the sync itself takes doesn't count.
-- `--json` prints one line on stdout: `{"ok":true,"account","service","projects":[{"id","name","pulled","pushed","conflicts","errors"}],"durationMs"}`, or `{"ok":false,"error":{"code","message"}}`. A mismatch also gives `appAccount` or `appService`, and `expected`. Service URLs print in the form Orka compares. For each project, `pulled` counts the updates the pull brought and applied, and `pushed` the uploads the service answered, including any that wait for an approval or a review. An upload dropped before it was sent isn't pushed. A project's `errors` include each upload the service refused, in every sync until the upload is retried or discarded. An edit waiting for someone's review isn't an error.
+- `--json` prints one line on stdout: `{"ok":true,"account","service","projects":[{"id","name","pulled","pushed","conflicts","errors","held","heldEdits","waitingForFirstPull"}],"durationMs"}`, or `{"ok":false,"error":{"code","message"}}`. A mismatch also gives `appAccount` or `appService`, and `expected`. Service URLs print in the form Orka compares. For each project, `pulled` counts the updates the pull brought and applied, and `pushed` the uploads the service answered, including any that wait for an approval or a review. An upload dropped before it was sent isn't pushed. A project's `errors` include each upload the service refused, in every sync until the upload is retried or discarded. An edit waiting for someone's review isn't an error. A project lists `held` only when a skill update waits for approval of its scripts: each entry gives the skill's `resourceId`, `title` and `revision`, its `scripts` and their `fingerprint`. It lists `heldEdits` only when the sync holds local edits of team items for review instead of sending them, such as an edited copy of a team skill or edited team instructions: each entry gives the item's `resourceId`, `kind` and `logicalPath`. It has `"waitingForFirstPull":true` only for a governed project that Orka hasn't pulled yet. Until the project's first complete pull, a sync only checks its folders, and the sync that pulls it shares its edits.
 
 | Exit | Meaning                                                                                         | `error.code`                           |
 | ---- | ----------------------------------------------------------------------------------------------- | -------------------------------------- |
@@ -299,7 +310,7 @@ Orka refuses to start a version that was withdrawn or that crashed twice in ten 
 
 After a pass that ran, Orka sends one `POST /v2/sync/report` to a service that advertises `syncHeartbeat: 1`, so the account's sync status shows the run. The run counts as failed when the pass failed or left a project with errors, and the report gives the first error. For each project, it counts the pulled updates as `written` and the items with an error as `failed`. A failed report doesn't change the exit code. A bare `--orka-sync` runs as before, without these checks or the report.
 
-`--orka-version` prints `{"syncContract":1,"version":"<app version>"}`. thencee checks the contract before it delegates, because an older app ignores the flags and syncs without the account check. Older apps don't know `--orka-version` either, and start with their window; on macOS, `CFBundleShortVersionString` in the app's `Info.plist` gives the version without starting the app. Neither command opens a window.
+`--orka-version` prints `{"syncContract":2,"version":"<app version>"}`. thencee checks the contract before it delegates, because an older app ignores the flags and syncs without the account check. Older apps don't know `--orka-version` either, and start with their window; on macOS, `CFBundleShortVersionString` in the app's `Info.plist` gives the version without starting the app. Neither command opens a window.
 
 A packaged app records its executable's path in `plugin-bridge`, in the profile's data folder: `~/Library/Application Support/com.orka.v1` on macOS, `~/.local/share/com.orka.v1` (or under `$XDG_DATA_HOME`) on Linux, and `%LOCALAPPDATA%\com.orka.v1` on Windows. A named profile's record is in `profiles/<name>` there. The record is on every platform so thencee can find the app to run. The plugin reads it only on macOS.
 
@@ -351,6 +362,78 @@ projects files each item under the project you saved it from. You keep the item
 if you leave that project. In the signed-in Dashboard, your Only me items
 appear in the Library, where you can open and remove them.
 
+On such a service, your Only me memories and skills follow you to every Mac
+signed in to your account, for the projects that Mac has. Orka checks for them
+when it syncs, at most once every 15 minutes, and at the next sync after you
+connect or disconnect a folder. A memory joins the context that
+hooks add to your prompts in its project, marked **Only me**. Only those
+prompts get it: when an assistant asks Orka for context itself, its session
+keeps the answer, so the answer holds your team's knowledge alone. A session
+you share or save leaves out what hooks added. A reply in which the assistant
+quotes an Only me memory stays, though, and reading a session before you share
+it doesn't cover a session shared automatically or the turns it gets later. In
+a project where you use Only me memories, keep Sessions on **Only when asked**
+under **Settings → General → Sharing**: Orka then shares a session, and its
+later turns, only when you ask. To keep Only me memories out of your prompts
+altogether, turn off **Allow read-only access via MCP** under **Settings →
+Connections**. Orka doesn't write the memory into your repository or your
+assistants' memory files. A skill
+installs into the repository you saved it from, if that Mac has it connected, in
+`.agents/skills` and `.claude/skills`, and Git ignores the copy so it isn't
+committed by accident. A folder that becomes a repository later, or whose
+repository is made again, gets that rule at Orka's next full sync, within one
+sync interval while you're signed in, even if Orka can't reach the service.
+Where Orka can't add that rule, such as a folder inside
+a home folder kept in Git, the skill arrives only if Git already ignores it. It
+stays in that checkout: Orka doesn't copy it into the repository's linked
+worktrees. Orka can't approve scripts in Only me skills yet, so a version with
+scripts that Mac hasn't run before isn't installed there, and the version
+installed before stays. The Sync panel notes such a skill under **Up next**; it
+isn't a sync issue. A skill that didn't arrive is listed under **Needs you**,
+with the reason.
+
+The team wins. Orka delivers no item the team holds, no skill to a folder a
+Team skill uses, and nothing to a folder Orka didn't install, such as the
+original skill on the Mac you saved it from. A Team skill replaces a delivered
+copy you haven't changed. Delivered items leave when you remove them, while
+**Allow read-only access via MCP** is off, and when you sign out or another
+account signs in on that Mac. Orka removes only skill copies you haven't
+changed; a changed copy stays. So does a copy Git tracks, as when a pull brings
+the same skill into the repository: Orka leaves it to the repository. If Git
+tracks only some of its files, Orka first removes the others, which it
+delivered, or keeps the whole copy held back if it no longer matches what Orka
+delivered, as when you added a file to it. Another account never receives your
+items.
+
+Orka records the skill copies it delivers to a folder where Git never carries
+the record: in the checkout's Git folder, or in `.orka/only-me` in a folder
+outside Git. When such a folder becomes a repository, the record moves into its
+Git folder at Orka's next full sync, and Orka reads both until then. A
+repository made inside another, or made again, has no record until then, so
+another profile on that Mac could share a copy there in the meantime. Every
+account and Orka profile on that Mac, including thencee's engine, reads that
+record, so
+none of them shares a delivered copy with its team automatically or saves it as
+its own Only me item, changed or not. Someone who can open that folder can still
+share a copy on purpose. If Orka can't read that record, it holds back every
+skill in the folder, lists them under **Needs you** with where the record is,
+and leaves the record as it is. A checkout whose Git folder is gone, such as a
+linked worktree whose repository was deleted or moved, keeps its record out of
+reach. Orka then holds back its skills only where something shows copies went
+there: a record still on disk, from before the folder was a repository or in a
+Git folder Git can't use, or, for the profile that delivered them, its list of
+what it delivered, below. Until you repair or remove the checkout, for example
+with `git worktree repair`, other profiles on that Mac could share a copy whose
+record went with the Git folder. Orka removes or
+updates a copy only when its own list of what it delivered, kept with its other
+data on that Mac, names it. That list names each copy by its folder's full
+path, so the copies in a folder you move or rename stay, still held back from
+your team, and Orka no longer updates or removes them; delete them, and the
+skill arrives there again with its next change. If that list is damaged or
+lost, the copies stay, held back from your team while their record can be read,
+and Orka stops updating them. Delete such a skill's folders to have it delivered
+again.
+
 Saving as Only me does not publish to any team project. Choose
 **Share with team…** to publish an item under the project's sharing policy. A
 shared item stays with the team. When the team then holds the same content as
@@ -378,8 +461,9 @@ Owner turned Only me saving off and keeps manually saved copies.
 
 In **Settings → Connections**, open **Save all as Only me** to make a one-time
 copy of your items the team doesn't have, from connected projects. The bulk
-save keeps existing Only me copies and skips items waiting to be shared and
-projects where the Owner turned Only me saves off. **Allow read-only access via MCP** applies to all your Only
+save keeps existing Only me copies and skips items waiting to be shared, skills
+Orka installed from Only me items, and projects where the Owner turned Only me
+saves off. **Allow read-only access via MCP** applies to all your Only
 me items. Each agent still needs your approval before it can read them.
 
 A new Only me session copy stores the readable conversation in a compressed

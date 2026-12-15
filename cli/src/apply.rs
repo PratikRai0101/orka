@@ -1118,11 +1118,19 @@ fn tracked_at(tracked: &BTreeSet<String>, path: &str, folder: bool) -> bool {
 }
 
 /// The recorded files at `path`: the file itself, or the files in the folder.
+/// An earlier thencee wrote and recorded the operating-system metadata that
+/// an older app shared with a skill. It is no part of the skill, so it is no
+/// recorded file of it, and the next record leaves it out.
 fn recorded(previous: &BTreeMap<String, String>, path: &str) -> BTreeMap<String, String> {
     let prefix = format!("{path}/");
     previous
         .iter()
-        .filter(|(file, _)| *file == path || file.starts_with(&prefix))
+        .filter(|(file, _)| {
+            *file == path
+                || file
+                    .strip_prefix(&prefix)
+                    .is_some_and(|relative| !files::is_os_metadata(relative))
+        })
         .map(|(file, hash)| (file.clone(), hash.clone()))
         .collect()
 }

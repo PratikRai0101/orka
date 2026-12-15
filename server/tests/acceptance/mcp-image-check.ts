@@ -10,10 +10,15 @@ export async function checkMcpImage(
 ) {
   const instance = await fetch(base + "/v2/instance");
   assert.equal(instance.status, 200);
-  assert.equal(
-    ((await instance.json()) as { desktopConnector?: number }).desktopConnector,
-    1,
-  );
+  const capabilities = (await instance.json()) as {
+    desktopConnector?: number;
+    productFeedback?: number;
+    teamCompactSessions?: number;
+  };
+  assert.equal(capabilities.desktopConnector, 1);
+  // Team sessions are shared in the readable format unless the server says false.
+  assert.equal(capabilities.teamCompactSessions, 1);
+  const productFeedback = capabilities.productFeedback === 1;
   const jsonPost = (path: string, body: unknown) =>
     fetch(base + path, {
       method: "POST",
@@ -37,6 +42,14 @@ export async function checkMcpImage(
   const publish = async (kind: "plan" | "session", content: string) => {
     const resourceId = randomUUID(),
       hash = createHash("sha256").update(content).digest("hex");
+    const resource = {
+      resourceId,
+      kind,
+      source: "claude",
+      title: `Plugin image ${kind}`,
+      logicalPath: `claude/${resourceId}.${kind === "plan" ? "md" : "jsonl"}`,
+      deleted: false,
+    };
     assert.equal(
       (
         await fetch(`${base}/v2/blobs/${project}/${hash}`, {
@@ -50,29 +63,49 @@ export async function checkMcpImage(
       ).status,
       200,
     );
-    const response = await jsonPost("/v2/sync/push", {
-      version: 2,
-      id: randomUUID(),
+    const push = (id: string, change: object) =>
+      jsonPost("/v2/sync/push", {
+        version: 2,
+        id,
+        projectId: project,
+        deviceId: device,
+        baseRevision: 0,
+        resource: { ...resource, ...change },
+      });
+    const file = {
+      path: kind === "plan" ? "content.md" : "session.jsonl",
+      hash,
+      size: Buffer.byteLength(content),
+      executable: false,
+    };
+    if (kind === "plan") {
+      const response = await push(randomUUID(), { files: [file] });
+      assert.equal(response.status, 200, await response.text());
+      return resourceId;
+    }
+    // An earlier desktop's native session file is asked to update. A current
+    // desktop stages the readable transcript first, then shares it.
+    const native = await push(randomUUID(), { files: [file] });
+    assert.equal(native.status, 409, await native.clone().text());
+    const id = randomUUID();
+    const staged = await jsonPost("/v2/cloud/team-session-blobs", {
       projectId: project,
+      resourceId,
+      requestId: id,
       deviceId: device,
-      baseRevision: 0,
-      resource: {
-        resourceId,
-        kind,
-        source: "claude",
-        title: `Plugin image ${kind}`,
-        logicalPath: `claude/${resourceId}.${kind === "plan" ? "md" : "jsonl"}`,
-        deleted: false,
-        files: [
-          {
-            path: kind === "plan" ? "content.md" : "session.jsonl",
-            hash,
-            size: Buffer.byteLength(content),
-            executable: false,
-          },
-        ],
+      title: resource.title,
+      content: {
+        format: "orka-transcript-v1",
+        provider: "claude",
+        turns: [{ role: "user", text: content }],
       },
     });
+    assert.equal(staged.status, 200, await staged.clone().text());
+    const { sessionFormat, file: transcript } = (await staged.json()) as {
+      sessionFormat: string;
+      file: object;
+    };
+    const response = await push(id, { sessionFormat, files: [transcript] });
     assert.equal(response.status, 200, await response.text());
     return resourceId;
   };
@@ -82,10 +115,7 @@ export async function checkMcpImage(
   );
   const sessionId = await publish(
     "session",
-    JSON.stringify({
-      type: "user",
-      message: { role: "user", content: "Continue onboarding in Claude Code." },
-    }) + "\n",
+    "Continue onboarding in Claude Code.",
   );
 
   const call = async (name: string, args: Record<string, unknown> = {}) => {
@@ -103,9 +133,13 @@ export async function checkMcpImage(
   });
   assert.equal(inventory.status, 200);
   const tools = (await inventory.json()) as {
-    tools: { scope: string; securitySchemes?: unknown }[];
+    tools: { name: string; scope: string; securitySchemes?: unknown }[];
   };
-  assert.equal(tools.tools.length, 18);
+  assert.equal(tools.tools.length, productFeedback ? 19 : 18);
+  assert.equal(
+    tools.tools.some((tool) => tool.name === "get-feedback"),
+    productFeedback,
+  );
   assert.ok(tools.tools.every((t) => t.securitySchemes === undefined));
   const profile = await call("get_profile");
   assert.equal(

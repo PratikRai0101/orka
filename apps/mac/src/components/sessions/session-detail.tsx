@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { DownloadIcon } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { DownloadIcon, Share2Icon } from "lucide-react";
 import type { SessionConflict } from "@portable/protocol";
 import type {
   Project,
@@ -7,6 +7,8 @@ import type {
   ProjectResource as Resource,
 } from "../../types.js";
 import { IconButton } from "../ui/icon-button.js";
+import { Icon } from "../ui/icon.js";
+import { Button } from "../ui/button.js";
 import { ConflictPanel } from "../reader/conflict-panel.js";
 import { CopyLinkButton } from "../ui/copy-link-button.js";
 import {
@@ -81,19 +83,27 @@ export function SessionDetail({
     useState<SessionSnapshotDownload | null>(null);
   const [transcriptSnapshot, setTranscriptSnapshot] =
     useState<SessionSnapshotDownload | null>(null);
+  const [localRevision, setLocalRevision] = useState<string | null>(null);
+  const localHandoff = useMemo(
+    () =>
+      transcriptOnly && localRevision
+        ? { localContentRevision: localRevision }
+        : null,
+    [transcriptOnly, localRevision],
+  );
   const displayedSnapshot = view.fullTranscript
     ? transcriptSnapshot
     : conversationSnapshot;
   const handoffSelection =
-    !oversized &&
+    localHandoff ??
+    (!oversized &&
     sessionSelection !== null &&
     (displayedSnapshot?.conflictId ?? "") === view.preview
       ? displayedSnapshot
-      : null;
+      : null);
   const version = view.sessionVersion ?? resource;
   const notes = [
-    transcriptOnly &&
-      "Sync, sharing, and new handoffs are unavailable for this transcript.",
+    transcriptOnly && "The original transcript stays on this Mac.",
     transcriptOnly &&
       shared &&
       "Teammates can still open the last shared snapshot.",
@@ -145,6 +155,7 @@ export function SessionDetail({
           offline={offline && !transcriptOnly}
           onReady={view.onTranscriptReady}
           onSnapshotChange={setTranscriptSnapshot}
+          onLocalRevisionChange={setLocalRevision}
           onDownload={
             transcriptOnly
               ? undefined
@@ -246,23 +257,44 @@ export function SessionDetail({
             )}
           </div>
         ),
-        primaryActions: !oversized && !resource.deleted && (
-          <SessionLauncher
-            resource={resource}
-            project={project}
-            scope={scope}
-            busy={busy}
-            actions={actions}
-            sessionSelection={sessionSelection}
-            onShareHandoff={
-              browserHandoff.available && handoffSelection !== null
-                ? (returnFocus) =>
-                    browserHandoff.open(resource, handoffSelection, returnFocus)
-                : undefined
-            }
-            onError={onError}
-          />
-        ),
+        primaryActions:
+          localHandoff && browserHandoff.available && !resource.deleted ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy || offline}
+              onClick={(event) => {
+                const trigger = event.currentTarget;
+                browserHandoff.open(resource, localHandoff, () => trigger);
+              }}
+            >
+              <Icon icon={Share2Icon} size="sm" />
+              Share handoff link…
+            </Button>
+          ) : (
+            !oversized &&
+            !resource.deleted && (
+              <SessionLauncher
+                resource={resource}
+                project={project}
+                scope={scope}
+                busy={busy}
+                actions={actions}
+                sessionSelection={sessionSelection}
+                onShareHandoff={
+                  browserHandoff.available && handoffSelection !== null
+                    ? (returnFocus) =>
+                        browserHandoff.open(
+                          resource,
+                          handoffSelection,
+                          returnFocus,
+                        )
+                    : undefined
+                }
+                onError={onError}
+              />
+            )
+          ),
         context: resourceConflicts.map((conflict) => (
           <ConflictPanel
             key={conflict.id}

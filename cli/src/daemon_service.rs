@@ -1,7 +1,14 @@
 //! Register one user job with the operating system. The job runs one bounded
 //! sync pass. The system scheduler waits before it tries again.
+//!
+//! A pass that stops because another thencee was pinned exits with
+//! `Kind::Updated`'s code. launchd, the systemd timer and Task Scheduler
+//! start the job on their interval whatever its code was, so the next pass
+//! runs the new copy. systemd counts that code as success, so the stop
+//! doesn't leave the unit failed. It refuses `RestartForceExitStatus=` for
+//! a oneshot service, so it can't restart the service on that code.
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Kind, Result};
 use crate::paths;
 use std::{
     ffi::OsString,
@@ -18,13 +25,30 @@ const TASK: &str = r"\Orka Thencee Sync";
 const INTERVAL_SECONDS: u64 = 300;
 
 pub enum Scheduler {
-    Launchd { domain: String, plist: PathBuf },
-    Systemd { directory: PathBuf },
+    Launchd {
+        domain: String,
+        plist: PathBuf,
+    },
+    Systemd {
+        directory: PathBuf,
+    },
     Windows,
+    /// Debug builds with a test home write the job's program to a file there
+    /// and leave the system's service manager alone.
+    #[cfg(any(debug_assertions, test))]
+    Recorded {
+        file: PathBuf,
+    },
 }
 
 impl Scheduler {
     pub fn user() -> Result<Self> {
+        #[cfg(any(debug_assertions, test))]
+        if let Some(home) = paths::test_home() {
+            return Ok(Self::Recorded {
+                file: home.join("scheduled-job"),
+            });
+        }
         match std::env::consts::OS {
             "macos" => Ok(Self::Launchd {
                 domain: format!("gui/{}", unix_user()?),
@@ -48,6 +72,8 @@ impl Scheduler {
             Self::Launchd { .. } => "launchd",
             Self::Systemd { .. } => "systemd",
             Self::Windows => "Task Scheduler",
+            #[cfg(any(debug_assertions, test))]
+            Self::Recorded { .. } => "recorded",
         }
     }
 
@@ -56,13 +82,46 @@ impl Scheduler {
             Self::Launchd { domain, .. } => launchctl(["print", &format!("{domain}/{LABEL}")]),
             Self::Systemd { .. } => systemctl(["is-enabled", TIMER]),
             Self::Windows => windows_tool("schtasks", ["/Query", "/TN", TASK]),
+            #[cfg(any(debug_assertions, test))]
+            Self::Recorded { file } => return Ok(file.is_file()),
         }?;
         Ok(result.status.success())
+    }
+
+    /// Whether the job is registered and still on. A job the user removed
+    /// isn't registered; systemd counts a disabled timer as unregistered,
+    /// and launchd and Task Scheduler each note one they turned off.
+    pub fn active(&self) -> Result<bool> {
+        if !self.registered()? {
+            return Ok(false);
+        }
+        match self {
+            Self::Launchd { domain, .. } => {
+                let listing = launchctl(["print-disabled", domain.as_str()])?;
+                Ok(!launch_disabled(&String::from_utf8_lossy(&listing.stdout)))
+            }
+            Self::Windows => {
+                let task = windows_tool("schtasks", ["/Query", "/TN", TASK, "/XML"])?;
+                Ok(task.status.success()
+                    && !task_text(&task.stdout).contains("<Enabled>false</Enabled>"))
+            }
+            _ => Ok(true),
+        }
     }
 
     pub fn install(&self, binary: &Path) -> Result<()> {
         let binary = configured_path(binary)?;
         match self {
+            #[cfg(any(debug_assertions, test))]
+            Self::Recorded { file } => {
+                // Tests kill a change of the job here, where they can't time
+                // a kill: reading the named pipe in `THENCEE_TEST_HOLD_JOB`
+                // waits until they write to it, or for good.
+                if let Some(hold) = std::env::var_os("THENCEE_TEST_HOLD_JOB") {
+                    let _ = fs::read(hold);
+                }
+                paths::write_private(file, format!("{binary}\n").as_bytes())
+            }
             Self::Launchd { domain, plist } => {
                 if self.registered()? {
                     if !managed_file(plist)? {
@@ -133,6 +192,8 @@ impl Scheduler {
 
     pub fn uninstall(&self) -> Result<()> {
         match self {
+            #[cfg(any(debug_assertions, test))]
+            Self::Recorded { file } => paths::remove_file(file)?,
             Self::Launchd { domain, plist } => {
                 if managed_file(plist)? {
                     if self.registered()? {
@@ -228,10 +289,14 @@ fn systemd_units(binary: &str) -> (String, String) {
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('%', "%%");
+    let updated = Kind::Updated.exit_code();
     let service = format!(
         "# {MARKER}\n[Unit]\nDescription=Refresh thencee linked checkouts\n\
          [Service]\nType=oneshot\nExecStart=:\"{binary}\" daemon run\n\
-         UnsetEnvironment=THENCEE_TOKEN THENCEE_SERVER\nTimeoutStartSec=20min\n"
+         UnsetEnvironment=THENCEE_TOKEN THENCEE_SERVER\nTimeoutStartSec=20min\n\
+         # A pass that stopped for an updated thencee didn't fail: the timer\n\
+         # starts the next one on the new copy.\n\
+         SuccessExitStatus={updated}\n"
     );
     let timer = format!(
         "# {MARKER}\n[Unit]\nDescription=Refresh thencee linked checkouts periodically\n\
@@ -282,10 +347,15 @@ fn windows_user() -> Result<String> {
 }
 
 fn task_description(bytes: &[u8]) -> bool {
+    task_text(bytes).contains(&format!("<Description>{MARKER}</Description>"))
+}
+
+/// A task definition as `schtasks /Query /XML` prints it, in UTF-16 or not.
+fn task_text(bytes: &[u8]) -> String {
     let utf16 = bytes
         .strip_prefix(&[0xff, 0xfe])
         .or_else(|| bytes.get(1).is_some_and(|byte| *byte == 0).then_some(bytes));
-    let text = match utf16 {
+    match utf16 {
         Some(bytes) => String::from_utf16_lossy(
             &bytes
                 .as_chunks::<2>()
@@ -296,8 +366,17 @@ fn task_description(bytes: &[u8]) -> bool {
                 .collect::<Vec<_>>(),
         ),
         None => String::from_utf8_lossy(bytes).into_owned(),
-    };
-    text.contains(&format!("<Description>{MARKER}</Description>"))
+    }
+}
+
+/// Whether `launchctl print-disabled` lists the job as turned off: as
+/// `disabled`, or `true` before macOS 13.
+fn launch_disabled(listing: &str) -> bool {
+    listing.lines().any(|line| {
+        line.trim()
+            .strip_prefix(&format!("\"{LABEL}\" =>"))
+            .is_some_and(|state| matches!(state.trim(), "disabled" | "true"))
+    })
 }
 
 fn managed_file(path: &Path) -> Result<bool> {
@@ -405,6 +484,10 @@ mod tests {
             unit.contains(r#"ExecStart=:"/home/My Folder/50%%/$app\\name\"thencee" daemon run"#)
         );
         assert!(unit.contains("UnsetEnvironment=THENCEE_TOKEN THENCEE_SERVER"));
+        // A pass that stopped for an updated thencee didn't fail. systemd
+        // refuses to load a oneshot service that sets RestartForceExitStatus.
+        assert!(unit.contains("\nSuccessExitStatus=7\n"));
+        assert!(!unit.contains("Restart"));
         assert!(timer.contains("OnUnitInactiveSec=300s"));
         let agent = launch_agent("/Users/A & B/<Orka>/thencee");
         assert!(agent.contains("/Users/A &amp; B/&lt;Orka&gt;/thencee"));
@@ -419,6 +502,16 @@ mod tests {
         assert!(task.contains("<RunLevel>LeastPrivilege</RunLevel>"));
         assert!(task.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"));
         assert!(task_description(task.as_bytes()));
+        // A job the user turned off stays off.
+        assert!(!task.contains("<Enabled>false</Enabled>"));
+        let listing = format!(
+            "disabled services = {{\n\t\"{LABEL}.other\" => disabled\n\t\"{LABEL}\" => enabled\n}}\n"
+        );
+        assert!(!launch_disabled(&listing));
+        for state in ["disabled", "true"] {
+            let listing = format!("disabled services = {{\n\t\"{LABEL}\" => {state}\n}}\n");
+            assert!(launch_disabled(&listing), "{listing}");
+        }
     }
 
     #[test]

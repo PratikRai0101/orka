@@ -17,6 +17,12 @@
   user-select: none;
 }
 
+[inert] > :is(.item-menu-content, .resource-actions-popover) {
+  animation: overlay-fade-out var(--motion-duration-50) var(--motion-ease)
+    forwards;
+  pointer-events: none;
+}
+
 .item-menu-action {
   display: flex;
   align-items: center;
@@ -26,11 +32,13 @@
   border-radius: var(--radius-detail);
   outline: none;
   cursor: default;
+  transition: background-color var(--motion-duration-150) var(--motion-ease);
 }
 
 .item-menu-action[data-highlighted],
 .item-menu-action[data-state="open"] {
   background: var(--surface-tertiary);
+  transition: none;
 }
 
 .item-menu-action[data-disabled] {
@@ -116,12 +124,10 @@
 }
 
 .artifact-link-dialog .artifact-link-item-name p {
-  overflow: hidden;
+  @apply truncate;
   color: var(--text-primary);
   font-size: var(--label-sm-font-size);
   font-weight: var(--label-sm-font-weight);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .artifact-link-details,
@@ -304,12 +310,10 @@
 }
 
 .resource-command-filename {
+  @apply truncate;
   min-width: 0;
   flex: 1;
-  overflow: hidden;
   color: var(--text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .resource-command-filesize {
@@ -364,30 +368,24 @@
 }
 
 .resource-command-progress-status strong {
+  @apply truncate;
   display: block;
-  overflow: hidden;
   color: var(--text-primary);
   font-weight: var(--label-xs-font-weight);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .modal.resource-command-dialog .resource-command-progress-status p {
-  overflow: hidden;
+  @apply truncate;
   margin-top: 4px;
   color: var(--text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .resource-command-progress-count {
+  @apply truncate;
   flex: 0 0 64px;
-  overflow: hidden;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
   text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .resource-command-progress-track {
@@ -422,16 +420,6 @@
   }
   to {
     transform: translateX(300%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .resource-command-progress-track > span {
-    animation: none;
-    transition: none;
-  }
-  .resource-command-progress .sync-activity-icon svg {
-    animation: none;
   }
 }
 

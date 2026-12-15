@@ -59,13 +59,16 @@ await test("exchange API: isolation, retries, merges, snapshots, and session con
     text: string,
     path = "content.md",
     executable = false,
+    author = owner,
   ) => {
     const bytes = Buffer.from(text),
-      hash = await blobs.put(project, bytes);
-    await pool.query(
-      "insert into orka.blobs values($1,$2,$3) on conflict do nothing",
-      [project, hash, bytes.length],
-    );
+      hash = bytesHash(bytes);
+    const upload = await fetch(`${base}/v2/blobs/${project}/${hash}`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${author}` },
+      body: text,
+    });
+    assert.equal(upload.status, 200, await upload.text());
     return { path, hash, size: bytes.length, executable };
   };
   try {
@@ -215,7 +218,13 @@ await test("exchange API: isolation, retries, merges, snapshots, and session con
       (await api(`/v2/sync/pull?projectId=${project}&cursor=999999`)).status,
       400,
     );
-    for (const source of ["codex", "claude"] as const) {
+    for (const source of [
+      "codex",
+      "claude",
+      "pi",
+      "opencode",
+      "antigravity",
+    ] as const) {
       const plan: ResourceInput = {
         ...original,
         resourceId: randomUUID(),
@@ -245,7 +254,15 @@ await test("exchange API: isolation, retries, merges, snapshots, and session con
         baseRevision: planBase.event.revision,
         resource: {
           ...plan,
-          files: [await textFile(project, "# Plan\nDesign\nIMPLEMENT\n")],
+          files: [
+            await textFile(
+              project,
+              "# Plan\nDesign\nIMPLEMENT\n",
+              "content.md",
+              false,
+              teammate,
+            ),
+          ],
         },
       });
       assert.equal(
@@ -311,7 +328,9 @@ await test("exchange API: isolation, retries, merges, snapshots, and session con
         resource: { ...plan, files: [], deleted: true },
       });
       assert.equal(removed.event.resource.deleted, true);
-      assert.deepEqual(await store.mutate(owner, planChange), planBase);
+      const planRetry = await store.mutate(owner, planChange);
+      assert.equal(planRetry.event.revision, planBase.event.revision);
+      assert.deepEqual(planRetry.event.resource, removed.event.resource);
     }
     const skillBody = (generate: string, attach: string, script: string) =>
       `## Generate\nCreate ${generate} only using [the script](${script}).\n\n## Send\n${attach}\n\nSee [project docs](../README.md) and [external guidance](https://example.com/docs).\n`;
@@ -360,8 +379,15 @@ await test("exchange API: isolation, retries, merges, snapshots, and session con
             ),
             "SKILL.md",
             true,
+            teammate,
           ),
-          await textFile(project, "echo updated", "scripts/run.sh", true),
+          await textFile(
+            project,
+            "echo updated",
+            "scripts/run.sh",
+            true,
+            teammate,
+          ),
         ],
       },
     };

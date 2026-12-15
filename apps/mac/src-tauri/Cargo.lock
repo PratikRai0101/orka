@@ -3115,7 +3115,7 @@ dependencies = [
 
 [[package]]
 name = "portable-workspace-mac"
-version = "0.3.36"
+version = "0.3.39"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -3124,6 +3124,7 @@ dependencies = [
  "flate2",
  "fs2",
  "gtk",
+ "icu_normalizer",
  "ignore",
  "keyring",
  "libc",

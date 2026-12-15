@@ -7,6 +7,7 @@ import {
 } from "../projects/project-invite.js";
 
 export interface AuthCapabilities {
+  version?: number;
   auth: {
     password: boolean;
     github: boolean;
@@ -15,7 +16,7 @@ export interface AuthCapabilities {
   };
 }
 const buildCloudUrl =
-  import.meta.env.VITE_ORKA_CLOUD_URL?.trim() || "https://api.tryorka.ai";
+  import.meta.env.VITE_ORKA_CLOUD_URL?.trim() || "https://api.thencee.com";
 
 export function useAccount(
   config: Snapshot["config"],
@@ -221,6 +222,7 @@ export function useAccount(
     setEmail,
     password,
     setPassword,
+    signIn,
     url,
     setUrl,
     mode,
@@ -231,7 +233,6 @@ export function useAccount(
     configure,
     connect,
     configured: Boolean(apiUrl),
-    signIn,
     begin,
     complete,
     retryKeychain,

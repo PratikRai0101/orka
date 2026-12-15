@@ -5,12 +5,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Pool } from "pg";
-import type { Change, ResourceInput } from "@portable/protocol";
+import {
+  canonicalJSON,
+  type Change,
+  type ResourceInput,
+} from "@portable/protocol";
 import { Store, HttpError } from "./bridge/store.js";
 import { createApi } from "./bridge/main.js";
 import { OrkaReader } from "./bridge/mcp.js";
 import { authSettings } from "./bridge/auth.js";
-import { Blobs } from "./fixtures/blobs.js";
+import { Blobs, bytesHash } from "./fixtures/blobs.js";
 import { acceptingMemoryResolver } from "./fixtures/memory-fixtures.js";
 
 for (const mode of ["cloud", "self-hosted"]) {
@@ -25,6 +29,7 @@ for (const mode of ["cloud", "self-hosted"]) {
     const owner = randomUUID(),
       member = randomUUID(),
       outsider = randomUUID();
+    const otherOwnerDevice = randomUUID();
     const users = new Set<string>([owner, member, outsider]);
     const server = createApi(
       store,
@@ -52,6 +57,7 @@ for (const mode of ["cloud", "self-hosted"]) {
       member,
     ]);
     await store.device(owner, owner, "Owner Mac");
+    await store.device(owner, otherOwnerDevice, "Second Owner Mac");
     await store.device(member, member, "Member Mac");
     const request = async (
       path: string,
@@ -72,6 +78,31 @@ for (const mode of ["cloud", "self-hosted"]) {
     };
     const post = (input: unknown, user: string = owner, governance = true) =>
       request("/v2/sharing/selected", input, user, governance);
+    const reconcile = (
+      change: Change,
+      user = owner,
+      deviceId = change.deviceId,
+    ) =>
+      request(
+        "/v2/sharing/selected/reconcile",
+        {
+          projectId,
+          deviceId,
+          id: change.id,
+          resourceId: change.resource.resourceId,
+          changeHash: bytesHash(Buffer.from(canonicalJSON(change))),
+          reviewHash: bytesHash(
+            Buffer.from(canonicalJSON({ projectId, change })),
+          ),
+        },
+        user,
+      );
+    const governance = (action: string, input: object, user = owner) =>
+      request(
+        "/v2/governance/action",
+        { action, input: { projectId, ...input } },
+        user,
+      );
     const file = async (text: string, path: string, user = owner) => {
       const bytes = Buffer.from(text),
         hash = await store.blobs.put(projectId, bytes);
@@ -91,6 +122,7 @@ for (const mode of ["cloud", "self-hosted"]) {
       });
       const supported = await capabilities.json();
       assert.equal(supported.selectedSharing, 1);
+      assert.equal(supported.selectedSessionReconcile, 1);
       assert.equal(supported.piSessions, 1);
       let publishedSkill: Change | undefined;
       let skillRevision = 0;
@@ -215,7 +247,144 @@ for (const mode of ["cloud", "self-hosted"]) {
             conflict.value.receipt.event.conflicts[0].candidate.files,
             stale.resource.files,
           );
+          assert.deepEqual(await reconcile(input), first);
+          assert.deepEqual(await reconcile(stale), conflict);
+          assert.equal(
+            (await reconcile({ ...input, deviceId: otherOwnerDevice })).status,
+            409,
+          );
+          assert.equal((await reconcile(input, member)).status, 403);
+          assert.deepEqual(await reconcile(input, member, member), {
+            status: 200,
+            value: { status: "cancelled" },
+          });
+          assert.deepEqual(await reconcile(input), first);
+          assert.equal(
+            (
+              await reconcile({
+                ...input,
+                resource: { ...resource, resourceId: randomUUID() },
+              })
+            ).status,
+            409,
+          );
         }
+      }
+
+      const selectedSession = async (user = owner): Promise<Change> => {
+        const id = randomUUID();
+        return {
+          version: 2,
+          id: randomUUID(),
+          projectId,
+          deviceId: user,
+          baseRevision: 0,
+          resource: {
+            resourceId: id,
+            kind: "session",
+            source: "claude",
+            logicalPath: `claude/${id}`,
+            title: "Selected discussion — café",
+            deleted: false,
+            files: [
+              await file(
+                '{"message":{"content":"Discuss the schedule"}}\n',
+                "session.jsonl",
+                user,
+              ),
+            ],
+          },
+        };
+      };
+      const pending = await selectedSession();
+      const cancelled = { status: 200, value: { status: "cancelled" } };
+      assert.deepEqual(await reconcile(pending), cancelled);
+      assert.deepEqual(await reconcile(pending), cancelled);
+      assert.equal(
+        (await reconcile({ ...pending, deviceId: otherOwnerDevice })).status,
+        409,
+      );
+      assert.equal((await post(pending)).status, 409);
+      assert.equal(
+        (await governance("submit", { change: pending })).status,
+        409,
+      );
+      assert.equal(
+        (await post({ ...pending, id: randomUUID() })).value.status,
+        "published",
+      );
+
+      const review = await selectedSession(member);
+      const submission = await governance("submit", { change: review }, member);
+      assert.equal(submission.status, 200);
+      assert.equal(submission.value.status, "pending");
+      const awaitingApproval = {
+        status: 200,
+        value: { status: "approval_required", request: submission.value },
+      };
+      assert.deepEqual(await reconcile(review, member), awaitingApproval);
+      assert.equal(
+        (
+          await reconcile(
+            {
+              ...review,
+              resource: { ...review.resource, title: "Different selection" },
+            },
+            member,
+          )
+        ).status,
+        409,
+      );
+      assert.deepEqual(await reconcile(review, owner, owner), cancelled);
+      assert.equal(
+        (
+          await request(
+            "/v2/sessions/reconcile",
+            {
+              projectId,
+              id: review.id,
+              deviceId: member,
+            },
+            member,
+          )
+        ).status,
+        409,
+      );
+      assert.deepEqual(await reconcile(review, member), awaitingApproval);
+      const decision = await governance("decide", {
+        id: review.id,
+        decision: "approve",
+        previewHash: submission.value.previewHash,
+        expectedPolicyRevision: submission.value.policyRevision,
+      });
+      assert.equal(decision.status, 200);
+      assert.equal(decision.value.status, "approved");
+      assert.deepEqual(await reconcile(review, member), {
+        status: 200,
+        value: { status: "review_closed", request: decision.value },
+      });
+      // Exactly one publication or cancellation can win each original ID.
+      for (const route of ["direct", "approval"]) {
+        const change = await selectedSession();
+        const send = () =>
+          route === "direct" ? post(change) : governance("submit", { change });
+        const [sent, recovered] = await Promise.all([
+          send(),
+          reconcile(change),
+        ]);
+        assert.equal(recovered.status, 200);
+        if (recovered.value.status === "cancelled") {
+          assert.equal(sent.status, 409);
+        } else {
+          assert.equal(sent.status, 200);
+          assert.deepEqual(
+            recovered.value,
+            route === "direct"
+              ? sent.value
+              : { status: "approval_required", request: sent.value },
+          );
+        }
+        assert.deepEqual(await reconcile(change), recovered);
       }
 
       const piId = randomUUID();
@@ -331,6 +500,7 @@ for (const mode of ["cloud", "self-hosted"]) {
       }
 
       assert.ok(publishedSkill);
+      assert.equal((await reconcile(publishedSkill)).status, 409);
       await pool.query("insert into orka.resource_access values($1,$2,$3,$4)", [
         projectId,
         publishedSkill.resource.resourceId,
@@ -361,6 +531,7 @@ for (const mode of ["cloud", "self-hosted"]) {
         [projectId, member],
       );
       assert.equal((await post(suggestion, member)).status, 403);
+      assert.equal((await reconcile(review, member)).status, 403);
       assert.equal(
         (
           await post({

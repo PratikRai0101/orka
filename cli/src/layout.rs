@@ -4,7 +4,7 @@
 //! renamed to `.thencee/`.
 
 use crate::error::{Error, Result};
-use crate::files::{is_env_path, safe_relative};
+use crate::files::{is_env_path, is_os_metadata, safe_relative};
 use crate::memory;
 use crate::paths;
 use crate::resources::{plan_unknown_source, validate_plan_manifest};
@@ -265,7 +265,8 @@ fn instruction_unit(resource: &Value, governed: bool) -> Result<Unit> {
 }
 
 /// Mirrors the skill branch of `sync::materialize_install`: the whole package
-/// in both `.agents/skills/<name>` and `.claude/skills/<name>`.
+/// in both `.agents/skills/<name>` and `.claude/skills/<name>`, but for any
+/// operating-system metadata that the revision still holds.
 fn skill_units(resource: &Value) -> Result<Vec<Unit>> {
     let logical = resource["logicalPath"]
         .as_str()
@@ -290,6 +291,7 @@ fn skill_units(resource: &Value) -> Result<Vec<Unit>> {
             let path = format!("{folder}/{logical}");
             let targets = files
                 .iter()
+                .filter(|file| !file["path"].as_str().is_some_and(is_os_metadata))
                 .map(|file| {
                     let relative = file["path"].as_str().ok_or("Missing file path")?;
                     safe_relative(relative)?;

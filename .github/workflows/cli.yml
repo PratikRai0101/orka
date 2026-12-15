@@ -38,9 +38,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
           components: rustfmt, clippy
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - name: Upgrade the pinned copy through npm
+        run: node --test npm/test/upgrade.mjs
+        env:
+          THENCEE_TEST_BINARY: ${{ github.workspace }}/cli/target/debug/thencee${{ runner.os == 'Windows' && '.exe' || '' }}
   musl:
     name: Static Linux build (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}

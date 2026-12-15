@@ -29,6 +29,11 @@ import {
   type SkillsScene,
 } from "./fixtures/skills-index.js";
 import { syncAttentionFixture } from "./fixtures/sync-attention.js";
+import {
+  connectionRevertFixture,
+  revertScene,
+  type RevertService,
+} from "./fixtures/connection-reverts.js";
 
 type Kind = "dialog" | "empty" | "error" | "loading" | "menu";
 type State = {
@@ -174,6 +179,58 @@ const inboxChartPreview = async (page: Page) => {
   await viewInboxChart(page).click();
   return page.getByRole("dialog", { name: inboxChart.name });
 };
+
+const connectionChanges = (page: Page) =>
+  page.getByRole("region", {
+    name: "Changes from cloud connections",
+    exact: true,
+  });
+const revertCursor = (page: Page) =>
+  connectionChanges(page)
+    .getByRole("listitem")
+    .filter({ hasText: "Orka, Website" })
+    .getByRole("button", { name: "Revert changes…" });
+const connectionReview = (page: Page) =>
+  page.getByRole("dialog", { name: "Revert connection changes" });
+async function openConnectionChanges(
+  page: Page,
+  service: RevertService,
+  section: "Connections" | "Members" = "Connections",
+) {
+  await connectionRevertFixture(page, service);
+  const settings = await settingsFixture(page);
+  await settings.getByRole("button", { name: section, exact: true }).click();
+  return connectionChanges(page);
+}
+async function reviewConnectionChanges(page: Page, service = revertScene()) {
+  await openConnectionChanges(page, service);
+  await revertCursor(page).click();
+  const dialog = connectionReview(page);
+  await expect(dialog.getByRole("status")).toContainText("can be reverted");
+  return dialog;
+}
+/** The same Settings page on a service without connection reverts. */
+async function settingsWithoutReverts(
+  page: Page,
+  section: "Connections" | "Members" = "Connections",
+) {
+  const settings = await settingsFixture(page);
+  await settings.getByRole("button", { name: section, exact: true }).click();
+  await expect(
+    section === "Connections"
+      ? settings.getByRole("heading", { name: "Connect or reconnect" })
+      : settings.getByText("Jamie Rivera").first(),
+  ).toBeVisible();
+  return settings;
+}
+async function confirmConnectionRevert(page: Page, service = revertScene()) {
+  const dialog = await reviewConnectionChanges(page, service);
+  await dialog.getByRole("button", { name: "Revert 5 changes…" }).click();
+  await expect(
+    dialog.getByRole("heading", { name: "Confirm revert" }),
+  ).toBeFocused();
+  return dialog;
+}
 
 const connectorConsent = async (page: Page) => {
   await page.emulateMedia({ colorScheme: "dark" });
@@ -938,6 +995,43 @@ const states: Record<string, State> = {
       return surface;
     },
   },
+  "settings: no hosted connections": {
+    kind: "empty",
+    open: async (page) => {
+      const settings = await settingsFixture(page, { hostedConnections: {} });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Hosted connections for morgan@example.com",
+        exact: true,
+      });
+      await expect(surface).toContainText("No assistants have signed in yet.");
+      return surface;
+    },
+  },
+  "settings: hosted connections check failed": {
+    kind: "error",
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        hostedConnections: { error: "Service unavailable. Try again." },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Hosted connections for morgan@example.com",
+        exact: true,
+      });
+      await expect(surface.getByRole("alert")).toHaveText(
+        "Couldn’t check hosted connections: Service unavailable. Try again. Retry",
+      );
+      await surface
+        .getByRole("button", { name: "Retry", exact: true })
+        .click({ trial: true });
+      return surface;
+    },
+  },
   "settings: Antigravity install failed with a reason": {
     kind: "error",
     open: async (page) => {
@@ -1233,6 +1327,29 @@ const states: Record<string, State> = {
     open: async (page) => {
       await syncAttentionFixture(page);
       await page.goto("/");
+      await page.evaluate(() => {
+        const fixture = window.attentionFixture;
+        fixture.state = {
+          ...fixture.state,
+          errors: [
+            ...fixture.state.errors,
+            {
+              source:
+                "one:only-me-skill:6f1c2b9e-8d4a-5e3f-9b7c-2a1d0e4f5c6b:deploy-notarized-release-builds-and-publish-the-changelog",
+              error: "Orka couldn’t install this Only me skill on this Mac.",
+            },
+          ],
+          onlyMeHeld: [
+            {
+              projectId: "one",
+              id: "0b8e7c3a-5d2f-5a41-8c6e-9f3b1d7a2e4c",
+              title:
+                "staple-notarization-tickets-before-uploading-release-builds",
+              installed: false,
+            },
+          ],
+        };
+      });
       await syncStatus(page).click();
       return page.getByRole("dialog", {
         name: "Sync status and notifications",
@@ -1251,7 +1368,6 @@ const states: Record<string, State> = {
 };
 const sizes = {
   regular: { width: 1160, height: 800 },
-  compact: { width: 900, height: 640 },
 };
 
 async function behavior(page: Page, state: State, surface: Locator) {
@@ -1502,7 +1618,182 @@ const permissionsPage = async (
   return settings;
 };
 
+const recentUploads = async (page: Page, receipts: "recent" | "empty") => {
+  await syncAttentionFixture(page, { receipts });
+  await page.goto("/");
+  await syncStatus(page).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Sync status and notifications",
+  });
+  await dialog.getByRole("tab", { name: "Recent", exact: true }).click();
+  return dialog;
+};
+
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
+  [
+    "sessions: partial discovery",
+    async (page) => {
+      await listsIndexFixture(page, { sessions: 3 });
+      await page.getByRole("button", { name: /^Sessions/ }).click();
+      const table = page.getByRole("table");
+      await expect(table).toBeVisible();
+      return table;
+    },
+    {
+      kind: "error",
+      open: async (page) => {
+        await listsIndexFixture(page, { sessions: 3, discovery: "failed" });
+        await page.getByRole("button", { name: /^Sessions/ }).click();
+        const banner = page.locator(".resource-discovery-status");
+        await expect(banner.getByRole("alert")).toHaveText(
+          "Some local sessions couldn’t be read",
+        );
+        const details = banner.getByText("Details", { exact: true });
+        await details.focus();
+        await expect(details).toBeFocused();
+        return banner;
+      },
+    },
+  ],
+  [
+    "settings: connection changes preview",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: revertCursor,
+      open: (page) => reviewConnectionChanges(page),
+    },
+  ],
+  [
+    "settings: connection changes confirm",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: revertCursor,
+      open: (page) => confirmConnectionRevert(page),
+    },
+  ],
+  [
+    "settings: connection changes revert unconfirmed",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: revertCursor,
+      open: async (page) => {
+        const dialog = await confirmConnectionRevert(
+          page,
+          revertScene({ loseFirstApply: true }),
+        );
+        await dialog
+          .getByRole("button", { name: "Revert 5 changes", exact: true })
+          .click();
+        await expect(dialog.getByRole("alert")).toContainText(
+          "Couldn’t confirm the revert",
+        );
+        return dialog;
+      },
+    },
+  ],
+  [
+    "settings: connection changes preview failed",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: revertCursor,
+      open: async (page) => {
+        await openConnectionChanges(
+          page,
+          revertScene({ previewError: "503: Service unavailable" }),
+        );
+        await revertCursor(page).click();
+        const dialog = connectionReview(page);
+        await expect(dialog.getByRole("alert")).toContainText(
+          "Couldn’t check the changes",
+        );
+        return dialog;
+      },
+    },
+  ],
+  [
+    "settings: no connection changes",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "empty",
+      open: async (page) => {
+        const section = await openConnectionChanges(
+          page,
+          revertScene({ connections: {} }),
+        );
+        await expect(section).toContainText(
+          "No cloud connections changed Team items in your projects.",
+        );
+        return section;
+      },
+    },
+  ],
+  [
+    "settings: connection changes check failed",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "error",
+      open: async (page) => {
+        const section = await openConnectionChanges(
+          page,
+          revertScene({ listError: "Service unavailable" }),
+        );
+        await expect(section.getByRole("alert")).toContainText(
+          "Couldn’t check cloud connections",
+        );
+        return section;
+      },
+    },
+  ],
+  [
+    "settings: no member connection changes",
+    (page) => settingsWithoutReverts(page, "Members"),
+    {
+      kind: "empty",
+      open: async (page) => {
+        const section = await openConnectionChanges(
+          page,
+          revertScene({ connections: {} }),
+          "Members",
+        );
+        await expect(section).toContainText(
+          "No cloud connections changed Team items in this project.",
+        );
+        return section;
+      },
+    },
+  ],
+  [
+    "sync menu: recent uploads",
+    (page) => states["sync menu: needs you"].open(page),
+    {
+      kind: "dialog",
+      opener: syncStatus,
+      open: async (page) => {
+        const dialog = await recentUploads(page, "recent");
+        await expect(
+          dialog.getByRole("list", { name: "Recent uploads" }),
+        ).toBeVisible();
+        return dialog;
+      },
+    },
+  ],
+  [
+    "sync menu: no recent uploads",
+    (page) => states["sync menu: needs you"].open(page),
+    {
+      kind: "empty",
+      open: async (page) =>
+        (await recentUploads(page, "empty")).getByRole("tabpanel"),
+    },
+  ],
   [
     "browser handoff: project members selected",
     async (page) => {
@@ -1670,9 +1961,16 @@ for (const [name, openReference, state] of referencedStates)
         await tab.setViewportSize(viewport);
       }
 
-      await openReference(reference);
+      // Both tabs open at once. The fixed clock is the context's, and a page
+      // opened later counts performance.now() from when the clock was set.
+      // Motion starts animations from performance.now(), so a page opened
+      // after the reference's audit would start its entry animations late,
+      // and its audit would measure a dialog still growing in.
+      const [, surface] = await Promise.all([
+        openReference(reference),
+        state.open(page),
+      ]);
       const referenceAudit = await settledAudit(reference);
-      const surface = await state.open(page);
       const audit = await settledAudit(page);
       for (const [category, values] of Object.entries(audit)) {
         expect(

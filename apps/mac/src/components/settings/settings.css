@@ -551,8 +551,11 @@
   .settings-project-row p {
     @apply mt-1 text-body-xs;
   }
-  .settings-confirm {
+  .modal.settings-confirm {
     @apply z-40;
+  }
+  .overlay-backdrop:has(+ .settings-confirm) {
+    @apply z-30;
   }
   .settings-confirm-member {
     @apply grid gap-1;
@@ -569,9 +572,6 @@
   }
   .modal.settings-migration p {
     @apply text-body-sm text-secondary;
-  }
-  .settings-confirm-actions {
-    @apply flex flex-wrap justify-end gap-2;
   }
   .modal.project-lifecycle-confirm .ui-field__support p {
     @apply text-body-xs text-muted;
@@ -800,9 +800,7 @@
     @apply truncate;
   }
   .settings-member-identity strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @apply truncate;
   }
   .settings-member-role {
     @apply inline-flex h-8 items-center rounded-lg border border-line px-3 text-label-xs text-foreground;
@@ -1060,6 +1058,98 @@
   }
   .settings-source-list > .settings-add-folder-row:first-child {
     @apply border-t-0;
+  }
+  .connection-changes-region,
+  .connection-changes-region ~ .connector-card-section,
+  .hosted-connections-region,
+  .hosted-connections-region ~ .connector-card-section {
+    @apply border-t border-line;
+  }
+  .connection-changes-rows,
+  .connection-changes-list,
+  .connection-changes-effects,
+  .hosted-connections-list {
+    @apply m-0 list-none p-0;
+  }
+  .connection-changes-identity {
+    @apply min-w-0 flex-1;
+  }
+  .connection-changes-identity > *,
+  .connection-change-text > *,
+  .connection-changes-heading p {
+    @apply block truncate;
+  }
+  .connection-changes-seats {
+    @apply flex flex-col gap-3;
+  }
+  .settings-panel .connection-changes-seats h3 {
+    @apply mb-1;
+  }
+  .modal.toast-host-modal.ui-modal.connection-changes-dialog {
+    height: min(560px, calc(100vh - 48px));
+  }
+  .connection-changes-heading h3 {
+    @apply m-0 text-label-sm text-foreground;
+  }
+  .connection-changes-heading h3:focus {
+    outline: none;
+  }
+  .connection-changes-dialog .ui-modal-body p {
+    @apply m-0 text-body-xs text-secondary;
+    overflow-wrap: anywhere;
+  }
+  .connection-changes-dialog .ui-modal-body p[role="alert"] {
+    color: var(--red-text);
+  }
+  .connection-changes-heading p {
+    @apply mt-1;
+  }
+  .connection-changes-review {
+    @apply pb-4;
+  }
+  .connection-changes-review > [skullet-pane] {
+    @apply flex flex-col gap-4;
+  }
+  .connection-changes-group {
+    @apply flex flex-col gap-2;
+  }
+  .connection-skip-head,
+  .connection-changes-further {
+    @apply flex min-h-6 flex-row items-center justify-between gap-3;
+  }
+  .connection-skip-list > li {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 48px;
+  }
+  .connection-changes-dialog .ui-modal-body .connection-changes-label {
+    @apply text-label-xs;
+  }
+  .connection-changes-list {
+    @apply overflow-hidden rounded-xl bg-raised;
+  }
+  .connection-changes-all {
+    @apply m-0 min-h-6 flex-row;
+  }
+  .connection-change {
+    @apply m-0 flex min-h-12 flex-row items-center gap-3 px-3 py-2;
+  }
+  .connection-changes-list > li + li {
+    @apply border-t border-line;
+  }
+  .connection-change input {
+    @apply h-4 w-4 shrink-0;
+  }
+  .connection-change-text {
+    @apply min-w-0 flex-1;
+  }
+  .connection-change-text strong {
+    @apply text-label-sm text-foreground;
+  }
+  .connection-change-text span {
+    @apply text-body-xs text-secondary;
+  }
+  .connection-changes-effects {
+    @apply flex flex-col gap-1 text-body-xs text-foreground;
   }
 }
 .settings-content {

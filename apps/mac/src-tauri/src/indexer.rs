@@ -551,6 +551,50 @@ pub(crate) fn instruction_allowed(
 pub fn manifest_hash(files: &Value) -> String {
     db::digest(files.to_string().as_bytes())
 }
+/// The hash of what a local copy of a `kind` item holds when it has these
+/// shared files: for a skill, all but the operating-system metadata, which
+/// its walk never finds and installs skip.
+pub fn local_manifest_hash(kind: &str, files: &Value) -> String {
+    if kind == "skill" {
+        manifest_hash(&crate::packages::skill_files(files))
+    } else {
+        manifest_hash(files)
+    }
+}
+/// Whether a local copy whose files hash to `hash` is unchanged since
+/// `recorded` noted it. A skill's copy that has every file of its shared
+/// revision's `base` files but their operating-system metadata has nothing to
+/// share either, whatever an older app noted with the metadata it walked, if
+/// the item `rests` on that revision. Only such a copy calls `rests`.
+pub fn unchanged_since(
+    kind: &str,
+    hash: &str,
+    recorded: &str,
+    base: &Value,
+    rests: impl FnOnce() -> Result<bool>,
+) -> Result<bool> {
+    Ok(
+        hash == recorded
+            || (kind == "skill" && hash == local_manifest_hash(kind, base) && rests()?),
+    )
+}
+/// Whether item `id` rests on its binding's `base`: a revision the team
+/// shared, the latest this Mac knows, with no change of the item queued or
+/// held. Otherwise a copy that matches `base` can undo a change this Mac
+/// captured since, such as an upload the team published that no pull has
+/// installed yet, and is a change of its own.
+fn rests_on(db: &rusqlite::Connection, id: &str, base: &Value, pending: bool) -> Result<bool> {
+    let revision = base["revision"].as_i64().unwrap_or(0);
+    if pending || revision == 0 {
+        return Ok(false);
+    }
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM resources WHERE id=? AND json_extract(value,'$.revision')=?)",
+        params![id, revision],
+        |row| row.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
 pub fn queue(db: &rusqlite::Connection, project: &str, path: &str, value: &Value) -> Result<()> {
     crate::projects::require_sharing(db, project, crate::projects::queued_kind(path, value))?;
     db.execute(
@@ -955,16 +999,24 @@ fn collect_with_session(
         }
         return db::upsert(db, "local_resources", &id, project_id, &entry);
     }
-    // An item its author keeps as Only me reaches the team only when they share it.
-    if b["base"]["revision"].as_u64().unwrap_or(0) == 0
-        && crate::private_cloud::kept_only_me(db, &id)?
-        && !crate::private_cloud::team_has(
-            db,
-            project,
-            &json!({"resourceId":id,"kind":kind,"source":source}),
-        )?
-    {
-        return Ok(());
+    // An item its author keeps as Only me reaches the team only when they share
+    // it. A teammate's item at its path gives the file that item's ID, so the
+    // ID the file's own path gives counts too. A skill delivered here stays
+    // Only me under either ID.
+    if b["base"]["revision"].as_u64().unwrap_or(0) == 0 {
+        let folders: &[PathBuf] = if kind == "skill" { &paths } else { &[] };
+        let own = crate::sources::resource_id(project, kind, logical)?;
+        for item in std::iter::once(id.as_str()).chain((own != id).then_some(own.as_str())) {
+            if crate::private_cloud::kept_only_me(db, item, folders)?
+                && !crate::private_cloud::team_has(
+                    db,
+                    project,
+                    &json!({"resourceId":item,"kind":kind,"source":source}),
+                )?
+            {
+                return Ok(());
+            }
+        }
     }
     let content = match session {
         Some(ScannedSession::Snapshot(content)) => Some(content),
@@ -1021,12 +1073,12 @@ fn collect_with_session(
                     .as_u64()
                     .zip(existing["revision"].as_u64())
                     .is_some_and(|(base, current)| base < current)
-                && manifest_hash(&json!(files)) == manifest_hash(&b["base"]["files"])
+                && manifest_hash(&json!(files)) == local_manifest_hash(kind, &b["base"]["files"])
             {
                 return Ok(());
             }
             if !files.is_empty()
-                && manifest_hash(&json!(files)) != manifest_hash(&existing["files"])
+                && manifest_hash(&json!(files)) != local_manifest_hash(kind, &existing["files"])
             {
                 if let Some(content) = content {
                     content.persist()?;
@@ -1097,7 +1149,9 @@ fn collect_with_session(
         .and_then(|index| b["guards"][index].as_str())
         .or_else(|| b["lastSeenHash"].as_str())
         .unwrap_or("");
-    let changed = hash != last;
+    let changed = !unchanged_since(kind, &hash, last, &b["base"]["files"], || {
+        rests_on(db, &id, &b["base"], pending)
+    })?;
     if b["paths"].is_null() {
         b["paths"] = json!(&paths);
         b["base"] = json!({"resourceId":id,"revision":0,"files":[],"kind":kind,"source":source,"logicalPath":logical,"title":title,"owner":db::get(db,"user")?,"projectId":project_id,"deleted":false});
@@ -1210,7 +1264,7 @@ pub(crate) fn may_share_automatically(
         .into_iter()
         .next()
         .unwrap_or(Value::Null);
-    if crate::private_cloud::kept_only_me(db, id)?
+    if crate::private_cloud::kept_only_me(db, id, &[])?
         && !crate::private_cloud::team_has(
             db,
             project,
@@ -2715,28 +2769,41 @@ fn scan_source(
                     b["mirrorReview"] = json!(false);
                     db::upsert(db, "bindings", &id, project_id, &b)?;
                 }
-                let changed = copies
-                    .iter()
-                    .filter(|(path, files)| {
-                        let guard = b["paths"]
-                            .as_array()
-                            .and_then(|mapped| {
-                                mapped.iter().position(|p| p.as_str() == path.to_str())
-                            })
-                            .and_then(|index| b["guards"][index].as_str())
-                            .or_else(|| b["lastSeenHash"].as_str());
-                        guard.is_some_and(|h| manifest_hash(files) != h)
-                    })
-                    .collect::<Vec<_>>();
-                let selected_index = changed
+                let unchanged = |files: &Value, noted: &str| {
+                    unchanged_since(
+                        "skill",
+                        &manifest_hash(files),
+                        noted,
+                        &base["files"],
+                        || rests_on(db, &id, &base, pending),
+                    )
+                };
+                let mut changed = Vec::new();
+                for copy in &copies {
+                    let (path, files) = copy;
+                    let guard = b["paths"]
+                        .as_array()
+                        .and_then(|mapped| mapped.iter().position(|p| p.as_str() == path.to_str()))
+                        .and_then(|index| b["guards"][index].as_str())
+                        .or_else(|| b["lastSeenHash"].as_str());
+                    if let Some(guard) = guard {
+                        if !unchanged(files, guard)? {
+                            changed.push(copy);
+                        }
+                    }
+                }
+                let mut selected_index = changed
                     .first()
-                    .and_then(|(path, _)| copies.iter().position(|(p, _)| p == path))
-                    .or_else(|| {
-                        copies
-                            .iter()
-                            .position(|(_, files)| b["lastSeenHash"] == manifest_hash(files))
-                    })
-                    .unwrap_or(0);
+                    .and_then(|(path, _)| copies.iter().position(|(p, _)| p == path));
+                if let (None, Some(last)) = (selected_index, b["lastSeenHash"].as_str()) {
+                    for (index, (_, files)) in copies.iter().enumerate() {
+                        if unchanged(files, last)? {
+                            selected_index = Some(index);
+                            break;
+                        }
+                    }
+                }
+                let selected_index = selected_index.unwrap_or(0);
                 let selected = copies[selected_index].0.clone();
                 let selected_files = copies[selected_index]
                     .1
@@ -3558,7 +3625,7 @@ fn scan_source(
                     let mut next = b.clone();
                     if crate::sync::live_hash(&b, kind, &root)?
                         .iter()
-                        .any(|h| h != &manifest_hash(&base["files"]))
+                        .any(|h| h != &local_manifest_hash(kind, &base["files"]))
                     {
                         next["installationState"] = json!("locally_modified");
                         db::upsert(

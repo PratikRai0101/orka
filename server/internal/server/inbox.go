@@ -30,6 +30,7 @@ const (
 	inboxAgentCodex   = "codex"
 	inboxAgentCursor  = "cursor"
 	inboxAgentGrok    = "grok"
+	inboxAgentLimit   = 48
 	inboxAgentPattern = `^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$`
 )
 
@@ -56,25 +57,30 @@ type inboxAccess struct {
 	projects              []string
 	details               bool
 	threads               bool
+	images                bool
 	showSourceAgent       bool
 	extendedAgentIdentity bool
+	agentAssignment       bool
+	connectionID          string
 }
 
 type inboxMessageInput struct {
-	ID        string          `json:"id"`
-	ProjectID *string         `json:"projectId"`
-	Title     string          `json:"title"`
-	Body      string          `json:"body"`
-	Audience  *string         `json:"audience"`
-	Author    string          `json:"author"`
-	Metadata  json.RawMessage `json:"metadata"`
+	ID        string            `json:"id"`
+	ProjectID *string           `json:"projectId"`
+	Title     string            `json:"title"`
+	Body      string            `json:"body"`
+	Audience  *string           `json:"audience"`
+	Author    string            `json:"author"`
+	Metadata  json.RawMessage   `json:"metadata"`
+	Images    []inboxImageInput `json:"images"`
 	agent     inboxAgentAttribution
 }
 
 type inboxActionInput struct {
-	ID               string `json:"id"`
-	Action           string `json:"action"`
-	ExpectedRevision int64  `json:"expectedRevision"`
+	ID                string  `json:"id"`
+	Action            string  `json:"action"`
+	ExpectedRevision  int64   `json:"expectedRevision"`
+	AgentConnectionID *string `json:"agentConnectionId"`
 }
 
 func inboxRouteID(path string) (id string, replies, ok bool) {
@@ -87,6 +93,9 @@ func inboxRouteID(path string) (id string, replies, ok bool) {
 }
 
 func inboxDashboardRoute(method, path string) bool {
+	if _, _, image := inboxImageRouteID(path); image {
+		return method == http.MethodGet
+	}
 	_, _, route := inboxRouteID(path)
 	return route && (method == http.MethodGet || method == http.MethodPost)
 }
@@ -108,8 +117,10 @@ func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user stri
 	query := r.URL.Query()
 	access := inboxAccess{
 		user: user, personal: true, details: query.Get("details") == "1", threads: query.Get("threads") == "1",
+		images:                query.Get("images") == "1",
 		showSourceAgent:       query.Get("agent") == "1",
 		extendedAgentIdentity: query.Get("agentIdentity") == "1",
+		agentAssignment:       query.Get("agentAssignment") == "1",
 	}
 	ctx := r.Context()
 	switch r.Method {
@@ -119,14 +130,21 @@ func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user stri
 				return access.replies(q, id, query.Get("cursor"))
 			}
 			if id != "" {
-				return access.message(q, id)
+				return a.readInboxMessage(q, access, id, access.agentAssignment)
 			}
-			return access.list(q, query.Get("status"), query.Get("cursor"))
+			return access.list(q, query.Get("status"), query.Get("cursor"), nil)
 		})
 		return result, false, err
 	case http.MethodPost:
-		raw, err := readBytes(w, r, 65_536)
+		limit := int64(65_536)
+		if id == "" || replies {
+			limit = inboxWriteRequestBytes
+		}
+		raw, err := readBytes(w, r, limit)
 		if err != nil {
+			if limit == inboxWriteRequestBytes {
+				err = inboxImageRequestError(err)
+			}
 			return nil, false, err
 		}
 		if replies {
@@ -151,7 +169,7 @@ func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user stri
 		if err != nil {
 			return nil, false, err
 		}
-		result, err := a.Store.transaction(ctx, func(q *Queries) any { return access.update(q, input) })
+		result, err := a.updateInboxMessage(ctx, access, input)
 		return result, false, err
 	default:
 		w.Header().Set("Allow", "GET, POST")
@@ -266,9 +284,15 @@ func parseInboxAction(raw []byte, routeID string) (inboxActionInput, error) {
 		input.ID = routeID
 	}
 	input.ID = strings.ToLower(input.ID)
-	if !validUUID(input.ID) || routeID != "" && input.ID != routeID || input.ExpectedRevision < 1 ||
-		!includes([]string{"claim", "release", "complete"}, input.Action) {
+	if !validUUID(input.ID) || routeID != "" && input.ID != routeID || input.ExpectedRevision < 1 {
 		return input, bad("Choose a message, current revision, and valid inbox action")
+	}
+	if input.Action == "assign" {
+		if input.AgentConnectionID == nil || !validUUID(*input.AgentConnectionID) {
+			return input, bad("Choose a connected agent")
+		}
+	} else if input.AgentConnectionID != nil || !includes([]string{"claim", "release", "complete"}, input.Action) {
+		return input, bad("Choose a valid inbox action")
 	}
 	return input, nil
 }
@@ -284,8 +308,7 @@ const inboxVisibility = `((i.project_id is null and $3 and i.author_id=$1)
 
 const inboxColumns = `i.id,i.project_id as "projectId",project.name as "projectName",i.title,left(i.body,160) as preview,
 	i.created_at as "createdAt",i.status,i.revision,coalesce(author.display_name,'Orka member') as "authorName",
-	case when i.claimed_by is not null then coalesce(claimant.display_name,'Orka member') end as "claimedByName",
-	coalesce(i.claimed_by=$1,false) as "claimedByYou"`
+	case when i.claimed_by is not null then coalesce(claimant.display_name,'Orka member') end as "claimedByName"`
 
 const inboxActivityAt = "coalesce(i.last_reply_at,i.created_at)"
 
@@ -301,6 +324,11 @@ func (access inboxAccess) columns() string {
 	}
 	if access.threads {
 		columns += `,i.reply_count as "replyCount",` + inboxActivityAt + ` as "lastActivityAt"`
+	}
+	if access.agentAssignment {
+		columns += `,coalesce(i.claimed_by=$1,false) as "claimedByYou",i.assigned_agent_id,i.assigned_agent_name as "assignedAgentName"`
+	} else {
+		columns += `,(coalesce(i.claimed_by=$1,false) and i.assigned_agent_id is null) as "claimedByYou"`
 	}
 	return columns + access.agentColumns("i")
 }
@@ -360,7 +388,7 @@ func inboxPage(rows []Object) ([]Object, any) {
 	return rows, next
 }
 
-func (access inboxAccess) list(q *Queries, status, cursor string) Object {
+func (access inboxAccess) list(q *Queries, status, cursor string, assignedAgent *string) Object {
 	if !q.Require(status == "" || includes([]string{"open", "claimed", "done"}, status), 400, "Invalid inbox status") {
 		return nil
 	}
@@ -372,7 +400,11 @@ func (access inboxAccess) list(q *Queries, status, cursor string) Object {
 	rows, next := inboxPage(q.Rows(`select `+access.columns()+inboxCursorColumn(order)+inboxRows+`
 		where `+inboxVisibility+` and ($4='' or i.status=$4)
 		and ($5::timestamptz is null or (`+order+`,i.id)<($5,$6::uuid))
-		order by `+order+` desc,i.id desc limit $7`, access.user, access.projects, access.personal, status, at, id, inboxPageSize+1))
+		and ($8::uuid is null or i.assigned_agent_id=$8)
+		order by `+order+` desc,i.id desc limit $7`, access.user, access.projects, access.personal, status, at, id, inboxPageSize+1, assignedAgent))
+	for _, row := range rows {
+		access.showInboxAssignment(row)
+	}
 	projects := q.Rows("select p.id,p.name"+inboxProjects+" order by p.name,p.id", access.user, access.projects)
 	result := Object{"items": rows, "nextCursor": next, "projects": projects, "privateAvailable": access.personal}
 	if access.details {
@@ -381,16 +413,24 @@ func (access inboxAccess) list(q *Queries, status, cursor string) Object {
 	if access.threads {
 		result["threadsSupported"] = true
 	}
+	if access.images {
+		result["imagesSupported"] = true
+	}
 	return result
 }
 
 func (access inboxAccess) message(q *Queries, id string) Object {
 	columns := access.columns() + ",i.body"
+	if access.images {
+		columns += inboxImageMessage.columns("i.id")
+	}
 	if access.details {
 		columns += ",i.metadata::text as metadata"
 	}
 	row := q.One("select "+columns+inboxRows+" where i.id=$4 and "+inboxVisibility, access.user, access.projects, access.personal, id)
 	omitUnknownInboxSourceAgent(row)
+	omitEmptyInboxImages(row)
+	access.showInboxAssignment(row)
 	if !q.Require(row != nil, 404, "Inbox message unavailable") || !access.details {
 		return row
 	}
@@ -416,6 +456,10 @@ func (access inboxAccess) lockProject(q *Queries, project *string) bool {
 }
 
 func (a *API) sendInboxMessage(ctx context.Context, access inboxAccess, input inboxMessageInput) (any, error) {
+	if err := validateInboxImages(input.Images); err != nil {
+		return nil, err
+	}
+	access.images = access.images || len(input.Images) > 0
 	result, err := a.Store.transaction(ctx, func(q *Queries) any { return access.send(q, input) })
 	var pgError *pgconn.PgError
 	if errors.As(err, &pgError) {
@@ -435,15 +479,21 @@ func (access inboxAccess) send(q *Queries, input inboxMessageInput) Object {
 	row := q.One(`insert into orka.inbox_messages (id,request_id,author_id,project_id,title,body,author_label,metadata,source_agent,source_agent_identity,source_agent_from_connection)
 		values ($1,$2,$3,$4,$5,$6,nullif($7,''),$8::json,nullif($9,''),nullif($10,''),$11) on conflict (author_id,request_id) do nothing returning id`,
 		newID(), input.ID, access.user, input.ProjectID, input.Title, input.Body, input.Author, string(input.Metadata), legacyAgent, extendedAgent, input.agent.fromConnection)
-	if row == nil && q.Err() == nil {
+	created := row != nil
+	const conflict = "This inbox request ID was already used for a different message"
+	if !created && q.Err() == nil {
 		// Retries keep the original provenance, even if the retry uses another transport.
 		row = q.One(`select id from orka.inbox_messages where author_id=$1 and request_id=$2
 			and project_id is not distinct from $3 and title=$4 and body=$5
 			and author_label is not distinct from nullif($6,'') and metadata::jsonb=$7::jsonb`,
 			access.user, input.ID, input.ProjectID, input.Title, input.Body, input.Author, string(input.Metadata))
-		q.Require(row != nil, 409, "This inbox request ID was already used for a different message")
+		q.Require(row != nil, http.StatusConflict, conflict)
 	}
-	return access.message(q, text(row["id"]))
+	id := text(row["id"])
+	if q.Err() != nil || !inboxImageMessage.save(q, id, created, input.Images, conflict) {
+		return nil
+	}
+	return access.message(q, id)
 }
 
 func (access inboxAccess) update(q *Queries, input inboxActionInput) Object {
@@ -451,11 +501,7 @@ func (access inboxAccess) update(q *Queries, input inboxActionInput) Object {
 	if q.Err() != nil {
 		return nil
 	}
-	var project *string
-	if id := text(row["projectId"]); id != "" {
-		project = &id
-	}
-	if !access.lockProject(q, project) {
+	if !access.lockProject(q, inboxMessageProject(row)) {
 		return nil
 	}
 	changed := q.Exec(`update orka.inbox_messages
@@ -463,8 +509,9 @@ func (access inboxAccess) update(q *Queries, input inboxActionInput) Object {
 		claimed_by=case $3 when 'release' then null else $4::uuid end,
 		revision=revision+1
 		where id=$1 and revision=$2
-		and (($3='claim' and status='open') or ($3 in ('release','complete') and status='claimed' and claimed_by=$4))`,
-		input.ID, input.ExpectedRevision, input.Action, access.user)
+		and (($3='claim' and status='open') or ($3 in ('release','complete') and status='claimed' and claimed_by=$4
+			and (assigned_agent_id is null or ($5='' and $6) or assigned_agent_id=nullif($5,'')::uuid)))`,
+		input.ID, input.ExpectedRevision, input.Action, access.user, access.connectionID, access.agentAssignment)
 	if !q.Require(changed == 1, 409, "This handoff changed. Refresh the inbox and try again.") {
 		return nil
 	}

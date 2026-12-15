@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { PluginUpdateStatus } from "../../apps/mac/src/components/settings/settings-plugin-updates.js";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
+import { settled } from "./fixtures/preview-card.js";
 import { join } from "node:path";
 
 async function capture(page: Page, state: string) {
@@ -485,7 +486,7 @@ test("connections show reconnect instructions and refresh recorded approval", as
     "Connection checked. Reconnect required",
   );
   await expect(
-    panel.getByText(/Review requests from local connectors here\./),
+    panel.getByText(/Approve requests from the local connector here\./),
   ).toBeVisible();
   await page.screenshot({
     path: info.outputPath("desktop-reconnect.png"),
@@ -1933,6 +1934,7 @@ test("long connector identities scroll inside consent without moving its actions
   await expect(
     dialog.getByRole("heading", { name: /^Connect Fixture Assistant/ }),
   ).toBeVisible();
+  await settled(dialog);
   const footer = await dialog.locator("footer").boundingBox();
   await dialog.locator(".connector-consent-note").scrollIntoViewIfNeeded();
   expect(await dialog.locator("footer").boundingBox()).toEqual(footer);
@@ -2390,3 +2392,282 @@ for (const viewport of [
     ).toBeEnabled();
   });
 }
+
+const hostedConnections = [
+  {
+    id: "connection-1",
+    clientName: "Claude Code",
+    expiresAt: "2026-12-02T12:00:00Z",
+    lastUsedAt: "2026-11-19T12:00:00Z",
+    expired: false,
+  },
+  {
+    id: "connection-2",
+    clientName: "Codex",
+    expiresAt: "2026-10-01T12:00:00Z",
+    lastUsedAt: null,
+    expired: true,
+  },
+];
+const hostedPlugins = pluginReport(
+  {
+    host: "codex",
+    status: "up_to_date",
+    installedVersion: "0.3.3",
+    transport: "hosted",
+  },
+  {
+    host: "claude",
+    status: "up_to_date",
+    installedVersion: "0.3.3",
+    transport: "hosted",
+  },
+  {
+    host: "opencode",
+    status: "up_to_date",
+    installedVersion: "0.3.3",
+    transport: "local",
+  },
+);
+const hostedCard = (page: Page) =>
+  page.getByRole("region", {
+    name: "Hosted connections for morgan@example.com",
+    exact: true,
+  });
+const openConnections = async (
+  page: Page,
+  options: Parameters<typeof settingsFixture>[1],
+) => {
+  const settings = await settingsFixture(page, {
+    noProjects: true,
+    ...options,
+  });
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  return page.locator('.settings-panel[data-section="connections"]');
+};
+
+test.describe("Hosted MCP", () => {
+  test.use({ locale: "en-US", timezoneId: "UTC" });
+
+  test("Connections shows how each assistant connects and the account's hosted connections", async ({
+    page,
+  }) => {
+    const panel = await openConnections(page, {
+      pluginUpdates: { status: hostedPlugins },
+      hostedConnections: {
+        connections: hostedConnections,
+        projectsWithHostedMcpOff: ["Research"],
+      },
+    });
+    const plugins = panel.getByRole("region", {
+      name: "Orka plugin",
+      exact: true,
+    });
+    for (const mode of [
+      "Hosted MCP · Sign in with codex mcp login orka",
+      "Hosted MCP · Sign in with /mcp",
+      "Local connector · Approve its request here",
+    ])
+      await expect(
+        plugins.locator(".connector-plugin-mode", { hasText: mode }),
+      ).toHaveText(mode);
+    await expect(
+      plugins.locator("code", { hasText: "codex mcp login orka" }),
+    ).toHaveCSS("font-family", /IBM Plex Mono/);
+    const hosted = hostedCard(page);
+    await expect(hosted.getByRole("listitem")).toHaveText([
+      "Claude CodeLast used Nov 19, 2026 · Expires Dec 2, 2026",
+      "CodexNever used · Expired Oct 1, 2026",
+    ]);
+    await expect(hosted).toContainText(
+      "Hosted MCP is off for a project you own: Research. Assistants can’t use it until you turn it on from Manage.",
+    );
+    await capture(page, "hosted-connections");
+    expect(
+      (
+        await new AxeBuilder({ page })
+          .include('.settings-panel[data-section="connections"]')
+          .analyze()
+      ).violations,
+    ).toEqual([]);
+
+    await hosted.getByRole("button", { name: "Manage" }).click();
+    expect(
+      (await settingsCalls(page)).filter(
+        ({ command, args }) =>
+          command === "open_web_link" ||
+          (command === "settings_command" &&
+            args.action === "hosted-connections"),
+      ),
+    ).toEqual([
+      {
+        command: "settings_command",
+        args: {
+          action: "hosted-connections",
+          context: { user: "owner", service: "https://test.orka" },
+        },
+      },
+      {
+        command: "open_web_link",
+        args: { url: "https://dashboard.test.orka/connections" },
+      },
+    ]);
+    await page.evaluate(() => {
+      const internals = (window as any).__TAURI_INTERNALS__;
+      const invoke = internals.invoke;
+      internals.invoke = async (command: string, args: unknown) => {
+        if (command === "open_web_link")
+          throw new Error("Cannot open your browser");
+        return invoke(command, args);
+      };
+    });
+    await hosted.getByRole("button", { name: "Manage" }).click();
+    await expect(hosted.getByRole("alert")).toHaveText(
+      "Couldn’t open your browser. Open https://dashboard.test.orka/connections to manage hosted connections.",
+    );
+  });
+
+  test("a service without Hosted MCP shows the local connector and no hosted connections", async ({
+    page,
+  }) => {
+    const panel = await openConnections(page, {
+      pluginUpdates: {
+        status: pluginReport(
+          {
+            host: "codex",
+            status: "up_to_date",
+            installedVersion: "0.3.3",
+            transport: "local",
+          },
+          {
+            host: "claude",
+            status: "up_to_date",
+            installedVersion: "0.3.3",
+            transport: "local",
+          },
+        ),
+      },
+    });
+    await expect(
+      panel.locator(".connector-plugin-mode", {
+        hasText: "Local connector · Approve its request here",
+      }),
+    ).toHaveCount(2);
+    await expect(
+      panel.getByRole("heading", { name: "Connect or reconnect" }),
+    ).toBeVisible();
+    await expect(panel.getByText(/^Hosted connections/)).toHaveCount(0);
+    expect(
+      (await settingsCalls(page)).filter(
+        ({ command, args }) =>
+          command === "settings_command" &&
+          args.action === "hosted-connections",
+      ),
+    ).toEqual([]);
+    await capture(page, "local-connector");
+  });
+
+  test("an account without hosted connections says so", async ({ page }) => {
+    await openConnections(page, {
+      pluginUpdates: { status: hostedPlugins },
+      hostedConnections: {},
+    });
+    const hosted = hostedCard(page);
+    await expect(hosted).toContainText("No assistants have signed in yet.");
+    await expect(hosted.getByRole("listitem")).toHaveCount(0);
+    await expect(hosted.getByRole("button", { name: "Manage" })).toBeVisible();
+    await capture(page, "hosted-connections-empty");
+  });
+
+  test("hosted connections load in place and a failed check can be retried", async ({
+    page,
+  }) => {
+    await openConnections(page, {
+      pluginUpdates: { status: hostedPlugins },
+      hostedConnections: {
+        connections: hostedConnections,
+        error: "503: Hosted MCP is temporarily unavailable",
+        defer: true,
+      },
+    });
+    const hosted = hostedCard(page);
+    await expect(hosted.locator(".loading-region")).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "Checking hosted connections…" }),
+    ).toHaveCount(1);
+    await expect(hosted.getByRole("button", { name: "Manage" })).toHaveCount(0);
+    await capture(page, "hosted-connections-loading");
+    await page.evaluate(() =>
+      (window as any).settingsControls.finishHostedConnections(),
+    );
+    await expect(hosted.getByRole("alert")).toHaveText(
+      "Couldn’t check hosted connections: Hosted MCP is temporarily unavailable. Retry",
+    );
+    await capture(page, "hosted-connections-error");
+    await hosted.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(hosted.getByRole("listitem")).toHaveCount(2);
+    await expect(hosted.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("an update that moves assistants to Hosted MCP tells people to sign in once", async ({
+    page,
+  }) => {
+    const panel = await openConnections(page, {
+      pluginUpdates: {
+        status: pluginReport(
+          {
+            host: "codex",
+            status: "update_available",
+            installedVersion: "0.3.2",
+            transport: "hosted",
+          },
+          {
+            host: "claude",
+            status: "update_available",
+            installedVersion: "0.3.2",
+            transport: "hosted",
+          },
+        ),
+        results: [
+          pluginReport(
+            {
+              host: "codex",
+              status: "updated",
+              installedVersion: "0.3.3",
+              transport: "hosted",
+              transportChanged: true,
+            },
+            {
+              host: "claude",
+              status: "updated",
+              installedVersion: "0.3.3",
+              transport: "hosted",
+              transportChanged: true,
+            },
+          ),
+        ],
+      },
+    });
+    const plugins = panel.getByRole("region", {
+      name: "Orka plugin",
+      exact: true,
+    });
+    await expect(plugins.locator(".connector-plugin-mode")).toHaveCount(0);
+    await plugins.getByRole("button", { name: "Update Orka Plugin" }).click();
+    await expect(plugins).toContainText(
+      "Codex and Claude Code now connect to Orka directly. Sign in once from each. Choose the projects they can use. Actions that only work on this Mac stay in the Orka app.",
+    );
+    await expect(plugins.locator(".connector-plugin-mode")).toHaveText([
+      "Hosted MCP · Sign in with codex mcp login orka",
+      "Hosted MCP · Sign in with /mcp",
+    ]);
+    await capture(page, "transport-switched");
+  });
+});

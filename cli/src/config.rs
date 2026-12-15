@@ -11,7 +11,7 @@ use std::{
 };
 
 /// The managed service, as the desktop app's account settings use it.
-pub const DEFAULT_SERVER: &str = "https://api.tryorka.ai";
+pub const DEFAULT_SERVER: &str = "https://api.thencee.com";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -169,6 +169,19 @@ pub fn server(raw: &str) -> Result<String> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
+/// Whether `server` is Orka Cloud, at its address or its former one, as the
+/// desktop app's `db::is_managed_origin` decides. Sign-ins and checkouts saved
+/// on the former address keep it.
+pub fn is_cloud(server: &str) -> bool {
+    matches!(server, DEFAULT_SERVER | "https://api.tryorka.ai")
+}
+
+/// Whether two servers are one service: the same address, or Orka Cloud at
+/// either of its addresses.
+pub fn same_service(left: &str, right: &str) -> bool {
+    left == right || (is_cloud(left) && is_cloud(right))
+}
+
 /// One checkout bound to a project.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -267,11 +280,22 @@ mod tests {
     }
 
     #[test]
+    fn orka_cloud_is_one_service_at_either_address() {
+        const FORMER: &str = "https://api.tryorka.ai";
+        const OTHER: &str = "https://orka.example.com";
+        assert!(is_cloud(DEFAULT_SERVER) && is_cloud(FORMER));
+        assert!(!is_cloud(OTHER) && !is_cloud("https://app.thencee.com"));
+        assert!(same_service(FORMER, DEFAULT_SERVER));
+        assert!(same_service(OTHER, OTHER));
+        assert!(!same_service(OTHER, DEFAULT_SERVER) && !same_service(FORMER, OTHER));
+    }
+
+    #[test]
     fn bad_servers_are_repeated_only_without_secrets() {
         const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
         assert_eq!(
             server("api.tryorka.ai").unwrap_err().message,
-            "api.tryorka.ai isn't a valid server address. Use an https:// address, such as https://api.tryorka.ai."
+            "api.tryorka.ai isn't a valid server address. Use an https:// address, such as https://api.thencee.com."
         );
         for bad in [
             "https://user:secret@example.com".to_owned(),
@@ -282,7 +306,7 @@ mod tests {
             let message = server(&bad).unwrap_err().message;
             assert_eq!(
                 message,
-                "That isn't a valid server address. Use an https:// address, such as https://api.tryorka.ai.",
+                "That isn't a valid server address. Use an https:// address, such as https://api.thencee.com.",
                 "{bad}"
             );
         }

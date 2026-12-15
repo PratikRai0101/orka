@@ -1,6 +1,6 @@
 # Orka Cloud Skills (Hosted MCP)
 
-Remote-safe workflow skills for **Grok Bot**, **Claude**, **Codex**, and any Streamable HTTP MCP client connected to Orka Hosted MCP (`https://api.tryorka.ai/mcp/hosted` or `https://mcp.tryorka.ai/mcp`).
+Remote-safe workflow skills for **Grok Bot**, **Claude**, **Codex**, and any Streamable HTTP MCP client connected to Orka Hosted MCP (`https://api.thencee.com/mcp/hosted` or `https://mcp.thencee.com/mcp`).
 
 Unlike the Mac desktop plugin in `plugins/orka`, these skills require **no running Mac or Orka desktop app** and never call desktop-local tools (`get_connection_status`, `install_skill`, `share_selected`, or local sync tools).
 

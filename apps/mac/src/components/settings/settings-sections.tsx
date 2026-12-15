@@ -9,7 +9,7 @@ import {
   UnplugIcon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { invoke } from "../platform/product-command.js";
 import { fileManagerAction } from "../platform/file-manager.js";
 import {
@@ -30,7 +30,7 @@ import {
   sourceMergeTarget,
 } from "../projects/project-sources.js";
 import { SourceSyncButton } from "../projects/source-sync-button.js";
-import { useSettingsQuery } from "./use-settings-query.js";
+import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 import { useToastNotice } from "../ui/toasts.js";
 import { CodexTrustNotices } from "./codex-trust-notices.js";
 
@@ -131,7 +131,7 @@ export function SettingsFolder({
   const user = state.user,
     service = state.config?.apiUrl;
   const notice = useToastNotice();
-  const loadCapabilities = useCallback(async () => {
+  const { data } = useWorkspaceQuery(["source-capabilities"], async () => {
     const capabilities = await invoke<{
       sourcesRemoval?: number;
       sourcesMerge?: number;
@@ -141,8 +141,7 @@ export function SettingsFolder({
       context: { user, service },
     });
     return { user, service, capabilities };
-  }, [user, service]);
-  const { data } = useSettingsQuery(loadCapabilities);
+  });
   const ownerCapabilities =
     project.role === "owner" && data?.user === user && data?.service === service
       ? data?.capabilities

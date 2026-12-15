@@ -20,6 +20,17 @@ runs:
         echo "Dir::Cache::Archives \"$HOME/.cache/apt-archives\";" | sudo tee /etc/apt/apt.conf.d/99orka-archives >/dev/null
         echo 'APT::Keep-Downloaded-Packages "true";' | sudo tee -a /etc/apt/apt.conf.d/99orka-archives >/dev/null
         sudo rm -f /etc/apt/apt.conf.d/docker-clean
+    # The browser's packages come from Ubuntu's archive. The runner image also
+    # lists Microsoft's package repository, which sometimes refuses runners
+    # with 403, and then apt-get update fails the whole install.
+    - name: Use only Ubuntu's package archive
+      shell: bash
+      run: |
+        for source in /etc/apt/sources.list.d/*; do
+          if [[ -f "$source" ]] && grep -q packages.microsoft.com "$source"; then
+            sudo rm -f "$source"
+          fi
+        done
     - name: Restore the system packages
       id: packages
       uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5

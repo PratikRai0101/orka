@@ -15,11 +15,11 @@
 - [ ] Make the complete corresponding source for every distributed GPLv3 binary, including alpha builds, available using the exact release revision and its build scripts.
 - [ ] Collect and distribute upstream license notices and applicable corresponding-source information for the dependencies actually shipped.
 
-## Desktop session storage update
+## Desktop data updates
 
 - [ ] Upgrade a disposable profile populated by the released desktop. Confirm preserved catalog reads, pending work, and approved snapshot bytes after upgrade.
 - [ ] Run the [session snapshot cleanup](desktop-updates.md#reclaiming-old-session-snapshots) on the upgraded fixture. Verify the dry-run counts, the applied removals, readable pinned bytes, and a repeat apply with zero removals.
-- [ ] Confirm the packaged candidate advertises data epoch 5 and the updater declines an epoch 4 local restore. Use another epoch 5 build for signed local restore acceptance.
+- [ ] Confirm the packaged candidate advertises the data epoch in `apps/mac/recovery/data-epoch`, 6 since 0.3.37, and the updater declines a local restore to an earlier epoch. Use another build of the same epoch for signed local restore acceptance.
 
 ## Stable binary release
 
