@@ -85,7 +85,7 @@ pub fn menu_bar_resize(window: tauri::WebviewWindow, height: f64) -> db::Result<
         .map_err(|error| error.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn menu_bar_snapshot() -> db::Result<Value> {
     let db = db::open()?;
     let running = db::daemon_running()?;

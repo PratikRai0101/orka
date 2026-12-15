@@ -17,6 +17,21 @@ fn assert_user(job: &Value, project: &str, reason: &str) {
 }
 
 #[test]
+fn daemon_status_distinguishes_another_probe_from_the_worker() {
+    let _fixture = Fixture::new();
+    let other_probe = db::daemon_lock().unwrap();
+    fs2::FileExt::lock_shared(&other_probe).unwrap();
+    assert!(!db::daemon_running().unwrap());
+    drop(other_probe);
+
+    let worker = db::daemon_lock().unwrap();
+    fs2::FileExt::lock_exclusive(&worker).unwrap();
+    assert!(db::daemon_running().unwrap());
+    drop(worker);
+    assert!(!db::daemon_running().unwrap());
+}
+
+#[test]
 fn sync_now_queues_the_workspace_and_every_project_at_user_priority() {
     let f = Fixture::new();
     crate::commands::sync_now().unwrap();
