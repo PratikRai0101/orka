@@ -70,9 +70,9 @@ desktop resource_deleted
 desktop session_reader_viewed mode=conversation,transcript
 desktop session_launcher_opened
 desktop session_resume_started
-desktop session_resumed
+desktop session_resumed tool=claude,codex,pi,opencode,antigravity destination=desktop,terminal,warp,iterm2
 desktop session_fork_started
-desktop session_forked
+desktop session_forked tool=claude,codex,pi,opencode,antigravity destination=desktop,terminal,warp,iterm2
 desktop session_handoff_prepared
 desktop session_launch_failed
 desktop session_prompt_copied
@@ -115,7 +115,7 @@ desktop permissions_policy_saved
 desktop permissions_override_changed
 desktop permissions_migration_completed
 desktop conflict_viewed
-desktop conflict_resolved
+desktop conflict_resolved resource_kind=session,memory,skill,plan resolution=keep,override,copy
 desktop settings_viewed
 desktop settings_section_viewed section=account,devices,projects,updates,connections,sync,general,members,permissions,folder,sharing
 desktop settings_profile_saved

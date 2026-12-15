@@ -112,7 +112,11 @@ enum UsageSupport {
     Expanded,
     Catalogue,
     Onboarding,
+    Surfaces,
 }
+
+// Older catalogues list these signals without dimensions.
+const SURFACE_DIMENSIONS: [&str; 3] = ["conflict_resolved", "session_resumed", "session_forked"];
 
 const ONBOARDING_EVENTS: [&str; 7] = [
     "onboarding_step_shown",
@@ -132,6 +136,9 @@ impl UsageSupport {
             || value["desktopUsageAnalytics"] != 1
         {
             return Self::Disabled;
+        }
+        if value["desktopUsageEventSet"].as_u64().is_some_and(|set| set >= 5) {
+            return Self::Surfaces;
         }
         if value["desktopUsageEventSet"]
             .as_u64()
@@ -178,8 +185,77 @@ impl UsageSupport {
                 UsageEvent::Catalogue(signal)
                     if ONBOARDING_EVENTS.contains(&signal.0.split(':').next().unwrap_or_default())
             ),
-            Self::Onboarding => true,
+            Self::Onboarding | Self::Surfaces => true,
         }
+    }
+    fn translate(self, events: Vec<UsageEvent>) -> Vec<UsageEvent> {
+        events
+            .into_iter()
+            .map(|event| {
+                if self < Self::Surfaces {
+                    if let UsageEvent::Catalogue(signal) = &event {
+                        let name = signal.0.split(':').next().unwrap_or_default();
+                        if SURFACE_DIMENSIONS.contains(&name) {
+                            return UsageEvent::Catalogue(CatalogueSignal(name.to_owned()));
+                        }
+                    }
+                }
+                event
+            })
+            .filter_map(|event| {
+                if self < Self::Catalogue {
+                    legacy_event(event)
+                } else {
+                    Some(event)
+                }
+            })
+            .filter(|event| self.accepts(event))
+            .collect()
+    }
+
+
+    /// Rewrites a batch into what this service accepts.
+    fn translate(self, events: Vec<UsageEvent>) -> Vec<UsageEvent> {
+        events
+            .into_iter()
+            .filter_map(|event| {
+                let UsageEvent::Catalogue(signal) = event else {
+                    return Some(event);
+                };
+                let name = signal.0.split(':').next().unwrap_or_default();
+                let wire = if self < Self::Surfaces && SURFACE_DIMENSIONS.contains(&name) {
+                    name
+                } else {
+                    &signal.0
+                };
+                if self >= Self::Catalogue {
+                    return Some(UsageEvent::Catalogue(CatalogueSignal(wire.to_owned())));
+                }
+                Some(match wire {
+                    "project_home_viewed" | "project_list_viewed" => UsageEvent::Projects,
+                    "resource_list_viewed:session" => UsageEvent::Sessions,
+                    "resource_list_viewed:memory" => UsageEvent::Memories,
+                    "resource_list_viewed:plan" => UsageEvent::Plans,
+                    "resource_list_viewed:skill" => UsageEvent::Skills,
+                    "review_list_viewed" => UsageEvent::Reviews,
+                    "settings_section_viewed:members" | "member_list_viewed" => UsageEvent::Members,
+                    "settings_section_viewed:account" => UsageEvent::Settings,
+                    "project_logs_viewed" => UsageEvent::Logs,
+                    "env_list_viewed" => UsageEvent::Envs,
+                    "review_approved" | "review_rejected" => UsageEvent::ReviewDecided,
+                    "session_resumed" => UsageEvent::SessionResumed,
+                    "session_forked" => UsageEvent::SessionForked,
+                    value
+                        if value.starts_with("settings_")
+                            && (value.contains("_changed") || value.ends_with("_saved")) =>
+                    {
+                        UsageEvent::SettingsSaved
+                    }
+                    _ => return None,
+                })
+            })
+            .filter(|event| self.accepts(event))
+            .collect()
     }
 }
 
@@ -295,7 +371,7 @@ fn legacy_event(event: UsageEvent) -> Option<UsageEvent> {
 }
 
 async fn submit_usage(
-    mut events: Vec<UsageEvent>,
+    events: Vec<UsageEvent>,
     account_id: String,
     service_origin: String,
     connector: bool,
@@ -314,10 +390,7 @@ async fn submit_usage(
     if connector && support < UsageSupport::Catalogue {
         return false;
     }
-    if matches!(support, UsageSupport::Standard | UsageSupport::Expanded) {
-        events = events.into_iter().filter_map(legacy_event).collect();
-    }
-    events.retain(|event| support.accepts(event));
+    let events = support.translate(events);
     if events.is_empty() {
         return false;
     }
@@ -684,6 +757,64 @@ mod tests {
     }
 
     #[test]
+    fn set_five_dimensions_reach_only_a_service_that_lists_them() {
+        let service = |set: u64| {
+            UsageSupport::from_instance(
+                &json!({"version":1,"auth":{},"mode":"cloud","desktopUsageAnalytics":1,"desktopUsageEventSet":set}),
+            )
+        };
+        let batch = || {
+            serde_json::from_value::<Vec<UsageEvent>>(json!([
+                "session_resumed:codex:terminal",
+                "session_forked:claude:iterm2",
+                "conflict_resolved:memory:override",
+                "project_home_viewed"
+            ]))
+            .unwrap()
+        };
+        assert_eq!(
+            json!(service(5).translate(batch())),
+            json!([
+                "session_resumed:codex:terminal",
+                "session_forked:claude:iterm2",
+                "conflict_resolved:memory:override",
+                "project_home_viewed"
+            ])
+        );
+        for set in [3, 4] {
+            assert_eq!(
+                json!(service(set).translate(batch())),
+                json!([
+                    "session_resumed",
+                    "session_forked",
+                    "conflict_resolved",
+                    "project_home_viewed"
+                ])
+            );
+        }
+        assert_eq!(
+            json!(service(2).translate(batch())),
+            json!([
+                "feature:session_resumed",
+                "feature:session_forked",
+                "screen:projects"
+            ])
+        );
+        assert_eq!(
+            json!(UsageSupport::Standard.translate(batch())),
+            json!(["feature:session_resumed", "screen:projects"])
+        );
+        for private in [
+            "session_resumed",
+            "session_resumed:codex:/Users/alice/project",
+            "conflict_resolved:memory:merge",
+            "conflict_resolved:instructions:keep",
+        ] {
+            assert!(serde_json::from_value::<UsageEvent>(json!(private)).is_err());
+        }
+    }
+
+    #[test]
     fn desktop_usage_downgrades_bare_product_actions_for_older_event_sets() {
         for (bare, legacy) in [
             ("session_resumed", "feature:session_resumed"),
@@ -695,7 +826,7 @@ mod tests {
             ("session_shared", "feature:session_shared"),
             ("source_connected", "feature:source_connected"),
         ] {
-            let event: UsageEvent = serde_json::from_value(json!(bare)).unwrap();
+            let event = UsageEvent::Catalogue(CatalogueSignal(bare.to_owned()));
             let downgraded = legacy_event(event).unwrap();
             assert!(UsageSupport::Expanded.accepts(&downgraded));
             assert_eq!(serde_json::to_value(downgraded).unwrap(), json!(legacy));

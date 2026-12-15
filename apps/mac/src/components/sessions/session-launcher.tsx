@@ -281,7 +281,7 @@ export function SessionLauncher({
                 : "Checking apps…")
         }
         disabled={busy || !tool || !primary?.available}
-        onClick={() => void actions.resume(primary)}
+        onClick={() => primary && void actions.resume(primary)}
       >
         {tool && <AppIcon option={primary} tool={primary?.tool ?? tool} />}{" "}
         {actionLabel}
