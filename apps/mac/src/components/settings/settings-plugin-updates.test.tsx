@@ -542,6 +542,58 @@ describe("usage events", () => {
     expect(events()).toEqual([`plugin_install_finished:pi:remove:${outcome}`]);
   });
 
+  // An install, and an update that moves the assistant between connectors or
+  // waits for Orka to leave the disk image, as for the other assistants.
+  test.each([
+    ["pi", "Pi", "install", "installed", "done", "0.5.1"],
+    ["pi", "Pi", "update", "updated", "done", "0.5.2"],
+    ["pi", "Pi", "update", "app_location_required", "blocked", "0.5.3"],
+  ] as const)(
+    "records %s's %s that ends %s",
+    async (host, name, action, status, outcome, version) => {
+      const before = report(version, {
+        host,
+        status: action === "install" ? "not_installed" : "update_available",
+        installedVersion: action === "install" ? null : "0.4.0",
+        transport: "local",
+      });
+      const after = {
+        host,
+        status,
+        installedVersion:
+          status === "app_location_required" ? "0.4.0" : version,
+        transport: "hosted",
+        transportChanged: status === "updated",
+        switchHeld: status === "app_location_required",
+      };
+      native.invoke.mockImplementation(async (command: string) => {
+        if (command === "plugin_update_status") return before;
+        if (command === "install_orka_plugin") return after;
+        if (command === "update_orka_plugins")
+          return { ...before, hosts: [after] };
+      });
+      render(
+        <DesktopUsageProvider state={alice}>
+          <SettingsPluginUpdates />
+        </DesktopUsageProvider>,
+      );
+      await settle();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name:
+            action === "install"
+              ? `Install Thencee plugin for ${name}`
+              : "Update plugin",
+        }),
+      );
+      await settle();
+
+      expect(events()).toEqual([
+        `plugin_install_finished:${host}:${action}:${outcome}`,
+      ]);
+    },
+  );
+
   test("records an update that loses its assistant as failed after a change of service", async () => {
     const first = Promise.withResolvers<PluginUpdateStatus>();
     const updates = [
