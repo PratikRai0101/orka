@@ -1,4 +1,8 @@
-use crate::{db, sync};
+use crate::{
+    db,
+    settings::{DEVICE_OPT_OUT, OPT_OUT},
+    sync,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -379,6 +383,20 @@ fn legacy_event(event: UsageEvent) -> Option<UsageEvent> {
     })
 }
 
+/// The account mirror wins; before the first pull, or with no account, the last choice made on this Mac applies.
+/// Storage that cannot be read counts as opted out.
+fn opted_out(account: bool) -> bool {
+    let read = || -> db::Result<bool> {
+        if account {
+            if let Value::Bool(value) = db::get(&db::open()?, OPT_OUT)? {
+                return Ok(value);
+            }
+        }
+        Ok(db::global_setting(DEVICE_OPT_OUT)? == true)
+    };
+    read().unwrap_or(true)
+}
+
 async fn submit_usage(
     events: Vec<UsageEvent>,
     account_id: String,
@@ -388,6 +406,7 @@ async fn submit_usage(
     if !valid_batch(&events)
         || !db::matches_cloud_account(&account_id, &service_origin).unwrap_or(false)
         || db::validate_url(&service_origin).is_err()
+        || opted_out(true)
     {
         return false;
     }
@@ -436,7 +455,7 @@ async fn submit_usage(
 }
 
 pub(crate) fn lifecycle(config: &Value, event: &'static str) {
-    if config["mode"] == "self-hosted" {
+    if config["mode"] == "self-hosted" || opted_out(false) {
         return;
     }
     let Some(origin) = config["apiUrl"]
@@ -892,6 +911,9 @@ mod tests {
         }
         let unmapped: UsageEvent = serde_json::from_value(json!("project_renamed")).unwrap();
         assert!(legacy_event(unmapped).is_none());
+    }
+
+    #[test]
     fn a_limited_signal_shares_a_batch_and_waits_only_once_it_was_delivered() {
         let (origin, hour) = ("https://api.test", Duration::from_secs(3_600));
         let retry = "sync_retry_requested";
@@ -916,6 +938,65 @@ mod tests {
         assert!(!due("limit-a", origin, retry, Some(hour)));
         assert_eq!(batch("limit-b"), both, "each account has its own window");
         assert!(due("limit-a", origin, "sync_manual_failed", None));
+    }
+
+    async fn connected(listener: &tokio::net::TcpListener, wait: Duration) -> bool {
+        tokio::time::timeout(wait, listener.accept()).await.is_ok()
+    }
+
+    #[tokio::test]
+    async fn desktop_usage_opt_out_sends_nothing_until_the_account_opts_back_in() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let account = uuid::Uuid::new_v4().to_string();
+        db::profile(&account).unwrap();
+        db::set(
+            &db::open().unwrap(),
+            "config",
+            &json!({"apiUrl": origin, "mode": "cloud"}),
+        )
+        .unwrap();
+        let db = db::open().unwrap();
+        let send = || {
+            submit_usage(
+                vec![UsageEvent::Projects],
+                account.clone(),
+                origin.clone(),
+                false,
+            )
+        };
+
+        crate::settings::remember_opt_out(&db, true).unwrap();
+        assert!(!send().await);
+        native_event(&account, &origin, "project_renamed");
+        connector_result(&account, &origin, "get_project_context", true);
+        assert!(!connected(&listener, Duration::from_millis(200)).await);
+
+        db::set(&db, OPT_OUT, &json!(false)).unwrap();
+        assert!(opted_out(false));
+        let (sent, reached) = tokio::join!(send(), connected(&listener, REQUEST_TIMEOUT));
+        assert!(!sent);
+        assert!(reached);
+    }
+
+    #[tokio::test]
+    async fn desktop_usage_pre_auth_opt_out_stops_lifecycle_events() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = json!({"apiUrl": format!("http://{}", listener.local_addr().unwrap())});
+        let db = db::open().unwrap();
+
+        db::set(&db, DEVICE_OPT_OUT, &json!(true)).unwrap();
+        lifecycle(&config, "auth_signin_cancelled");
+        lifecycle(&config, "auth_signout_completed");
+        assert!(!connected(&listener, Duration::from_millis(300)).await);
+
+        db::set(&db, DEVICE_OPT_OUT, &json!(false)).unwrap();
+        lifecycle(&config, "auth_signout_completed");
+        assert!(connected(&listener, REQUEST_TIMEOUT).await);
     }
 
     #[test]

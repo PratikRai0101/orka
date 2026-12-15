@@ -441,7 +441,7 @@ fn migrate_share_destinations(db: &Connection) -> Result<()> {
     }
     tx.commit().map_err(|e| e.to_string())
 }
-fn global_setting(key: &str) -> Result<Value> {
+pub(crate) fn global_setting(key: &str) -> Result<Value> {
     match fs::read(root()?.join(format!("{key}.json"))) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
@@ -464,7 +464,10 @@ pub(crate) fn matches_cloud_account(account: &str, origin: &str) -> Result<bool>
 }
 
 pub fn get(db: &Connection, key: &str) -> Result<Value> {
-    if matches!(key, "config" | "background" | "memoryNewestEditWins") {
+    if matches!(
+        key,
+        "config" | "background" | "memoryNewestEditWins" | "preAuthAnalyticsOptOut"
+    ) {
         return global_setting(key);
     }
     let raw = db.query_row("SELECT value FROM meta WHERE key=?", [key], |r| {
@@ -477,7 +480,10 @@ pub fn get(db: &Connection, key: &str) -> Result<Value> {
     }
 }
 pub fn set(db: &Connection, key: &str, value: &Value) -> Result<()> {
-    if matches!(key, "config" | "background" | "memoryNewestEditWins") {
+    if matches!(
+        key,
+        "config" | "background" | "memoryNewestEditWins" | "preAuthAnalyticsOptOut"
+    ) {
         let r = root()?;
         fs::create_dir_all(&r).map_err(|e| e.to_string())?;
         let service_changed = key == "config" && global_setting(key)?["apiUrl"] != value["apiUrl"];

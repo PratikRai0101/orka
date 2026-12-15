@@ -12,6 +12,38 @@ const CONNECTION_REVERT_LIMIT: usize = 100;
 /// The highest revision the service accepts, JavaScript's largest exact integer.
 const LARGEST_REVISION: u64 = 9_007_199_254_740_991;
 
+pub(crate) const OPT_OUT: &str = "analyticsOptOut";
+pub(crate) const DEVICE_OPT_OUT: &str = "preAuthAnalyticsOptOut";
+const PREFERENCES: &str = "/v2/account/preferences";
+
+/// Keeps the account's analytics choice and a device copy for signed-out events.
+pub(crate) fn remember_opt_out(db: &rusqlite::Connection, opted_out: bool) -> db::Result<()> {
+    db::set(db, OPT_OUT, &json!(opted_out))?;
+    db::set(db, DEVICE_OPT_OUT, &json!(opted_out))
+}
+
+pub(crate) async fn preference(
+    action: &str,
+    owner: &str,
+    origin: &str,
+    input: Option<&Value>,
+) -> db::Result<Value> {
+    let body = if action == "set-analytics-preference" {
+        let opted_out = input
+            .and_then(|value| value[OPT_OUT].as_bool())
+            .ok_or("Choose whether to share usage analytics.")?;
+        Some(json!({ OPT_OUT: opted_out }))
+    } else {
+        None
+    };
+    let method = if body.is_some() { "PATCH" } else { "GET" };
+    let value = sync::api_at(owner, origin, method, PREFERENCES, body.as_ref()).await?;
+    let opted_out = value[OPT_OUT]
+        .as_bool()
+        .ok_or("Orka could not read the analytics setting.")?;
+    Ok(json!({ OPT_OUT: opted_out }))
+}
+
 pub(crate) fn automatic_session_files(db: &rusqlite::Connection, supported: bool) -> Result<bool> {
     if !supported {
         return Ok(false);
@@ -87,6 +119,25 @@ pub async fn settings_command(
         })
         .await
         .map_err(|e| e.to_string())?;
+    }
+    if matches!(
+        action.as_str(),
+        "analytics-preference" | "set-analytics-preference"
+    ) {
+        let result = preference(
+            &action,
+            owner.as_str().ok_or("Sign in first")?,
+            service.as_str().ok_or("Choose a service")?,
+            input.as_ref(),
+        )
+        .await?;
+        let current = db::open()?;
+        if db::get(&current, "user")? != owner || db::get(&current, "config")?["apiUrl"] != service
+        {
+            return Err("Account or service changed. Reopen Settings.".into());
+        }
+        remember_opt_out(&current, result["analyticsOptOut"] == true)?;
+        return Ok(result);
     }
     if matches!(
         action.as_str(),
