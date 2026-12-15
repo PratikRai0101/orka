@@ -48,7 +48,7 @@ const CONFIGS: [&str; 4] = [
 
 /// The Hosted MCP URL Orka registered as OpenCode's connector, once Orka has
 /// moved OpenCode to Hosted MCP, while OpenCode's `orka` server is still that
-/// remote server.
+/// remote server, turned on.
 pub(super) fn hosted_url() -> Option<reqwest::Url> {
     let folder = config_dir().ok()?;
     let url = global::hosted_url(&folder.join(SIDECAR))?;
@@ -64,8 +64,9 @@ fn configs(folder: &Path) -> impl Iterator<Item = Value> + '_ {
 }
 
 /// The `orka` entry in OpenCode's global configuration in `folder`, if any:
-/// a local server's command, or a remote server's URL. The configuration is
-/// only read.
+/// a local server's command, or a remote server's URL. An entry the person
+/// turned off is theirs: `mcp add` would replace it whole and turn it back
+/// on. The configuration is only read.
 fn entry(folder: &Path) -> Option<Option<Connector>> {
     configs(folder).find_map(|config| {
         let mcp = &config["mcp"];
@@ -73,7 +74,9 @@ fn entry(folder: &Path) -> Option<Option<Connector>> {
         let entry = [&mcp["servers"][SERVER], &mcp[SERVER]]
             .into_iter()
             .find(|entry| entry.is_object())?;
-        Some(if entry["type"] == "remote" {
+        Some(if entry["enabled"] == false {
+            None
+        } else if entry["type"] == "remote" {
             entry["url"]
                 .as_str()
                 .and_then(|url| reqwest::Url::parse(url).ok())

@@ -6,6 +6,7 @@ const LOCAL: Transports = Transports {
     codex: Transport::Local,
     claude: Transport::Local,
     opencode: Transport::Local,
+    pi: Transport::Local,
 };
 
 const HOSTED: &str = "https://mcp.example.test/mcp";
@@ -85,13 +86,14 @@ fn a_list_of_local_assistants_chooses_hosted_mcp_per_assistant() {
         ("cloud", json!(["claude_code"]), &[Tool::Claude][..]),
         ("self-hosted", json!(["codex"]), &[Tool::Codex]),
         ("self-hosted", json!(["opencode"]), &[Tool::OpenCode]),
+        ("self-hosted", json!(["pi"]), &[Tool::Pi]),
         (
             "self-hosted",
             json!(["codex", "claude_code", "opencode", "pi", "antigravity"]),
-            &[Tool::Codex, Tool::Claude, Tool::OpenCode],
+            &[Tool::Codex, Tool::Claude, Tool::OpenCode, Tool::Pi],
         ),
         ("cloud", json!([]), &[]),
-        ("cloud", json!(["claude", "Codex", "OpenCode"]), &[]),
+        ("cloud", json!(["claude", "Codex", "OpenCode", "Pi"]), &[]),
     ] {
         let instance = instance(mode, Some(listed));
         assert_eq!(hosted_assistants(&instance), expected, "{instance}");
@@ -104,16 +106,19 @@ fn settings_shows_each_host_transport() {
         codex: hosted(HOSTED),
         claude: Transport::Local,
         opencode: Transport::Local,
+        pi: Transport::Local,
     };
-    // OpenCode's setup says how it connects; its own tests cover that.
+    // OpenCode's and Pi's setups say how they connect; their own tests cover
+    // that.
     let shown = [
         HostStatus::new(Tool::Codex, Status::UpToDate, None).with_transport(&transports),
         HostStatus::new(Tool::Claude, Status::UpToDate, None).with_transport(&transports),
-        HostStatus::new(Tool::Pi, Status::UpToDate, None),
-        // Without the service, Orka can't tell how it will connect Codex or
-        // OpenCode.
+        HostStatus::new(Tool::Antigravity, Status::UpToDate, None),
+        // Without the service, Orka can't tell how it will connect Codex,
+        // OpenCode or Pi.
         HostStatus::new(Tool::Codex, Status::Unavailable, None),
         HostStatus::new(Tool::OpenCode, Status::Unavailable, None),
+        HostStatus::new(Tool::Pi, Status::Unavailable, None),
     ]
     .map(|host| {
         serde_json::to_value(host)
@@ -127,6 +132,7 @@ fn settings_shows_each_host_transport() {
             Some(json!("hosted")),
             Some(json!("local")),
             Some(json!("local")),
+            None,
             None,
             None
         ]
@@ -213,6 +219,7 @@ fn a_self_hosted_service_moves_a_hosted_install_back_to_the_local_connector() {
         codex: hosted(HOSTED),
         claude: hosted(HOSTED),
         opencode: Transport::Local,
+        pi: Transport::Local,
     };
     create_marketplace(&root, &mut archive, &earlier).unwrap();
     let assistants = [
@@ -271,6 +278,7 @@ fn a_held_switch_holds_the_package_both_hosts_read() {
         codex: hosted(HOSTED),
         claude: hosted(HOSTED),
         opencode: Transport::Local,
+        pi: Transport::Local,
     };
     // One host keeps Hosted MCP and only needs the newer plugin. The other
     // moves to the local connector, which can't find this copy of the app,
@@ -370,11 +378,13 @@ fn where_the_app_is_matters_while_the_package_holds_a_local_connector() {
         codex: hosted(HOSTED),
         claude: hosted(HOSTED),
         opencode: Transport::Local,
+        pi: Transport::Local,
     };
     let mixed = Transports {
         codex: hosted(HOSTED),
         claude: Transport::Local,
         opencode: Transport::Local,
+        pi: Transport::Local,
     };
     for (transports, location) in [
         (&LOCAL, Some(Status::AppLocationRequired)),
@@ -553,6 +563,7 @@ fn an_endpoint_change_retries_when_the_same_version_remains_installed() {
         codex: hosted("https://other.example.test/mcp"),
         claude: hosted("https://other.example.test/mcp"),
         opencode: Transport::Local,
+        pi: Transport::Local,
     };
     let ignored = check_or_update(&root, &assistants, true, None, &other).unwrap();
     assert_eq!(ignored.hosts[0].status, Status::Disabled);
@@ -596,6 +607,7 @@ fn only_a_move_between_transports_is_reported_as_a_switch() {
         codex: hosted("https://standalone.example.test/mcp"),
         claude: hosted("https://standalone.example.test/mcp"),
         opencode: Transport::Local,
+        pi: Transport::Local,
     };
     for (transports, moves) in [(&cloud, true), (&moved, false), (&LOCAL, true)] {
         let updated = check_or_update(&root, &assistants, true, None, transports).unwrap();
@@ -618,6 +630,7 @@ fn a_new_address_that_waits_for_the_app_isnt_a_switch() {
         codex: hosted("https://other.example.test/mcp"),
         claude: Transport::Local,
         opencode: Transport::Local,
+        pi: Transport::Local,
     };
     create_marketplace(&root, &mut archive, &earlier).unwrap();
     let assistants = [

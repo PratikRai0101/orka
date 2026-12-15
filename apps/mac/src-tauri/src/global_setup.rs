@@ -128,7 +128,7 @@ pub(super) enum Recorded {
 }
 
 impl Recorded {
-    fn sidecar(&self) -> Option<&Sidecar> {
+    pub(super) fn sidecar(&self) -> Option<&Sidecar> {
         match self {
             Recorded::Found(sidecar) => Some(sidecar),
             _ => None,
