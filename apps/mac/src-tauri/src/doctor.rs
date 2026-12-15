@@ -40,13 +40,13 @@ impl Doctor {
         codex: &dyn Fn(&[PathBuf]) -> Report,
     ) -> Self {
         let mut report = Self::default();
-        report.record("Login", Self::login(db, session), "Open Orka, allow Keychain access, and sign in to the selected service; choose Sync now to refresh an expired session.");
-        report.record("Sync", Self::sync(db), "Open Orka's sync menu, review issues, and choose Retry uploads or Sync now. If sync is in progress, wait and rerun doctor.");
+        report.record("Login", Self::login(db, session), "Open Thencee, allow Keychain access, and sign in to the selected service; choose Sync now to refresh an expired session.");
+        report.record("Sync", Self::sync(db), "Open Thencee's sync menu, review issues, and choose Retry uploads or Sync now. If sync is in progress, wait and rerun doctor.");
         if let Err(error) = report.hooks(db, codex) {
             report.record(
                 "Hooks",
                 Err(error),
-                "Check access to Orka's local storage and source folders, then rerun doctor.",
+                "Check access to Thencee's local storage and source folders, then rerun doctor.",
             );
         }
         report
@@ -95,7 +95,7 @@ impl Doctor {
                         Verdict::Warn,
                         format!("Source folder unavailable: {path:?}."),
                     )),
-                    "Open Orka Settings > Source folders and use Locate Folder/Reconnect.",
+                    "Open Thencee Settings > Source folders and use Locate Folder/Reconnect.",
                 );
                 continue;
             }
@@ -107,7 +107,7 @@ impl Doctor {
                 Err(error) => self.record(
                     "Hooks",
                     Err(error),
-                    "Check the Orka installation and source-folder permissions, then rerun doctor.",
+                    "Check the Thencee installation and source-folder permissions, then rerun doctor.",
                 ),
             }
         }
@@ -159,13 +159,13 @@ impl Doctor {
                         let next = if state == Unreadable {
                             "Allow read access to this hook file, then rerun doctor."
                         } else {
-                            "Restore Orka's entries in this file, or disconnect and reconnect this source folder in the intended Orka profile to reinstall hooks."
+                            "Restore Thencee's entries in this file, or disconnect and reconnect this source folder in the intended Thencee profile to reinstall hooks."
                         };
                         let problem = match state {
                             Missing => "missing hooks",
                             Partial => "partial configuration",
-                            WrongProfile => "wrong Orka profile",
-                            WrongExecutable => "wrong Orka executable",
+                            WrongProfile => "wrong Thencee profile",
+                            WrongExecutable => "wrong Thencee executable",
                             Malformed => "malformed configuration",
                             Unreadable => "file unreadable",
                             Configured => unreachable!(),
@@ -185,49 +185,48 @@ impl Doctor {
                     Verdict::Warn,
                     "No connected source folders to inspect.".into(),
                 )),
-                "Connect a source folder in Orka, then start Claude or Codex there.",
+                "Connect a source folder in Thencee, then start Claude or Codex there.",
             );
         }
         Ok(())
     }
     fn codex(trust: &Report, root: &Path) -> Result<(), ((Verdict, String), &'static str)> {
         const APPROVE: &str =
-            "Open Orka Settings > Source folders and choose Approve Orka hooks, then rerun doctor.";
-        let trust =
-            match trust {
-                Report::Folders(folders) => folders
-                    .iter()
-                    .find(|(path, _)| path == root)
-                    .map(|(_, trust)| trust.clone())
-                    .unwrap_or_else(|| Trust::Unknown("not checked".into())),
-                Report::Unsupported => return Err((
+            "Open Thencee Settings > Source folders and choose Approve Thencee hooks, then rerun doctor.";
+        let trust = match trust {
+            Report::Folders(folders) => folders
+                .iter()
+                .find(|(path, _)| path == root)
+                .map(|(_, trust)| trust.clone())
+                .unwrap_or_else(|| Trust::Unknown("not checked".into())),
+            Report::Unsupported => return Err((
+                (
+                    Verdict::Warn,
+                    "configured; this Codex version can't report whether it runs Thencee's hooks"
+                        .into(),
+                ),
+                "Update Codex, then rerun doctor.",
+            )),
+            Report::Unavailable(reason) => {
+                return Err((
                     (
                         Verdict::Warn,
-                        "configured; this Codex version can't report whether it runs Orka's hooks"
-                            .into(),
+                        format!(
+                        "configured; couldn't ask Codex whether it runs Thencee's hooks ({reason})"
                     ),
-                    "Update Codex, then rerun doctor.",
-                )),
-                Report::Unavailable(reason) => {
-                    return Err((
-                        (
-                            Verdict::Warn,
-                            format!(
-                        "configured; couldn't ask Codex whether it runs Orka's hooks ({reason})"
                     ),
-                        ),
-                        "Check that Codex is installed and opens, then rerun doctor.",
-                    ))
-                }
-            };
+                    "Check that Codex is installed and opens, then rerun doctor.",
+                ))
+            }
+        };
         let (detail, next) = match trust {
             Trust::Trusted => return Ok(()),
-            Trust::FolderNotTrusted => ("Codex skips this folder's hooks because the folder isn't trusted in Codex", "Open this folder in Codex and review its trust there, then return to Orka Settings to approve Orka's hooks."),
-            Trust::FolderUntrusted => ("Codex skips this folder's hooks because it's marked untrusted in Codex", "To use Orka memory in Codex here, change this folder's trust_level in your Codex config.toml, then rerun doctor."),
-            Trust::HooksNotApproved => ("Codex trusts this folder but Orka's hooks haven't been approved", APPROVE),
-            Trust::HooksChanged => ("Orka's hooks changed since they were approved in Codex, so Codex skips them", APPROVE),
-            Trust::HooksDisabled => ("Codex hooks are turned off", "Remove features.hooks = false from your Codex config.toml, or turn Orka's hooks back on in Codex /hooks, then rerun doctor."),
-            Trust::Unknown(_) => ("configured; Codex's answer didn't show whether it runs Orka's hooks", "Run codex in this folder and check /hooks, then rerun doctor."),
+            Trust::FolderNotTrusted => ("Codex skips this folder's hooks because the folder isn't trusted in Codex", "Open this folder in Codex and review its trust there, then return to Thencee Settings to approve Thencee's hooks."),
+            Trust::FolderUntrusted => ("Codex skips this folder's hooks because it's marked untrusted in Codex", "To use Thencee memory in Codex here, change this folder's trust_level in your Codex config.toml, then rerun doctor."),
+            Trust::HooksNotApproved => ("Codex trusts this folder but Thencee's hooks haven't been approved", APPROVE),
+            Trust::HooksChanged => ("Thencee's hooks changed since they were approved in Codex, so Codex skips them", APPROVE),
+            Trust::HooksDisabled => ("Codex hooks are turned off", "Remove features.hooks = false from your Codex config.toml, or turn Thencee's hooks back on in Codex /hooks, then rerun doctor."),
+            Trust::Unknown(_) => ("configured; Codex's answer didn't show whether it runs Thencee's hooks", "Run codex in this folder and check /hooks, then rerun doctor."),
         };
         let verdict = if matches!(trust, Trust::Unknown(_)) {
             Verdict::Warn
@@ -300,7 +299,7 @@ impl Doctor {
                 (Verdict::Pass, "last recorded sync succeeded")
             };
         let error = match (has_error, invalid) {
-            (true, _) => "present (review in Orka)",
+            (true, _) => "present (review in Thencee)",
             (_, true) => "unverified",
             _ => "none",
         };

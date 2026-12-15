@@ -27,11 +27,13 @@ struct Setup {
     server: String,
     account: String,
     device: String,
+    /// The program the scheduler runs, which is all an older thencee checks.
+    /// While a move is under way, the one it ran before the move.
     binary: PathBuf,
-    /// The program the scheduler ran before a move to `binary`, until the
-    /// move ends. A pass that either one starts counts.
+    /// While a move is under way, the program the scheduler moves to. A
+    /// pass that either one starts counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    previous_binary: Option<PathBuf>,
+    next_binary: Option<PathBuf>,
     #[serde(default)]
     engine: bool,
     #[serde(default)]
@@ -162,7 +164,7 @@ pub fn daemon(action: DaemonAction) -> Result<Output> {
         account,
         device: signed.device()?,
         binary: pinned.binary,
-        previous_binary: None,
+        next_binary: None,
         engine,
         publish,
         engine_connection,
@@ -177,9 +179,14 @@ pub fn daemon(action: DaemonAction) -> Result<Output> {
 }
 
 /// Saves `settings` in `path` and has the scheduler run their binary. While
-/// it changes, the saved settings name the program it ran before as well,
-/// so a pass that program starts still counts, and `thencee install` or
-/// `daemon enable` finishes a change that was cut short.
+/// it changes, the saved settings name the program the scheduler ran as
+/// `binary` and the new one as `nextBinary`, so a pass that either starts
+/// counts, an older thencee's too. A change that fails may have changed the
+/// job before it failed, so the earlier settings it puts back name both as
+/// well. `thencee install` or `daemon enable` finishes the move. With no
+/// earlier settings, a failed change also takes down what it can of any job
+/// it set up, since `thencee install` and `thencee uninstall` find a job
+/// only through its settings.
 fn schedule(
     scheduler: &Scheduler,
     path: &Path,
@@ -188,26 +195,29 @@ fn schedule(
 ) -> Result<()> {
     let ran = previous
         .as_ref()
-        .map(|previous| {
-            previous
-                .previous_binary
-                .as_ref()
-                .unwrap_or(&previous.binary)
-        })
+        .map(|previous| &previous.binary)
         .filter(|ran| **ran != settings.binary);
-    let changing = Setup {
-        previous_binary: ran.cloned(),
-        ..settings.clone()
+    let changing = |setup: &Setup| match ran {
+        Some(ran) => Setup {
+            binary: ran.clone(),
+            next_binary: Some(settings.binary.clone()),
+            ..setup.clone()
+        },
+        None => setup.clone(),
     };
-    paths::write_json(path, &changing)?;
+    paths::write_json(path, &changing(settings))?;
     if let Err(error) = scheduler.install(&settings.binary) {
-        match previous {
-            Some(previous) => paths::write_json(path, &previous)?,
-            None => paths::remove_file(path)?,
+        match &previous {
+            Some(previous) => paths::write_json(path, &changing(previous))?,
+            None => {
+                // The change's own error says what went wrong.
+                let _ = scheduler.uninstall();
+                paths::remove_file(path)?;
+            }
         }
         return Err(error);
     }
-    if changing != *settings {
+    if ran.is_some() {
         paths::write_json(path, settings)?;
     }
     Ok(())
@@ -245,7 +255,7 @@ pub(crate) fn retarget(pinned: &pin::Pinned) -> Result<Retarget> {
     let Some(previous): Option<Setup> = paths::read_json(&setup)? else {
         return Ok(Retarget::NotInstalled);
     };
-    if previous.binary == pinned.binary && previous.previous_binary.is_none() {
+    if previous.binary == pinned.binary {
         return Ok(Retarget::Current);
     }
     if previous.engine && pinned.engine.is_none() {
@@ -257,7 +267,7 @@ pub(crate) fn retarget(pinned: &pin::Pinned) -> Result<Retarget> {
     }
     let settings = Setup {
         binary: pinned.binary.clone(),
-        previous_binary: None,
+        next_binary: None,
         ..previous.clone()
     };
     schedule(&scheduler, &setup, Some(previous), &settings)?;
@@ -275,7 +285,7 @@ pub(crate) fn remove_if_runs(binary: &Path) -> Result<bool> {
     let _lock =
         lock(&root, "setup.lock")?.ok_or("Another background sync setup is in progress.")?;
     let runs = paths::read_json::<Setup>(&setup)?.is_some_and(|setup| {
-        setup.binary == binary || setup.previous_binary.as_deref() == Some(binary)
+        setup.binary == binary || setup.next_binary.as_deref() == Some(binary)
     });
     if runs {
         remove(&Scheduler::user()?, &setup, &root.join("last-run.json"))?;
@@ -327,7 +337,7 @@ fn run(root: &Path, setup_path: &Path, last: &Path) -> Result<Output> {
         ));
     };
     let current = current_binary()?;
-    if setup.binary != current && setup.previous_binary.as_ref() != Some(&current) {
+    if setup.binary != current && setup.next_binary.as_ref() != Some(&current) {
         return Err(Error::failed(
             "Background sync was installed from a different executable. Run `thencee daemon install` again.",
         ));
@@ -569,7 +579,7 @@ mod tests {
             server: "https://orka.example".into(),
             device: "device".into(),
             binary: PathBuf::new(),
-            previous_binary: None,
+            next_binary: None,
             engine: false,
             publish: false,
             engine_connection: None,

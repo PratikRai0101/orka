@@ -144,7 +144,7 @@ pub fn initialize(args: &mut Vec<String>) -> Result<Option<LaunchGuard>> {
         .get(1)
         .is_some_and(|argument| argument == "--orka-install-update")
     {
-        return Err("Approve this update from the Orka sidebar.".into());
+        return Err("Approve this update from the Thencee sidebar.".into());
     }
     if args.get(1).is_some_and(|argument| {
         ["--orka-update-status", "--orka-builtin-recovery"].contains(&argument.as_str())
@@ -183,7 +183,7 @@ pub fn initialize(args: &mut Vec<String>) -> Result<Option<LaunchGuard>> {
     match status.code() {
         Some(0) => {}
         Some(2) => return Ok(None),
-        _ => return Err("Couldn’t check whether Orka can start.".into()),
+        _ => return Err("Couldn’t check whether Thencee can start.".into()),
     }
     drop(maintenance);
     args.retain(|argument| argument != "--orka-try-launch");
@@ -291,7 +291,7 @@ pub async fn update_status(
             .wait_with_output()
             .map_err(|error| error.to_string())?;
         serde_json::from_slice(&output.stdout)
-            .map_err(|_| "Couldn’t read Orka’s update status.".into())
+            .map_err(|_| "Couldn’t read Thencee’s update status.".into())
     })
     .await
     .map_err(|error| error.to_string())?

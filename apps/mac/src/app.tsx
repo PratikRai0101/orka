@@ -474,7 +474,7 @@ function WorkspaceApp({
           const { id, name } = attention.reconnect;
           productAction()("connector_reconnect_failed");
           notify({
-            title: `${name} couldn’t reconnect to Orka`,
+            title: `${name} couldn’t reconnect to Thencee`,
             placement: "bottom-right",
             action: {
               label: settingsSections.connections.label,

@@ -435,7 +435,7 @@ pub(crate) async fn replay(
         return selective_sharing::replay_owner_decision(db, owner, queued, mode).await;
     }
     if mode == MemoryPush::Legacy {
-        return Err("Update the Orka service to recover the original owner decision.".into());
+        return Err("Update the Thencee service to recover the original owner decision.".into());
     }
     let change = context_sharing::wire_change(queued)?;
     push(db, owner, origin, &change, mode).await

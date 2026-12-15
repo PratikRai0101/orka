@@ -515,10 +515,20 @@ jobs:
       - name: Test the plugin package and macOS resolver
         run: bun test --isolate=modules ./tests/plugin-package.test.ts ./tests/plugin-resolver.test.ts
       - run: bun run package:local
-      - run: scripts/test-installer.sh artifacts/Portable-Workspace-local.dmg
-      - run: bun run test:plugin-native
-      - name: Test profiles with the packaged debug binary
-        run: bun scripts/profile-e2e.ts
+      - run: scripts/test-installer.sh artifacts/Thencee-local.dmg
+      - name: Verify branding at both the new bundle path and the legacy update path
+        run: |
+          app=apps/mac/src-tauri/target/debug/bundle/macos/Thencee.app
+          fixture=$(mktemp -d)
+          scripts/archive-desktop-update.sh "$app" "$fixture/Orka-update.zip"
+          ditto -x -k "$fixture/Orka-update.zip" "$fixture/upgrade"
+          codesign --verify --deep --strict "$fixture/upgrade/Orka.app"
+          xcrun swift tests/macos/branding.swift "$app" "$fixture/upgrade/Orka.app"
+      - name: Test local MCP and existing callback scheme from the packaged app
+        run: |
+          binary=apps/mac/src-tauri/target/debug/bundle/macos/Thencee.app/Contents/MacOS/portable-workspace-mac
+          bun run test:plugin-native --binary "$binary"
+          bun scripts/profile-e2e.ts "$binary"
       - run: bun run test:repository-access
       - run: bun run test:source-pin
       # Seed even when a budget or packaging step failed, so that one slow

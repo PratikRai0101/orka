@@ -375,7 +375,7 @@ test("source picker cancellation and disconnect confirmation preserve unrelated 
   await expect(button(settings, "Save changes")).toBeEnabled();
 });
 
-test("Codex folder trust and Orka hook approval are separate actions", async ({
+test("Codex folder trust and Thencee hook approval are separate actions", async ({
   page,
 }, info) => {
   const settings = await settingsFixture(page, {
@@ -410,17 +410,17 @@ test("Codex folder trust and Orka hook approval are separate actions", async ({
     },
   });
   await expect(
-    settings.getByText(/Codex isn’t loading Orka in app/),
+    settings.getByText(/Codex isn’t loading Thencee in app/),
   ).toBeVisible();
   await expect(
-    settings.getByText(/Orka changed since Codex last approved it in api/),
+    settings.getByText(/Thencee changed since Codex last approved it in api/),
   ).toBeVisible();
   await expect(
     settings.getByText(/docs is marked untrusted in Codex/),
   ).toBeVisible();
   await expect(settings.getByText(/in ok/)).toHaveCount(0);
   await expect(button(settings, "Open in Codex for docs")).toHaveCount(0);
-  await expect(button(settings, "Approve Orka hooks in app")).toHaveCount(0);
+  await expect(button(settings, "Approve Thencee hooks in app")).toHaveCount(0);
   expect(
     (await settingsCalls(page)).some(
       (call) => call.args?.action === "approve-codex-hooks",
@@ -429,7 +429,7 @@ test("Codex folder trust and Orka hook approval are separate actions", async ({
   for (const width of [1160, 900]) {
     await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
     await settings
-      .getByText(/Codex isn’t loading Orka in app/)
+      .getByText(/Codex isn’t loading Thencee in app/)
       .scrollIntoViewIfNeeded();
     await page
       .locator(".settings-codex-trust")
@@ -452,21 +452,21 @@ test("Codex folder trust and Orka hook approval are separate actions", async ({
       { projectId: "one", sourceId: "app", folderToken: "snapshot:app" },
     ]);
   await expect(button(settings, "Open in Codex for app")).toBeEnabled();
-  await expect(button(settings, "Approve Orka hooks in app")).toHaveCount(0);
+  await expect(button(settings, "Approve Thencee hooks in app")).toHaveCount(0);
   await page.evaluate(() => {
     (window as any).settingsControls.codexTrust.folders[0].state =
       "hooks-not-approved";
     window.dispatchEvent(new Event("focus"));
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await button(settings, "Approve Orka hooks in app").click();
+  await button(settings, "Approve Thencee hooks in app").click();
   await expect(
-    page.getByText("Codex will load Orka in app from its next session"),
+    page.getByText("Codex will load Thencee in app from its next session"),
   ).toBeVisible();
   await expect(
-    settings.getByText(/Codex isn’t loading Orka in app/),
+    settings.getByText(/Codex isn’t loading Thencee in app/),
   ).toHaveCount(0);
-  await expect(button(settings, "Approve Orka hooks in api")).toBeEnabled();
+  await expect(button(settings, "Approve Thencee hooks in api")).toBeEnabled();
   const approvals = (await settingsCalls(page)).filter(
     (call) => call.args?.action === "approve-codex-hooks",
   );
@@ -480,7 +480,7 @@ test("Codex folder trust and Orka hook approval are separate actions", async ({
   ).toHaveLength(3);
 });
 
-test("a stale Orka hook approval returns to the Codex folder trust step", async ({
+test("a stale Thencee hook approval returns to the Codex folder trust step", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, {
@@ -499,10 +499,10 @@ test("a stale Orka hook approval returns to the Codex folder trust step", async 
       approvalResult: "folder-not-trusted",
     },
   });
-  await button(settings, "Approve Orka hooks in app").click();
+  await button(settings, "Approve Thencee hooks in app").click();
   await expect(button(settings, "Open in Codex for app")).toBeEnabled();
   await expect(settings.getByRole("alert")).toHaveCount(0);
-  await expect(page.getByText(/Codex will load Orka/)).toHaveCount(0);
+  await expect(page.getByText(/Codex will load Thencee/)).toHaveCount(0);
 });
 
 test("a failed hook approval keeps the notice and shows the reason", async ({
@@ -521,14 +521,15 @@ test("a failed hook approval keeps the notice and shows the reason", async ({
       folders: [
         { sourceId: "app", path: "/Projects/app", state: "hooks-not-approved" },
       ],
-      approvalError: "Codex settings changed while Orka was saving. Try again.",
+      approvalError:
+        "Codex settings changed while Thencee was saving. Try again.",
     },
   });
-  await button(settings, "Approve Orka hooks in app").click();
+  await button(settings, "Approve Thencee hooks in app").click();
   await expect(settings.getByRole("alert")).toContainText(
-    "Codex settings changed while Orka was saving",
+    "Codex settings changed while Thencee was saving",
   );
-  await expect(button(settings, "Approve Orka hooks in app")).toBeEnabled();
+  await expect(button(settings, "Approve Thencee hooks in app")).toBeEnabled();
 });
 
 test("a Codex-wide hooks setting is explained once with no trust button", async ({
@@ -561,7 +562,7 @@ test("a Codex-wide hooks setting is explained once with no trust button", async 
   );
   await expect(
     settings.getByRole("button", {
-      name: /^(Open in Codex|Approve Orka hooks)/,
+      name: /^(Open in Codex|Approve Thencee hooks)/,
     }),
   ).toHaveCount(0);
 });

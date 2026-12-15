@@ -125,8 +125,10 @@ fn candidates(
 ) -> (Vec<PathBuf>, Option<PathBuf>) {
     let mut found = Vec::new();
     if cfg!(target_os = "macos") {
-        found.push(system.join("Applications/Orka.app"));
-        found.push(home.join("Applications/Orka.app"));
+        for application in ["Applications/Thencee.app", "Applications/Orka.app"] {
+            found.push(system.join(application));
+            found.push(home.join(application));
+        }
     }
     if cfg!(target_os = "linux") {
         // The Debian package installs the app's `mainBinaryName`.

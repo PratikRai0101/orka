@@ -422,8 +422,8 @@ export function RepositoryPicker({
       ) : needsAuth ? (
         <>
           <p>
-            Authorize your GitHub account, then choose which repositories Orka
-            can access.
+            Authorize your GitHub account, then choose which repositories
+            Thencee can access.
           </p>
           {authorization ? (
             <div className="repository-authorization">
@@ -513,7 +513,7 @@ export function RepositoryPicker({
           </div>
           {awaitingGitHubAccess && (
             <div className="repository-access-setup" role="status">
-              <p>Choose repository access on GitHub, then return to Orka.</p>
+              <p>Choose repository access on GitHub, then return to Thencee.</p>
               <Button
                 size="sm"
                 disabled={busy || loading}
@@ -634,8 +634,8 @@ export function RepositoryPicker({
                 >
                   <summary>Can’t find a repository?</summary>
                   <p>
-                    Give Orka access to the repository on GitHub. Organization
-                    owners may need to approve it.
+                    Give Thencee access to the repository on GitHub.
+                    Organization owners may need to approve it.
                   </p>
                   <div className="actions">
                     <Button

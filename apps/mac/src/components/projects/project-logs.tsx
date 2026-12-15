@@ -45,7 +45,7 @@ function description(
     case "permissions.enabled":
       return `${actor} enabled project permissions`;
     case "permissions.sharing_locked":
-      return "Orka limited sharing management to project owners";
+      return "Thencee limited sharing management to project owners";
     case "member.removed":
       return `${actor} removed ${subject} from the project`;
     case "member.joined":

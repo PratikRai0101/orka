@@ -263,7 +263,7 @@ fn desktop(mut args: Vec<String>) {
     let _launch = match updates::initialize(&mut args) {
         Ok(Some(guard)) => guard,
         Ok(None) if args.get(1).is_some_and(|a| a == "--orka-open-session") => {
-            eprintln!("Orka could not start the session launcher. Open Orka to check its update status, then retry.");
+            eprintln!("Thencee could not start the session launcher. Open Thencee to check its update status, then retry.");
             std::process::exit(1);
         }
         Ok(None) => return,
@@ -298,7 +298,7 @@ fn desktop(mut args: Vec<String>) {
         match session_launcher::open_cli(&args[2..]) {
             Ok(result) => println!("{result}"),
             Err(error) => {
-                eprintln!("Orka open session: {error}");
+                eprintln!("Thencee open session: {error}");
                 std::process::exit(1);
             }
         }
@@ -309,10 +309,10 @@ fn desktop(mut args: Vec<String>) {
             .expect("Sync runtime")
             .block_on(sync::once())
         {
-            eprintln!("Orka sync: {error}");
+            eprintln!("Thencee sync: {error}");
             std::process::exit(1);
         }
-        println!("Orka sync completed");
+        println!("Thencee sync completed");
         return;
     }
     if args
@@ -322,7 +322,7 @@ fn desktop(mut args: Vec<String>) {
         match native::Hooks::claude_worktree_plugin() {
             Ok(directory) => println!("{}", directory.display()),
             Err(error) => {
-                eprintln!("Orka Claude plugin: {error}");
+                eprintln!("Thencee Claude plugin: {error}");
                 std::process::exit(1);
             }
         }
@@ -347,7 +347,7 @@ fn desktop(mut args: Vec<String>) {
         match result {
             Ok(v) => println!("{v}"),
             Err(e) => {
-                eprintln!("Orka hook: {e}");
+                eprintln!("Thencee hook: {e}");
                 println!("{{}}");
             }
         }
@@ -466,7 +466,7 @@ fn desktop(mut args: Vec<String>) {
             Ok(true) => (),
             Ok(false) => return,
             Err(error) => {
-                eprintln!("Orka could not open the link: {error}");
+                eprintln!("Thencee could not open the link: {error}");
                 std::process::exit(1);
             }
         }
@@ -489,6 +489,8 @@ fn desktop(mut args: Vec<String>) {
             window.incognito = true;
         }
     }
+    #[cfg(target_os = "linux")]
+    gtk::glib::set_application_name("Thencee");
     let builder = tauri::Builder::default()
         .manage(settings_lifecycle::SettingsCloseGuard::default())
         .plugin(tauri_plugin_dialog::init());
@@ -518,7 +520,7 @@ fn desktop(mut args: Vec<String>) {
             profiles::watch_focus_requests(_app.handle().clone());
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             if let Err(error) = menu_bar::install(_app.handle()) {
-                eprintln!("Unable to install the Orka system tray: {error}");
+                eprintln!("Unable to install the Thencee system tray: {error}");
             }
             Ok(())
         })
@@ -643,7 +645,7 @@ fn desktop(mut args: Vec<String>) {
             }
         })
         .build(context)
-        .expect("Unable to start Orka")
+        .expect("Unable to start Thencee")
         .run(|app, event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = &event {
@@ -653,9 +655,9 @@ fn desktop(mut args: Vec<String>) {
                 }
                 if let Some(error) = routing_error {
                     use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-                    eprintln!("Orka could not route sign-in callback: {error}");
+                    eprintln!("Thencee could not route sign-in callback: {error}");
                     app.dialog()
-                        .message("Orka couldn’t open the window that requested this sign-in. Open the sign-in link again to retry.")
+                        .message("Thencee couldn’t open the window that requested this sign-in. Open the sign-in link again to retry.")
                         .title("Couldn’t open sign-in")
                         .kind(MessageDialogKind::Error)
                         .show(|_| {});

@@ -22,7 +22,7 @@ pub(crate) const ANCESTOR_BOUNDARY_UNAVAILABLE: &str = "Inherited Codex history 
 pub(crate) const SESSION_SIZE_ERROR: &str = "Session exceeds 128 MB; source preserved";
 pub(crate) const UNATTRIBUTED_SESSION_PREFIX: &str = "history:unattributed:";
 pub(crate) const UNATTRIBUTED_SESSION_ERROR: &str =
-    "Session exceeds 128 MB; Orka could not identify its project. Source preserved.";
+    "Session exceeds 128 MB; Thencee could not identify its project. Source preserved.";
 pub(crate) const MAX_ATTRIBUTION_PREFIX: u64 = 1024 * 1024;
 const MAX_TOTAL: usize = 256 * 1024 * 1024;
 

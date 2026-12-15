@@ -516,10 +516,10 @@ pub fn rescan_project(project_id: String) -> Result<()> {
         return Ok(());
     }
     #[cfg(target_os = "macos")]
-    let message = "Scan retry queued. Allow Orka in macOS Login Items, or turn off background sync in Settings to run it while Orka is open.";
+    let message = "Scan retry queued. Allow Thencee in macOS Login Items, or turn off background sync in Settings to run it while Thencee is open.";
     #[cfg(not(target_os = "macos"))]
     let message =
-        "Scan retry queued. Turn off background sync in Settings to run it while Orka is open.";
+        "Scan retry queued. Turn off background sync in Settings to run it while Thencee is open.";
     Err(message.into())
 }
 
@@ -620,7 +620,7 @@ pub enum InvitePreview {
 impl InvitePreview {
     pub async fn fetch(token: &str, service: Option<String>) -> Result<Self> {
         if !INVITE_TOKEN.is_match(token) {
-            return Err("Paste a valid Orka invite link or token.".into());
+            return Err("Paste a valid Thencee invite link or token.".into());
         }
         let service = match service {
             Some(service) => service,
@@ -1278,7 +1278,7 @@ pub(crate) fn export_project_with_capture(
     if capture_only {
         if let Some(_workspace) = projects::try_lock()? {
             if db::CacheScope::current()? != *cache {
-                return Err("The Orka account or service changed during export. Export again from the project.".into());
+                return Err("The Thencee account or service changed during export. Export again from the project.".into());
             }
             let db = cache.open()?;
             cached_only = match sync::capture_held(&db, project_id) {
@@ -1383,7 +1383,7 @@ pub fn background_agent(enabled: bool) -> Result<()> {
     match set_background(enabled)? {
         Background::Set => Ok(()),
         Background::NeedsLoginItem => {
-            Err("Enable Orka in macOS Login Items to start the sync service".into())
+            Err("Enable Thencee in macOS Login Items to start the sync service".into())
         }
     }
 }

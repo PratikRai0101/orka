@@ -85,7 +85,7 @@ export function ProjectSetupDialog({
   const status = cancelling
     ? "Cancelling…"
     : waiting
-      ? `Waiting for sync to finish. Orka will ${creating ? "create" : "join"} the project.`
+      ? `Waiting for sync to finish. Thencee will ${creating ? "create" : "join"} the project.`
       : attachingFolders
         ? "Connecting folders…"
         : "";

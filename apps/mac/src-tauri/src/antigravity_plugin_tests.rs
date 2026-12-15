@@ -171,7 +171,10 @@ fn a_global_server_for_this_orka_gets_no_second_connector_and_is_never_written()
     ));
     fs::write(&path, &config).unwrap();
     let antigravity = s.antigravity(ORKA);
-    assert_eq!(antigravity.install(None).status, Status::Installed);
+    let installed = antigravity.install(None);
+    assert_eq!(installed.status, Status::Installed);
+    // The person's server runs this app, so Antigravity connects locally.
+    assert_eq!(installed.transport, Some(Transport::Local));
     assert!(!s.plugin("mcp_config.json").exists());
     assert_eq!(
         antigravity.check_or_update(true, None).status,
@@ -342,7 +345,7 @@ fn only_another_plugin_in_orkas_folder_stops_the_install() {
     assert_eq!(
         result.message.unwrap(),
         format!(
-            "Antigravity already has a plugin at {} that Orka didn’t install. Move it away, then try again.",
+            "Antigravity already has a plugin at {} that Thencee didn’t install. Move it away, then try again.",
             folder.display()
         )
     );
@@ -607,7 +610,7 @@ fn a_linked_plugins_folder_never_leads_into_another_assistants_folder() {
         assert_eq!(
             result.message.unwrap(),
             format!(
-                "Orka won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
+                "Thencee won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
                 link.display()
             )
         );

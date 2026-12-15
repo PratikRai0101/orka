@@ -176,7 +176,7 @@ for (const size of [
     const dialog = page.getByRole("dialog", { name: "Create project" });
     await expect(
       dialog.getByText(
-        "Share individual snapshots from an item’s menu or with the Orka plugin.",
+        "Share individual snapshots from an item’s menu or with the Thencee plugin.",
         { exact: true },
       ),
     ).toBeVisible();
@@ -387,7 +387,7 @@ test("manual-only sharing explains both explicit sharing routes without enabling
       false,
     );
   await expect(dialog.getByText(/^Automatic sharing is off/)).toHaveText(
-    "Automatic sharing is off. Only snapshots you explicitly share from Orka or through the plugin will be sent.",
+    "Automatic sharing is off. Only snapshots you explicitly share from Thencee or through the plugin will be sent.",
   );
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(
@@ -496,7 +496,7 @@ test("invalid and mismatched invites never send a join request", async ({
   await dialog
     .getByRole("button", { name: "Join project", exact: true })
     .click();
-  await expect(dialog.getByRole("alert")).toContainText("valid Orka invite");
+  await expect(dialog.getByRole("alert")).toContainText("valid Thencee invite");
   await dialog
     .getByLabel("Invite link or token")
     .fill(`https://other.example/join/${inviteToken}`);

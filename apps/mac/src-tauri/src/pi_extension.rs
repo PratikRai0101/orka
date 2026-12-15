@@ -16,8 +16,8 @@
 //! it back. Pi loads extensions only when it starts or on `/reload`, so a
 //! change takes effect there.
 use super::{
-    global::{self, bundled_files, Assistant, Problem, Recorded, Words},
-    parse_version, HostStatus,
+    global::{self, bundled_files, Assistant, Connector, Problem, Recorded, Words},
+    parse_version, HostStatus, Transport,
 };
 use crate::{
     db::Result,
@@ -50,9 +50,9 @@ pub(super) struct Pi {
 impl Pi {
     pub(super) fn current() -> Result<Self> {
         let executable = crate::updates::executable()
-            .map_err(|_| "Orka couldn’t find its own app. Reopen Orka and try again.")?;
+            .map_err(|_| "Thencee couldn’t find its own app. Reopen Thencee and try again.")?;
         let command = executable.to_str().ok_or(
-            "Pi can’t run Orka from its current folder. Move Orka to Applications and reopen it.",
+            "Pi can’t run Thencee from its current folder. Move Thencee to Applications and reopen it.",
         )?;
         let agent = pi_sessions::agent_directory()?;
         let cli = native::binary("pi").ok();
@@ -87,6 +87,8 @@ impl Pi {
                 version,
                 files: bundled_files(&mut archive, BUNDLED_PLUGIN, PLUGIN_FILE)
                     .map_err(|problem| problem.explain(&Self::WORDS, false))?,
+                // Orka connects Pi only through its local connector so far.
+                transport: Transport::Local,
             },
         })
     }
@@ -116,9 +118,14 @@ impl Assistant for Pi {
         &self.setup
     }
 
+    /// Orka sets up only the local connector for Pi.
+    fn reported_transport(&self) -> Option<Transport> {
+        Some(Transport::Local)
+    }
+
     /// Orka's connector entry in Pi's global `mcp.json`, if any, as its
     /// command and arguments. The file is only read.
-    fn registered(&self) -> Option<Option<Vec<String>>> {
+    fn registered(&self) -> Option<Option<Connector>> {
         let text = fs::read_to_string(self.setup.folder.join(MCP)).ok()?;
         // Pi accepts a leading byte order mark.
         let config: Value =
@@ -138,13 +145,17 @@ impl Assistant for Pi {
             entry["command"]
                 .as_str()
                 .zip(args)
-                .map(|(command, args)| [vec![command.to_owned()], args].concat()),
+                .map(|(command, args)| Connector::Local([vec![command.to_owned()], args].concat())),
         )
     }
 
     /// Adds, or replaces, the user-level `orka` server. Its tools are
     /// declared to the model directly, as the plugin guide sets it up.
-    fn register(&self, cli: &Path, command: &[String]) -> std::result::Result<(), Problem> {
+    fn register(&self, cli: &Path, connector: &Connector) -> std::result::Result<(), Problem> {
+        // `new` sets up only the local connector.
+        let Connector::Local(command) = connector else {
+            return Err(Problem::Register);
+        };
         let mut process = pi(cli, &self.setup.folder);
         process
             .args(["mcp", "add", SERVER, "--exposure", "direct", "--"])
@@ -160,7 +171,9 @@ impl Assistant for Pi {
         let mut unregistered = false;
         // First, so that a plugin folder Orka can't reach doesn't leave the
         // connector behind once the person moves it away.
-        if let (Some(cli), Some(Some(command))) = (&self.setup.cli, self.registered()) {
+        if let (Some(cli), Some(Some(Connector::Local(command)))) =
+            (&self.setup.cli, self.registered())
+        {
             if !matches!(self.recorded(), Recorded::Missing) && self.runs_orka(&command) {
                 // Recorded before the connector goes, so that if a file then
                 // can't be removed, Install or Update registers it again.

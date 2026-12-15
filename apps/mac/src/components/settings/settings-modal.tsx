@@ -1036,7 +1036,7 @@ export const SettingsModal = forwardRef<
                       <div className="settings-row">
                         <div>
                           <h3>Sync interval</h3>
-                          <p>How often Orka checks for project updates.</p>
+                          <p>How often Thencee checks for project updates.</p>
                           {sync.minutes &&
                             !["1", "5", "15"].includes(sync.minutes) && (
                               <p>
@@ -1083,7 +1083,8 @@ export const SettingsModal = forwardRef<
                         <div>
                           <h3>Background sync</h3>
                           <p>
-                            Start at login and keep syncing when Orka is closed.
+                            Start at login and keep syncing when Thencee is
+                            closed.
                           </p>
                         </div>
                         <LoadingRegion
@@ -1113,8 +1114,8 @@ export const SettingsModal = forwardRef<
                         <div>
                           <h3>Prefer newer memory edits</h3>
                           <p id="settings-memory-newest-edit-wins-hint">
-                            When this Mac uploads a memory edit that Orka would
-                            otherwise hold, prefer the edit made later.
+                            When this Mac uploads a memory edit that Thencee
+                            would otherwise hold, prefer the edit made later.
                           </p>
                         </div>
                         <Switch

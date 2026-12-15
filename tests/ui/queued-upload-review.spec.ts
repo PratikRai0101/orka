@@ -353,11 +353,11 @@ for (const action of ["keep", "retry"] as const) {
     if (action === "keep") {
       await page.evaluate(() => {
         window.attentionFixture.uploadReviewFailure =
-          "Update the Orka service to support owner review, or keep the snapshot as a private draft.";
+          "Update the Thencee service to support owner review, or keep the snapshot as a private draft.";
       });
       await retry.click();
       await expect(dialog.getByRole("alert")).toContainText(
-        "Update the Orka service",
+        "Update the Thencee service",
       );
       await expect(keep).toBeEnabled();
       await keep.click();

@@ -26,14 +26,14 @@ export function ServiceConnection({
         label="Hosting mode"
         value={mode}
         options={[
-          { value: "cloud", label: "Orka Cloud" },
+          { value: "cloud", label: "Thencee Cloud" },
           { value: "self-hosted", label: "Self-hosted" },
         ]}
         disabled={busy}
         onChange={onModeChange}
       />
       {showHelp && mode === "self-hosted" && (
-        <p className="service-help">Connect to your own Orka server.</p>
+        <p className="service-help">Connect to your own Thencee server.</p>
       )}
       {(mode === "self-hosted" || showCloudUrl) && (
         <TextField

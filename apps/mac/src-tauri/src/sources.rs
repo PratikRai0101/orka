@@ -189,7 +189,7 @@ fn check_pin(source: &Value, remotes: &Result<Vec<String>>) -> Result<()> {
         Ok(keys) if matches_pin(pinned, &source["repository"], keys) => Ok(()),
         Ok(keys) if keys.is_empty() => Err("This source is linked to a Git repository, but this folder has no Git remote to compare. Choose a checkout of that repository.".into()),
         Ok(_) => Err(PIN_MISMATCH.into()),
-        Err(_) => Err("Orka can't read this folder's Git settings to confirm it is this source's repository. Check the folder's permissions, then try again.".into()),
+        Err(_) => Err("Thencee can't read this folder's Git settings to confirm it is this source's repository. Check the folder's permissions, then try again.".into()),
     }
 }
 
@@ -225,7 +225,7 @@ fn check_link(repository: &Value, remotes: &Result<Vec<String>>) -> Result<()> {
     if linked_keys(repository).iter().any(|key| keys.contains(key)) {
         Ok(())
     } else if keys.is_empty() {
-        Err("This folder has no Git remote, so Orka can't confirm it is the linked repository. Choose the checkout cloned from GitHub, or add its remote.".into())
+        Err("This folder has no Git remote, so Thencee can't confirm it is the linked repository. Choose the checkout cloned from GitHub, or add its remote.".into())
     } else {
         Err("This folder's Git remote does not match the linked repository. Choose the correct checkout in Source folders.".into())
     }

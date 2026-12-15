@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-app=${1:?Expected a bundled Orka.app}
+app=${1:?Expected a bundled Thencee app}
 output=${2:?Expected an output directory}
 root=$(cd "$(dirname "$0")/.." && pwd)
 launcher="$app/Contents/MacOS/portable-workspace-mac"
@@ -42,7 +42,7 @@ cp "$root/apps/mac/src-tauri/icons/icon.icns" "$updater/Contents/Resources/icon.
 updater_plist="$updater/Contents/Info.plist"
 plutil -create xml1 "$updater_plist"
 plutil -insert CFBundleIdentifier -string com.relay.portable-workspace.recovery "$updater_plist"
-plutil -insert CFBundleName -string 'Orka Updater' "$updater_plist"
+plutil -insert CFBundleName -string 'Thencee Updater' "$updater_plist"
 plutil -insert CFBundleExecutable -string orka-updater "$updater_plist"
 plutil -insert LSUIElement -bool YES "$updater_plist"
 plutil -insert CFBundlePackageType -string APPL "$updater_plist"
@@ -71,6 +71,6 @@ codesign "${signing[@]}" "$app"
 codesign --verify --deep --strict "$app"
 codesign --verify --deep --strict "$updater"
 
-installer="$output/Orka_${version}_$(lipo -archs "$launcher" | tr ' ' '_').dmg"
+installer="$output/Thencee_${version}_$(lipo -archs "$launcher" | tr ' ' '_').dmg"
 "$root/scripts/make-installer.sh" "$app" "$installer"
 codesign "${signing[@]}" "$installer"

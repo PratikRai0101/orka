@@ -201,7 +201,7 @@ test("a refused delete explains why older encrypted data must stay on this devic
   const { dialog, field, confirm } = await openDelete();
   vi.mocked(invoke).mockRejectedValueOnce(
     new Error(
-      "To preserve encrypted publications from an older version, Orka has blocked this action. The encrypted data remains on this device.",
+      "To preserve encrypted publications from an older version, Thencee has blocked this action. The encrypted data remains on this device.",
     ),
   );
   fireEvent.change(field, { target: { value: "Orka" } });

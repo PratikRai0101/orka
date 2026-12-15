@@ -50,7 +50,7 @@ pub(crate) async fn preference(
     let value = sync::api_at(owner, origin, method, PREFERENCES, body.as_ref()).await?;
     let opted_out = value[OPT_OUT]
         .as_bool()
-        .ok_or("Orka could not read the analytics setting.")?;
+        .ok_or("Thencee could not read the analytics setting.")?;
     Ok(json!({ OPT_OUT: opted_out }))
 }
 
@@ -328,7 +328,7 @@ async fn hosted_connections(owner: &str, origin: &str) -> Result<Value> {
         listed => listed?,
     };
     let listed: HostedConnectionList = serde_json::from_value(listed)
-        .map_err(|_| "The Orka service returned an unreadable connection list.")?;
+        .map_err(|_| "The Thencee service returned an unreadable connection list.")?;
     let off: Vec<String> = listed
         .owned_projects
         .into_iter()

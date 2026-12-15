@@ -984,7 +984,7 @@ test("Could not load gives the cause and one action, Try again", async ({
     state.getByRole("heading", { name: "Couldn’t load memories" }),
   ).toBeVisible();
   await expect(state.locator(".empty-state-description")).toHaveText(
-    "Orka couldn’t check this Mac for memories.",
+    "Thencee couldn’t check this Mac for memories.",
   );
   const cause = state.getByText("Permission denied (os error 13)");
   await expect(cause).toBeHidden();

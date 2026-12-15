@@ -71,7 +71,7 @@ fn a_stopped_registered_worker_leaves_one_scoped_retry_and_tells_the_user_how_to
     assert!(!db::daemon_running().unwrap());
     let error = crate::commands::rescan_project(project.into()).unwrap_err();
     let recovery_hint = if cfg!(target_os = "macos") {
-        "Allow Orka in macOS Login Items"
+        "Allow Thencee in macOS Login Items"
     } else {
         "Turn off background sync in Settings"
     };

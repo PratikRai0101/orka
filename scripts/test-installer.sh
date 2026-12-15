@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-input=${1:?Expected a checked Orka DMG}
+input=${1:?Expected a checked Thencee DMG}
 checker="$(dirname "$0")/check-installer.sh"
 work=$(mktemp -d "${TMPDIR:-/tmp}/orka-test-installer.XXXXXXXX")
 mount="$work/mount"

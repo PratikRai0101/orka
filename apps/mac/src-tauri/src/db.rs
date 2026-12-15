@@ -56,7 +56,7 @@ pub fn set_root(path: PathBuf) {
 pub fn root() -> Result<PathBuf> {
     debug_assert!(
         crate::host::registered(),
-        "Register the host before reading Orka data"
+        "Register the host before reading Thencee data"
     );
     if let Some(root) = ROOT.get() {
         return Ok(root.clone());
@@ -67,7 +67,7 @@ pub fn root() -> Result<PathBuf> {
         return base_root();
     }
     Err(if BASE_ROOT.get().is_some() {
-        "Set the profile's data folder before reading Orka data".into()
+        "Set the profile's data folder before reading Thencee data".into()
     } else {
         "Application data unavailable".into()
     })
@@ -114,12 +114,12 @@ pub fn profile(id: &str) -> Result<()> {
     if fs::read_to_string(&account).ok().as_deref() == Some(id) {
         return atomic(&account, id.as_bytes());
     }
-    crate::host::get().account_changing("The Orka account changed. Reconnect the plugin.")?;
+    crate::host::get().account_changing("The Thencee account changed. Reconnect the plugin.")?;
     change_account(|| atomic(&account, id.as_bytes()))
 }
 pub fn guest() -> Result<()> {
     crate::host::get()
-        .account_changing("You signed out of Orka. Sign in and reconnect the plugin.")?;
+        .account_changing("You signed out of Thencee. Sign in and reconnect the plugin.")?;
     let account = root()?.join("account");
     change_account(|| {
         if account.exists() {
@@ -140,7 +140,7 @@ fn change_account(change: impl FnOnce() -> Result<()>) -> Result<()> {
         .map_err(String::clone)
         .and_then(crate::private_cloud::delivery::withdraw_everything);
     if let Err(error) = withdrawn {
-        eprintln!("Orka Only me delivery: {error}");
+        eprintln!("Thencee Only me delivery: {error}");
     }
     change()?;
     drop(delivery);
@@ -545,7 +545,7 @@ pub fn set(db: &Connection, key: &str, value: &Value) -> Result<()> {
         let service_changed = key == "config" && global_setting(key)?["apiUrl"] != value["apiUrl"];
         if service_changed {
             crate::host::get()
-                .account_changing("The Orka service changed. Reconnect the plugin.")?;
+                .account_changing("The Thencee service changed. Reconnect the plugin.")?;
         }
         atomic(&r.join(format!("{key}.json")), value.to_string().as_bytes())?;
         if service_changed {
