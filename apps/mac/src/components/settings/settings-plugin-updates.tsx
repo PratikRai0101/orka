@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { Skeleton } from "skullet/react";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
+import { productAction } from "../platform/desktop-usage.js";
 import { invoke } from "../platform/product-command.js";
 
 const hostNames = {
@@ -87,6 +88,23 @@ const unavailableReport: PluginUpdateStatus = {
 };
 
 type Action = "check" | "update" | "remove";
+type Status = PluginHostUpdate["status"];
+
+const updatable: ReadonlySet<Status> = new Set([
+  "update_available",
+  "package_update_required",
+  "error",
+]);
+
+const finished = (status: Status | undefined) =>
+  status === "installed" || status === "updated" || status === "up_to_date"
+    ? "done"
+    : status === undefined ||
+        status === "install_error" ||
+        status === "error" ||
+        status === "update_available"
+      ? "failed"
+      : "blocked";
 
 interface PluginState {
   report: PluginUpdateStatus | null;
@@ -155,6 +173,14 @@ function removedNote({
 
 async function run(action: "check" | "update") {
   if (pluginState.pending) return;
+  const record = productAction();
+  const updating =
+    action === "update"
+      ? (pluginState.report?.hosts ?? []).filter(({ status }) =>
+          updatable.has(status),
+        )
+      : [];
+  let settled: PluginHostUpdate[] = [];
   setPluginState({ pending: action, failed: null, removed: false });
   try {
     const result = await invoke<PluginUpdateStatus>(
@@ -183,15 +209,24 @@ async function run(action: "check" | "update") {
       }
       return host;
     });
+    settled = hosts;
     setPluginState({ report: { ...result, hosts }, pending: null });
   } catch {
     setPluginState({ failed: action, pending: null });
   }
+  for (const { host } of updating)
+    record(
+      "plugin_install_finished",
+      host,
+      "update",
+      finished(settled.find((entry) => entry.host === host)?.status),
+    );
 }
 
 async function install(host: PluginHost) {
   const { report, pending, failed } = pluginState;
   if (!report || pending || failed === "check") return;
+  const record = productAction();
   setPluginState({ pending: host, removed: false });
   const result = await invoke<PluginHostUpdate>("install_orka_plugin", {
     host,
@@ -204,6 +239,7 @@ async function install(host: PluginHost) {
     result.status === "unavailable"
       ? { ...result, status: "install_error" }
       : result;
+  record("plugin_install_finished", host, "install", finished(outcome.status));
   const hosts = report.hosts.map((entry) =>
     entry.host === host ? outcome : entry,
   );
@@ -213,6 +249,7 @@ async function install(host: PluginHost) {
 async function remove(host: PluginHost) {
   const { report, pending, failed } = pluginState;
   if (!report || pending || failed === "check") return;
+  const record = productAction();
   setPluginState({
     pending: "remove",
     failed: null,
@@ -224,6 +261,7 @@ async function remove(host: PluginHost) {
     const result = await invoke<PluginHostUpdate>("remove_orka_plugin", {
       host,
     });
+    record("plugin_install_finished", host, "remove", "done");
     const hosts = report.hosts.map((entry) =>
       entry.host === result.host ? result : entry,
     );
@@ -233,6 +271,7 @@ async function remove(host: PluginHost) {
       removed: true,
     });
   } catch (error) {
+    record("plugin_install_finished", host, "remove", "failed");
     const latest = await invoke<PluginUpdateStatus>("plugin_update_status")
       .then(({ hosts }) => hosts.find((entry) => entry.host === host))
       .catch(() => undefined);

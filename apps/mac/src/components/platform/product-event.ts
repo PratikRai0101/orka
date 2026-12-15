@@ -137,4 +137,5 @@ export type ProductEvent =
   | "connector_reconnect_failed"
   | "integration_hook_approved"
   | "integration_trust_blocked"
+  | "plugin_install_finished"
   | "public_link_copied";

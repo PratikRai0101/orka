@@ -117,6 +117,8 @@ enum UsageSupport {
 
 // Older catalogues list these signals without dimensions.
 const SURFACE_DIMENSIONS: [&str; 3] = ["conflict_resolved", "session_resumed", "session_forked"];
+/// Rows that event set 5 added. Earlier catalogues reject them.
+const SURFACE_EVENTS: [&str; 1] = ["plugin_install_finished"];
 
 const ONBOARDING_EVENTS: [&str; 7] = [
     "onboarding_step_shown",
@@ -223,6 +225,9 @@ impl UsageSupport {
                     return Some(event);
                 };
                 let name = signal.0.split(':').next().unwrap_or_default();
+                if self < Self::Surfaces && SURFACE_EVENTS.contains(&name) {
+                    return None;
+                }
                 let wire = if self < Self::Surfaces && SURFACE_DIMENSIONS.contains(&name) {
                     name
                 } else {
@@ -757,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn set_five_dimensions_reach_only_a_service_that_lists_them() {
+    fn set_five_events_reach_only_a_service_that_lists_them() {
         let service = |set: u64| {
             UsageSupport::from_instance(
                 &json!({"version":1,"auth":{},"mode":"cloud","desktopUsageAnalytics":1,"desktopUsageEventSet":set}),
@@ -768,6 +773,7 @@ mod tests {
                 "session_resumed:codex:terminal",
                 "session_forked:claude:iterm2",
                 "conflict_resolved:memory:override",
+                "plugin_install_finished:pi:remove:done",
                 "project_home_viewed"
             ]))
             .unwrap()
@@ -778,6 +784,7 @@ mod tests {
                 "session_resumed:codex:terminal",
                 "session_forked:claude:iterm2",
                 "conflict_resolved:memory:override",
+                "plugin_install_finished:pi:remove:done",
                 "project_home_viewed"
             ])
         );
@@ -809,6 +816,8 @@ mod tests {
             "session_resumed:codex:/Users/alice/project",
             "conflict_resolved:memory:merge",
             "conflict_resolved:instructions:keep",
+            "plugin_install_finished:gemini:install:done",
+            "plugin_install_finished:codex:install:Permission denied",
         ] {
             assert!(serde_json::from_value::<UsageEvent>(json!(private)).is_err());
         }
