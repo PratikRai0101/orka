@@ -1153,3 +1153,95 @@ fn pin_backfill_only_sends_writes_for_supported_unpinned_sources() {
         .unwrap();
     });
 }
+
+#[test]
+fn connecting_a_folder_with_a_different_git_remote_warns_instead_of_blocking() {
+    use super::worktree_tests::{git, init};
+
+    let f = Fixture::with_home(tempfile::tempdir_in(dirs::home_dir().unwrap()).unwrap());
+    let fork = f._home.path().join("app-fork");
+    fs::create_dir_all(&fork).unwrap();
+    init(&fork);
+    git(
+        &fork,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/member/fork.git",
+        ],
+    );
+    let team_key = crate::onboarding::discovery::key_for_remote("https://github.com/team/app.git")
+        .expect("team remote key");
+    let project_id = Uuid::new_v4().to_string();
+    let source_id = Uuid::new_v4().to_string();
+    let project = json!({
+        "id": project_id,
+        "name": "Team",
+        "role": "member",
+        "sources": [{
+            "id": source_id,
+            "name": "app",
+            "remoteKey": team_key,
+            "repository": {
+                "id": "repo-1",
+                "fullName": "team/app",
+                "cloneUrl": "https://github.com/team/app.git"
+            },
+            "repositoryRevision": 1
+        }]
+    });
+    db::upsert(&f.db, "projects", &project_id, &project_id, &project).unwrap();
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let connected = runtime
+        .block_on(sources::connect_project_sources(
+            project_id.clone(),
+            vec![fork.to_string_lossy().into()],
+            None,
+        ))
+        .expect("mismatched remote should connect with a warning");
+    assert!(connected);
+
+    let saved = crate::governance::project(&f.db, &project_id).unwrap();
+    let source = &saved["sources"][0];
+    assert_eq!(sources::source_folder_state(source), "connected");
+    let mismatch = sources::source_remote_mismatch(source).expect("mismatch should be recorded");
+    assert_eq!(mismatch["checkoutRemote"], "member/fork");
+
+    // Catalog refresh preserves the acknowledged mismatch when the repository binding is unchanged.
+    crate::projects::merge_catalog(&f.db, &json!([project])).unwrap();
+    let refreshed = crate::governance::project(&f.db, &project_id).unwrap();
+    let refreshed_source = &refreshed["sources"][0];
+    assert_eq!(sources::source_folder_state(refreshed_source), "connected");
+    assert!(sources::source_remote_mismatch(refreshed_source).is_some());
+
+    // Swapping to an unacknowledged third remote still triggers a conflict.
+    git(
+        &fork,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/other/unrelated.git",
+        ],
+    );
+    assert_eq!(
+        sources::source_folder_state(refreshed_source),
+        "repository-conflict"
+    );
+    assert!(sources::source_remote_mismatch(refreshed_source).is_none());
+
+    // Fixing the remote to match the team repo clears the warning.
+    git(
+        &fork,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/team/app.git",
+        ],
+    );
+    assert_eq!(sources::source_folder_state(refreshed_source), "connected");
+    assert!(sources::source_remote_mismatch(refreshed_source).is_none());
+}

@@ -604,6 +604,9 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
                         if let Some(verified) = local.get("verifiedRepositoryCheckout") {
                             source["verifiedRepositoryCheckout"] = verified.clone();
                         }
+                        if let Some(mismatch) = local.get("acknowledgedRemoteMismatch") {
+                            source["acknowledgedRemoteMismatch"] = mismatch.clone();
+                        }
                     }
                     crate::sources::upgrade_identity(source);
                     crate::sources::refresh_pin_verification(source, &local["verifiedRemoteKey"]);

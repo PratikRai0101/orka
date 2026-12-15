@@ -91,6 +91,14 @@ pub fn snapshot() -> Result<Value> {
         if let Some(sources) = project["sources"].as_array_mut() {
             for source in sources {
                 source["folderState"] = json!(crate::sources::source_folder_state(source));
+                if let Some(mismatch) = crate::sources::source_remote_mismatch(source) {
+                    source["remoteMismatch"] = json!(true);
+                    if let Some(remote) = mismatch["checkoutRemote"].as_str() {
+                        source["checkoutRemote"] = json!(remote);
+                    }
+                } else {
+                    source["remoteMismatch"] = json!(false);
+                }
                 if let Some(id) = source["id"].as_str().map(str::to_owned) {
                     source["queuedChanges"] =
                         json!(crate::sources::queued_for_source(&db, &project_id, &id)?);
