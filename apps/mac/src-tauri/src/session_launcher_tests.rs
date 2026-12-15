@@ -2575,7 +2575,7 @@ fn portable_context_is_complete_readable_and_handoffs_are_immutable() {
     assert!(exported.contains("First request"));
     assert_eq!(exported.matches("Repeated request").count(), 2);
     assert!(exported.contains("omitted 1 item"));
-    assert!(exported.contains(&format!("open Orka session {id} on the source Mac")));
+    assert!(exported.contains(&format!("open Thencee session {id} on the source Mac")));
     assert!(exported.contains(HISTORICAL_CONTEXT_WARNING));
     assert!(host.calls.borrow()[0]["prompt"]
         .as_str()
@@ -3319,7 +3319,7 @@ fn cross_tool_handoff_budgets_long_sessions_and_supports_pi_routes() {
     assert!(artifact.contains("Latest user ask"));
     assert!(artifact.contains("Latest assistant answer"));
     assert!(artifact.contains("omitted "));
-    assert!(artifact.contains(&format!("open Orka session {id} on the source Mac")));
+    assert!(artifact.contains(&format!("open Thencee session {id} on the source Mac")));
 
     // Cross-tool handoff to Pi in a terminal succeeds, while Pi desktop stays rejected.
     let to_pi = session_launcher::resume_with(&id, Tool::Pi, Destination::Terminal, &host).unwrap();
