@@ -33,6 +33,17 @@ an uncertain publication keeps the reviewed request identity. Your service must
 support selected snapshot sharing; an older service leaves the snapshot queued
 until that capability is available.
 
+## Save as Only me
+
+On a service that offers it, one of your items the team doesn't have can offer
+**Save as Only me…**. An item the team already has offers
+**Save a private copy…** instead. Both save a reviewed snapshot that only you
+and cloud connections you authorize can read, and neither changes what the team
+has. The action is unavailable, with the reason shown on hover, when the
+project Owner has turned off Only me saves. An item waiting to be shared can't
+be saved until the team has it. See
+[Only me items](usage.md#only-me-items).
+
 ## Delete shared content
 
 Available deletion actions open a review before changing shared history. The

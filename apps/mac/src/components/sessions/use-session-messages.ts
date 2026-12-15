@@ -15,7 +15,7 @@ const SESSION_PAGE_LIMIT = 200;
 
 export class SessionMessagesQuery {
   static key(scope: string, id: string, conflict: string, content: string) {
-    return ["session-messages", scope, id, conflict, content] as const;
+    return [...this.sessionKey(scope, id, conflict), content] as const;
   }
 
   static options(scope: string, id: string, conflict: string, content: string) {
@@ -28,6 +28,12 @@ export class SessionMessagesQuery {
           conflictId: conflict || null,
           ...context.pageParam,
         }),
+      getNextPageParam: (last: SessionPage, pages: SessionPage[]) => {
+        const offset = pages.flatMap((page) => page.messages ?? []).length;
+        return offset < (last.total ?? offset)
+          ? { offset, limit: SESSION_PAGE_SIZE }
+          : undefined;
+      },
     };
   }
 
@@ -50,6 +56,20 @@ export class SessionMessagesQuery {
 
   static sameSession(a: QueryKey, b: QueryKey) {
     return a.slice(0, 4).every((part, index) => part === b[index]);
+  }
+
+  static async markConversationStale(
+    client: QueryClient,
+    scope: string,
+    id: string,
+  ) {
+    const queryKey = this.sessionKey(scope, id, "");
+    await client.cancelQueries({ queryKey });
+    await client.invalidateQueries({ queryKey, refetchType: "none" });
+  }
+
+  private static sessionKey(scope: string, id: string, conflict: string) {
+    return ["session-messages", scope, id, conflict] as const;
   }
 }
 
@@ -90,16 +110,10 @@ export function useSessionMessages(
   const query = useInfiniteQuery({
     ...options,
     enabled,
-    refetchOnMount: refreshOnMount && !conflictId ? "always" : false,
+    refetchOnMount: refreshOnMount && !conflictId ? "always" : !conflictId,
     initialPageParam: {
       offset: 0,
       limit: Math.min(Math.max(shown, SESSION_PAGE_SIZE), SESSION_PAGE_LIMIT),
-    },
-    getNextPageParam: (last: SessionPage, pages: SessionPage[]) => {
-      const offset = pages.flatMap((page) => page.messages ?? []).length;
-      return offset < (last.total ?? offset)
-        ? { offset, limit: SESSION_PAGE_SIZE }
-        : undefined;
     },
   });
   useEffect(() => {
@@ -122,13 +136,16 @@ export function useSessionMessages(
   const messages = data?.pages.flatMap((page) => page.messages ?? []);
   const last = data?.pages[data.pages.length - 1];
   const loading = query.isFetching;
+  const refreshingSnapshot =
+    !conflictId && loading && !query.isFetchingNextPage;
   const error = query.error ? String(query.error) : "";
   return {
     messages: messages ?? [],
     // Paging can cross a live-file update. Keep the identity of the first displayed page.
-    sessionSnapshot: last?.removed
-      ? null
-      : (data?.pages[0]?.sessionSnapshot ?? null),
+    sessionSnapshot:
+      last?.removed || refreshingSnapshot
+        ? null
+        : (data?.pages[0]?.sessionSnapshot ?? null),
     total: last ? (last.total ?? messages?.length ?? 0) : null,
     loading,
     pending: query.isPending && !data,
@@ -136,7 +153,13 @@ export function useSessionMessages(
     removed: last?.removed === true,
     hasMore: query.hasNextPage,
     loadMore: () => {
-      if (!loading && !error && query.hasNextPage) void query.fetchNextPage();
+      if (
+        !loading &&
+        !error &&
+        !client.getQueryState(key)?.isInvalidated &&
+        query.hasNextPage
+      )
+        void query.fetchNextPage();
     },
     retry: () =>
       void (query.isFetchNextPageError

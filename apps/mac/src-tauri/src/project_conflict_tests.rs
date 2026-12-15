@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn project_removal_clears_only_its_frozen_pending_session_snapshots() {
+fn project_removal_clears_its_frozen_session_snapshots_and_preserves_retired_publications() {
     let f = Fixture::new();
     let id = f.project["id"].as_str().unwrap();
     db::set(
@@ -16,12 +16,20 @@ fn project_removal_clears_only_its_frozen_pending_session_snapshots() {
         &json!({"source":{"projectId":"other"}}),
     )
     .unwrap();
-    db::set(&f.db, "env:trust", &json!({"projectId":id})).unwrap();
+    let pending = json!({
+        "header": {"manifest": {"projectId": id}},
+        "ciphertext": "retained encrypted fixture"
+    });
+    db::set(&f.db, "env:fixture:pending:value", &pending).unwrap();
     crate::projects::remove_local(&f.db, id).unwrap();
     assert!(db::get(&f.db, "sessionCopy:removed").unwrap().is_null());
     assert_eq!(
         db::get(&f.db, "sessionCopy:other").unwrap()["source"]["projectId"],
         "other"
+    );
+    assert_eq!(
+        db::get(&f.db, "env:fixture:pending:value").unwrap(),
+        pending
     );
 }
 
@@ -403,43 +411,102 @@ fn recovery_rereview_retires_only_a_definitively_rejected_older_choice() {
 
 #[test]
 fn recovery_rereview_can_replace_a_denied_choice_after_publish_access_returns() {
-    let f = Fixture::new();
-    let mut current = session(&f, "Deleted", 5);
-    current["deleted"] = json!(true);
-    current["files"] = json!([]);
-    save(&f, &current);
-    let c = conflict(&f, &current, "Incoming", current["owner"].as_str().unwrap());
-    let choose = |choice: &str| {
-        crate::commands::resolve_session_recovery(
-            current["projectId"].as_str().unwrap().into(),
-            current["resourceId"].as_str().unwrap().into(),
-            5,
-            c["id"].as_str().unwrap().into(),
-            choice.into(),
-            false,
+    // A consumer's refusal ends the same way once the Owner makes them a contributor again.
+    for denied in [sync::PUBLISH_DENIED, sync::CONSUMER_PUBLISH_DENIED] {
+        let f = Fixture::new();
+        let mut current = session(&f, "Deleted", 5);
+        current["deleted"] = json!(true);
+        current["files"] = json!([]);
+        save(&f, &current);
+        let c = conflict(&f, &current, "Incoming", current["owner"].as_str().unwrap());
+        let choose = |choice: &str| {
+            crate::commands::resolve_session_recovery(
+                current["projectId"].as_str().unwrap().into(),
+                current["resourceId"].as_str().unwrap().into(),
+                5,
+                c["id"].as_str().unwrap().into(),
+                choice.into(),
+                false,
+            )
+        };
+        choose("restore").unwrap();
+        let refused = f.outbox()[0]["id"].as_str().unwrap().to_owned();
+        f.db.execute(
+            "UPDATE outbox SET error=? WHERE id=?",
+            rusqlite::params![denied, refused],
         )
-    };
-    choose("restore").unwrap();
-    let refused = f.outbox()[0]["id"].as_str().unwrap().to_owned();
-    f.db.execute(
-        "UPDATE outbox SET error=? WHERE id=?",
-        rusqlite::params![sync::PUBLISH_DENIED, refused],
+        .unwrap();
+        let mut restricted = current.clone();
+        restricted["access"] = json!({"mode":"read"});
+        save(&f, &restricted);
+        assert!(choose("keep").is_err());
+        assert_eq!(f.outbox()[0]["id"], refused);
+        save(&f, &current);
+        choose("keep").unwrap();
+        let queued = f.outbox();
+        assert_eq!(queued.len(), 1);
+        assert_ne!(queued[0]["id"], refused);
+        assert_eq!(queued[0]["selected"], "current");
+        assert!(db::get(&f.db, &format!("sessionCopy:{refused}"))
+            .unwrap()
+            .is_null());
+    }
+}
+
+#[test]
+fn recovery_keeps_a_copy_refused_after_the_role_became_consumer() {
+    // The copy was queued as a contributor and delivered after the Owner made this user a consumer.
+    let f = Fixture::new();
+    f.mock_claude();
+    let mut tombstone = session(&f, "Deleted", 5);
+    tombstone["deleted"] = json!(true);
+    tombstone["files"] = json!([]);
+    save(&f, &tombstone);
+    let candidate = conflict(
+        &f,
+        &tombstone,
+        "Incoming",
+        tombstone["owner"].as_str().unwrap(),
+    );
+    let project = tombstone["projectId"].as_str().unwrap();
+    crate::commands::resolve_session_recovery(
+        project.into(),
+        tombstone["resourceId"].as_str().unwrap().into(),
+        5,
+        candidate["id"].as_str().unwrap().into(),
+        "copy".into(),
+        false,
     )
     .unwrap();
-    let mut restricted = current.clone();
-    restricted["access"] = json!({"mode":"read"});
-    save(&f, &restricted);
-    assert!(choose("keep").is_err());
-    assert_eq!(f.outbox()[0]["id"], refused);
-    save(&f, &current);
-    choose("keep").unwrap();
-    let queued = f.outbox();
-    assert_eq!(queued.len(), 1);
-    assert_ne!(queued[0]["id"], refused);
-    assert_eq!(queued[0]["selected"], "current");
-    assert!(db::get(&f.db, &format!("sessionCopy:{refused}"))
+    let id = f.outbox()[0]["id"].as_str().unwrap().to_owned();
+    f.db.execute(
+        "UPDATE outbox SET error=? WHERE id=?",
+        rusqlite::params![sync::CONSUMER_PUBLISH_DENIED, id],
+    )
+    .unwrap();
+    // Retrying every upload doesn't send the refused choice again.
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(crate::commands::retry_uploads(None))
+        .unwrap();
+    assert_eq!(
+        db::rows(&f.db, "SELECT json_object('error',error) FROM outbox", &[]).unwrap(),
+        vec![json!({"error": sync::CONSUMER_PUBLISH_DENIED})]
+    );
+    // Once a teammate settles the session, the copy stays on this Mac as a private draft.
+    let mut accepted = tombstone.clone();
+    accepted["revision"] = json!(6);
+    sync::apply_event(&f.db, &json!({"resource":accepted,"conflicts":[]})).unwrap();
+    let tx = f.db.unchecked_transaction().unwrap();
+    sync::retire_rejected_session_choices(&tx, project, None).unwrap();
+    tx.commit().unwrap();
+    assert!(f.outbox().is_empty());
+    assert!(db::get(&f.db, &format!("sessionCopy:{id}"))
         .unwrap()
         .is_null());
+    let draft = only_draft(&f);
+    assert_eq!(draft["status"], "local");
+    assert_eq!(draft["resource"]["files"], candidate["candidate"]["files"]);
 }
 
 #[test]

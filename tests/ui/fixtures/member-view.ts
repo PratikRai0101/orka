@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page } from "../support/test.js";
 import type { Snapshot } from "../../../apps/mac/src/types.js";
 
 declare global {

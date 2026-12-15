@@ -14,19 +14,118 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+pub(crate) fn open_default(target: impl AsRef<std::ffi::OsStr>) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let program = "/usr/bin/open";
+    #[cfg(target_os = "linux")]
+    let program = "xdg-open";
+    #[cfg(unix)]
+    {
+        let status = Command::new(program)
+            .arg(target)
+            .status()
+            .map_err(|error| error.to_string())?;
+        if !status.success() {
+            return Err("The default application could not open the item".into());
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        crate::windows_platform::open_default(target.as_ref()).map_err(|error| error.to_string())
+    }
+}
+
+pub(crate) fn reveal_paths(paths: &[PathBuf]) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        const ERROR: &str = "Couldn't show the item in Finder";
+        let status = Command::new("/usr/bin/open")
+            .arg("-R")
+            .args(paths)
+            .status()
+            .map_err(|_| ERROR)?;
+        if !status.success() {
+            return Err(ERROR.into());
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        const ERROR: &str = "Couldn't open the folder in the file manager";
+        let mut opened = std::collections::BTreeSet::new();
+        for path in paths {
+            let directory = if path.is_dir() {
+                path.as_path()
+            } else {
+                path.parent().ok_or(ERROR)?
+            };
+            if opened.insert(directory) {
+                open_default(directory).map_err(|_| ERROR)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn binary(tool: &str) -> Result<PathBuf> {
-    if !["codex", "claude", "pi"].contains(&tool) {
+    installed(tool)?.into_iter().next().ok_or_else(|| {
+        if cfg!(windows) {
+            format!("Install the native Windows {tool} executable to enable local sessions")
+        } else {
+            format!("Install {tool} to enable native sessions")
+        }
+    })
+}
+
+/// Every installed executable for `tool`, most preferred first.
+pub(crate) fn installed(tool: &str) -> Result<Vec<PathBuf>> {
+    if !["codex", "claude", "pi", "opencode", "antigravity"].contains(&tool) {
         return Err("Unknown tool".into());
     }
-    let mut candidates = vec![
-        db::home()?.join(".local/bin").join(tool),
-        PathBuf::from("/opt/homebrew/bin").join(tool),
-        PathBuf::from("/usr/local/bin").join(tool),
-    ];
-    if let Some(path) = std::env::var_os("PATH") {
-        candidates.extend(std::env::split_paths(&path).map(|p| p.join(tool)));
-    }
+    let executable = if tool == "antigravity" { "agy" } else { tool };
     let home = db::home()?;
+    #[cfg(windows)]
+    {
+        Ok(crate::windows_platform::installed_clis(executable, &home))
+    }
+    #[cfg(unix)]
+    {
+        Ok(unix_binaries(tool, executable, &home))
+    }
+}
+
+/// The folders macOS apps are installed in.
+#[cfg(unix)]
+pub(crate) fn application_folders(home: &Path) -> [PathBuf; 2] {
+    [PathBuf::from("/Applications"), home.join("Applications")]
+}
+
+#[cfg(unix)]
+fn unix_binaries(tool: &str, executable: &str, home: &Path) -> Vec<PathBuf> {
+    let fixed = [
+        home.join(".local/bin").join(executable),
+        PathBuf::from("/opt/homebrew/bin").join(executable),
+        PathBuf::from("/usr/local/bin").join(executable),
+    ];
+    let listed: Vec<_> = std::env::var_os("PATH")
+        .map(|path| {
+            std::env::split_paths(&path)
+                .map(|p| p.join(executable))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut candidates = Vec::new();
+    if tool == "opencode" {
+        // OpenCode's installer updates its own copy, and PATH reflects the
+        // user's choice. A package manager copy in a fixed folder can be much
+        // older.
+        candidates.push(home.join(".opencode/bin/opencode"));
+        candidates.extend(listed);
+        candidates.extend(fixed);
+    } else {
+        candidates.extend(fixed);
+        candidates.extend(listed);
+    }
     for directory in [
         ".volta/bin",
         ".npm-global/bin",
@@ -35,7 +134,7 @@ pub fn binary(tool: &str) -> Result<PathBuf> {
         ".asdf/shims",
         ".local/share/mise/shims",
     ] {
-        candidates.push(home.join(directory).join(tool));
+        candidates.push(home.join(directory).join(executable));
     }
     if tool == "claude" {
         candidates.push(home.join(".claude/local/claude"));
@@ -48,34 +147,60 @@ pub fn binary(tool: &str) -> Result<PathBuf> {
         versions.sort_by_key(|path| {
             std::cmp::Reverse(fs::metadata(path).and_then(|meta| meta.modified()).ok())
         });
-        candidates.extend(versions.into_iter().map(|path| path.join("bin").join(tool)));
+        candidates.extend(
+            versions
+                .into_iter()
+                .map(|path| path.join("bin").join(executable)),
+        );
     }
     if tool == "codex" {
         candidates.extend(crate::session_launcher::bundled_cli());
-        for applications in [PathBuf::from("/Applications"), home.join("Applications")] {
+        for applications in application_folders(home) {
             candidates.push(applications.join("Codex.app/Contents/Resources/codex"));
             candidates.push(applications.join("ChatGPT.app/Contents/Resources/codex"));
         }
     }
+    if tool == "opencode" {
+        // The desktop app ships the CLI as `opencode-cli`, searched last so a
+        // standalone copy wins. The app runs its background service from a
+        // copy in a folder named for the version, which an update replaces.
+        // The path inside the app stays the same.
+        for applications in application_folders(home) {
+            candidates.push(applications.join("OpenCode.app/Contents/Resources/opencode-cli"));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
     candidates
         .into_iter()
-        .find(|p| {
+        .filter(|p| {
             use std::os::unix::fs::PermissionsExt;
             fs::metadata(p)
                 .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
         })
-        .ok_or(format!("Install {tool} to enable native sessions"))
+        .filter(|p| seen.insert(p.clone()))
+        .collect()
 }
 pub(crate) fn cli_path(binary: &Path) -> std::ffi::OsString {
-    let mut paths = vec![binary
-        .parent()
-        .unwrap_or(Path::new("/usr/bin"))
-        .to_path_buf()];
-    if let Some(path) = std::env::var_os("PATH") {
-        paths.extend(std::env::split_paths(&path));
+    let inherited = std::env::var_os("PATH");
+    let mut paths = Vec::new();
+    if let Some(parent) = binary.parent() {
+        paths.push(parent.to_path_buf());
     }
+    if let Some(path) = &inherited {
+        paths.extend(std::env::split_paths(path));
+    }
+    #[cfg(unix)]
     paths.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
-    std::env::join_paths(paths).unwrap_or_else(|_| "/usr/bin:/bin".into())
+    std::env::join_paths(paths).unwrap_or_else(|_| {
+        #[cfg(unix)]
+        {
+            "/usr/bin:/bin".into()
+        }
+        #[cfg(windows)]
+        {
+            inherited.unwrap_or_default()
+        }
+    })
 }
 
 pub fn version(tool: &str) -> Result<String> {
@@ -218,7 +343,13 @@ pub fn record_handoff(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    for source in std::iter::once(&resource["resourceId"]).chain(decision_sources) {
+    // A private Antigravity original has no server resource for a recipient to
+    // access. Its inherited and decision sources still constrain the handoff.
+    let private_antigravity = resource["source"] == "antigravity"
+        && resource["nativeSession"] == true
+        && resource["revision"].as_u64().unwrap_or(0) == 0;
+    let parent = (!private_antigravity).then_some(&resource["resourceId"]);
+    for source in parent.into_iter().chain(decision_sources) {
         if !sources.contains(source) {
             sources.push(source.clone());
         }
@@ -582,12 +713,12 @@ pub fn session_cwd(tool: &str, records: &[Value]) -> Result<PathBuf> {
     if !cwd.is_absolute() {
         return Err("Session cwd must be absolute".into());
     }
-    if tool == "pi"
+    if matches!(tool, "pi" | "opencode" | "antigravity")
         && cwd
             .components()
             .any(|part| part == std::path::Component::ParentDir)
     {
-        return Err("Pi session cwd cannot contain parent components".into());
+        return Err("Session cwd cannot contain parent components".into());
     }
     Ok(cwd)
 }
@@ -604,6 +735,12 @@ pub fn session_info(tool: &str, records: &[Value]) -> Result<(String, PathBuf, S
             .filter(|record| record["type"] == "message")
             .find_map(title_from_record)
             .unwrap_or_else(|| "Pi session".into())
+    } else if tool == "opencode" {
+        crate::session_presentation::title(records).unwrap_or_else(|| "OpenCode session".into())
+    } else if tool == "antigravity" {
+        crate::session_presentation::title(records)
+            .or_else(|| records.iter().find_map(title_from_record))
+            .unwrap_or_else(|| "Antigravity conversation".into())
     } else {
         transcript_title(records)
     };
@@ -642,19 +779,42 @@ pub fn transcript(records: &[Value]) -> String {
         .collect()
 }
 
+/// How long an OpenCode or Antigravity turn counts as running without hearing
+/// its Stop.
+const TURN_LEASE: chrono::Duration = chrono::Duration::minutes(30);
+
 fn active_record(db: &rusqlite::Connection, id: &str) -> bool {
     if let Ok(rows) = db::rows(db, "SELECT value FROM active WHERE native_id=?", &[&id]) {
         if let Some(v) = rows.first() {
-            if let Some(pid) = v["pid"].as_u64() {
-                if Command::new("/bin/ps")
+            // OpenCode's hooks run under a background service that every
+            // session shares and that outlives them, and it reports a
+            // session's end only when the session is deleted. Antigravity's
+            // app runs every conversation's hooks from one language server,
+            // and neither it nor the CLI reports an end. Their rows therefore
+            // cover one turn: from the prompt to Stop, while that process
+            // runs, and for at most the lease if Stop never arrives.
+            let per_turn = matches!(v["source"].as_str(), Some("opencode" | "antigravity"));
+            // Pi doesn't report its end when it is interrupted or crashes, so
+            // its row, like OpenCode's, counts only while its process runs.
+            let process_only = per_turn || v["source"] == "pi";
+            let current = !per_turn
+                || v["updatedAt"]
+                    .as_str()
+                    .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                    .is_some_and(|at| chrono::Utc::now() - at.to_utc() < TURN_LEASE);
+            if let Some(pid) = v["pid"].as_u64().filter(|_| current) {
+                #[cfg(unix)]
+                let running = Command::new("/bin/ps")
                     .args(["-p", &pid.to_string(), "-o", "pid="])
                     .output()
-                    .is_ok_and(|o| !o.stdout.is_empty())
-                {
+                    .is_ok_and(|o| !o.stdout.is_empty());
+                #[cfg(windows)]
+                let running = u32::try_from(pid).is_ok_and(crate::windows_platform::process_alive);
+                if running {
                     return true;
                 }
             }
-            if v["pid"].is_null() {
+            if v["pid"].is_null() && !process_only {
                 return true;
             }
             let _ = db.execute("DELETE FROM active WHERE native_id=?", [id]);
@@ -675,17 +835,34 @@ pub fn active_for_resume(
     if active_record(db, id) {
         return true;
     }
-    !paths.is_empty()
-        && Command::new("/usr/sbin/lsof")
-            .args(["-t", "--"])
-            .args(paths)
-            .output()
-            .is_ok_and(|output| !output.stdout.is_empty())
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_platform::active_files::any(paths)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        !paths.is_empty()
+            && Command::new("/usr/sbin/lsof")
+                .args(["-t", "--"])
+                .args(paths)
+                .output()
+                .is_ok_and(|output| !output.stdout.is_empty())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = paths;
+        false
+    }
 }
 
 pub fn active(db: &rusqlite::Connection, id: &str, tool: &str) -> bool {
     if active_record(db, id) {
         return true;
+    }
+    if crate::agent_sessions::snapshot_source(tool) {
+        // The probe below watches Claude's folder, which says nothing about
+        // another agent's session.
+        return false;
     }
     if tool == "codex" {
         return match Rpc::connect().and_then(|mut r| r.call("thread/loaded/list", json!({}))) {
@@ -695,19 +872,32 @@ pub fn active(db: &rusqlite::Connection, id: &str, tool: &str) -> bool {
             Err(_) => true,
         };
     }
-    let home = claude_home().ok();
-    if let Some(home) = home {
-        let root = home.join("projects");
-        if let Ok(output) = Command::new("/usr/sbin/lsof")
-            .args(["-t", "+D", &root.to_string_lossy()])
-            .output()
-        {
-            if !output.stdout.is_empty() {
-                return true;
+    #[cfg(target_os = "linux")]
+    {
+        claude_home().map_or(true, |home| {
+            crate::linux_platform::active_files::within(&home.join("projects"))
+        })
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = claude_home().ok();
+        if let Some(home) = home {
+            let root = home.join("projects");
+            if let Ok(output) = Command::new("/usr/sbin/lsof")
+                .args(["-t", "+D", &root.to_string_lossy()])
+                .output()
+            {
+                if !output.stdout.is_empty() {
+                    return true;
+                }
             }
         }
+        false
     }
-    false
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        false
+    }
 }
 pub fn materialize(
     db: &rusqlite::Connection,
@@ -786,7 +976,7 @@ impl Hooks {
         format!(
             "{} --profile {} {} {tool}",
             Self::quote(&executable.to_string_lossy()),
-            Self::quote(crate::profiles::current()),
+            Self::quote(crate::host::get().profile()),
             Self::FLAG
         )
     }
@@ -794,7 +984,7 @@ impl Hooks {
         let scope = db::CacheScope::current()?
             .claude_worktree_scope()
             .ok_or("Sign in to Orka before setting up its Claude worktree plugin")?;
-        let executable = crate::updates::executable().map_err(|e| e.to_string())?;
+        let executable = crate::host::get().executable().map_err(|e| e.to_string())?;
         let executable = executable
             .to_str()
             .ok_or("Orka's installation path is not valid UTF-8")?;
@@ -805,7 +995,7 @@ impl Hooks {
         let command = format!(
             "{} --profile {} --orka-claude-worktree-hook {scope}",
             Self::quote(executable),
-            Self::quote(crate::profiles::current()),
+            Self::quote(crate::host::get().profile()),
         );
         let handler = json!([{"hooks":[{"type":"command","command":command,"timeout":3}]}]);
         let contents = json!({
@@ -911,9 +1101,17 @@ impl Hooks {
             restore,
         ))
     }
+    pub(crate) fn install_for_connection(root: &Path) -> Result<()> {
+        if cfg!(windows) {
+            // Windows attachment leaves provider configuration alone until native hooks are supported.
+            return Ok(());
+        }
+        Self::install(root)
+    }
+
     pub fn install(root: &Path) -> Result<()> {
         let base = root.canonicalize().map_err(|e| e.to_string())?;
-        let executable = crate::updates::executable().map_err(|e| e.to_string())?;
+        let executable = crate::host::get().executable().map_err(|e| e.to_string())?;
         use crate::{
             git_artifacts::{self, Excludes, ProtectionError},
             onboarding::discovery,
@@ -1027,7 +1225,7 @@ impl Hooks {
         }
     }
     pub fn inspect(root: &Path) -> Result<HookStatus> {
-        let executable = crate::updates::executable().map_err(|e| e.to_string())?;
+        let executable = crate::host::get().executable().map_err(|e| e.to_string())?;
         Ok(HookStatus {
             files: Self::FILES.map(|(tool, file)| {
                 let file = root.join(file);
@@ -1066,7 +1264,7 @@ impl Hooks {
                 for hook in hooks {
                     if let Some((path, profile)) = Self::parts(hook, tool) {
                         owned = true;
-                        if profile != Self::quote(crate::profiles::current()) {
+                        if profile != Self::quote(crate::host::get().profile()) {
                             return HookState::WrongProfile;
                         }
                         if path != Self::quote(&executable.to_string_lossy()) {
@@ -1137,7 +1335,112 @@ pub fn hook_seen_key(tool: &str, source: &Value) -> Option<String> {
 }
 
 pub fn hook(tool: &str, input: Value) -> Result<Value> {
+    if tool == "antigravity" {
+        return antigravity_hook(&input);
+    }
     run_hook(tool, input, None)
+}
+
+/// Antigravity's hooks, run as the events Orka handles for the other
+/// assistants. Antigravity has no prompt or end event, and a conversation
+/// resumed in a new process gets no SessionStart, so:
+///
+/// - `SessionStart` starts a new conversation;
+/// - the first model call of a turn, the `PreInvocation` numbered 0, submits
+///   the turn's prompt, after what a resume delivers when Orka has delivered
+///   nothing to the conversation yet;
+/// - `Stop` ends the turn, unless the conversation is waiting for a subagent,
+///   after which a new first model call continues it.
+///
+/// Other model calls answer before Orka opens its database. Subagents run the
+/// same hooks in their own conversations, which Orka leaves alone. Antigravity
+/// keeps what a hook injects in the conversation, so only new context is sent.
+fn antigravity_hook(input: &Value) -> Result<Value> {
+    let event = input["hookEventName"].as_str().unwrap_or_default();
+    let Some(id) = input["conversationId"]
+        .as_str()
+        .filter(|id| !id.is_empty() && *id != "unknown")
+    else {
+        return Ok(json!({}));
+    };
+    let subagent = input["rootConversationId"]
+        .as_str()
+        .is_some_and(|root| !root.is_empty() && root != id);
+    let first_call = input["invocationNum"].as_u64() == Some(0);
+    let waiting = input["fullyIdle"] == false;
+    if subagent || (event == "PreInvocation" && !first_call) || (event == "Stop" && waiting) {
+        return Ok(json!({}));
+    }
+    let Some(cwd) = input["cwd"]
+        .as_str()
+        .filter(|cwd| !cwd.is_empty())
+        .or_else(|| input["workspacePaths"][0].as_str())
+    else {
+        return Ok(json!({}));
+    };
+    let run = |event: &str, extra: Value| {
+        let mut translated = json!({"cwd":cwd,"session_id":id,"hook_event_name":event,"transcript_path":input["transcriptPath"]});
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            translated[key] = value.clone();
+        }
+        run_hook("antigravity", translated, None)
+    };
+    let delivered = match event {
+        "SessionStart" => vec![run("SessionStart", json!({"source":"startup"}))?],
+        "PreInvocation" => {
+            let resume = if delivered_to("antigravity", id)? {
+                None
+            } else {
+                Some(run("SessionStart", json!({"source":"resume"}))?)
+            };
+            let prompt = run(
+                "UserPromptSubmit",
+                json!({"prompt":input["lastUserInput"].as_str().unwrap_or_default()}),
+            );
+            with_resume(resume, prompt)?
+        }
+        "Stop" => {
+            run("Stop", json!({}))?;
+            return Ok(json!({}));
+        }
+        _ => return Ok(json!({})),
+    };
+    let steps: Vec<_> = delivered
+        .iter()
+        .filter_map(|output| output["hookSpecificOutput"]["additionalContext"].as_str())
+        .map(|text| json!({"systemMessage":{"systemMessage":text}}))
+        .collect();
+    Ok(if steps.is_empty() {
+        json!({})
+    } else {
+        json!({"injectSteps":steps})
+    })
+}
+
+/// The context of a turn's first model call, after the resume step for a
+/// conversation Orka reaches mid-way. That step has already recorded its
+/// delivery, so its context goes out even when the prompt's step fails,
+/// whose error goes to stderr like any other hook's.
+fn with_resume(resume: Option<Value>, prompt: Result<Value>) -> Result<Vec<Value>> {
+    match (resume, prompt) {
+        (resume, Ok(prompt)) => Ok(resume.into_iter().chain([prompt]).collect()),
+        (Some(resume), Err(error)) => {
+            eprintln!("Orka hook: {error}");
+            Ok(vec![resume])
+        }
+        (None, Err(error)) => Err(error),
+    }
+}
+
+/// Whether Orka has delivered context to `tool`'s session `id` in any project.
+fn delivered_to(tool: &str, id: &str) -> Result<bool> {
+    let db = db::CacheScope::current()?.open()?;
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM meta WHERE key LIKE 'contextDelivery:%' AND substr(key,-length(?1))=?1 AND value<>'null')",
+        [format!(":{tool}:{id}")],
+        |row| row.get(0),
+    )
+    .map_err(|e| e.to_string())
 }
 
 pub(crate) fn claude_worktree_hook(scope: &str, input: Value) -> Result<Value> {
@@ -1175,7 +1478,12 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
         Some(route)
     };
     let event = input["hook_event_name"].as_str().unwrap_or("SessionStart");
-    let pid = if worktree_only || event == "SessionEnd" {
+    // OpenCode reports a session's end only when it is deleted, and
+    // Antigravity never does, so each Stop closes their session the way
+    // SessionEnd does for the other tools.
+    let ends =
+        event == "SessionEnd" || (matches!(tool, "opencode" | "antigravity") && event == "Stop");
+    let pid = if worktree_only || ends {
         Value::Null
     } else {
         hook_parent_pid(tool)?
@@ -1195,7 +1503,7 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
     };
     let project = &project;
     let project_id = project["id"].as_str().ok_or("Missing project")?;
-    if matches!(tool, "claude" | "codex") {
+    if matches!(tool, "claude" | "codex" | "opencode" | "pi" | "antigravity") {
         let now = json!(db::now());
         db::set(db, &format!("hookSeen:{tool}"), &now)?;
         if let Some(key) = hook_seen_key(tool, project) {
@@ -1203,7 +1511,7 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
         }
     }
     if !worktree_only {
-        if event == "SessionEnd" {
+        if ends {
             if !capture_only || id != "unknown" {
                 db::set(
                     db,
@@ -1215,8 +1523,23 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
                 .map_err(|e| e.to_string())?;
         } else {
             let known = session_sources(db, project_id, id)?;
-            let value = json!({"contextSources":known,"nativeId":id,"project":project["id"],"source":tool,"pid":pid,"ended":false,"updatedAt":db::now(),"transcriptPath":input["transcript_path"]});
-            db.execute("INSERT INTO active VALUES(?,?) ON CONFLICT(native_id) DO UPDATE SET value=excluded.value",params![id,value.to_string()]).map_err(|e|e.to_string())?;
+            let mut value = json!({"contextSources":known,"nativeId":id,"project":project["id"],"source":tool,"pid":pid,"ended":false,"updatedAt":db::now(),"transcriptPath":input["transcript_path"]});
+            // Pi's Stop and SessionEnd run detached and race, and a hook that
+            // outlives Pi finds no Pi above it. So Stop only refreshes a
+            // session that is still open, and no hook forgets a known process.
+            let stored = if tool == "pi" {
+                db::rows(db, "SELECT value FROM active WHERE native_id=?", &[&id])?
+                    .into_iter()
+                    .next()
+            } else {
+                None
+            };
+            if let Some(stored) = stored.as_ref().filter(|_| pid.is_null()) {
+                value["pid"] = stored["pid"].clone();
+            }
+            if tool != "pi" || event != "Stop" || stored.is_some() {
+                db.execute("INSERT INTO active VALUES(?,?) ON CONFLICT(native_id) DO UPDATE SET value=excluded.value",params![id,value.to_string()]).map_err(|e|e.to_string())?;
+            }
             for mut binding in db::rows(
                 db,
                 "SELECT value FROM bindings WHERE json_extract(value,'$.nativeId')=?",
@@ -1245,7 +1568,9 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
     }
     let delivery_key = format!("contextDelivery:{project_id}:{tool}:{id}");
     if matches!(event, "Stop" | "SessionEnd") {
-        if event == "SessionEnd" {
+        // Pi keeps the context it was given in the session, which a resume
+        // reopens, so what it already holds isn't delivered again.
+        if event == "SessionEnd" && tool != "pi" {
             db::set(db, &delivery_key, &Value::Null)?;
         }
         transaction.commit().map_err(|e| e.to_string())?;
@@ -1266,6 +1591,14 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
     Ok(context)
 }
 
+/// The most hook context, in bytes, one session receives from an assistant
+/// that keeps every turn's context, such as OpenCode, Pi and Antigravity: the
+/// bridge note (about 1 KB) and three full deliveries of four 1,000-character
+/// excerpts, or roughly 4,000 tokens re-sent on every call. Later prompts get no new
+/// excerpts; the bridge note says how to ask Orka for more.
+const HOOK_CONTEXT_BUDGET: usize = 16_000;
+const HOOK_CONTEXT_USED: &str = "hookContextBytes";
+
 fn deliver_hook_context(
     db: &mut rusqlite::Connection,
     tool: &str,
@@ -1278,16 +1611,33 @@ fn deliver_hook_context(
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let event = input["hook_event_name"].as_str().unwrap_or("SessionStart");
     let delivery_key = format!("contextDelivery:{project_id}:{tool}:{id}");
+    // Team and Only me entries each carry their own label.
+    let header =
+        "Orka project memory. Source labels are preserved; consult linked files for details.\n";
+    let trailer = format!("\nNative provider: {tool}; sessionId: {id}.\n");
     for _ in 0..2 {
         let delivered = db::get(db, &delivery_key)?;
-        let (text, sources, fingerprints) = crate::governance::prepare_context(
+        // OpenCode, Pi and Antigravity keep every turn's context and send all
+        // of it on every model call, so a session gets a fixed total instead
+        // of a per-turn one.
+        let used = delivered[HOOK_CONTEXT_USED].as_u64().unwrap_or(0) as usize;
+        let limit = matches!(tool, "opencode" | "pi" | "antigravity")
+            .then(|| HOOK_CONTEXT_BUDGET.saturating_sub(used + header.len() + trailer.len()));
+        let (text, sources, mut fingerprints) = crate::governance::prepare_context(
             db,
             project,
             equivalent_cwd,
             Some(input["prompt"].as_str().unwrap_or("")),
             (id != "unknown").then_some(&delivered),
-            event == "SessionStart" && input["source"] == "resume",
+            Some(crate::governance::Prompt {
+                resume: event == "SessionStart" && input["source"] == "resume",
+                limit,
+            }),
         )?;
+        if limit.is_some() && !text.is_empty() {
+            fingerprints[HOOK_CONTEXT_USED] =
+                json!(used + header.len() + text.len() + trailer.len());
+        }
         let transaction = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
@@ -1351,14 +1701,14 @@ fn deliver_hook_context(
         if text.is_empty() {
             return Ok(json!({}));
         }
-        let content = format!("{text}\nNative provider: {tool}; sessionId: {id}.\n");
         return Ok(
-            json!({"hookSpecificOutput":{"hookEventName":event,"additionalContext":format!("Shared Orka project memory. Source labels are preserved; consult linked files for details.\n{content}")}}),
+            json!({"hookSpecificOutput":{"hookEventName":event,"additionalContext":format!("{header}{text}{trailer}")}}),
         );
     }
     Ok(json!({}))
 }
 
+#[cfg(unix)]
 fn hook_parent_pid(tool: &str) -> Result<Value> {
     let mut pid = std::process::id();
     let mut found = false;
@@ -1378,10 +1728,30 @@ fn hook_parent_pid(tool: &str) -> Result<Value> {
             .args(["-p", &pid.to_string(), "-o", "comm="])
             .output()
             .map_err(|e| e.to_string())?;
-        if String::from_utf8_lossy(&command.stdout).contains(tool) {
+        if runs_hooks(tool, String::from_utf8_lossy(&command.stdout).trim()) {
             found = true;
             break;
         }
     }
     Ok(if found { json!(pid) } else { Value::Null })
+}
+
+#[cfg(windows)]
+fn hook_parent_pid(tool: &str) -> Result<Value> {
+    Ok(json!(crate::windows_platform::hook_parent_pid(tool)))
+}
+
+/// Whether the process `ps` names `command` is the one that runs `tool`'s
+/// hooks. Antigravity's CLI is installed as `agy`, and its release archive
+/// names it `antigravity`; the app runs hooks from its language server.
+#[cfg(unix)]
+fn runs_hooks(tool: &str, command: &str) -> bool {
+    if tool != "antigravity" {
+        return command.contains(tool);
+    }
+    let name = Path::new(command)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    matches!(name, "agy" | "antigravity") || name.starts_with("language_server")
 }

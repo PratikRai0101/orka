@@ -15,7 +15,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { defaultProjectRules, type ReviewRequest } from "@portable/protocol";
+import type { ReviewRequest } from "@portable/protocol";
 import { isMemoryConflict } from "../../lib/features.js";
 import type { Project, Snapshot } from "../../types.js";
 import { Button } from "../ui/button.js";
@@ -33,7 +33,8 @@ import {
 } from "./project-change-review.js";
 import {
   governanceCall,
-  type GovernanceCatalog,
+  useGovernanceCatalog,
+  activationRules,
 } from "../access/project-permissions.js";
 import { repositoryLabel } from "../projects/project-sources.js";
 import { displayText } from "../library/resource-presentation.js";
@@ -57,6 +58,8 @@ import { resourceKindIcons } from "./share-dialog.js";
 import { ReaderState } from "../skills/skill-state.js";
 import { projectAttention } from "../sync/sync-attention.js";
 import { useToastNotice, useToasts } from "../ui/toasts.js";
+import { isConsumer } from "../access/knowledge-roles.js";
+import { writeError } from "../sync/sync-issues.js";
 import "./reviews-page.css";
 
 export type ReviewsView = "open" | "history";
@@ -286,8 +289,6 @@ export function ReviewsPage({
   onRefresh: () => Promise<void>;
   onReviewFile: (id: string) => void;
 }) {
-  const [catalog, setCatalog] = useState<GovernanceCatalog | null>(null);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [view, setView] = useState<ReviewsView>(
@@ -303,7 +304,6 @@ export function ReviewsPage({
   const settled = useReviewDecisions();
   const decision = (item: ReviewRequest) => reviewDecisions.get(scope, item);
   const mounted = useRef(true);
-  const loadGeneration = useRef(0);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -316,21 +316,6 @@ export function ReviewsPage({
       governanceCall<T>(action, { projectId: project.id, ...input }),
     [project.id],
   );
-  const load = useCallback(async () => {
-    const generation = ++loadGeneration.current;
-    try {
-      const value = await call<GovernanceCatalog>("catalog");
-      if (mounted.current && generation === loadGeneration.current) {
-        setCatalog(value);
-        setLoadFailed(false);
-      }
-      return value;
-    } catch (error) {
-      if (mounted.current && generation === loadGeneration.current)
-        setLoadFailed(true);
-      throw error;
-    }
-  }, [call]);
   const requestState = JSON.stringify(
     (state.reviewRequests ?? [])
       .filter((item) => item.projectId === project.id)
@@ -346,9 +331,21 @@ export function ReviewsPage({
       )
       .sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
   );
-  useEffect(() => {
-    void load().catch(() => {});
-  }, [load, project.policyRevision, requestState]);
+  const revision = `${project.policyRevision}:${requestState}`;
+  const {
+    data: catalog,
+    result: { isError, isPending, isFetchedAfterMount },
+    reload,
+  } = useGovernanceCatalog(project.id, revision);
+  const [refreshFailedAt, setRefreshFailedAt] = useState<string>();
+  const load = useCallback(async () => {
+    const latest = await reload();
+    setRefreshFailedAt(undefined);
+    return latest;
+  }, [reload]);
+  const loadFailed =
+    refreshFailedAt === revision ||
+    ((isError || isPending) && isFetchedAfterMount);
   const focusView = useRef<ReviewsView | null>(null);
   useEffect(() => {
     if (!destination) return;
@@ -373,22 +370,20 @@ export function ReviewsPage({
       await load();
       await onRefresh();
     } catch (e) {
-      setError(String(e));
+      setError(writeError(String(e)));
     } finally {
       setBusy(false);
     }
   };
+  const refreshWorkspace = () =>
+    onRefresh().catch(() => setRefreshFailedAt(revision));
   const retry = async () => {
     if (busy) return;
     setBusy(true);
-    try {
-      await load();
-      await onRefresh();
-    } catch {
-      setLoadFailed(true);
-    } finally {
-      setBusy(false);
-    }
+    await load()
+      .then(refreshWorkspace)
+      .catch(() => {})
+      .finally(() => setBusy(false));
   };
   const members = catalog?.members ?? [];
   // The decision response is authoritative even if reading the catalog fails.
@@ -757,7 +752,7 @@ export function ReviewsPage({
               void run(async () => {
                 await call("activate", {
                   expectedPolicyRevision: catalog.policyRevision,
-                  rules: defaultProjectRules,
+                  rules: activationRules,
                 });
               })
             }
@@ -850,6 +845,7 @@ export function ReviewsPage({
       {suggestion && (
         <ProjectChangeReview
           detail={suggestion}
+          consumer={isConsumer(project)}
           busy={busy}
           error={error}
           onClose={() => setSuggestion(null)}

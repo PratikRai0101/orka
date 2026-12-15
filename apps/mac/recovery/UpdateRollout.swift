@@ -1,8 +1,9 @@
 import Foundation
 
-// The account token is sent only to this fixed Orka Cloud endpoint. The signed
-// policy and archive downloads use separate requests without credentials.
-let rolloutEndpoint = URL(string: "https://api.tryorka.ai/v2/desktop-updates")!
+// Only these fixed managed endpoints receive the account token. Policy and
+// archive downloads use separate requests without credentials.
+let rolloutEndpoint = URL(string: "https://api.thencee.com/v2/desktop-updates")!
+private let legacyRolloutEndpoint = URL(string: "https://api.tryorka.ai/v2/desktop-updates")!
 
 enum RolloutAudience: String, Codable {
     case early, `public`
@@ -61,6 +62,15 @@ struct Rollout {
     var makeSession: () -> URLSession = rolloutSession
 
     func offer(key: Data, token: String?) async throws -> UpdateOffer? {
+        do {
+            return try await offer(from: endpoint, key: key, token: token)
+        } catch let error as URLError where endpoint == rolloutEndpoint &&
+            [.cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .timedOut].contains(error.code) {
+            return try await offer(from: legacyRolloutEndpoint, key: key, token: token)
+        }
+    }
+
+    private func offer(from endpoint: URL, key: Data, token: String?) async throws -> UpdateOffer? {
         let session = makeSession()
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: endpoint)
@@ -69,7 +79,7 @@ struct Rollout {
         let (bytes, response) = try await session.bytes(for: request)
         guard response.url == endpoint else { throw UpdateError("The rollout server returned an unexpected address.") }
         if token != nil, let http = response as? HTTPURLResponse, [401, 403].contains(http.statusCode) {
-            return try await offer(key: key, token: nil)
+            return try await offer(from: endpoint, key: key, token: nil)
         }
         try checkResponse(response)
         var data = Data()

@@ -36,18 +36,6 @@ const acknowledged: Readonly<Partial<Record<NativeCommand, Outcomes>>> = {
     activate: "permissions_migration_completed",
     "keep-skill-copies": "skill_local_copy_kept",
   },
-  env_command: {
-    import: "env_draft_imported",
-    "clone-set": "env_set_cloned",
-    publish: "env_set_published",
-    apply: "env_apply_completed",
-    request: "env_device_requested",
-    approve: "env_device_approved",
-    accept: "env_device_unlocked",
-    access: "env_access_changed",
-    delete: "env_set_deleted",
-    rebase: "env_conflict_resolved",
-  },
   resource_command: {
     reveal: "resource_finder_opened",
     "retry-upload": "upload_retry_requested",
@@ -91,27 +79,18 @@ export async function invoke<T>(
       : Object.prototype.hasOwnProperty.call(simple, command)
         ? simple[command]
         : undefined;
-  try {
-    const result = await (options === undefined
-      ? nativeInvoke<T>(command, args)
-      : nativeInvoke<T>(command, args, options));
-    if (success) record(success);
-    if (
-      command === "plugin_authorization" &&
-      action === "approve" &&
-      result &&
-      typeof result === "object" &&
-      "approved" in result &&
-      result.approved === true
-    )
-      record("connector_authorized");
-    return result;
-  } catch (error) {
-    if (
-      command === "env_command" &&
-      (action === "apply" || action === "publish")
-    )
-      record(action === "apply" ? "env_apply_blocked" : "env_publish_failed");
-    throw error;
-  }
+  const result = await (options === undefined
+    ? nativeInvoke<T>(command, args)
+    : nativeInvoke<T>(command, args, options));
+  if (success) record(success);
+  if (
+    command === "plugin_authorization" &&
+    action === "approve" &&
+    result &&
+    typeof result === "object" &&
+    "approved" in result &&
+    result.approved === true
+  )
+    record("connector_authorized");
+  return result;
 }

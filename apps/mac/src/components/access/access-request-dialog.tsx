@@ -45,9 +45,10 @@ export function AccessRequestDialog({
   const canDecide = pending && Boolean(request.canReview);
   const unsent = pending && failure && !failure.serviceRejected;
   const decisionError = failure?.serviceRejected && failure.message;
-  const current = request.requestedClass
-    ? memberRule(catalog, request.author, request.requestedClass)?.mode
-    : undefined;
+  const current =
+    request.requestedClass && request.requestedClass !== "env"
+      ? memberRule(catalog, request.author, request.requestedClass)?.mode
+      : undefined;
   const named = title.startsWith("Access to ");
   const target = named ? title.slice("Access to ".length) : "this item";
   const heading = !canDecide

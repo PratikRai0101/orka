@@ -43,6 +43,8 @@ import {
   governanceCall,
   type InstallPreview,
 } from "../access/project-permissions.js";
+import { consumerNotice, isConsumer } from "../access/knowledge-roles.js";
+import { writeError } from "../sync/sync-issues.js";
 import {
   actionableDraftStatuses,
   skillAccessMode,
@@ -111,7 +113,7 @@ export function SkillReviewOverlay({
   onNotice,
   onCloseAutoFocus,
 }: SkillReviewOverlayProps) {
-  const removal = mode === "incoming" && resource.deleted === true;
+  const removal = mode === "incoming" && resource.deleted;
   const title =
     mode === "outgoing"
       ? "Review local edits"
@@ -346,6 +348,8 @@ export function SkillReviewOverlay({
       },
       (message) => {
         if (stalePattern.test(message)) setStale(true);
+        else if (writeError(message) === consumerNotice)
+          setFailure(consumerNotice);
         else
           setFailure(
             access === "publish"
@@ -400,9 +404,32 @@ export function SkillReviewOverlay({
   const versionLabel = `Version ${ready?.revision ?? resource.revision}`;
   const empty = phase.status === "error" || ready?.changes.length === 0;
   const preservationDescriptionId = useId();
+  const refusedAsConsumer = failure === consumerNotice;
+  const consumer = isConsumer(project) || refusedAsConsumer;
+  const consumerNoteId = useId();
+  const consumerClose = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (refusedAsConsumer) consumerClose.current?.focus();
+  }, [refusedAsConsumer]);
   const footer = (() => {
     if (!ready) return null;
     const outgoing = mode === "outgoing";
+    if (outgoing && consumer)
+      return (
+        <>
+          <p id={consumerNoteId} className="review-footer-note" role="status">
+            {consumerNotice}
+          </p>
+          <Button
+            ref={consumerClose}
+            size="sm"
+            aria-describedby={consumerNoteId}
+            onClick={onClose}
+          >
+            Close
+          </Button>
+        </>
+      );
     if (outgoing && (!ready.draft || access === "read" || access === "hidden"))
       return null;
     if (stale)

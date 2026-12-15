@@ -1,0 +1,50 @@
+{
+  "generatedFrom": "Copies of the desktop app's sync::materialize_install destinations, sync::project_memory, plans::destination, plans::unknown_source, indexer::source_memory_index and memory_context::catalog at 40be9eb, run on pull-scenario.json. Paths are relative to the checkout; the index's File: lines are absolute under /checkout.",
+  "governed": {
+    "files": {
+      ".agents/skills/review/SKILL.md": "3d5f4b658ed039c88a3ff61fc9fb9f014c88011e62e64cd507998ccbabf088a4",
+      ".agents/skills/review/scripts/check.sh": "306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb",
+      ".claude/plans/design/web.md": "f2c83c962d3c5042dff136524bfb74e99a506d3912859d4202d8199ec2d51360",
+      ".claude/skills/review/SKILL.md": "3d5f4b658ed039c88a3ff61fc9fb9f014c88011e62e64cd507998ccbabf088a4",
+      ".claude/skills/review/scripts/check.sh": "306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb",
+      ".codex/plans/ship.md": "da6ab78731b7655c403ceea4e3a0c7b9178db0f184b3d3ad6704b2c536fafc5f",
+      ".orka/memory/resources/1a000000-0000-4000-8000-000000000000/content.md": "55fff10d10d080ba0aa1de36541e72f5156e8878e1b5902a5efdad5bce62a992",
+      ".orka/memory/resources/1a000000-0000-4000-8000-000000000001/content.md": "16124a6836c09c2df724a380d6234076f07194dd7ec46385e9310349d4669cfe",
+      ".orka/memory/resources/2b000000-0000-4000-8000-000000000001/content.md": "91bcf9c1843e3f26e6e7b76bc082d42853e02013a5eb40bed2f4043229d3a523",
+      ".orka/memory/resources/2b000000-0000-4000-8000-000000000002/content.md": "5d505a165c36b11d9814a3f569234e061ecf5e01eb386d03ed8ed91452d52e55",
+      ".orka/plans/opencode/files/plans/migration.md": "6d5a2c6cd7d3ee7fb6da77a465107e767416124a3a0652dc637f6729f0aab378",
+      ".orka/plans/pi/plans/release.md": "6e0fd7c7c0bb43c5a453c050e68267ca31be6532ad3a6af83b25fead85027530"
+    },
+    "governed": true,
+    "index": "# Shared project knowledge\n\nUse these as scoped reference facts. Keep personal learning in your native memory. Submit changes through Orka; local drafts are private.\n\n## Package manager [claude]\nScope: project | Author: Ada | Resource: 1a000000-0000-4000-8000-000000000001\nFile: /checkout/.orka/memory/resources/1a000000-0000-4000-8000-000000000001/content.md\nUse pnpm, not npm.\n\n## topics/web.md [claude]\nScope: project | Author: Grace | Resource: 2b000000-0000-4000-8000-000000000002\nFile: /checkout/.orka/memory/resources/2b000000-0000-4000-8000-000000000002/content.md\nThe  API listens on PORT 8080.\n\n",
+    "outsideCheckout": {},
+    "root": "/checkout"
+  },
+  "ungoverned": {
+    "files": {
+      ".agents/skills/review/SKILL.md": "3d5f4b658ed039c88a3ff61fc9fb9f014c88011e62e64cd507998ccbabf088a4",
+      ".agents/skills/review/scripts/check.sh": "306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb",
+      ".claude/plans/design/web.md": "f2c83c962d3c5042dff136524bfb74e99a506d3912859d4202d8199ec2d51360",
+      ".claude/skills/review/SKILL.md": "3d5f4b658ed039c88a3ff61fc9fb9f014c88011e62e64cd507998ccbabf088a4",
+      ".claude/skills/review/scripts/check.sh": "306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb",
+      ".codex/plans/ship.md": "da6ab78731b7655c403ceea4e3a0c7b9178db0f184b3d3ad6704b2c536fafc5f",
+      ".orka/memory/claude/notes.md": "91bcf9c1843e3f26e6e7b76bc082d42853e02013a5eb40bed2f4043229d3a523",
+      ".orka/memory/claude/topics/web.md": "5d505a165c36b11d9814a3f569234e061ecf5e01eb386d03ed8ed91452d52e55",
+      ".orka/memory/instructions/AGENTS.md": "5167ea364c65876bb51bf1f9a9226f6b043548b1c70c546c4ccbca921de374a2",
+      ".orka/memory/instructions/docs/CLAUDE.md": "d4f22e45400cf7f3c6b4fa1bfcc828595d74b30da0a64bc011410c4408514f9c",
+      ".orka/memory/knowledge/1a000000-0000-4000-8000-000000000000.md": "55fff10d10d080ba0aa1de36541e72f5156e8878e1b5902a5efdad5bce62a992",
+      ".orka/memory/knowledge/1a000000-0000-4000-8000-000000000001.md": "16124a6836c09c2df724a380d6234076f07194dd7ec46385e9310349d4669cfe",
+      ".orka/plans/opencode/files/plans/migration.md": "6d5a2c6cd7d3ee7fb6da77a465107e767416124a3a0652dc637f6729f0aab378",
+      ".orka/plans/pi/plans/release.md": "6e0fd7c7c0bb43c5a453c050e68267ca31be6532ad3a6af83b25fead85027530",
+      "AGENTS.md": "5167ea364c65876bb51bf1f9a9226f6b043548b1c70c546c4ccbca921de374a2",
+      "docs/CLAUDE.md": "d4f22e45400cf7f3c6b4fa1bfcc828595d74b30da0a64bc011410c4408514f9c"
+    },
+    "governed": false,
+    "index": "# Shared project knowledge\n\nUse these as scoped reference facts. Keep personal learning in your native memory. Submit changes through Orka; local drafts are private.\n\n## Package manager [claude]\nScope: project | Author: Ada | Resource: 1a000000-0000-4000-8000-000000000001\nFile: /checkout/.orka/memory/knowledge/1a000000-0000-4000-8000-000000000001.md\nUse pnpm, not npm.\n\n## topics/web.md [claude]\nScope: project | Author: Grace | Resource: 2b000000-0000-4000-8000-000000000002\nFile: /checkout/.orka/memory/claude/topics/web.md\nThe  API listens on PORT 8080.\n\n## AGENTS.md [shared]\nScope: project | Author: Ada | Resource: 3c000000-0000-4000-8000-000000000001\nFile: /checkout/.orka/memory/instructions/AGENTS.md\nRun `cargo test` before you push.\n\n## docs/CLAUDE.md [shared]\nScope: project | Author: unknown | Resource: 3c000000-0000-4000-8000-000000000002\nFile: /checkout/.orka/memory/instructions/docs/CLAUDE.md\nDocs use sentence case.\n\n",
+    "outsideCheckout": {
+      "<claude memory>/notes.md": "91bcf9c1843e3f26e6e7b76bc082d42853e02013a5eb40bed2f4043229d3a523",
+      "<claude memory>/topics/web.md": "5d505a165c36b11d9814a3f569234e061ecf5e01eb386d03ed8ed91452d52e55"
+    },
+    "root": "/checkout"
+  }
+}

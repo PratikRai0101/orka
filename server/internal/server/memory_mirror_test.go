@@ -96,7 +96,7 @@ func TestScopeVerifierRequiresBothPresentations(t *testing.T) {
 
 // Use the real MCP creation writer and sync transactions on a disposable database.
 func TestMemoryMirrorPostgres(t *testing.T) {
-	url := os.Getenv("ORKA_TEST_MEMORY_DECISION_DATABASE_URL")
+	url := os.Getenv("ORKA_TEST_MEMORY_SHADOW_DATABASE_URL")
 	if url == "" {
 		t.Skip("disposable PostgreSQL required")
 	}
@@ -119,7 +119,7 @@ func TestMemoryMirrorPostgres(t *testing.T) {
 		return v
 	}
 	run(func(q *Queries) any {
-		project = store.createProject(q, owner, "Verified source", false, nil, nil, false)
+		project, _ = store.createProject(q, owner, "Verified source", false, nil, nil, false)
 		return nil
 	})
 	reader := Reader{Store: store, User: owner}

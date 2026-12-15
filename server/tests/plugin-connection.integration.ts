@@ -88,6 +88,7 @@ await test("desktop session alone selects connector identity; retired OAuth sess
       tools: { name: string; scope: string; securitySchemes?: unknown }[];
     };
     assert.equal(tools.tools.length, 18);
+    assert.ok(!tools.tools.some((tool) => tool.name === "get-feedback"));
     assert.deepEqual(
       new Set(tools.tools.map((t) => t.scope)),
       new Set(["orka.read", "orka.write", "orka.manage"]),

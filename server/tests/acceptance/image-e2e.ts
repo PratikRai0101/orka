@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, createHash, createHmac } from "node:crypto";
+import { existsSync } from "node:fs";
 import {
   mkdtemp,
   mkdir,
@@ -11,6 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { checkManagedRollout } from "./managed-rollout.js";
 import { checkMcpImage } from "./mcp-image-check.js";
 import { reserveImagePorts } from "./image-ports.js";
 
@@ -31,6 +33,7 @@ const compose = resolve(composeFile),
   override = join(root, "test.json"),
   envFile = join(root, ".env");
 const secret = "v1,whsec_" + randomBytes(32).toString("base64");
+const dashboardSecret = randomBytes(32).toString("hex");
 const accounts = join(root, "accounts");
 await mkdir(accounts, { mode: 0o700 });
 await writeFile(
@@ -42,6 +45,17 @@ await writeFile(
     API_DB_PASSWORD: randomBytes(24).toString("hex"),
     JWT_SECRET: randomBytes(48).toString("hex"),
     ORKA_OPERATOR_ENV_FILE: envFile,
+    ...(managed
+      ? {
+          ORKA_IMAGE: image,
+          DASHBOARD_PROXY_SECRET: dashboardSecret,
+          GITHUB_CLIENT_ID: "Iv1fixture",
+          GITHUB_CLIENT_SECRET: "fixture-secret",
+          RESEND_API_KEY: "re_fixture",
+          RESEND_FROM: "login@example.test",
+          SEND_EMAIL_HOOK_SECRET: secret,
+        }
+      : {}),
   })
     .map(([k, v]) => `${k}=${v}`)
     .join("\n"),
@@ -53,7 +67,15 @@ await writeFile(
   `import {createServer} from 'node:http';
 const messages=[];
 createServer(async(req,res)=>{res.setHeader('Content-Type','application/json');
-if(req.url==='/emails'&&req.method==='POST'){if(req.headers.authorization!=='Bearer re_fixture'){res.writeHead(401).end('{}');return;}const chunks=[];for await(const chunk of req)chunks.push(chunk);const mail=JSON.parse(Buffer.concat(chunks));const ID=String(messages.length+1);messages.unshift({ID,HTML:mail.html});res.end(JSON.stringify({id:ID}));}
+if(req.url==='/emails'&&req.method==='POST'){
+  if(req.headers.authorization!=='Bearer re_fixture'){res.writeHead(401).end('{}');return;}
+  const chunks=[];for await(const chunk of req)chunks.push(chunk);
+  const mail=JSON.parse(Buffer.concat(chunks));
+  const ID=String(messages.length+1);
+  const To=[].concat(mail.to).map(Address=>({Address}));
+  messages.unshift({ID,To,Subject:mail.subject,HTML:mail.html,Text:mail.text,ResendFrom:mail.from,ResendReplyTo:mail.reply_to,IdempotencyKey:req.headers['idempotency-key']});
+  res.end(JSON.stringify({id:ID}));
+}
 else if(req.url==='/api/v1/messages')res.end(JSON.stringify({messages}));
 else if(req.url.startsWith('/api/v1/message/'))res.end(JSON.stringify(messages.find(m=>m.ID===req.url.split('/').at(-1))));
 else res.writeHead(404).end('{}');}).listen(8025,'0.0.0.0');`,
@@ -83,6 +105,10 @@ await writeFile(
       db: { volumes: ["db-data:/var/lib/postgresql/data"] },
       ...(managed
         ? {
+            "health-monitor": {
+              environment: { PUBLIC_URL: "http://api:8080" },
+              volumes: [`${root}:/run/orka-data-disk:ro`],
+            },
             "hook-proxy": {
               image: "node:24-bookworm-slim",
               network_mode: "service:auth",
@@ -99,7 +125,9 @@ await writeFile(
         volumes: ["blob-data:/data/blobs"],
         environment: {
           PUBLIC_URL: base,
-          TRUST_PROXY: "false",
+          // Managed publishes the API's own port, so it trusts no forwarded
+          // address. OSS keeps the stack's setting behind its Caddy.
+          ...(managed ? { TRUST_PROXY: "false" } : {}),
           GITHUB_ENABLED: "true",
           GITHUB_CLIENT_ID: "Iv1fixture",
           GITHUB_CLIENT_SECRET: "fixture-secret",
@@ -123,7 +151,7 @@ await writeFile(
               }
             : {}),
         },
-        ports: [`127.0.0.1:${port}:8080`],
+        ...(managed ? { ports: [`127.0.0.1:${port}:8080`] } : {}),
       },
       auth: {
         environment: {
@@ -162,6 +190,34 @@ await writeFile(
     },
   }),
 );
+// OSS serves through the stack's own Caddy and Caddyfile, as a self-hosted
+// server does. Plain HTTP on the reserved port stands in for the domain.
+const proxy = join(root, "caddy.yml");
+await writeFile(
+  proxy,
+  `services:
+  caddy:
+    environment:
+      DOMAIN: http://127.0.0.1
+    ports: !override ["127.0.0.1:${port}:80"]
+    volumes: !override
+      - type: bind
+        source: ${JSON.stringify(resolve("deploy/ec2/Caddyfile"))}
+        target: /etc/caddy/Caddyfile
+        read_only: true
+      - caddy-data:/data
+    healthcheck:
+      interval: 1s
+volumes:
+  caddy-data: {}
+`,
+);
+const composeFiles = [
+  compose,
+  ...(managed ? [resolve("deploy/cloud/compose.yml")] : []),
+  override,
+  ...(managed ? [] : [proxy]),
+];
 const dc = (...args: string[]) => {
   const result = spawnSync(
     "docker",
@@ -171,10 +227,7 @@ const dc = (...args: string[]) => {
       envFile,
       "-p",
       name,
-      "-f",
-      compose,
-      "-f",
-      override,
+      ...composeFiles.flatMap((file) => ["-f", file]),
       ...args,
     ],
     { encoding: "utf8", maxBuffer: 5_000_000 },
@@ -199,22 +252,32 @@ const wait = async (check: () => Promise<boolean>) => {
   }
   throw new Error("Container readiness timed out");
 };
-let previousMail = "";
-async function email() {
+const consumedMail = new Set<string>();
+async function email(recipient: string, subject: RegExp) {
   let id = "";
   await wait(async () => {
     const inbox = (await (
       await fetch(mailBase + "/api/v1/messages")
-    ).json()) as { messages: { ID: string }[] };
-    id = inbox.messages[0]?.ID;
-    return Boolean(id && id !== previousMail);
+    ).json()) as {
+      messages: { ID: string; Subject: string; To: { Address: string }[] }[];
+    };
+    id =
+      inbox.messages.find(
+        (m) =>
+          !consumedMail.has(m.ID) &&
+          subject.test(m.Subject) &&
+          m.To.some((to) => to.Address === recipient),
+      )?.ID ?? "";
+    return Boolean(id);
   });
-  previousMail = id;
-  return (
-    (await (await fetch(mailBase + "/api/v1/message/" + id)).json()) as {
-      HTML: string;
-    }
-  ).HTML;
+  consumedMail.add(id);
+  return (await (await fetch(mailBase + "/api/v1/message/" + id)).json()) as {
+    HTML: string;
+    Text: string;
+    ResendFrom?: string;
+    ResendReplyTo?: string;
+    IdempotencyKey?: string;
+  };
 }
 const post = (path: string, body: unknown, token?: string) =>
   fetch(base + path, {
@@ -232,6 +295,37 @@ type Session = {
   refresh_token: string;
   user: { id: string };
 };
+// A browser on an invite page: it keeps the page's sign-in cookie, follows no
+// redirects and sends the page's origin with each form it posts.
+function invitePage(path: string) {
+  let cookie = "";
+  return async (
+    form?: Record<string, string>,
+    headers: Record<string, string> = {},
+  ) => {
+    const response = await fetch(base + path, {
+      method: form ? "POST" : "GET",
+      redirect: "manual",
+      headers: {
+        ...(form
+          ? {
+              Origin: base,
+              "Content-Type": "application/x-www-form-urlencoded",
+            }
+          : {}),
+        ...(cookie ? { Cookie: cookie } : {}),
+        ...headers,
+      },
+      body: form && new URLSearchParams(form),
+    });
+    for (const set of response.headers.getSetCookie()) {
+      const [pair] = set.split(";");
+      if (pair.startsWith("orka_join="))
+        cookie = pair === "orka_join=" ? "" : pair;
+    }
+    return { status: response.status, html: await response.text() };
+  };
+}
 
 async function passwordAccount(email: string) {
   const filename = email.split("@")[0] + ".json";
@@ -252,8 +346,11 @@ async function passwordAccount(email: string) {
 
 async function emailAccount(
   address: string,
-  profile?: string,
-  useCode = false,
+  {
+    profile,
+    useCode,
+    fullName,
+  }: { profile?: string; useCode?: boolean; fullName?: string } = {},
 ): Promise<Session> {
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -263,13 +360,14 @@ async function emailAccount(
     "/auth/otp?" + new URLSearchParams({ redirect_to: redirect }),
     {
       email: address,
+      ...(fullName ? { data: { full_name: fullName } } : {}),
       create_user: true,
       code_challenge: challenge,
       code_challenge_method: "s256",
     },
   );
   assert.equal(requested.status, 200);
-  const html = await email();
+  const { HTML: html } = await email(address, /^Sign in to Orka$/);
   const emailCode = html.match(/<h1>(\d{6,10})<\/h1>/)?.[1];
   assert.ok(emailCode);
   const link = html.match(/href="([^"]+)"/)?.[1]?.replaceAll("&amp;", "&");
@@ -330,7 +428,14 @@ async function emailAccount(
 }
 
 try {
-  dc("up", "-d", "--wait", "api", "mail", ...(managed ? ["hook-proxy"] : []));
+  dc(
+    "up",
+    "-d",
+    "--wait",
+    "api",
+    "mail",
+    ...(managed ? ["hook-proxy", "health-monitor"] : ["caddy"]),
+  );
   await wait(async () => (await fetch(base + "/health")).ok);
   const instance = await (await fetch(base + "/v2/instance")).json();
   assert.equal(instance.mode, managed ? "cloud" : "self-hosted");
@@ -339,15 +444,71 @@ try {
   assert.equal(instance.auth.magicLink, managed);
   assert.equal(instance.auth.emailCode, managed);
   assert.equal(instance.auth.browserOrigin, undefined);
+  // Without a Dashboard, the API's invite page joins in the browser.
+  assert.equal(instance.browserJoin, 1);
+  assert.equal(instance.itemCapture, 1);
   assert.equal(instance.repositories.github, 1);
   assert.equal((await fetch(base + "/v2/projects")).status, 401);
   for (const route of ["/auth/admin/users", "/auth/signup", "/auth/user"])
     assert.equal((await post(route, {})).status, 404);
 
+  assert.equal((await fetch(base + "/v2/health/admin")).status, 404);
+  if (managed) {
+    const key = createHmac("sha256", dashboardSecret)
+      .update("orka-managed-health-v1")
+      .digest("hex");
+    const monitor = (source: string) =>
+      dc(
+        "exec",
+        "-T",
+        "-e",
+        "MONITOR_KEY=" + key,
+        "mail",
+        "node",
+        "--input-type=module",
+        "-e",
+        `
+        import assert from "node:assert/strict";
+        const snapshot = "http://health-monitor:8081/snapshot";
+        const options = { headers: { Authorization: "Bearer " + process.env.MONITOR_KEY } };
+        ${source}
+      `,
+      );
+    monitor(`
+      assert.equal((await fetch(snapshot)).status, 404);
+      assert.equal((await fetch("http://api:8082/traffic")).status, 404);
+      assert.equal((await fetch("http://api:8082/traffic", options)).status, 200);
+      const response = await fetch(snapshot, options);
+      assert.equal(response.status, 200);
+      const health = await response.json();
+      assert.equal(health.slack, "not_configured");
+      const updated = await fetch(snapshot, { ...options, method: "POST", body: JSON.stringify({
+        ...health.policy, diskFreePercent: 21,
+      }) });
+      assert.equal(updated.status, 200);
+    `);
+    dc("restart", "health-monitor");
+    await wait(async () => {
+      monitor(`
+        const health = await (await fetch(snapshot, options)).json();
+        assert.equal(health.policy.diskFreePercent, 21);
+        assert.equal(health.policy.revision, 1);
+      `);
+      return true;
+    });
+  } else {
+    assert.ok(
+      !dc("config", "--services").split(/\s+/).includes("health-monitor"),
+    );
+  }
+
   let session: Session, other: Session;
   if (managed) {
-    session = await emailAccount("owner@example.test", "qa-login");
-    other = await emailAccount("other@example.test", undefined, true);
+    session = await emailAccount("owner@example.test", {
+      profile: "qa-login",
+      fullName: "Ada Lovelace",
+    });
+    other = await emailAccount("other@example.test", { useCode: true });
   } else {
     for (const route of [
       "/auth/callback",
@@ -399,7 +560,20 @@ try {
     session.access_token,
   );
   assert.equal(emailed.status, 200, await emailed.clone().text());
-  const invitationHtml = await email();
+  const { HTML: invitationHtml } = await email(
+    "other@example.test",
+    / invited you to Image parity on Orka$/,
+  );
+  // Only Orka Cloud's own source has the staff details that send the welcome
+  // email; check their shape here, not their values.
+  if (managed && existsSync("internal/server/staff_managed.go")) {
+    const welcome = await email("owner@example.test", /^Welcome to Orka$/);
+    assert.equal(welcome.IdempotencyKey, `orka-welcome-${session.user.id}`);
+    assert.match(welcome.ResendFrom ?? "", /^[^<>@]+ <[^\s<>@]+@[^\s<>@]+>$/);
+    assert.match(welcome.ResendReplyTo ?? "", /^[^\s<>@]+@[^\s<>@]+$/);
+    assert.match(welcome.Text, /^Hey Ada,\n\n/);
+    assert.match(welcome.HTML, /<p>Hey Ada,<\/p>/);
+  }
   const invitationUrl = invitationHtml.match(
     /href="([^"]+\/join\/[a-f0-9]{48})"/,
   )?.[1];
@@ -437,10 +611,12 @@ try {
     const response = await fetch(base + invitePath, { method });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
-    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    // Its forms post to the page, so it sends only its origin as a referrer.
+    assert.equal(response.headers.get("referrer-policy"), "strict-origin");
     if (method === "GET") {
       const html = await response.text();
       assert.ok(html.includes("Join Image parity"));
+      assert.ok(html.includes('value="signin"'));
       assert.ok(
         html.includes(
           `orka://join/${invite.token}?server=${encodeURIComponent(base)}`,
@@ -448,7 +624,17 @@ try {
       );
     }
   }
-  assert.equal((await post(invitePath, {})).status, 405);
+  // The page reads only its own forms, posted from its own origin.
+  assert.equal((await post(invitePath, {})).status, 400);
+  assert.equal(
+    (
+      await invitePage(invitePath)(
+        { action: "signin", email: "other@example.test", password: "wrong" },
+        { Origin: "https://attacker.example" },
+      )
+    ).status,
+    403,
+  );
   // An existing member's redemption leaves the link valid for its recipient.
   assert.equal(
     (await post("/v2/join", { token: invite.token }, other.access_token))
@@ -457,7 +643,7 @@ try {
   );
   assert.equal((await fetch(base + invitePath)).status, 200);
   const newcomer = managed
-    ? await emailAccount("newcomer@example.test", undefined, true)
+    ? await emailAccount("newcomer@example.test", { useCode: true })
     : (await passwordAccount("newcomer@example.test")).session;
   assert.equal(
     (await post("/v2/join", { token: invite.token }, newcomer.access_token))
@@ -465,6 +651,43 @@ try {
     200,
   );
   assert.equal((await fetch(base + invitePath)).status, 410);
+  if (!managed) {
+    // A teammate joins from an invite sent to their email, in the browser.
+    // The page signs them in with GoTrue's password grant through Caddy. Only
+    // an email GoTrue returns as confirmed accepts an invite sent to it.
+    const joiner = await passwordAccount("joiner@example.test");
+    const sent = await post(
+      "/v2/invites",
+      { projectId: project, email: "joiner@example.test" },
+      session.access_token,
+    );
+    assert.equal(sent.status, 200, await sent.clone().text());
+    const { HTML: joinerInvitation } = await email(
+      "joiner@example.test",
+      / invited you to Image parity on Orka$/,
+    );
+    const joinerUrl = joinerInvitation.match(
+      /href="([^"]+\/join\/[a-f0-9]{48})"/,
+    )?.[1];
+    assert.ok(joinerUrl);
+    const page = invitePage(new URL(joinerUrl).pathname);
+    const signedIn = await page({
+      action: "signin",
+      email: "joiner@example.test",
+      password: joiner.password,
+    });
+    assert.equal(signedIn.status, 303, signedIn.html);
+    const joining = await page();
+    assert.equal(joining.status, 200);
+    assert.ok(joining.html.includes("Signed in as joiner@example.test."));
+    const proof = joining.html.match(/name="proof" value="([^"]+)"/)?.[1];
+    assert.ok(proof, joining.html);
+    const joined = await page({ action: "join", proof });
+    assert.equal(joined.status, 303, joined.html);
+    const member = await page();
+    assert.equal(member.status, 200);
+    assert.ok(member.html.includes("You’re a member of Image parity"));
+  }
   // Simulate dormant accounts at upgrade, then run the exact operator backfill
   // against this disposable stack's real GoTrue schema and restricted API role.
   dc(
@@ -509,6 +732,7 @@ try {
     members: { email: string }[];
   };
   assert.deepEqual(catalog.members.map((member) => member.email).sort(), [
+    ...(managed ? [] : ["joiner@example.test"]),
     "newcomer@example.test",
     "other@example.test",
     "owner@example.test",
@@ -579,14 +803,11 @@ try {
     }
   }
 
-  assert.equal(
-    (
-      await post("/auth/token?grant_type=refresh_token", {
-        refresh_token: session.refresh_token,
-      })
-    ).status,
-    200,
-  );
+  const refresh = await post("/auth/token?grant_type=refresh_token", {
+    refresh_token: session.refresh_token,
+  });
+  assert.equal(refresh.status, 200);
+  const refreshed = (await refresh.json()) as Session;
   const authorize = await fetch(
     base +
       "/auth/authorize?" +
@@ -663,8 +884,187 @@ try {
     ).text(),
     data,
   );
+  // Signed blob links. A self-hosted API signs with a key of its own, and Orka
+  // Cloud only with ORKA_BLOB_LINK_KEY, which this stack leaves out.
+  const signLinks = (token: string, hashes: string[]) =>
+    post("/v2/blobs/links", { projectId: project, hashes }, token);
+  const signedPath = `/v2/blobs/signed/${project}/${hash}`;
+  if (managed) {
+    assert.equal(instance.blobLinks, undefined);
+    assert.equal((await signLinks(session.access_token, [hash])).status, 404);
+    assert.equal((await fetch(base + signedPath)).status, 404);
+    assert.match(dc("logs", "api"), /blob_links_disabled/);
+  } else {
+    assert.equal(instance.blobLinks, 1);
+    const link = async (token: string, linkHash: string) => {
+      const response = await signLinks(token, [linkHash]);
+      assert.equal(response.status, 200, await response.clone().text());
+      const { links, missing } = (await response.json()) as {
+        links: { url: string }[];
+        missing: string[];
+      };
+      assert.deepEqual(missing, []);
+      return links[0].url;
+    };
+    // The link works through Caddy without an Authorization header.
+    const ownerLink = await link(session.access_token, hash);
+    assert.ok(ownerLink.startsWith(base + signedPath + "?"));
+    const download = await fetch(ownerLink);
+    assert.equal(download.status, 200);
+    assert.equal(download.headers.get("content-disposition"), "attachment");
+    assert.equal(await download.text(), data);
+    const ranged = await fetch(ownerLink, { headers: { Range: "bytes=7-11" } });
+    assert.equal(ranged.status, 206);
+    assert.equal(await ranged.text(), data.slice(7, 12));
+    // Another member can't read the owner's unpublished upload.
+    assert.deepEqual(
+      await (await signLinks(other.access_token, [hash])).json(),
+      { links: [], missing: [hash] },
+    );
+    // Removing a member ends the links they asked for.
+    const upload = "Newcomer's upload\n",
+      uploadHash = createHash("sha256").update(upload).digest("hex");
+    assert.equal(
+      (
+        await fetch(base + `/v2/blobs/${project}/${uploadHash}`, {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${newcomer.access_token}`,
+            "X-Orka-Governance": "1",
+          },
+          body: upload,
+        })
+      ).status,
+      200,
+    );
+    const newcomerLink = await link(newcomer.access_token, uploadHash);
+    assert.equal(await (await fetch(newcomerLink)).text(), upload);
+    const governance = (action: string, input: Record<string, unknown>) =>
+      post(
+        "/v2/governance/action",
+        { action, input: { projectId: project, ...input } },
+        session.access_token,
+      );
+    const { policyRevision } = (await (
+      await governance("catalog", {})
+    ).json()) as { policyRevision: number };
+    const removal = await governance("remove-member", {
+      userId: newcomer.user.id,
+      expectedPolicyRevision: policyRevision,
+    });
+    assert.equal(removal.status, 200, await removal.clone().text());
+    assert.equal((await fetch(newcomerLink)).status, 404);
+    // Caddy logs a request it can't proxy, without the link's query, any
+    // other credential in a query, an invite's token or the dashboard's and
+    // hosted MCP's keys. The restarted API signs with a new key, so the old
+    // link stops working.
+    dc("stop", "api");
+    assert.equal((await fetch(ownerLink)).status, 502);
+    const secret = () => randomBytes(16).toString("hex");
+    const credentials = [
+      `/v2/artifacts/public?token=${secret()}&cursor=kept`,
+      `/v2/handoffs/public/download?token=${secret()}`,
+      `/auth/confirm?token=${secret()}&type=magiclink&redirect_to=orka%3A%2F%2Fauth%2Fcallback`,
+      `/auth/callback?code=${secret()}&state=kept`,
+      `/hosted-mcp/consent?transaction=${secret()}`,
+      // The API decodes parameter names, so these are the same credentials.
+      `${signedPath}?%75=${secret()}&%65xp=${secret()}&%73ig=${secret()}`,
+      `/v2/artifacts/public?%74oken=${secret()}&cursor=kept`,
+      `/auth/callback?%63ode=${secret()}&state=kept`,
+      `/hosted-mcp/consent?%74ransaction=${secret()}`,
+    ].map((path) => new URL(path, base));
+    const invite = randomBytes(24).toString("hex");
+    const keys = {
+      "X-Orka-Dashboard-Key": secret(),
+      "X-Orka-Hosted-Mcp-Key": secret(),
+    };
+    for (const url of [...credentials, new URL(`/join/${invite}`, base)])
+      assert.equal((await fetch(url, { headers: keys })).status, 502);
+    dc("start", "api");
+    await wait(async () => (await fetch(base + "/health")).ok);
+    const caddyLogs = dc("logs", "caddy");
+    assert.ok(
+      caddyLogs.includes(`${signedPath}?u=REDACTED&exp=REDACTED&sig=REDACTED`),
+      "Caddy must log the link's 502 without its query",
+    );
+    for (const [name, value] of new URL(ownerLink).searchParams)
+      assert.ok(
+        !caddyLogs.includes(`${name}=${value}`),
+        `Caddy logged the link's ${name}`,
+      );
+    const kept = ["cursor", "type", "redirect_to", "state"];
+    for (const url of credentials) {
+      assert.ok(caddyLogs.includes(url.pathname), `Caddy must log ${url}`);
+      for (const [name, value] of url.searchParams)
+        if (!kept.includes(name))
+          assert.ok(!caddyLogs.includes(value), `Caddy logged ${name}`);
+    }
+    assert.ok(caddyLogs.includes("/join/REDACTED"), "Caddy must log the join");
+    assert.ok(!caddyLogs.includes(invite), "Caddy logged the invite's token");
+    for (const [name, value] of Object.entries(keys))
+      assert.ok(!caddyLogs.includes(value), `Caddy logged ${name}`);
+    // Other parameters stay.
+    for (const parameter of [
+      "cursor=kept",
+      "type=magiclink",
+      "redirect_to=orka%3A%2F%2Fauth%2Fcallback",
+      "state=kept",
+    ])
+      assert.ok(caddyLogs.includes(parameter), `Caddy dropped ${parameter}`);
+    assert.equal((await fetch(ownerLink)).status, 403);
+  }
+  if (managed) {
+    await checkManagedRollout({
+      root,
+      projectName: name,
+      envFile,
+      composeFiles,
+      session: refreshed,
+      trafficKey: createHmac("sha256", dashboardSecret)
+        .update("orka-managed-health-v1")
+        .digest("hex"),
+    });
+  }
+  if (!managed) {
+    // GoTrue limits a client's password attempts by the address the API
+    // sends it. Through Caddy, forged forwarding headers can't change that
+    // address, so the page soon says to wait. This runs last because it
+    // holds back this client's GoTrue sign-ins for a while.
+    const limitedInvite = await post(
+      "/v2/invites",
+      { projectId: project },
+      session.access_token,
+    );
+    assert.equal(limitedInvite.status, 200);
+    const page = invitePage(
+      `/join/${((await limitedInvite.json()) as { token: string }).token}`,
+    );
+    let limited = false;
+    for (let attempt = 0; attempt < 70 && !limited; attempt++) {
+      const { status, html } = await page(
+        {
+          action: "signin",
+          email: "joiner@example.test",
+          password: "not-the-password",
+        },
+        {
+          "X-Forwarded-For": `192.0.2.${attempt + 1}`,
+          "X-Orka-Client-IP": `198.51.100.${attempt + 1}`,
+        },
+      );
+      assert.equal(status, 200);
+      limited = html.includes(
+        "Too many sign-in attempts. Wait a minute, then try again.",
+      );
+      assert.ok(limited || html.includes("Invalid email or password."), html);
+    }
+    assert.ok(
+      limited,
+      "Password attempts on the invite page must be limited per client, even with forged forwarding headers",
+    );
+  }
   console.log(
-    `Passed ${edition} image: actual GoTrue, ${managed ? "signed Resend hook, scanner-safe desktop PKCE and email code, GitHub redirect" : "admin-provisioned password-only sign-in"}, project invites, session refresh, membership/blob isolation, desktop-native connector inventory/read/write/handoff, retired remote paths and old token rejection, coordinated backup/restore.`,
+    `Passed ${edition} image: actual GoTrue, ${managed ? "signed Resend hook, scanner-safe desktop PKCE and email code, GitHub redirect" : "admin-provisioned password-only sign-in, browser join and its sign-in limit through Caddy"}, project invites, session refresh, membership/blob isolation, desktop-native connector inventory/read/write/handoff, retired remote paths and old token rejection, coordinated backup/restore.`,
   );
 } finally {
   try {

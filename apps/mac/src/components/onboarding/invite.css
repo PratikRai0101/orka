@@ -1,0 +1,546 @@
+.ob-invite {
+  display: flex;
+  flex: 1 0 0;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  min-height: 0;
+}
+.ob-invite__block {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 100%;
+  border: 1px solid var(--border-default);
+  border-radius: var(--onboarding-radius-block);
+}
+.ob-invite__emails {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  gap: 8px;
+  height: 160px;
+  padding: 16px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  cursor: text;
+}
+.ob-invite__chip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 28px;
+  padding: 4px 8px 4px 10px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--surface-tertiary);
+  color: var(--text-primary);
+  font-size: var(--onboarding-body-font-size);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--onboarding-body-line-height);
+  letter-spacing: var(--onboarding-body-letter-spacing);
+  white-space: nowrap;
+}
+.ob-invite__chip[data-problem] {
+  background: var(--red-surface);
+  color: var(--red-text);
+}
+.ob-invite__emails[data-sending] .ob-invite__chip {
+  opacity: 0.6;
+}
+.ob-invite__chip > button {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--text-primary);
+  opacity: 0.6;
+  cursor: pointer;
+}
+.ob-invite__chip > button:hover:not(:disabled) {
+  opacity: 1;
+}
+.ob-invite__chip > button:focus-visible,
+.ob-invite__project:focus-visible,
+.ob-invite__menu button:focus-visible,
+.ob-invite__copy:focus-visible,
+.ob-invite__send:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+.ob-invite__chip svg {
+  width: 12px;
+  height: 12px;
+}
+.ob-invite__field {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  max-width: 100%;
+  height: 28px;
+  padding-right: 1.5px;
+  font-size: var(--onboarding-item-font-size);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--onboarding-item-line-height);
+  letter-spacing: var(--onboarding-item-letter-spacing);
+}
+.ob-invite__field::after {
+  visibility: hidden;
+  overflow: hidden;
+  content: attr(data-value);
+  white-space: pre;
+}
+.ob-shell .ob-invite__field > input {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  width: 100%;
+  min-height: 0;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-none);
+  outline: 0;
+  background: none;
+  color: var(--text-primary);
+  caret-color: var(--brand-accent);
+  font: inherit;
+  letter-spacing: inherit;
+}
+.ob-invite__emails:not(:focus-within) .ob-invite__field[data-value=""] {
+  margin-right: -9.5px;
+}
+.ob-invite__placeholder {
+  color: var(--text-disabled);
+  font-size: var(--onboarding-item-font-size);
+  line-height: var(--onboarding-item-line-height);
+  letter-spacing: var(--onboarding-item-letter-spacing);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ob-invite__link {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 16px;
+  color: var(--text-tertiary);
+  font-size: var(--onboarding-item-font-size);
+  line-height: var(--onboarding-item-line-height);
+  letter-spacing: var(--onboarding-item-letter-spacing);
+}
+.ob-invite__link > span:last-child {
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+.ob-invite__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border-top: 1px solid var(--border-default);
+}
+.ob-invite__picker {
+  position: relative;
+  min-width: 0;
+}
+.ob-invite__project {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  height: 32px;
+  padding: 0 10px 0 16px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--surface-tertiary);
+  color: var(--text-primary);
+  font-size: var(--onboarding-small-font-size);
+  line-height: 1.2;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+.ob-invite__project > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ob-invite__project > svg {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+}
+.ob-invite__project > svg:first-child {
+  color: var(--text-secondary);
+  opacity: 0.8;
+}
+.ob-invite__project > svg:last-child {
+  opacity: 0.7;
+}
+.ob-invite__project[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+.ob-invite__menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 220px;
+  max-height: 240px;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--onboarding-radius-toast);
+  background: var(--surface-secondary);
+  list-style: none;
+  scrollbar-width: none;
+}
+.ob-invite__menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--onboarding-radius-digit);
+  background: none;
+  color: var(--text-primary);
+  font-size: var(--onboarding-body-font-size);
+  line-height: var(--onboarding-body-line-height);
+  letter-spacing: var(--onboarding-body-letter-spacing);
+  text-align: left;
+  cursor: pointer;
+}
+.ob-invite__menu button:hover {
+  background: var(--state-hover);
+}
+.ob-invite__menu button[aria-checked="true"] {
+  background: var(--surface-tertiary);
+}
+.ob-invite__menu span {
+  flex: 1 0 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ob-invite__menu svg {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+}
+.ob-invite__menu svg:first-child {
+  color: var(--text-secondary);
+  opacity: 0.8;
+}
+.ob-invite__actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+.ob-invite__copy,
+.ob-invite__send,
+.ob-invite__sending,
+.ob-invite__copied {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--surface-tertiary);
+  color: var(--text-secondary);
+  font-size: var(--onboarding-body-font-size);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--onboarding-body-line-height);
+  letter-spacing: var(--onboarding-body-letter-spacing);
+  white-space: nowrap;
+}
+.ob-invite__copy,
+.ob-invite__send {
+  cursor: pointer;
+}
+.ob-invite__copy > svg {
+  width: 14px;
+  height: 14px;
+}
+.ob-invite__copy:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+.ob-invite__send:not(:disabled) {
+  background: var(--action-solid);
+  color: var(--text-on-solid);
+}
+.ob-invite__send:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ob-invite__sending {
+  opacity: 0.6;
+}
+.ob-invite__sending > svg {
+  width: 12px;
+  height: 12px;
+  color: var(--blue-text);
+}
+.ob-invite__copied {
+  gap: 6px;
+  background: var(--green-surface);
+  color: var(--green-text);
+  font-size: var(--onboarding-small-font-size);
+  line-height: var(--onboarding-small-line-height);
+  letter-spacing: var(--onboarding-small-letter-spacing);
+}
+.ob-invited {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.ob-invited > h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--onboarding-body-font-size);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--onboarding-body-line-height);
+  letter-spacing: var(--onboarding-body-letter-spacing);
+}
+.ob-invited__frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  border-radius: var(--onboarding-radius-block);
+}
+.ob-invited__frame > ul {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: none;
+}
+.ob-invited__frame > i {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 56px;
+  background: var(--onboarding-list-fade);
+  pointer-events: none;
+}
+.ob-invited li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.ob-invited li:not(:last-child) {
+  border-bottom: 1px solid var(--border-default);
+}
+.ob-invited__who {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-full);
+  background: var(--surface-tertiary);
+  color: var(--text-secondary);
+}
+.ob-invited__who > svg {
+  width: 16px;
+  height: 16px;
+}
+.ob-invited__email {
+  flex: 1 0 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--onboarding-body-font-size);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--onboarding-body-line-height);
+  letter-spacing: var(--onboarding-body-letter-spacing);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ob-invited__state {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: var(--onboarding-radius-pill);
+  background: var(--green-surface);
+  color: var(--green-text);
+  font-size: var(--onboarding-small-font-size);
+  line-height: var(--onboarding-small-line-height);
+  letter-spacing: var(--onboarding-small-letter-spacing);
+}
+
+.ob-team {
+  position: absolute;
+  top: 22px;
+  left: 0;
+  width: 690px;
+  height: 860px;
+  transform: scale(0.7);
+  transform-origin: 0 0;
+}
+.ob-team i,
+.ob-team b {
+  display: block;
+  background: var(--surface-tertiary);
+}
+.ob-team__card {
+  position: absolute;
+  top: 300px;
+  left: 115px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 460px;
+  height: 299px;
+  padding: 28px 28px 64px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--onboarding-radius-card);
+  background: linear-gradient(
+    180deg,
+    var(--surface-secondary) 0%,
+    var(--surface-secondary) 72%,
+    transparent 100%
+  );
+}
+.ob-team__head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.ob-team__head > i {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-surface);
+}
+.ob-team__bars {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.ob-team__bars > i {
+  width: 132px;
+  height: 10px;
+  border-radius: var(--radius-full);
+}
+.ob-team__bars > i:last-child {
+  width: 84px;
+  height: 7px;
+  opacity: 0.7;
+}
+.ob-team__rule {
+  flex-shrink: 0;
+  width: 100%;
+  height: 1px;
+  margin: 0;
+  border: 0;
+  background: var(--border-default);
+}
+.ob-team__card > ul {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ob-team__card li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ob-team__card li > span {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+  background: var(--surface-tertiary);
+}
+.ob-team__card li > i {
+  width: 150px;
+  height: 8px;
+  border-radius: var(--radius-full);
+}
+.ob-team__card li:nth-child(2) > i {
+  width: 104px;
+}
+.ob-team__card li:nth-child(3) > i {
+  width: 128px;
+}
+.ob-team__people {
+  position: absolute;
+  top: 567px;
+  left: 190px;
+  display: flex;
+  gap: 18px;
+}
+.ob-team__people > span {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-full);
+  background: var(--surface-secondary);
+}
+.ob-team__people > span[data-pending] {
+  border-color: transparent;
+  color: var(--border-default);
+}
+.ob-team__people > span > svg {
+  position: absolute;
+  inset: -1px;
+}
+.ob-team__people b {
+  position: absolute;
+  top: 43px;
+  left: 43px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-full);
+  background: var(--surface-secondary);
+}
+@media (min-width: 1440px) and (min-height: 900px) {
+  .ob-team {
+    top: 0;
+    transform: none;
+  }
+}

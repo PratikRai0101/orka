@@ -1,6 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "../platform/product-command.js";
+import type { FolderCandidate } from "./source-folders.js";
 import type {
   DiscoveredProject,
   DiscoveryResult,
@@ -11,7 +12,7 @@ const RECENT_WINDOW_DAYS = 30;
 const RECENT_LIMIT = 8;
 
 export function folderDisplayName(path: string) {
-  return path.split("/").filter(Boolean).pop() ?? path;
+  return path.split("/").findLast(Boolean) ?? path;
 }
 
 export function isRecentCandidate(project: DiscoveredProject, now: number) {
@@ -47,12 +48,13 @@ export function partitionDiscoveredProjects(
     };
   }
 
-  const recentPool = projects.filter((project) =>
-    isRecentCandidate(project, now),
+  const directPicks = projects.filter((project) => project.folderPick);
+  const recentPool = projects.filter(
+    (project) => !project.folderPick && isRecentCandidate(project, now),
   );
   const recent =
-    recentPool.length > 0
-      ? recentPool.slice(0, RECENT_LIMIT)
+    directPicks.length || recentPool.length
+      ? [...directPicks, ...recentPool.slice(0, RECENT_LIMIT)]
       : projects
           .filter((project) => !project.weakSignal)
           .slice(0, RECENT_LIMIT);
@@ -102,20 +104,23 @@ export function useProjectDiscovery({
   enabled = true,
   projectId,
   sourceId,
+  folderCandidates = [],
 }: {
   enabled?: boolean;
   projectId?: string;
   sourceId?: string;
+  folderCandidates?: readonly FolderCandidate[];
 } = {}) {
   const [projects, setProjects] = useState<DiscoveredProject[]>([]);
   const [manualPicks, setManualPicks] = useState<DiscoveredProject[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [incomplete, setIncomplete] = useState(false);
-  const [truncated, setTruncated] = useState(false);
+  const request = useRef(0);
 
   const load = useCallback(
     async (force = false) => {
+      const id = ++request.current;
       setLoading(true);
       setError("");
       try {
@@ -124,13 +129,15 @@ export function useProjectDiscovery({
           projectId: projectId ?? null,
           sourceId: sourceId ?? null,
         });
+        if (request.current !== id) return;
         setProjects(result?.projects ?? []);
         setIncomplete(Boolean(result?.incomplete || result?.truncated));
-        setTruncated(Boolean(result?.truncated));
       } catch (caught) {
-        setError(String(caught).replace(/^Error:\s*/, ""));
+        if (request.current === id) {
+          setError(String(caught).replace(/^Error:\s*/, ""));
+        }
       } finally {
-        setLoading(false);
+        if (request.current === id) setLoading(false);
       }
     },
     [projectId, sourceId],
@@ -139,6 +146,9 @@ export function useProjectDiscovery({
   useEffect(() => {
     if (!enabled) return;
     void load(false);
+    return () => {
+      request.current += 1;
+    };
   }, [enabled, load]);
 
   const browseFolders = useCallback(
@@ -174,6 +184,15 @@ export function useProjectDiscovery({
 
   const merged = (() => {
     const byPath = new Map<string, DiscoveredProject>();
+    for (const { name, path } of folderCandidates) {
+      byPath.set(path, {
+        name,
+        path,
+        displayPath: path,
+        sources: [],
+        folderPick: true,
+      });
+    }
     for (const pick of manualPicks) {
       byPath.set(pick.path, pick);
     }
@@ -184,16 +203,12 @@ export function useProjectDiscovery({
     return [...byPath.values()];
   })();
 
-  const clearManual = useCallback(() => setManualPicks([]), []);
-
   return {
     projects: merged,
     loading,
     error,
     incomplete,
-    truncated,
     refresh: () => load(true),
     browseFolders,
-    clearManual,
   };
 }

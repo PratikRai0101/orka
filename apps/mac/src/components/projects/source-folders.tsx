@@ -3,6 +3,7 @@ import { useState } from "react";
 import { invoke } from "../platform/product-command.js";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Button } from "../ui/button.js";
+import { folderDisplayName } from "./use-project-discovery.js";
 
 export interface FolderCandidate {
   name: string;
@@ -29,7 +30,7 @@ export function useSourceFolders() {
     merge(
       paths.map((path) => ({
         path,
-        name: path.split("/").filter(Boolean).pop() ?? path,
+        name: folderDisplayName(path),
       })),
     );
     setFolders((previous) => [...new Set([...previous, ...paths])]);
@@ -58,7 +59,7 @@ export function useSourceFolders() {
     merge(
       paths.map((path) => ({
         path,
-        name: path.split("/").filter(Boolean).pop() ?? path,
+        name: folderDisplayName(path),
       })),
     );
     setFolders((previous) => [...new Set([...previous, ...paths])]);
@@ -80,18 +81,35 @@ export function useSourceFolders() {
   };
 }
 
+export function SourceScanStatus({ count }: { count?: number }) {
+  return (
+    <p
+      className={count === 0 ? "source-scan-message" : "sr-only"}
+      role="status"
+    >
+      {count === 0
+        ? "No repositories found inside this folder."
+        : count === 1
+          ? "1 repository found."
+          : count !== undefined && `${count} repositories found.`}
+    </p>
+  );
+}
+
 export function SourceFolders({
   selection,
   busy,
   run,
   folderNotes,
   folderResults,
+  blockedFolders,
 }: {
   selection: ReturnType<typeof useSourceFolders>;
   busy: boolean;
   run: (action: () => Promise<unknown>) => void;
   folderNotes?: Record<string, string>;
   folderResults?: Record<string, { error?: string }>;
+  blockedFolders?: ReadonlySet<string>;
 }) {
   const { scanCount } = selection;
   return (
@@ -117,21 +135,13 @@ export function SourceFolders({
           Scan parent folder
         </Button>
       </div>
-      <p
-        className={scanCount === 0 ? "source-scan-message" : "sr-only"}
-        role="status"
-      >
-        {scanCount === 0
-          ? "No repositories found inside this folder."
-          : scanCount === 1
-            ? "1 repository found."
-            : scanCount !== undefined && `${scanCount} repositories found.`}
-      </p>
+      <SourceScanStatus count={scanCount} />
       {selection.candidates.length > 0 && (
         <div className="source-folder-list" role="group" aria-label="Folders">
           {selection.candidates.map((candidate) => {
             const result = folderResults?.[candidate.path];
             const note = folderNotes?.[candidate.path];
+            const blocked = blockedFolders?.has(candidate.path);
             return (
               <label
                 className="source-folder-row"
@@ -140,9 +150,17 @@ export function SourceFolders({
               >
                 <input
                   type="checkbox"
-                  checked={selection.folders.includes(candidate.path)}
+                  checked={
+                    !blocked && selection.folders.includes(candidate.path)
+                  }
                   disabled={busy}
-                  onChange={() => selection.toggle(candidate.path)}
+                  aria-disabled={blocked || undefined}
+                  onClick={
+                    blocked ? (event) => event.preventDefault() : undefined
+                  }
+                  onChange={() => {
+                    if (!blocked) selection.toggle(candidate.path);
+                  }}
                 />
                 <span className="source-folder-name">
                   {candidate.name}

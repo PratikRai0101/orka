@@ -46,6 +46,9 @@ impl Host for FakeHost {
         if resource["source"] == "pi" {
             return crate::pi_sessions::fork(db, project, resource);
         }
+        if resource["source"] == "opencode" {
+            return crate::opencode_sessions::fork(db, project, resource);
+        }
         let native_id = uuid::Uuid::new_v4().to_string();
         let home = if resource["source"] == "codex" {
             native::codex_home()?
@@ -147,8 +150,7 @@ impl Host for FakeHost {
 #[test]
 fn local_library_launcher_resumes_private_native_session_without_publishing_or_forking() {
     let mut f = Fixture::new();
-    f.project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    f.project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":false});
     db::upsert(
         &f.db,
         "projects",
@@ -213,6 +215,41 @@ fn session(f: &Fixture, source: &str, teammate: bool) -> Value {
     .unwrap();
     db::upsert(&f.db,"bindings",id,f.project["id"].as_str().unwrap(),&json!({"nativeId":native_id,"base":resource,"paths":[f.root.join("original.jsonl")],"copyRequest":"existing-request"})).unwrap();
     resource
+}
+
+#[test]
+fn compact_opencode_snapshot_can_continue_in_codex_and_claude() {
+    let f = Fixture::new();
+    let mut resource = session(&f, "opencode", true);
+    let records = crate::opencode_sessions::records(&json!({
+        "info": {"id":"ses_compact1","location":{"directory":f.root}},
+        "messages": [{"id":"msg_1","type":"user","text":"Continue this task"}]
+    }))
+    .unwrap();
+    crate::team_compact_session::prepare(&mut resource, &records, false, None).unwrap();
+    let id = resource["resourceId"].as_str().unwrap();
+    db::upsert(
+        &f.db,
+        "resources",
+        id,
+        f.project["id"].as_str().unwrap(),
+        &resource,
+    )
+    .unwrap();
+    let host = FakeHost::default();
+    let options = json!(session_launcher::options_with(id, &host).unwrap());
+    let options = options.as_array().unwrap();
+    for provider in ["codex", "claude"] {
+        assert!(options.iter().any(|option| {
+            option["tool"] == provider
+                && option["destination"] == "terminal"
+                && option["mode"] == "handoff"
+                && option["available"] == true
+        }));
+    }
+    assert!(options
+        .iter()
+        .any(|option| option["tool"] == "opencode" && option["available"] == false));
 }
 
 #[test]
@@ -2578,6 +2615,34 @@ fn cross_provider_cli_receives_one_literal_prompt_without_a_resume_id() {
         );
         assert!(!path.exists());
     }
+    // Antigravity takes the prompt as the value of --prompt-interactive and
+    // keeps its own data folders, so no home is exported.
+    fs::write(
+        &binary,
+        "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$1\" \"$2\" \"${CODEX_HOME:-unset}\"\n",
+    )
+    .unwrap();
+    let path = temp.path().join("start.command");
+    let script = session_launcher::terminal_script(
+        &binary,
+        Tool::Antigravity,
+        LaunchIntent::Handoff(prompt),
+        temp.path(),
+        None,
+        &[],
+        None,
+    );
+    fs::write(&path, script).unwrap();
+    let result = Command::new("/bin/sh")
+        .arg(&path)
+        .env_remove("CODEX_HOME")
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap(),
+        format!("2\n--prompt-interactive\n{prompt}\nunset\n")
+    );
 }
 
 #[test]
@@ -2877,15 +2942,16 @@ fn copying_a_reader_selection_uses_only_the_confirmed_live_folder() {
     db::upsert(&f.db, "resources", &decision_id, project_id, &decision).unwrap();
     let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
     let id = catalog["resources"][0]["resourceId"].as_str().unwrap();
-    let snapshot = crate::commands::inspection_source(&f.db, id, None)
+    let snapshot = crate::transcript::inspection_source(&f.db, id, None)
         .unwrap()
         .read(&f.db)
         .unwrap();
     assert!(snapshot.is_live());
-    let hash = crate::commands::session_snapshot_hash(&snapshot.resource);
+    let hash = crate::transcript::session_snapshot_hash(&snapshot.resource);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let copy = |conflict_id| {
-        let selected = crate::commands::SessionSnapshotSelection::hashed(conflict_id, hash.clone());
+        let selected =
+            crate::transcript::SessionSnapshotSelection::hashed(conflict_id, hash.clone());
         runtime
             .block_on(crate::commands::session_handoff_prompt(
                 id.into(),
@@ -2918,8 +2984,7 @@ fn copying_a_reader_selection_uses_only_the_confirmed_live_folder() {
 fn own_sessions_open_where_they_last_worked_and_fall_back_to_their_checkout() {
     let mut f = Fixture::new();
     super::worktree_tests::init(&f.root);
-    f.project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    f.project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":false});
     db::upsert(
         &f.db,
         "projects",
@@ -3012,8 +3077,7 @@ fn own_sessions_open_where_they_last_worked_and_fall_back_to_their_checkout() {
 fn recorded_folders_must_still_route_to_the_session_source() {
     let mut f = Fixture::new();
     super::worktree_tests::init(&f.root);
-    f.project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    f.project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":false});
     db::upsert(
         &f.db,
         "projects",
@@ -3185,4 +3249,299 @@ fn cli_homes_are_passed_only_when_configured_or_not_the_default() {
         String::from_utf8(result.stdout).unwrap(),
         format!("{}\nunset\n", temp.path().display())
     );
+}
+
+struct OpenCodeOverride;
+impl Drop for OpenCodeOverride {
+    fn drop(&mut self) {
+        std::env::remove_var("ORKA_TEST_OPENCODE");
+    }
+}
+
+/// A stand-in `opencode` that lists and exports fixture sessions and records
+/// each import, so launch tests never touch the developer's OpenCode data.
+fn fake_opencode(home: &Path) -> (PathBuf, OpenCodeOverride) {
+    let fixtures = home.join("opencode-fixtures");
+    fs::create_dir_all(&fixtures).unwrap();
+    let script = fixtures.join("opencode");
+    fs::write(
+        &script,
+        format!(
+            r#"#!/bin/sh
+set -e
+cd '{0}'
+case "$2" in
+  list) cat list.json ;;
+  export) cat "$4.json" ;;
+  import)
+    cp "$6" "import-$(ls | grep -c '^import-').json"
+    echo "$5" > import-directory
+    id=$(sed -n 's/.*"info":{{"id":"\(ses_[A-Za-z0-9]*\)".*/\1/p' "$6")
+    echo "Imported session: $id" ;;
+esac
+"#,
+            fixtures.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    std::env::set_var("ORKA_TEST_OPENCODE", &script);
+    let database = home.join(".local/share/opencode/opencode.db");
+    fs::create_dir_all(database.parent().unwrap()).unwrap();
+    fs::write(&database, "1").unwrap();
+    (fixtures, OpenCodeOverride)
+}
+
+#[test]
+fn opening_an_opencode_session_skips_an_older_copy_found_first() {
+    let f = Fixture::new();
+    let older = f._home.path().join(".opencode/bin/opencode");
+    fs::create_dir_all(older.parent().unwrap()).unwrap();
+    fs::write(&older, "#!/bin/sh\nprintf '%s\\n' '-s, --session'\n").unwrap();
+    fs::set_permissions(&older, fs::Permissions::from_mode(0o755)).unwrap();
+    let error = session_launcher::cli(Tool::OpenCode, false).unwrap_err();
+    assert_eq!(error, "Install OpenCode 2.4 or later to open sessions.");
+
+    let (fixtures, _restore) = fake_opencode(f._home.path());
+    let current = fixtures.join("opencode");
+    let mut script = fs::read_to_string(&current).unwrap();
+    script = script.replacen(
+        "set -e\n",
+        "set -e\n[ \"$1\" = --help ] && exec echo '--session --standalone'\n",
+        1,
+    );
+    fs::write(&current, script).unwrap();
+    assert_eq!(
+        session_launcher::cli(Tool::OpenCode, false).unwrap(),
+        current
+    );
+}
+
+#[test]
+fn own_opencode_session_resumes_in_its_folder_and_forks_import_a_new_copy() {
+    let f = Fixture::new();
+    let (fixtures, _restore) = fake_opencode(f._home.path());
+    let root = f.root.canonicalize().unwrap();
+    let folder = root.join("web");
+    fs::create_dir_all(&folder).unwrap();
+    let secret = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    fs::write(
+        fixtures.join("list.json"),
+        json!([{"id":"ses_own1","title":"Own","updated":1,"directory":folder}]).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        fixtures.join("ses_own1.json"),
+        json!({
+            "info": {"id":"ses_own1","title":"Fix login","projectID":"p","location":{"directory":folder},"time":{"updated":1}},
+            "messages": [
+                {"id":"msg_a","type":"user","text":format!("Use {secret}")},
+                {"id":"msg_b","type":"assistant","content":[{"type":"text","text":"Done"}]}
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let row = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry["resource"]["source"] == "opencode")
+        .unwrap();
+    let id = row["resource"]["resourceId"].as_str().unwrap();
+    let host = FakeHost::default();
+    let options = json!(session_launcher::options_with(id, &host).unwrap());
+    assert!(options
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|option| option["tool"] == "opencode" && option["destination"] != "desktop"));
+    assert_eq!(options[0]["mode"], "resume");
+    assert_eq!(options[0]["available"], true);
+    assert!(
+        session_launcher::resume_with(id, Tool::Codex, Destination::Terminal, &host)
+            .unwrap_err()
+            .contains("OpenCode sessions can only be opened in OpenCode")
+    );
+
+    let opened =
+        session_launcher::resume_with(id, Tool::OpenCode, Destination::Terminal, &host).unwrap();
+    assert_eq!(opened["forked"], false);
+    assert_eq!(opened["nativeId"], "ses_own1");
+    let call = host.calls.borrow()[0].clone();
+    assert_eq!(call["id"], "ses_own1");
+    assert_eq!(call["root"], json!(folder));
+    assert!(host.forks.borrow().is_empty());
+
+    let fork =
+        session_launcher::launch_with(id, Tool::OpenCode, Destination::Terminal, true, &host)
+            .unwrap();
+    assert_eq!(fork["forked"], true);
+    let new_id = fork["nativeId"].as_str().unwrap();
+    assert!(crate::session_translation::opencode_session_id(new_id));
+    assert_ne!(new_id, "ses_own1");
+    let imported: Value =
+        serde_json::from_slice(&fs::read(fixtures.join("import-0.json")).unwrap()).unwrap();
+    assert_eq!(imported["info"]["id"], new_id);
+    assert_eq!(imported["info"]["location"]["directory"], json!(root));
+    assert_eq!(imported["info"]["projectID"], "p");
+    assert_eq!(
+        fs::read_to_string(fixtures.join("import-directory"))
+            .unwrap()
+            .trim(),
+        root.to_string_lossy()
+    );
+    let ids: Vec<_> = imported["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(ids
+        .iter()
+        .all(|id| id.starts_with("msg_") && id != "msg_a" && id != "msg_b"));
+    assert!(ids[0] < ids[1]);
+    // The copy in OpenCode keeps the person's own raw turns; Orka's stored
+    // snapshot of it is redacted.
+    assert!(imported.to_string().contains(secret));
+    let stored =
+        crate::local_resources::resource(&f.db, fork["resourceId"].as_str().unwrap()).unwrap();
+    assert!(!json!(crate::history::resource_records(&stored).unwrap())
+        .to_string()
+        .contains(secret));
+    let call = host.calls.borrow()[1].clone();
+    assert_eq!(call["id"], json!(new_id));
+    assert_eq!(call["root"], json!(root));
+
+    // Reopening the fork resumes the imported copy instead of importing again.
+    let fork_id = fork["resourceId"].as_str().unwrap();
+    let reopened =
+        session_launcher::resume_with(fork_id, Tool::OpenCode, Destination::Terminal, &host)
+            .unwrap();
+    assert_eq!(reopened["forked"], false);
+    assert_eq!(reopened["nativeId"], json!(new_id));
+    assert!(!fixtures.join("import-1.json").exists());
+}
+
+#[test]
+fn antigravity_conversations_continue_in_a_new_cli_conversation_from_a_markdown_handoff() {
+    use crate::antigravity_sessions::tests::{antigravity_index, antigravity_steps, reply, user};
+    let f = Fixture::new();
+    let home = f._home.path();
+    let root = f.root.canonicalize().unwrap();
+    let id = "0b6f6a43-0f5c-4d9f-9d3c-7d7b2c4e1a01";
+    antigravity_index(
+        home,
+        "antigravity-cli",
+        &[(id, "Fix login", &root, "antigravity-cli")],
+    );
+    antigravity_steps(
+        home,
+        "antigravity-cli",
+        id,
+        &[
+            (14, user("Fix the login form")),
+            (15, reply("Fixed it", "Reasoning")),
+        ],
+    );
+    let row = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry["resource"]["source"] == "antigravity")
+        .unwrap();
+    let resource_id = row["resource"]["resourceId"].as_str().unwrap();
+
+    // Only terminal continuations in Antigravity are offered; nothing resumes
+    // or forks, because Orka can't write a conversation into Antigravity.
+    let host = FakeHost::default();
+    let options = json!(session_launcher::options_with(resource_id, &host).unwrap());
+    let options = options.as_array().unwrap();
+    assert!(!options.is_empty());
+    assert!(options.iter().all(|option| option["tool"] == "antigravity"
+        && option["destination"] != "desktop"
+        && option["mode"] == "handoff"
+        && option["forkAvailable"] == false));
+    assert_eq!(options[0]["available"], true);
+    for (tool, destination) in [
+        (Tool::Codex, Destination::Terminal),
+        (Tool::Antigravity, Destination::Desktop),
+    ] {
+        assert!(
+            session_launcher::resume_with(resource_id, tool, destination, &host)
+                .unwrap_err()
+                .contains("Antigravity sessions can only be opened in Antigravity")
+        );
+    }
+    // Without the Antigravity CLI there is nothing to continue in.
+    let missing = FakeHost {
+        missing_cli: Some(Tool::Antigravity),
+        ..FakeHost::default()
+    };
+    assert!(session_launcher::options_with(resource_id, &missing)
+        .unwrap()
+        .is_empty());
+
+    let opened =
+        session_launcher::resume_with(resource_id, Tool::Antigravity, Destination::Terminal, &host)
+            .unwrap();
+    assert_eq!(opened["opened"], false);
+    assert_eq!(opened["launchRequested"], true);
+    let handoff = PathBuf::from(opened["handoff"].as_str().unwrap());
+    assert!(handoff.starts_with(root.join(".orka/handoffs")));
+    let context = fs::read_to_string(&handoff).unwrap();
+    assert!(context.contains("Fix the login form") && context.contains("Fixed it"));
+    assert_eq!(
+        fs::metadata(&handoff).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let call = host.calls.borrow()[0].clone();
+    assert_eq!(call["tool"], "antigravity");
+    assert_eq!(call["root"], json!(root));
+    assert!(call["prompt"]
+        .as_str()
+        .unwrap()
+        .contains(&handoff.display().to_string()));
+    assert!(host.forks.borrow().is_empty());
+
+    let failed = FakeHost {
+        fail: true,
+        ..FakeHost::default()
+    };
+    assert_eq!(
+        session_launcher::resume_with(
+            resource_id,
+            Tool::Antigravity,
+            Destination::Terminal,
+            &failed
+        )
+        .unwrap_err(),
+        "Launch failed"
+    );
+    let manual = FakeHost {
+        manual: true,
+        ..FakeHost::default()
+    };
+    let pending =
+        session_launcher::resume_with(resource_id, Tool::Antigravity, Destination::Warp, &manual)
+            .unwrap();
+    assert_eq!(pending["opened"], false);
+    assert_eq!(pending["launchRequested"], false);
+    assert!(pending["manualCommand"].is_string());
+    assert_eq!(pending["handoff"], opened["handoff"]);
+    assert_eq!(fs::read_to_string(&handoff).unwrap(), context);
+
+    let awaiting_confirmation =
+        session_launcher::resume_with(resource_id, Tool::Antigravity, Destination::Iterm2, &host)
+            .unwrap();
+    assert_eq!(awaiting_confirmation["opened"], false);
+    assert_eq!(awaiting_confirmation["launchRequested"], false);
+    assert!(awaiting_confirmation["instruction"]
+        .as_str()
+        .unwrap()
+        .contains("Review the command in iTerm2"));
+
+    // Continuing again reuses the same handoff file for unchanged context.
+    let again =
+        session_launcher::resume_with(resource_id, Tool::Antigravity, Destination::Terminal, &host)
+            .unwrap();
+    assert_eq!(again["handoff"], opened["handoff"]);
 }

@@ -13,7 +13,7 @@ clients must upgrade before accessing a governed project.
 
 Owners retain membership administration. **Members and permissions** has Members
 and Requests views. Select a member or **Default member permissions** to configure
-Memories, Skills, Plans, Sessions, and ENV sets. Memories groups the existing
+Memories, Skills, Plans, and Sessions. Memories groups the existing
 instruction and learned-memory policy classes; changing one field preserves the
 other fields in each class, including older differences. View only, Suggest
 changes, and Can edit explain consumption, reviewed proposals, and publication.
@@ -26,8 +26,7 @@ unsaved changes for another review. A policy change after review requires review
 again. This interface does not claim an atomic multi-category save.
 
 Individual file exceptions appear below a selected member. Open a file's More
-menu and choose **Permissions and updates**, or an ENV set's **Permissions** action,
-to review its exception. Each explicit member/resource rule replaces its default.
+menu and choose **Permissions and updates** to review its exception. Each explicit member/resource rule replaces its default.
 **Use project defaults** and **Use member default** remove overrides.
 
 - Hidden excludes a resource from Orka access, sync and generated context.
@@ -39,8 +38,7 @@ to review its exception. Each explicit member/resource rule replaces its default
 
 For selected audiences, configure the relevant defaults as Hidden and grant the
 selected members resource access. Owners administer ordinary shared resources.
-ENV access additionally requires signed recipients and trusted devices. Session
-originals retain their author's protection; teammates continue through copies.
+Session originals retain their author's protection; teammates continue through copies.
 Known Orka source context constrains copies and derived plans.
 Governed ZIP imports remain private until submitted. A governed bundle retains
 its source project and audience; automatic import into a different project is
@@ -87,9 +85,8 @@ Request access from Memories, Skills, Plans, or Sessions. Collection requests
 work even with no visible items and are reviewed by project owners. Item views use the same
 category request; they do not expose individual file permission controls. Existing individual file
 restrictions and creation rights remain enforced. Only owners manage sharing. Requests
-are reviewed in the Reviews tab; it has no request form. ENV
-requests stay in the encrypted ENV workflow and retain recipient and trusted-device
-requirements. Member names come from account metadata, with email as a fallback.
+are reviewed in the Reviews tab. Member names come from account metadata, with
+email as a fallback.
 
 Notifications open **Reviews**; read state persists across devices. Attachments
 are restricted to their author and current reviewers until acceptance. Target,
@@ -139,40 +136,26 @@ Saving returns a private ID; submission queues publication for publishers or
 sends that ID for review for suggesters. Authentication
 stays in Orka. Agent operations provide no administration or installation authority.
 
-## ENV and rollout
-
-Read/publish policy intersects existing signed recipient/device rules. Local
-dotenv overrides and preview/Git checks remain available. Blocked publishers
-request access, then use encrypted publishing. ENV plaintext never enters review
-notifications or memory inference. New read access may remain **Awaiting trusted
-device** until encryption and approval finish.
-
-For creator departure, an eligible device prepares and publishes a fresh
-replacement. Recipients review its trust; an owner marks the old set replaced.
-Removal immediately blocks server access and disables sets created by that member.
-Existing eligible devices may read a disabled set pending replacement for recovery.
-Completed replacement blocks old reads. Signed creator history never changes.
+## Rollout
 
 The additive migration requires a coordinated database/blob backup. Do not roll
 back to a server without enforcement while governed projects exist. Packages are
 locally pinned by backend source commit and integrity; this is not a deployment.
 Physical two-Mac, signed-app trust and desktop sidebar acceptance remain release
-checks in [verification](verification.md).
+checks in the [release checklist](release-checklist.md).
 
 Regression tests cover HTTP/blob permissions, exact approvals, native learning,
 revocation, installation/removal, durable session provenance and independent native
-clients. ENV tests use real ciphertext and an isolated Keychain substitute. Tests
-never use personal memory, real dotenv files or production credentials.
+clients. Tests use synthetic memory and disposable credentials.
 
 V1 adds no custom roles, groups, policy language, private memory sync, vector store,
 background extraction service or encryption format.
 
 ## Management iteration (0.4.2)
 
-Manage keeps Members and Requests, with five compact access cards. Can suggest
+Manage keeps Members and Requests, with four compact access cards. Can suggest
 new items requires approval; Can add new items publishes directly. Choose one
-or neither independently of editing access. ENV keeps its encrypted publishing
-workflow. View logs floats at the bottom right while page content scrolls, without a footer bar. Only owners change permissions or remove members; the
+or neither independently of editing access. View logs floats at the bottom right while page content scrolls, without a footer bar. Only owners change permissions or remove members; the
 creator cannot be removed. Sharing delegation and individual file ACL editors are
 removed from the product UI. Migration 005 clears historical sharing delegation
 without changing file access modes, and advances affected policy revisions.
@@ -180,8 +163,7 @@ without changing file access modes, and advances affected policy revisions.
 View logs opens a separate, paginated cloud activity page. Backend records include
 requests, decisions, membership and permission changes, with actor names captured
 at the time. Owners see the project history; other members see project-wide events
-and events involving themselves. Logs contain no file content, ENV values or
-invite tokens. Database triggers reject row edits and deletion; deleting the whole
+and events involving themselves. Logs contain no file content or invite tokens. Database triggers reject row edits and deletion; deleting the whole
 project retains normal cascade behavior. Existing request outcomes import once,
 labeled historical records at migration time.
 

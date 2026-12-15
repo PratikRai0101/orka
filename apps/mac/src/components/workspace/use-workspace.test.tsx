@@ -1,7 +1,8 @@
+// @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Snapshot, SyncQueueEntry } from "../../types.js";
+import type { Project, Snapshot, SyncQueueEntry } from "../../types.js";
 import { useWorkspace } from "./use-workspace.js";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -179,4 +180,59 @@ test("a post-action snapshot supersedes a delayed read from the previous account
     expect(await oldRead).toBeUndefined();
   });
   expect(result.current.state.user).toBe("bob");
+});
+
+test("reopening restores the last project even when an earlier save reply is pending", async () => {
+  const native = bridge();
+  const first: Project = { id: "first", name: "First", role: "owner" };
+  const second: Project = { id: "second", name: "Second", role: "owner" };
+  const last: Project = { id: "last", name: "Last", role: "owner" };
+  const earlierReply = deferred<void>();
+  const originalInvoke = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    if (command === "remember_project" && args && "projectId" in args) {
+      const id = String(args.projectId);
+      native.switch({ lastProjectId: id });
+      return id === second.id ? earlierReply.promise : Promise.resolve();
+    }
+    return originalInvoke(command, args);
+  });
+  native.switch({ projects: [first, second, last] });
+  const open = renderHook(useWorkspace);
+  await act(async () => {});
+  expect(open.result.current.project).toBe(first.id);
+  await act(async () => open.result.current.setProject(second.id));
+  await act(async () => open.result.current.setProject(last.id));
+  expect(open.result.current.project).toBe(last.id);
+  open.unmount();
+
+  const reopened = renderHook(useWorkspace);
+  await act(async () => {});
+  expect(reopened.result.current.project).toBe(last.id);
+  await act(async () => earlierReply.resolve(undefined));
+  native.switch({ projects: [first] });
+  await act(async () => reopened.result.current.refresh());
+  expect(reopened.result.current.project).toBe(first.id);
+});
+
+test("switching accounts restores that account's project even when catalogs overlap", async () => {
+  const native = bridge();
+  const first: Project = { id: "first", name: "First", role: "owner" };
+  const last: Project = { id: "last", name: "Last", role: "owner" };
+  native.switch({ projects: [first, last], lastProjectId: last.id });
+  const { result } = renderHook(useWorkspace);
+  await act(async () => {});
+  expect(result.current.project).toBe(last.id);
+  const selectBeforeSwitch = result.current.setProject;
+
+  native.switch({ user: "bob", lastProjectId: first.id });
+  await act(async () => result.current.refresh());
+  expect(result.current.project).toBe(first.id);
+  act(() => selectBeforeSwitch(last.id));
+  expect(result.current.project).toBe(first.id);
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.some(([command]) => command === "remember_project"),
+  ).toBe(false);
 });

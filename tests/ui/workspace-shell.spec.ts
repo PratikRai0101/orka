@@ -1,5 +1,4 @@
-import { ENV_ENABLED } from "../../apps/mac/src/lib/features.js";
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
 test.beforeEach(async ({ page }) => {
@@ -220,14 +219,14 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
   expect(expandedToggle).toMatchObject({ width: 32, height: 32 });
   const title = (await page.locator(".workspace-heading h1").boundingBox())!;
   expect(title.x - expandedToggle.x - expandedToggle.width).toBe(8);
-  const nav = page.getByRole("navigation", { name: "Orka resources" });
+  const nav = page.getByRole("navigation", { name: "Sidebar navigation" });
   await expect(nav.getByRole("button")).toHaveText([
     "Home",
+    "Inbox",
     "Memories1",
     "Skills0",
     "Sessions1",
     "Plans0",
-    ...(ENV_ENABLED ? ["ENVs"] : []),
   ]);
   const boxes = await nav.getByRole("button").evaluateAll((buttons) =>
     buttons.map((button) => {
@@ -243,7 +242,7 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
       height: 36,
     }),
   );
-  const skill = boxes[2];
+  const skill = boxes[3];
   await page.mouse.move(skill.x + 30, skill.y - 1);
   const hover = nav.locator('[data-slot="fluid-hover-highlight"]');
   await expect(hover).toHaveCount(1);
@@ -267,7 +266,7 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
         (await nav.locator(".project-section-highlight").boundingBox())!.y,
       ),
     )
-    .toBe(boxes[1].y);
+    .toBe(boxes[2].y);
   await page
     .getByRole("button", { name: "Collapse sidebar", exact: true })
     .click();

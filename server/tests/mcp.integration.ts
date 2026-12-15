@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -15,6 +16,29 @@ import { authSettings } from "./bridge/auth.js";
 import { readSession } from "./bridge/mcp.js";
 import { addSources } from "./bridge/sources.js";
 import { acceptingMemoryResolver } from "./fixtures/memory-fixtures.js";
+
+await test(
+  "Hosted MCP and the connector enforce consent, inbox and feedback access",
+  { timeout: 120_000 },
+  () => {
+    assert.ok(process.env.DATABASE_URL);
+    execFileSync(
+      "go",
+      [
+        "test",
+        "-race",
+        "-count=1",
+        "-run",
+        "^Test(HostedMCP|SelfHostedMCP|InboxHTTP|FeedbackConnectorAndDashboard)",
+        "./internal/server",
+      ],
+      {
+        env: { ...process.env, TEST_DATABASE_URL: process.env.DATABASE_URL },
+        stdio: "inherit",
+      },
+    );
+  },
+);
 
 await test("Desktop connector API preserves project ACLs, teammate sessions, pagination and handoff", async () => {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -222,6 +246,7 @@ await test("Desktop connector API preserves project ACLs, teammate sessions, pag
       }[];
     };
     assert.equal(tools.tools.length, 18);
+    assert.ok(!tools.tools.some((tool) => tool.name === "get-feedback"));
     assert.equal(
       tools.tools.filter((t) => t.annotations?.readOnlyHint).length,
       13,

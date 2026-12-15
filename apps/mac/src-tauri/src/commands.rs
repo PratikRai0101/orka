@@ -1,26 +1,31 @@
 use crate::{
     auth, bundles,
     db::{self, Result},
-    indexer, native, packages, projects, session_presentation, sync,
+    host::{Background, Progress},
+    indexer, native, packages, projects, sync,
     sync_queue::{Priority, SyncQueue, WORKSPACE},
+    transcript::{self, SessionSnapshotSelection},
 };
 use serde_json::{json, Value};
+#[cfg(target_os = "macos")]
+use std::{fs, process::Command};
 use std::{
-    fs,
     path::PathBuf,
-    process::Command,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, LazyLock, Mutex,
+        LazyLock, Mutex,
     },
-    time::Duration,
 };
 use tauri::ipc::{Channel, JavaScriptChannelId};
 use uuid::Uuid;
 
 const PENDING_UPLOADS: &str = "(SELECT count(*) FROM outbox WHERE project=projects.id)";
-const PENDING_ENV_PUBLICATIONS: &str =
-    "(SELECT count(*) FROM meta WHERE ? AND key LIKE 'env:%:pending:%'
+const LAST_PROJECT_ID: &str = "lastProjectId";
+static PROJECT_SELECTION_EPOCH: AtomicU64 = AtomicU64::new(0);
+static LAST_PROJECT_SELECTION: Mutex<[u64; 2]> = Mutex::new([0, 0]);
+// Kept for inactive-project safeguards while historical encrypted rows are retained.
+const LEGACY_PENDING_PUBLICATIONS: &str =
+    "(SELECT count(*) FROM meta WHERE key LIKE 'env:%:pending:%'
       AND json_extract(value,'$.sourceRemoval') IS NULL
       AND json_extract(value,'$.header.manifest.projectId')=projects.id)";
 
@@ -65,11 +70,11 @@ pub fn snapshot() -> Result<Value> {
     let mut inactive = db::rows(
         &db,
         &format!(
-            "SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS},'$.pendingEnvPublications',{PENDING_ENV_PUBLICATIONS})
+            "SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS},'$.pendingEnvPublications',{LEGACY_PENDING_PUBLICATIONS})
              FROM projects WHERE coalesce(json_extract(value,'$.hidden'),0)=0 AND NOT ({}) ORDER BY json_extract(value,'$.name')",
             projects::ACTIVE
         ),
-        &[&true],
+        &[],
     )?;
     for project in &mut inactive {
         project["pendingChanges"] = json!(
@@ -127,7 +132,7 @@ pub fn snapshot() -> Result<Value> {
     let onboarding = crate::onboarding::snapshot(&db)?;
     let background = db::get(&db, "background")?
         .as_bool()
-        .unwrap_or(onboarding["active"] != true && crate::profiles::background_default());
+        .unwrap_or(onboarding["active"] != true && crate::sync::background_default());
     for resource in &mut resources {
         if resource["kind"] == "skill" && resource["deleted"] != true {
             resource["global"] = json!(crate::global_skills::global_origin(&db, resource)?);
@@ -135,23 +140,71 @@ pub fn snapshot() -> Result<Value> {
     }
     crate::session_forks::annotate(&db, &mut resources)?;
     let outbox = snapshot_uploads(&db, &visible, &projects)?;
+    let config = db::get(&db, "config")?;
+    let receipts = crate::intake_receipts::recent(
+        &db,
+        config["apiUrl"].as_str().unwrap_or_default(),
+        &visible,
+    )?;
     Ok(json!({
         "profile":crate::profiles::current(), "onboarding":onboarding, "accountProfile":db::get(&db,"accountProfile")?,
-        "user":db::get(&db,"user")?, "config":db::get(&db,"config")?,
-        "projects":projects, "inactive":inactive, "deletedProjects":deleted_projects, "archivedProjects":archived_projects, "localSkills":local_skills,
-        "managedProjects":db::rows(&db,&format!("SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS}+{PENDING_ENV_PUBLICATIONS}) FROM projects ORDER BY json_extract(value,'$.name')"),&[&crate::env::enabled()])?,
+        "platform":std::env::consts::OS,
+        "user":db::get(&db,"user")?, "config":config,
+        "projects":projects, "lastProjectId":db::get(&db,LAST_PROJECT_ID)?, "inactive":inactive, "deletedProjects":deleted_projects, "archivedProjects":archived_projects, "localSkills":local_skills,
+        "privateItems":crate::private_cloud::saved(&db)?,
+        "onlyMeHeld":crate::private_cloud::delivery::held(&db)?,
+        "projectSelectionEpoch":PROJECT_SELECTION_EPOCH.fetch_add(1, Ordering::Relaxed) + 1,
+        "managedProjects":db::rows(&db,&format!("SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS}) FROM projects ORDER BY json_extract(value,'$.name')"),&[])?,
         "resources":resources, "bindings":scoped("bindings")?, "conflicts":scoped("conflicts")?,
         "drafts":scoped("drafts")?,
         "governance":db::rows(&db,&format!("SELECT json_object('projectId',substr(key,12),'catalog',json(value)) FROM meta WHERE key LIKE 'governance:%' AND substr(key,12) IN ({visible})"),&[])?,
         "reviewRequests":db::rows(&db,&format!("SELECT json_each.value FROM meta,json_each(meta.value) WHERE meta.key LIKE 'requests:%' AND json_each.type='object' AND substr(meta.key,10) IN ({visible})"),&[])?,
         "activity":db::rows(&db,&format!("SELECT value FROM activity WHERE json_extract(value,'$.resourceId') IN (SELECT id FROM resources WHERE project IN ({visible})) ORDER BY rowid DESC LIMIT 30"),&[])?,
-        "outbox":outbox,
+        "outbox":outbox, "receipts":receipts,
         "errors":db::rows(&db,&format!("SELECT json_object('source',source,'error',error) FROM errors WHERE source IN ({visible}) OR source NOT IN (SELECT id FROM projects)"),&[])?,
         "sync":db::get(&db,"sync")?, "syncProgress":sync::current_progress(&db,daemon["running"]==true)?,
         "daemon":daemon, "devices":crate::device_metadata::devices(&db,&db::get(&db,"devices")?)?, "deviceId":db::device(&db)?, "localHardwareFamily":crate::device_metadata::local_family(&db)?, "background":background,
-        "memoryNewestEditWins": crate::settings::memory_newest_edit_wins(&db)?
+        "memoryNewestEditWins": crate::settings::memory_newest_edit_wins(&db)?,
+        "sessionFilesNoticePending": db::get(&db, crate::settings::SESSION_FILES_NOTICE)? == "pending",
+        "syncMinutesMigrated": db::get(&db, "config")?[crate::sync_schedule::MIGRATED] == true
     }))
 }
+
+#[tauri::command]
+pub fn remember_project(
+    project_id: String,
+    account_id: String,
+    service_origin: String,
+    selection_order: [u64; 2],
+) -> Result<()> {
+    let scope = db::CacheScope::current()?;
+    if !scope.matches_account(&account_id, &service_origin) {
+        return Ok(());
+    }
+    // The snapshot epoch orders selections across renderer reloads. The
+    // renderer sequence orders selections made from the same snapshot.
+    let mut last = LAST_PROJECT_SELECTION
+        .lock()
+        .map_err(|error| error.to_string())?;
+    if selection_order <= *last {
+        return Ok(());
+    }
+    let db = scope.open()?;
+    // Inactive projects are also selectable while they are visible.
+    let visible: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE id=? AND coalesce(json_extract(value,'$.hidden'),0)=0)",
+            [&project_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if visible {
+        db::set(&db, LAST_PROJECT_ID, &json!(project_id))?;
+        *last = selection_order;
+    }
+    Ok(())
+}
+
 fn snapshot_uploads(
     db: &rusqlite::Connection,
     visible: &str,
@@ -285,6 +338,19 @@ fn service_config(config: &Value) -> Result<Value> {
         return Err("Choose Cloud or Self-hosted".into());
     }
     let mut next = json!({"apiUrl":url,"syncMinutes":minutes,"mode":mode});
+    // An interval someone picked in Settings stays picked until it changes,
+    // so a new default never replaces it.
+    let chosen = config["syncMinutesChosen"]
+        .as_bool()
+        .unwrap_or(old["syncMinutesChosen"] == true && old["syncMinutes"] == minutes);
+    if chosen {
+        next["syncMinutesChosen"] = json!(true);
+    }
+    // The move to the current default interval happened, or didn't, once.
+    let migrated = &old[crate::sync_schedule::MIGRATED];
+    if migrated.is_boolean() {
+        next[crate::sync_schedule::MIGRATED] = migrated.clone();
+    }
     for key in ["cloudUrl", "selfHostedUrl"] {
         let saved = config[key].as_str().or(old[key].as_str()).unwrap_or("");
         if !saved.is_empty() {
@@ -304,14 +370,10 @@ fn service_config(config: &Value) -> Result<Value> {
 }
 #[tauri::command]
 pub fn configure(config: Value) -> Result<()> {
+    let _lock = projects::lock()?;
     let next = service_config(&config)?;
     let db = db::open()?;
     let old = db::get(&db, "config")?;
-    let _lock = if old["apiUrl"] != next["apiUrl"] {
-        Some(projects::lock()?)
-    } else {
-        None
-    };
     if db::get(&db, "user")?.is_string() && old["apiUrl"] != next["apiUrl"] {
         return Err("Use Switch service to change your connection".into());
     }
@@ -321,10 +383,11 @@ pub fn configure(config: Value) -> Result<()> {
     db::set(&db, "config", &next)?;
     SyncQueue::request(&db, WORKSPACE, Priority::User, "service")
 }
-#[tauri::command]
+/// Runs off the main thread: signing out waits for a token refresh under way.
+#[tauri::command(async)]
 pub fn switch_service(config: Value) -> Result<()> {
-    let next = service_config(&config)?;
     let _lock = projects::lock()?;
+    let next = service_config(&config)?;
     auth::sign_out()?;
     let db = db::open()?;
     db::set(&db, "config", &next)?;
@@ -332,8 +395,8 @@ pub fn switch_service(config: Value) -> Result<()> {
 }
 fn legal_link_url(document: &str) -> Option<&'static str> {
     match document {
-        "terms" => Some("https://tryorka.ai/docs/terms"),
-        "privacy" => Some("https://tryorka.ai/docs/privacy"),
+        "terms" => Some("https://www.thencee.com/docs/terms"),
+        "privacy" => Some("https://www.thencee.com/docs/privacy"),
         _ => None,
     }
 }
@@ -341,14 +404,7 @@ fn legal_link_url(document: &str) -> Option<&'static str> {
 #[tauri::command]
 pub fn open_legal_link(document: String) -> Result<()> {
     let url = legal_link_url(&document).ok_or("Unknown legal document")?;
-    let status = Command::new("/usr/bin/open")
-        .arg(url)
-        .status()
-        .map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err("Cannot open your browser".into());
-    }
-    Ok(())
+    native::open_default(url).map_err(|_| "Cannot open your browser".into())
 }
 
 #[tauri::command]
@@ -357,15 +413,10 @@ pub async fn open_web_link(url: String) -> Result<()> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err("Only HTTP and HTTPS links can be opened".into());
     }
-    let status = tokio::process::Command::new("/usr/bin/open")
-        .arg(url.as_str())
-        .status()
+    tauri::async_runtime::spawn_blocking(move || native::open_default(url.as_str()))
         .await
-        .map_err(|_| "Cannot open your browser")?;
-    if !status.success() {
-        return Err("Cannot open your browser".into());
-    }
-    Ok(())
+        .map_err(|_| "Cannot open your browser")?
+        .map_err(|_| "Cannot open your browser".into())
 }
 
 #[tauri::command]
@@ -385,7 +436,7 @@ pub async fn pending_email_sign_in() -> Result<Value> {
 #[tauri::command]
 pub async fn complete_sign_in(callback: Option<String>, code: Option<String>) -> Result<Value> {
     let value = auth::complete(callback, code).await?;
-    sync_now()?;
+    signed_in().await?;
     Ok(value)
 }
 #[tauri::command]
@@ -398,22 +449,29 @@ pub fn cancel_sign_in() -> Result<()> {
     Ok(())
 }
 #[tauri::command]
-pub fn retry_sign_in_storage() -> Result<Value> {
-    let value = auth::retry_storage()?;
+pub async fn retry_sign_in_storage() -> Result<Value> {
+    let value = tokio::task::spawn_blocking(auth::retry_storage)
+        .await
+        .map_err(|error| error.to_string())??;
     if value["signedIn"] == true {
-        sync_now()?;
+        signed_in().await?;
     }
     Ok(value)
+}
+#[tauri::command]
+pub fn sign_in_problem(error: String) -> &'static str {
+    auth::problem(&error)
 }
 #[tauri::command]
 pub async fn sign_in(email: String, password: String) -> Result<Value> {
     let r = auth::sign_in(email, password).await?;
     if r["signedIn"] == true {
-        sync_now()?;
+        signed_in().await?;
     }
     Ok(r)
 }
-#[tauri::command]
+/// Runs off the main thread: signing out waits for a token refresh under way.
+#[tauri::command(async)]
 pub fn sign_out() -> Result<()> {
     let _lock = projects::lock()?;
     let config = db::open().ok().and_then(|db| {
@@ -428,6 +486,15 @@ pub fn sign_out() -> Result<()> {
         crate::desktop_usage::lifecycle(&config, "auth_signout_completed");
     }
     Ok(())
+}
+/// Learns the account's analytics choice before the first sync, but never holds sign-in for long.
+async fn signed_in() -> Result<()> {
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        crate::settings::pull_opt_out(),
+    )
+    .await;
+    sync_now()
 }
 #[tauri::command(async)]
 pub fn sync_now() -> Result<()> {
@@ -448,9 +515,15 @@ pub fn rescan_project(project_id: String) -> Result<()> {
     if started || db::daemon_running()? {
         return Ok(());
     }
-    Err("Scan retry queued. Allow Orka in macOS Login Items, or turn off background sync in Settings to run it while Orka is open.".into())
+    #[cfg(target_os = "macos")]
+    let message = "Scan retry queued. Allow Orka in macOS Login Items, or turn off background sync in Settings to run it while Orka is open.";
+    #[cfg(not(target_os = "macos"))]
+    let message =
+        "Scan retry queued. Turn off background sync in Settings to run it while Orka is open.";
+    Err(message.into())
 }
 
+#[cfg(target_os = "macos")]
 fn start_registered_agent() -> bool {
     #[cfg(debug_assertions)]
     if std::env::var_os("ORKA_TEST_HOME").is_some() {
@@ -466,6 +539,16 @@ fn start_registered_agent() -> bool {
         .output()
         .is_ok_and(|output| output.status.success())
 }
+#[cfg(target_os = "linux")]
+fn start_registered_agent() -> bool {
+    crate::linux_platform::background::start_registered()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn start_registered_agent() -> bool {
+    false
+}
+
 #[tauri::command]
 pub fn cancel_sync(project_id: String) -> Result<()> {
     SyncQueue::cancel(&db::open()?, &project_id)
@@ -474,8 +557,11 @@ pub fn cancel_sync(project_id: String) -> Result<()> {
 pub fn sync_queue_state() -> Result<Value> {
     SyncQueue::states(&db::open()?, SyncQueue::now())
 }
-static PROJECT_SETUP_CANCEL: AtomicU64 = AtomicU64::new(0);
-const PROJECT_SETUP_WAIT: Duration = Duration::from_secs(10 * 60);
+impl Progress for Channel<Value> {
+    fn report(&self, update: Value) {
+        let _ = self.send(update);
+    }
+}
 
 #[tauri::command]
 pub async fn cloud_action(
@@ -484,159 +570,32 @@ pub async fn cloud_action(
     on_progress: Option<JavaScriptChannelId>,
     webview: tauri::Webview,
 ) -> Result<Value> {
-    let progress = on_progress.map(|id| id.channel_on(webview));
-    run_cloud_action(action, input, progress.as_ref()).await
+    let progress = on_progress.map(|id| id.channel_on::<_, Value>(webview));
+    run_cloud_action(
+        action,
+        input,
+        progress.as_ref().map(|channel| channel as &dyn Progress),
+    )
+    .await
 }
 pub(crate) async fn run_cloud_action(
     action: String,
     input: Value,
-    progress: Option<&Channel<Value>>,
+    progress: Option<&dyn Progress>,
 ) -> Result<Value> {
     if action == "invite-capabilities" {
         let caps = sync::api("GET", "/v2/instance", None).await?;
-        return Ok(json!({"email": caps["invites"]["email"] == true}));
+        return Ok(json!({
+            "email": caps["invites"]["email"] == true,
+            "knowledgeRoles": caps["invites"]["knowledgeRoles"] == 1,
+        }));
     }
-    cloud_action_scoped(action, input, None, progress).await
+    projects::cloud_action_scoped(action, input, None, progress).await
 }
 #[tauri::command]
 pub fn cancel_project_setup() {
-    PROJECT_SETUP_CANCEL.fetch_add(1, Ordering::SeqCst);
+    projects::PROJECT_SETUP_CANCEL.fetch_add(1, Ordering::SeqCst);
 }
-async fn project_setup_lock(progress: Option<&Channel<Value>>) -> Result<fs::File> {
-    let Some(progress) = progress else {
-        return projects::lock();
-    };
-    let generation = PROJECT_SETUP_CANCEL.load(Ordering::SeqCst);
-    if let Some(lock) = projects::try_lock()? {
-        return Ok(lock);
-    }
-    let account = setup_account()?;
-    let _ = progress.send(json!({"waiting": true}));
-    let lock = tauri::async_runtime::spawn_blocking(move || {
-        projects::wait_for_lock_unless(PROJECT_SETUP_WAIT, || {
-            PROJECT_SETUP_CANCEL.load(Ordering::SeqCst) != generation
-        })
-    })
-    .await
-    .map_err(|error| error.to_string())??;
-    if setup_account()? != account {
-        return Err(
-            "Your account or service changed while waiting for sync. Nothing was changed.".into(),
-        );
-    }
-    let _ = progress.send(json!({"waiting": false}));
-    Ok(lock)
-}
-fn setup_account() -> Result<(Value, Value)> {
-    let db = db::open()?;
-    Ok((
-        db::get(&db, "user")?,
-        db::get(&db, "config")?["apiUrl"].clone(),
-    ))
-}
-pub(crate) async fn cloud_action_scoped(
-    action: String,
-    input: Value,
-    scope: Option<(&str, &str)>,
-    progress: Option<&Channel<Value>>,
-) -> Result<Value> {
-    let adding = action == "create" || action == "join";
-    let sharing = if adding {
-        Some(if input.get("sharing").is_some() {
-            serde_json::from_value::<projects::Sharing>(input["sharing"].clone())
-                .map_err(|_| "Invalid project sharing choices")?
-        } else {
-            projects::Sharing::new_project()
-        })
-    } else {
-        None
-    };
-    let _lock = if adding {
-        Some(project_setup_lock(progress).await?)
-    } else {
-        None
-    };
-    if let Some((owner, service)) = scope {
-        let db = db::open()?;
-        if db::get(&db, "user")? != owner || db::get(&db, "config")?["apiUrl"] != service {
-            return Err("Account or service changed. Reopen onboarding.".into());
-        }
-    }
-    let mut request = input;
-    if adding {
-        request
-            .as_object_mut()
-            .ok_or("Invalid project input")?
-            .remove("sharing");
-    }
-    if action == "join" {
-        if let Some(service) = request
-            .as_object_mut()
-            .and_then(|input| input.remove("serviceUrl"))
-        {
-            let config = db::get(&db::open()?, "config")?;
-            validate_invite_service(&service, &config["apiUrl"])?;
-        }
-    }
-    if action == "create" {
-        if let Ok(caps) = sync::api("GET", "/v2/projects/capabilities", None).await {
-            if caps["governance"] == 1 {
-                request["governance"] = json!(1);
-            }
-            if caps["rolePolicies"] == 1 {
-                request["rolePolicies"] = json!(1);
-            }
-        }
-    }
-    let path = project_endpoint(&action)?;
-    let mut r = sync::api("POST", path, Some(&request)).await?;
-    if let Some(sharing) = sharing {
-        let id = r["id"].as_str().ok_or("Missing project")?;
-        let db = db::open()?;
-        let mut project = db::rows(&db, "SELECT value FROM projects WHERE id=?", &[&id])?
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| json!({"id":id,"name":request["name"].as_str().unwrap_or("Joined project"),"role":if action == "create" {"owner"} else {"member"}}));
-        project["sharing"] = json!(sharing);
-        if !project["sources"].is_array() {
-            project["sources"] = json!([]);
-        }
-        db::upsert(&db, "projects", id, id, &project)?;
-        SyncQueue::request(&db, id, Priority::User, "project")?;
-        if let Ok(list) = sync::api("GET", crate::projects::CATALOG_PATH, None).await {
-            projects::merge_catalog(&db, &list)?;
-        }
-        let current = db::rows(&db, "SELECT value FROM projects WHERE id=?", &[&id])?
-            .into_iter()
-            .next()
-            .unwrap_or(Value::Null);
-        if (action == "create"
-            || current["sources"].as_array().is_some_and(|sources| {
-                sources
-                    .iter()
-                    .any(|source| source["repository"]["id"].is_string())
-            }))
-            && sync::api("GET", "/v2/instance", None)
-                .await
-                .is_ok_and(|caps| caps["repositories"]["github"] == 1)
-        {
-            r["repositorySetup"] = json!(true);
-        }
-    }
-    Ok(r)
-}
-
-fn project_endpoint(action: &str) -> Result<&'static str> {
-    Ok(match action {
-        "create" => "/v2/projects",
-        "invite" => "/v2/invites",
-        "revoke-invite" => "/v2/invites/revoke",
-        "preview-invite" => "/v2/invites/preview",
-        "join" => "/v2/join",
-        _ => return Err("Unknown project action".into()),
-    })
-}
-
 #[derive(serde::Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum InvitePreview {
@@ -645,8 +604,16 @@ pub enum InvitePreview {
         project_name: String,
         #[serde(rename = "expiresAt")]
         expires_at: String,
+        /// Who sent the invite and how many people the project has, when the server says.
+        #[serde(rename = "invitedBy", skip_serializing_if = "Option::is_none")]
+        invited_by: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        teammates: Option<u64>,
     },
-    Unavailable,
+    Unavailable {
+        #[serde(rename = "invitedBy", skip_serializing_if = "Option::is_none")]
+        invited_by: Option<String>,
+    },
     Unsupported,
 }
 
@@ -672,7 +639,7 @@ impl InvitePreview {
                 .post(format!(
                     "{}{}",
                     url.as_str().trim_end_matches('/'),
-                    project_endpoint("preview-invite")?
+                    projects::project_endpoint("preview-invite")?
                 ))
                 .json(&json!({"token": token}))
                 .send()
@@ -683,6 +650,11 @@ impl InvitePreview {
         };
         let status = response.status().as_u16();
         let body: Value = response.json().await.unwrap_or(Value::Null);
+        let invited_by = body["invitedBy"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
         Ok(match status {
             200 => Self::Available {
                 project_name: body["projectName"]
@@ -693,8 +665,10 @@ impl InvitePreview {
                     .as_str()
                     .ok_or("Unreadable invite preview")?
                     .into(),
+                invited_by,
+                teammates: body["teammates"].as_u64(),
             },
-            410 => Self::Unavailable,
+            410 => Self::Unavailable { invited_by },
             _ => Self::Unsupported,
         })
     }
@@ -707,17 +681,6 @@ static INVITE_TOKEN: LazyLock<regex::Regex> =
 pub async fn invite_preview(token: String, service_url: Option<String>) -> Result<Value> {
     let preview = InvitePreview::fetch(&token, service_url).await?;
     serde_json::to_value(preview).map_err(|error| error.to_string())
-}
-
-fn validate_invite_service(expected: &Value, current: &Value) -> Result<()> {
-    let expected = db::validate_url(expected.as_str().ok_or("Invalid invite service")?)?;
-    let current = db::validate_url(current.as_str().ok_or("Configure the service")?)?;
-    if expected.as_str().trim_end_matches('/') != current.as_str().trim_end_matches('/') {
-        return Err(
-            "Switch to the invite's service and sign in before joining this project".into(),
-        );
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -754,9 +717,19 @@ mod invite_tests {
                 json!({"status":"available","projectName":"Acme","expiresAt":"2027-01-02T03:04:05.000Z"}),
             ),
             (
+                200,
+                r#"{"projectName":"Acme","expiresAt":"2027-01-02T03:04:05.000Z","invitedBy":"Maya","teammates":4}"#,
+                json!({"status":"available","projectName":"Acme","expiresAt":"2027-01-02T03:04:05.000Z","invitedBy":"Maya","teammates":4}),
+            ),
+            (
                 410,
                 r#"{"error":"This invite is no longer valid. Ask the project owner for a new invite."}"#,
                 json!({"status":"unavailable"}),
+            ),
+            (
+                410,
+                r#"{"error":"Expired","invitedBy":" Maya "}"#,
+                json!({"status":"unavailable","invitedBy":"Maya"}),
             ),
             (
                 404,
@@ -782,29 +755,6 @@ mod invite_tests {
         assert!(runtime
             .block_on(invite_preview("short".into(), None))
             .is_err());
-    }
-
-    #[test]
-    fn invites_are_bound_to_the_selected_service() {
-        assert!(validate_invite_service(
-            &json!("https://ORKA.example:443/"),
-            &json!("https://orka.example")
-        )
-        .is_ok());
-        assert!(validate_invite_service(
-            &json!("http://127.0.0.1:8080"),
-            &json!("http://127.0.0.1:8080/")
-        )
-        .is_ok());
-        for service in [
-            json!(null),
-            json!("https://other.example"),
-            json!("https://orka.example/path"),
-            json!("http://orka.example"),
-            json!("https://user:secret@orka.example"),
-        ] {
-            assert!(validate_invite_service(&service, &json!("https://orka.example")).is_err());
-        }
     }
 }
 #[tauri::command]
@@ -838,7 +788,7 @@ pub fn connect_project(id: String, path: String) -> Result<()> {
             return Err("Disconnect the project before changing its folder".into());
         }
     }
-    native::Hooks::install(&root)?;
+    native::Hooks::install_for_connection(&root)?;
     p["folderIdentity"] = json!(indexer::folder_identity(&root)?);
     p["path"] = json!(root);
     db::upsert(&db, "projects", &id, &id, &p)?;
@@ -883,165 +833,12 @@ pub async fn session_display_title(id: String) -> Result<Option<String>> {
     .map_err(|error| error.to_string())?
 }
 
-const CONFLICT_PREVIEW_MISSING: &str = "Conflict changed; refresh before inspecting";
-
-pub(crate) struct InspectionSource {
-    pub(crate) resource: Value,
-    pub(crate) stored: bool,
-}
-
-impl InspectionSource {
-    pub(crate) fn read(self, db: &rusqlite::Connection) -> Result<crate::history::SessionRead> {
-        if self.stored {
-            Ok(crate::history::SessionRead::stored(self.resource))
-        } else {
-            crate::session_forks::reading_resource(db, &self.resource)
-        }
-    }
-}
-
-pub(crate) fn inspection_source(
-    db: &rusqlite::Connection,
-    id: &str,
-    conflict_id: Option<&str>,
-) -> Result<InspectionSource> {
-    let resource = match crate::local_resources::resource(db, id) {
-        Ok(resource) if resource["deleted"] == true => {
-            crate::global_skills::local_skill(db, id)?.unwrap_or(resource)
-        }
-        Ok(resource) => resource,
-        Err(error) => crate::global_skills::local_skill(db, id)?.ok_or(error)?,
-    };
-    let Some(conflict_id) = conflict_id else {
-        if resource["kind"] == "session" {
-            let shared = db::rows(db,
-                "SELECT r.value FROM resources r WHERE r.id=?1 AND r.project=?2 AND EXISTS (
-                    SELECT 1 FROM conflicts WHERE project=r.project AND json_extract(value,'$.resourceId')=r.id)",
-                &[&id, &resource["projectId"].as_str()],
-            )?.into_iter().next();
-            if let Some(shared) = shared {
-                return Ok(InspectionSource {
-                    resource: shared,
-                    stored: true,
-                });
-            }
-        }
-        return Ok(InspectionSource {
-            resource,
-            stored: false,
-        });
-    };
-    let project_id = resource["projectId"].as_str().ok_or("Missing project")?;
-    let conflict = db::rows(
-        db,
-        "SELECT value FROM conflicts WHERE id=? AND project=?",
-        &[&conflict_id, &project_id],
-    )?
-    .into_iter()
-    .next()
-    .ok_or(CONFLICT_PREVIEW_MISSING)?;
-    let candidate = &conflict["candidate"];
-    if conflict["resourceId"] != id
-        || candidate["resourceId"] != id
-        || candidate["projectId"] != project_id
-    {
-        return Err("Conflict belongs to another resource".into());
-    }
-    Ok(InspectionSource {
-        resource: candidate.clone(),
-        stored: true,
-    })
-}
-
 fn inspected_resource(
     db: &rusqlite::Connection,
     id: &str,
     conflict_id: Option<&str>,
 ) -> Result<crate::history::SessionRead> {
-    inspection_source(db, id, conflict_id)?.read(db)
-}
-
-struct Conversation {
-    turns: Vec<session_presentation::Message>,
-    transcript_prefix: Option<Arc<[u8]>>,
-    session_snapshot: SessionSnapshotSelection,
-}
-
-type Conversations = Vec<(db::CacheScope, String, Option<String>, Arc<Conversation>)>;
-static CONVERSATIONS: LazyLock<Mutex<Conversations>> = LazyLock::new(|| Mutex::new(Vec::new()));
-
-fn conversation_key(resource: &Value, live: bool) -> String {
-    db::digest(
-        json!([
-            resource["projectId"],
-            resource["resourceId"],
-            resource["source"],
-            resource["files"],
-            live,
-        ])
-        .to_string()
-        .as_bytes(),
-    )
-}
-
-fn cached_conversation(
-    scope: &db::CacheScope,
-    snapshot: &str,
-    conflict: Option<&str>,
-) -> Result<Option<Arc<Conversation>>> {
-    Ok(CONVERSATIONS
-        .lock()
-        .map_err(|_| "Conversation cache unavailable")?
-        .iter()
-        .find(|(s, hash, c, _)| s == scope && hash == snapshot && c.as_deref() == conflict)
-        .map(|(_, _, _, value)| Arc::clone(value)))
-}
-
-pub(crate) fn cached_transcript_prefix(
-    scope: &db::CacheScope,
-    resource: &Value,
-    conflict: Option<&str>,
-) -> Result<Option<Arc<[u8]>>> {
-    Ok(
-        cached_conversation(scope, &conversation_key(resource, false), conflict)?
-            .and_then(|value| value.transcript_prefix.clone()),
-    )
-}
-
-fn conversation_turns(
-    snapshot: &crate::history::SessionRead,
-    scope: db::CacheScope,
-    conflict: Option<String>,
-) -> Result<Arc<Conversation>> {
-    let key = conversation_key(&snapshot.resource, snapshot.is_live());
-    if let Some(value) = cached_conversation(&scope, &key, conflict.as_deref())? {
-        return Ok(value);
-    }
-    let records = if snapshot.is_live() {
-        snapshot.records()?
-    } else {
-        crate::history::resource_records_with(&snapshot.resource, &scope.blob_reader())?.into()
-    };
-    let messages = crate::session_translation::messages(&records);
-    let prefix = (!snapshot.is_live()
-        && crate::transcript::can_cache_prefix(&snapshot.resource, &records))
-    .then(|| crate::transcript::message_prefix(&messages));
-    let value = Arc::new(Conversation {
-        turns: session_presentation::readable_turns(messages),
-        transcript_prefix: prefix,
-        session_snapshot: SessionSnapshotSelection::hashed(
-            conflict.clone(),
-            session_snapshot_hash(&snapshot.resource),
-        ),
-    });
-    let mut cache = CONVERSATIONS
-        .lock()
-        .map_err(|_| "Conversation cache unavailable")?;
-    if cache.len() >= 6 {
-        cache.remove(0);
-    }
-    cache.push((scope, key, conflict, Arc::clone(&value)));
-    Ok(value)
+    transcript::inspection_source(db, id, conflict_id)?.read(db)
 }
 
 #[tauri::command]
@@ -1054,7 +851,7 @@ pub async fn session_messages(
     tauri::async_runtime::spawn_blocking(move || {
         let scope = db::CacheScope::current()?;
         let db = scope.open()?;
-        let source = inspection_source(&db, &id, conflict_id.as_deref())?;
+        let source = transcript::inspection_source(&db, &id, conflict_id.as_deref())?;
         let resource = &source.resource;
         if resource["deleted"] == true {
             return Ok(json!({"messages":[],"total":0,"offset":0,"removed":true}));
@@ -1063,7 +860,7 @@ pub async fn session_messages(
             return Err("Not a session".into());
         }
         let cached = if !source.stored && resource["nativeSession"] == true {
-            cached_conversation(&scope, &conversation_key(resource, true), None)?.filter(|_| {
+            transcript::cached_conversation(&scope, &transcript::conversation_key(resource, true), None)?.filter(|_| {
                 crate::local_resources::unchanged_session_manifest(&db, resource).unwrap_or(false)
             })
         } else {
@@ -1073,7 +870,7 @@ pub async fn session_messages(
             Some(turns) => turns,
             None => {
                 let snapshot = source.read(&db)?;
-                conversation_turns(&snapshot, scope, conflict_id)?
+                transcript::conversation_turns(&snapshot, scope, conflict_id)?
             }
         };
         let turns = &conversation.turns;
@@ -1106,7 +903,7 @@ pub fn inspect_resource(
         let transcript = native::transcript(&records);
         if max_bytes.is_some_and(|limit| transcript.len() > limit) {
             let session_snapshot =
-                SessionSnapshotSelection::hashed(conflict_id, session_snapshot_hash(r));
+                SessionSnapshotSelection::hashed(conflict_id, transcript::session_snapshot_hash(r));
             return Ok(
                 json!({"content":null,"previous":null,"paths":null,"tooLarge":true,
                 "size":transcript.len(),"sessionSnapshot":session_snapshot}),
@@ -1121,7 +918,7 @@ pub fn inspect_resource(
         let transcript = native::transcript(&records);
         if transcript.len() > limit {
             let session_snapshot =
-                SessionSnapshotSelection::hashed(conflict_id, session_snapshot_hash(r));
+                SessionSnapshotSelection::hashed(conflict_id, transcript::session_snapshot_hash(r));
             return Ok(
                 json!({"content":null,"previous":null,"paths":null,"tooLarge":true,"size":transcript.len(),"sessionSnapshot":session_snapshot}),
             );
@@ -1187,12 +984,17 @@ pub fn open_editor(id: String, file: String) -> Result<()> {
     if !path.is_file() {
         return Err("File unavailable".into());
     }
-    Command::new("/usr/bin/open")
-        .arg("-t")
-        .arg(path)
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("/usr/bin/open")
+            .arg("-t")
+            .arg(path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    native::open_default(path.as_os_str())
 }
 #[tauri::command]
 pub fn session_action(
@@ -1409,7 +1211,7 @@ pub async fn session_handoff_prompt(
             return crate::session_launcher::handoff_prompt(&id);
         };
         let db = db::open()?;
-        let snapshot = validated_session_snapshot(&db, &id, &selection)?;
+        let snapshot = transcript::validated_session_snapshot(&db, &id, &selection)?;
         crate::session_launcher::snapshot_handoff_prompt(
             &db,
             &snapshot,
@@ -1438,81 +1240,6 @@ pub async fn resume_session(
     .await
     .map_err(|error| error.to_string())?
 }
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionSnapshotSelection {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) conflict_id: Option<String>,
-    #[serde(flatten)]
-    version: SessionSnapshotVersion,
-}
-
-impl SessionSnapshotSelection {
-    pub(crate) fn hashed(conflict_id: Option<String>, snapshot_hash: String) -> Self {
-        Self {
-            conflict_id,
-            version: SessionSnapshotVersion::Hash { snapshot_hash },
-        }
-    }
-}
-
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(untagged, rename_all_fields = "camelCase")]
-enum SessionSnapshotVersion {
-    Hash { snapshot_hash: String },
-    Reviewed { reviewed: Value },
-}
-
-pub(crate) const SESSION_SNAPSHOT_CHANGED: &str = "session_snapshot_changed";
-
-pub(crate) fn session_snapshot_hash(session: &Value) -> String {
-    let mut files = session["files"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|file| (file["path"].as_str(), file["hash"].as_str()))
-        .collect::<Vec<_>>();
-    files.sort_by_key(|file| file.0);
-    let snapshot = json!([
-        session["projectId"],
-        session["resourceId"],
-        session["source"],
-        files
-    ]);
-    db::digest(snapshot.to_string().as_bytes())
-}
-
-pub(crate) fn validated_session_snapshot(
-    db: &rusqlite::Connection,
-    id: &str,
-    snapshot: &SessionSnapshotSelection,
-) -> Result<crate::history::SessionRead> {
-    let source = inspection_source(db, id, snapshot.conflict_id.as_deref()).map_err(|error| {
-        if error == CONFLICT_PREVIEW_MISSING {
-            SESSION_SNAPSHOT_CHANGED.into()
-        } else {
-            error
-        }
-    })?;
-    let expected = match &snapshot.version {
-        SessionSnapshotVersion::Hash { snapshot_hash } => snapshot_hash.clone(),
-        SessionSnapshotVersion::Reviewed { reviewed } => {
-            if !source.stored || source.resource["deleted"] == true {
-                return Err(SESSION_SNAPSHOT_CHANGED.into());
-            }
-            session_snapshot_hash(reviewed)
-        }
-    };
-    let resource = source.read(db)?;
-    if resource.resource["kind"] != "session" {
-        return Err("Choose a session version".into());
-    }
-    if session_snapshot_hash(&resource.resource) != expected {
-        return Err(SESSION_SNAPSHOT_CHANGED.into());
-    }
-    Ok(resource)
-}
-
 #[tauri::command]
 pub fn export_bundle(
     id: String,
@@ -1524,7 +1251,7 @@ pub fn export_bundle(
     let Some(snapshot) = session_snapshot else {
         return bundles::export(&db, &id, &path);
     };
-    let resource = validated_session_snapshot(&db, &id, &snapshot)?;
+    let resource = transcript::validated_session_snapshot(&db, &id, &snapshot)?;
     bundles::export_snapshot(&db, &resource, &path)
 }
 pub(crate) fn export_project_with_capture(
@@ -1618,11 +1345,11 @@ pub async fn retry_uploads(project_id: Option<String>) -> Result<()> {
         db.execute(
             "UPDATE outbox SET error=NULL WHERE
                 (?1 IS NULL OR project=?1) AND ((?1 IS NULL AND path<>?4) OR error IS NULL OR error NOT GLOB '4[0-9][0-9]:*' OR substr(error,1,3) IN ('401','408','429'))
-                AND (path<>'/v2/sessions/resolve' OR error IS NULL OR error NOT IN (?2,?3))
+                AND (path<>'/v2/sessions/resolve' OR error IS NULL OR error NOT IN (?2,?3,?8))
                 AND (error IS NULL OR error NOT IN (?5,?6,?7) OR path NOT IN ('/v2/sync/push','/local/context-share',?4)
                   OR json_extract(value,'$.resource.kind') IS NOT 'memory' OR json_extract(value,'$.resource.deleted') IS 1
                   OR json_extract(value,'$.resource.logicalPath') GLOB 'instructions/*')",
-            rusqlite::params![project_id, sync::SESSION_CONFLICT_CHANGED, sync::PUBLISH_DENIED, crate::selective_sharing::QUEUE_PATH, crate::memory_upload_review::LOCAL_REVIEW, crate::memory_upload_review::CONTEXT_LIMIT, crate::selective_sharing::OWNER_DECISION_PENDING],
+            rusqlite::params![project_id, sync::SESSION_CONFLICT_CHANGED, sync::PUBLISH_DENIED, crate::selective_sharing::QUEUE_PATH, crate::memory_upload_review::LOCAL_REVIEW, crate::memory_upload_review::CONTEXT_LIMIT, crate::selective_sharing::OWNER_DECISION_PENDING, sync::CONSUMER_PUBLISH_DENIED],
         ).map_err(|e| e.to_string())?;
         scope
     };
@@ -1649,6 +1376,14 @@ pub async fn retry_uploads(project_id: Option<String>) -> Result<()> {
 }
 #[tauri::command]
 pub fn background_agent(enabled: bool) -> Result<()> {
+    match set_background(enabled)? {
+        Background::Set => Ok(()),
+        Background::NeedsLoginItem => {
+            Err("Enable Orka in macOS Login Items to start the sync service".into())
+        }
+    }
+}
+pub(crate) fn set_background(enabled: bool) -> Result<Background> {
     #[cfg(debug_assertions)]
     if std::env::var_os("ORKA_TEST_HOME").is_some() {
         if enabled {
@@ -1657,8 +1392,39 @@ pub fn background_agent(enabled: bool) -> Result<()> {
                     .into(),
             );
         }
-        return db::set(&db::open()?, "background", &json!(false));
+        db::set(&db::open()?, "background", &json!(false))?;
+        return Ok(Background::Set);
     }
+    configure_background_agent(enabled)
+}
+
+#[cfg(target_os = "linux")]
+fn configure_background_agent(enabled: bool) -> Result<Background> {
+    let db = db::open()?;
+    let previous = db::get(&db, "background")?.as_bool().unwrap_or(false);
+    db::set(&db, "backgroundHandoff", &json!(enabled))?;
+    let result = crate::linux_platform::background::configure(enabled).and_then(|()| {
+        let saved = db::set(&db, "background", &json!(enabled));
+        if saved.is_err() && previous != enabled {
+            let _ = crate::linux_platform::background::configure(previous);
+        }
+        saved
+    });
+    db::set(&db, "backgroundHandoff", &json!(false))?;
+    result.map(|()| Background::Set)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn configure_background_agent(enabled: bool) -> Result<Background> {
+    if enabled {
+        return Err("Background sync is unavailable on this platform".into());
+    }
+    db::set(&db::open()?, "background", &json!(false))?;
+    Ok(Background::Set)
+}
+
+#[cfg(target_os = "macos")]
+fn configure_background_agent(enabled: bool) -> Result<Background> {
     let home = db::home()?;
     let directory = home.join("Library/LaunchAgents");
     fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
@@ -1674,7 +1440,7 @@ pub fn background_agent(enabled: bool) -> Result<()> {
     let _ = Command::new("/bin/launchctl")
         .args(["bootout", &domain, &path.to_string_lossy()])
         .output();
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<Background> {
         if enabled {
             let exe = crate::updates::executable()
                 .map_err(|e| e.to_string())?
@@ -1692,12 +1458,13 @@ pub fn background_agent(enabled: bool) -> Result<()> {
                 .output()
                 .map_err(|e| e.to_string())?;
             if !output.status.success() {
-                return Err("Enable Orka in macOS Login Items to start the sync service".into());
+                return Ok(Background::NeedsLoginItem);
             }
         } else if path.exists() {
             fs::remove_file(path).map_err(|e| e.to_string())?;
         }
-        db::set(&db, "background", &json!(enabled))
+        db::set(&db, "background", &json!(enabled))?;
+        Ok(Background::Set)
     })();
     db::set(&db, "backgroundHandoff", &json!(false))?;
     result
@@ -1711,7 +1478,7 @@ pub fn ensure_agent() -> Result<()> {
     }
     if !db::get(&db, "background")?
         .as_bool()
-        .unwrap_or(crate::profiles::background_default())
+        .unwrap_or(crate::sync::background_default())
     {
         return Ok(());
     }
@@ -1735,11 +1502,11 @@ mod legal_link_tests {
     fn legal_links_open_only_the_published_docs() {
         assert_eq!(
             legal_link_url("terms"),
-            Some("https://tryorka.ai/docs/terms")
+            Some("https://www.thencee.com/docs/terms")
         );
         assert_eq!(
             legal_link_url("privacy"),
-            Some("https://tryorka.ai/docs/privacy")
+            Some("https://www.thencee.com/docs/privacy")
         );
         assert_eq!(legal_link_url("https://example.com"), None);
         assert_eq!(legal_link_url(""), None);

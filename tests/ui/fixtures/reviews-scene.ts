@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page } from "../support/test.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { defaultProjectRules } from "@portable/protocol";
 
@@ -185,7 +185,6 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
         ],
         resourceRules: [],
         resourceCount: 1,
-        envSets: [],
         requests,
       };
       const state = scene.bindings ?? "none";
@@ -228,6 +227,8 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
               usageSignals.push(...(args.events ?? []));
               return;
             }
+            if (command === "snapshot" && w.failSnapshot)
+              throw new Error("Network unavailable");
             if (command === "snapshot")
               return {
                 user: me,
@@ -287,7 +288,8 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
                   };
                 case "catalog": {
                   w.catalogCalls = (w.catalogCalls ?? 0) + 1;
-                  if (scene.holdCatalog) await new Promise(() => {});
+                  if (scene.holdCatalog || w.holdCatalog)
+                    await new Promise(() => {});
                   if (w.failNextCatalog) {
                     w.failNextCatalog = false;
                     throw new Error("Network unavailable");

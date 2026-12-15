@@ -1,5 +1,5 @@
 import { createRequestId } from "../../lib/request-id.js";
-import { productAction } from "../platform/desktop-usage.js";
+import { productAction, useProductAction } from "../platform/desktop-usage.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { invoke } from "../platform/product-command.js";
@@ -16,16 +16,15 @@ import {
 import { useInvitePreview } from "./use-invite-preview.js";
 import { useToastNotice } from "../ui/toasts.js";
 import { useSourceFolders } from "./source-folders.js";
-import { useDesktopFeature } from "../platform/desktop-usage.js";
 
 const LOCK_WAIT_CANCELLED = "Cancelled while waiting for sync to finish.";
 
 export function useConnectProject() {
-  const startFeature = useDesktopFeature();
+  const startProductAction = useProductAction();
   return useCallback(
     async (id: string, sourceId?: string, defaultPath?: string) => {
-      const recordConnected = startFeature("feature:source_connected");
-      productAction()("source_picker_opened");
+      const record = startProductAction();
+      record("source_picker_opened");
       const path = await open({
         directory: true,
         multiple: !sourceId,
@@ -39,10 +38,10 @@ export function useConnectProject() {
         paths,
         sourceId,
       });
-      if (connected === true) recordConnected();
+      if (connected) record("source_connected");
       return true;
     },
-    [startFeature],
+    [startProductAction],
   );
 }
 
@@ -54,8 +53,8 @@ export function useProjectSetup(
   existingProjects: readonly Project[] = [],
   accountScope = apiUrl,
 ) {
-  const startFeature = useDesktopFeature();
   const connectProject = useConnectProject();
+  const startProductAction = useProductAction();
   const setNotice = useToastNotice();
   const [repositoryEnabled, setRepositoryEnabled] = useState(false);
   const [sourceChoice, setSourceChoice] = useState<"github" | "folder" | null>(
@@ -128,7 +127,7 @@ export function useProjectSetup(
   };
   const close = () => complete(currentConnection?.id);
   const attachFolders = async (id: string) => {
-    const recordConnected = startFeature("feature:source_connected");
+    const record = startProductAction();
     const connection = { id, scope: accountScope, error: "" };
     setFolderConnection(connection);
     try {
@@ -136,7 +135,7 @@ export function useProjectSetup(
         id,
         paths: selection.folders,
       });
-      if (connected === true) recordConnected();
+      if (connected) record("source_connected");
     } catch (error) {
       setFolderConnection({ ...connection, error: String(error) });
       return;

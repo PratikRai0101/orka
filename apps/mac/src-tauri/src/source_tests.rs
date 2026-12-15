@@ -689,7 +689,7 @@ fn pending_env_publications_block_local_source_removal_without_discarding_cipher
             json!({"projectId":id,"sourceId":project["sources"][0]["id"]}),
         ))
         .unwrap_err();
-    assert!(error.contains("pending ENV publications"));
+    assert!(error.contains("The encrypted data remains on this device."));
     assert_eq!(db::get(&f.db, "env:test:pending:value").unwrap(), pending);
 }
 
@@ -935,7 +935,7 @@ async fn a_rejected_setup_pin_leaves_linked_worktrees_untouched() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     db::set(&f.db, "config", &json!({"apiUrl":origin})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let user = db::get(&f.db, "user").unwrap();
     crate::auth::test_session(&json!({"user":{"id":user},"access_token":"fixture-token",
         "refresh_token":"fixture-refresh","expires_at":i64::MAX}))

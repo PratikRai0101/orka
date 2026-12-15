@@ -66,6 +66,11 @@ can enter the original GitHub repository and confirm a repair when GitHub verifi
 keeps the existing source and its shared history. If verification is unavailable,
 keep the selection and retry, choose another checkout, or finish setup later.
 
+If Orka asks for an owner to verify the repository, choose **Copy request for
+owner** and send the request to a project owner. The owner can open **Repair
+connection** from the source’s options even if their own checkout is already
+connected. After they verify the repository, choose **Check again**.
+
 If two source entries represent the same repository, a project owner can use
 **⋯ → Merge source** in **Settings → Source folders** on a service that supports
 source merges. Confirm the destination to use its connection for new work and to
@@ -89,7 +94,7 @@ Submodules and Git LFS may need separate setup. Terminal/editor pushes use their
 own Git credentials. Disconnecting preserves local checkouts; revocation cannot
 remove downloaded code. Interrupted transfers restart rather than resume.
 
-GitHub connection does not change Orka sharing, ENV trust or project membership.
+GitHub connection does not change Orka sharing or project membership.
 Older/unconfigured services retain local folder setup. Operators should follow
 the [shared server configuration and migration guide](../server/docs/github-repositories.md).
 Both hosting modes share authorization, bindings and requests. Repository metadata

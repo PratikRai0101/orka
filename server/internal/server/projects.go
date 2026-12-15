@@ -12,7 +12,12 @@ func (s *Store) appendLog(q *Queries, project string, event Object, wide bool, k
 			ids = append(ids, id)
 		}
 	}
-	profiles := q.Rows("select user_id,label from orka.env_profiles where user_id=any($1::uuid[])", ids)
+	ids = unique(ids)
+	var profiles []Object
+	if len(ids) > 0 {
+		profiles = q.Rows(`select id as user_id,name as label from orka.agent_seats where id=any($1::uuid[]) and project_id=$2
+			union all select user_id,label from orka.env_profiles where user_id=any($1::uuid[])`, ids, project)
+	}
 	name := func(id string) string {
 		for _, p := range profiles {
 			if text(p["user_id"]) == id {
@@ -33,11 +38,37 @@ func (s *Store) appendLog(q *Queries, project string, event Object, wide bool, k
 	}
 	q.Exec("insert into orka.management_logs(project_id,actor,subject,project_wide,dedupe_key,payload) values($1,$2,$3,$4,$5,$6) on conflict(project_id,dedupe_key) do nothing", project, event["actor"], event["subject"], wide, key, payload)
 }
-func (s *Store) device(q *Queries, user, id, name string, hardware any) {
-	row := q.One("insert into orka.devices(id,owner,name,last_seen,hardware_family) values($1,$2,$3,now(),$4) on conflict(id) do update set name=excluded.name,last_seen=now(),hardware_family=coalesce(nullif(excluded.hardware_family,'generic'),orka.devices.hardware_family,excluded.hardware_family) where orka.devices.owner=excluded.owner returning id", id, user, name, hardware)
-	q.Require(row != nil, 403, "Device belongs to another account")
+func (s *Store) device(q *Queries, user, id, privateName string, hardware any) {
+	s.namedDevice(q, user, id, "Mac", privateName, hardware, "desktop")
 }
-func (s *Store) createProject(q *Queries, user, name string, governed bool, remoteKey, requestID any, roles bool) string {
+
+// namedDevice registers a device under a generic public name that teammates
+// see in presence: "Mac", or the platform of a thencee device. kind says
+// whether the Orka app or thencee registered it, and a device keeps it: neither
+// takes over or renames the other's devices. An older API recorded thencee's
+// devices as apps, so thencee takes back one that never heartbeated and that
+// only thencee registers: Linux, Windows, or a Mac with thencee's own name.
+func (s *Store) namedDevice(q *Queries, user, id, publicName, privateName string, hardware any, kind string) {
+	row := q.One(`insert into orka.devices(id,owner,name,private_name,last_seen,hardware_family,kind) values($1,$2,$5,nullif($3,''),now(),$4,$6)
+		on conflict(id) do update set private_name=coalesce(excluded.private_name,orka.devices.private_name),last_seen=now(),
+		hardware_family=coalesce(nullif(excluded.hardware_family,'generic'),orka.devices.hardware_family,excluded.hardware_family),kind=excluded.kind
+		where orka.devices.owner=excluded.owner and (orka.devices.kind=excluded.kind or excluded.kind='thencee' and orka.devices.heartbeat_at is null
+			and (orka.devices.name in ('Linux','Windows') or orka.devices.name='Mac' and orka.devices.private_name='thencee on macOS'))
+		returning id`, id, user, privateName, hardware, publicName, kind)
+	if row != nil || q.err != nil {
+		return
+	}
+	message := "Device belongs to another account"
+	if existing := q.One("select kind from orka.devices where id=$1 and owner=$2", id, user); existing != nil {
+		message = map[string]string{"desktop": deviceOfTheApp, "thencee": "Device belongs to thencee"}[text(existing["kind"])]
+	}
+	q.Require(false, 403, message)
+}
+
+// deviceOfTheApp refuses thencee a device the Orka app or its plugin uses.
+const deviceOfTheApp = "Device belongs to the Orka app"
+
+func (s *Store) createProject(q *Queries, user, name string, governed bool, remoteKey, requestID any, roles bool) (string, bool) {
 	id := newID()
 	input := Object{"name": name, "governed": governed, "remoteKey": remoteKey}
 	legacyHash := Hash(input)
@@ -50,11 +81,13 @@ func (s *Store) createProject(q *Queries, user, name string, governed bool, remo
 		prior := q.One("select project_id,request_hash from orka.project_create_receipts where user_id=$1 and request_id=$2", user, requestID)
 		if prior != nil {
 			q.Require(text(prior["request_hash"]) == requestedHash || (roles && text(prior["request_hash"]) == legacyHash), 409, "This project creation was already submitted with different choices")
-			return text(prior["project_id"])
+			return text(prior["project_id"]), false
 		}
 	}
 	q.Exec("insert into orka.projects(id,name,created_by,source_model,remote_key) values($1,$2,$3,1,$4)", id, name, user, remoteKey)
 	q.Exec("insert into orka.members values($1,$2,'owner')", id, user)
+	// New projects offer Hosted MCP access. The Owner can turn it off.
+	q.Exec("insert into orka.hosted_mcp_project_access(project_id,enabled,changed_at) values($1,true,clock_timestamp())", id)
 	s.appendLog(q, id, Object{"action": "project.created", "actor": user}, true, nil)
 	if governed {
 		q.Exec("update orka.projects set governed=true,policy=$2,policy_revision=1 where id=$1", id, defaultProjectRules())
@@ -65,10 +98,10 @@ func (s *Store) createProject(q *Queries, user, name string, governed bool, remo
 	if requestID != nil {
 		q.Exec("insert into orka.project_create_receipts values($1,$2,$3,$4)", user, requestID, requestedHash, id)
 	}
-	return id
+	return id, true
 }
 func (s *Store) listProjects(q *Queries, user string, archived bool) []Object {
-	return q.Rows(`select p.id,p.name,p.revision,m.role,p.remote_key as "remoteKey",p.last_sync_at as "lastSyncAt",p.archived_at as "archivedAt",p.deleted_at as "deletedAt",p.purge_after as "purgeAfter",p.lifecycle_revision as "lifecycleRevision",p.governed,p.policy_revision as "policyRevision",p.role_policies as "rolePolicies",p.source_model as "sourceModel",coalesce((select jsonb_agg(jsonb_build_object('id',s.id,'name',s.name) || case when s.remote_key is not null then jsonb_build_object('remoteKey',s.remote_key) else '{}'::jsonb end || case when s.removed_at is not null then jsonb_build_object('removedAt',s.removed_at) else '{}'::jsonb end || case when s.merged_into_source_id is not null then jsonb_build_object('mergedIntoSourceId',s.merged_into_source_id) else '{}'::jsonb end || case when r.project_id is not null then jsonb_build_object('repository',case when r.repository ? 'id' then r.repository || jsonb_build_object('revision',r.revision) else null end,'repositoryRevision',r.revision) else '{}'::jsonb end order by s.name,s.id) from orka.project_sources s left join orka.source_repositories r on r.project_id=s.project_id and r.source_id=s.id where s.project_id=p.id),'[]'::jsonb) as sources from orka.projects p join orka.members m on m.project_id=p.id where m.user_id=$1 and ($2 or p.archived_at is null) and (p.deleted_at is null or $2) order by p.name`, user, archived)
+	return q.Rows(`select p.id,p.name,p.revision,m.role,p.remote_key as "remoteKey",p.last_sync_at as "lastSyncAt",p.archived_at as "archivedAt",p.deleted_at as "deletedAt",p.purge_after as "purgeAfter",p.lifecycle_revision as "lifecycleRevision",p.governed,p.policy_revision as "policyRevision",p.role_policies as "rolePolicies",p.knowledge_roles as "knowledgeRoles",`+knowledgeRoleColumn+` as "knowledgeRole",p.source_model as "sourceModel",p.private_saving as "privateSaving",coalesce((select jsonb_agg(jsonb_build_object('id',s.id,'name',s.name) || case when s.remote_key is not null then jsonb_build_object('remoteKey',s.remote_key) else '{}'::jsonb end || case when s.removed_at is not null then jsonb_build_object('removedAt',s.removed_at) else '{}'::jsonb end || case when s.merged_into_source_id is not null then jsonb_build_object('mergedIntoSourceId',s.merged_into_source_id) else '{}'::jsonb end || case when r.project_id is not null then jsonb_build_object('repository',case when r.repository ? 'id' then r.repository || jsonb_build_object('revision',r.revision) else null end,'repositoryRevision',r.revision) else '{}'::jsonb end order by s.name,s.id) from orka.project_sources s left join orka.source_repositories r on r.project_id=s.project_id and r.source_id=s.id where s.project_id=p.id),'[]'::jsonb) as sources from orka.projects p join orka.members m on m.project_id=p.id where m.user_id=$1 and ($2 or p.archived_at is null) and (p.deleted_at is null or $2) order by p.name`, user, archived)
 }
 
 func (s *Store) projectCatalog(q *Queries, user string, archived, lifecycle bool) []Object {
@@ -113,15 +146,32 @@ func projectRestoreWindowDays(q *Queries) int64 {
 	return days
 }
 
+const projectBlobCleanupBatch = 64
+
 func (s *Store) cleanupBlobs(ctx context.Context) {
+	// Page through the queue without a transaction so no row lock is held
+	// while project files are removed from disk. A failed removal stays queued
+	// and the keyset cursor moves past it, so it is retried on the next run.
 	q := &Queries{ctx: ctx, db: s.Pool}
-	for _, row := range q.Rows("select project_id from orka.project_blob_cleanup") {
-		project := text(row["project_id"])
-		if err := s.Blobs.RemoveProject(project); err != nil {
+	after := ""
+	for {
+		rows := q.Rows("select project_id::text as project_id from orka.project_blob_cleanup where project_id::text>$1 order by project_id::text limit $2", after, projectBlobCleanupBatch)
+		if q.err != nil {
 			log.Print("project_blob_cleanup_pending")
-			continue
+			return
 		}
-		q.Exec("delete from orka.project_blob_cleanup where project_id=$1", project)
+		for _, row := range rows {
+			project := text(row["project_id"])
+			after = project
+			if err := s.Blobs.RemoveProject(project); err != nil {
+				log.Print("project_blob_cleanup_pending")
+				continue
+			}
+			q.Exec("delete from orka.project_blob_cleanup where project_id=$1", project)
+		}
+		if len(rows) < projectBlobCleanupBatch {
+			return
+		}
 	}
 }
 func (s *Store) mutateProject(q *Queries, user string, input Object) any {
@@ -188,6 +238,7 @@ func (s *Store) mutateProject(q *Queries, user string, input Object) any {
 	}
 	if action == "archive" || action == "delete" {
 		q.Exec("delete from orka.invites where project_id=$1", project)
+		q.Exec("delete from orka.artifact_links where project_id=$1", project)
 	}
 	receipt := Object{"projectId": project, "action": action, "lifecycleRevision": number(input["expectedRevision"]) + 1}
 	if action != "purge" {

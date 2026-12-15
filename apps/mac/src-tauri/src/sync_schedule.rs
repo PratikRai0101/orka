@@ -1,17 +1,26 @@
-use serde_json::Value;
+use crate::db::{self, Result};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
+
+/// Whether the profile's interval moved from 15 minutes, the former default,
+/// to the current one: a field of the configuration, written with the move,
+/// so the move happens once.
+pub(crate) const MIGRATED: &str = "syncMinutesMigrated";
 
 pub(crate) struct Interval(Duration);
 
 impl Interval {
     const JITTER_DIVISOR: u32 = 5;
     const FIRST_RETRY: Duration = Duration::from_secs(30);
+    /// The interval of a profile that hasn't saved one, in minutes.
+    const DEFAULT_MINUTES: u64 = 5;
 
     pub(crate) fn from_config(config: &Value) -> Self {
-        Self(Duration::from_secs(
-            config["syncMinutes"].as_u64().unwrap_or(15).clamp(1, 1440) * 60,
-        ))
+        let minutes = config["syncMinutes"]
+            .as_u64()
+            .unwrap_or(Self::DEFAULT_MINUTES);
+        Self(Duration::from_secs(minutes.clamp(1, 1440) * 60))
     }
 
     pub(crate) fn duration(&self) -> Duration {
@@ -26,6 +35,24 @@ impl Interval {
         let doublings = attempts.saturating_sub(1).min(16);
         (Self::FIRST_RETRY * 2u32.pow(doublings)).min(self.0)
     }
+}
+
+/// Moves a profile still on 15 minutes, the former default, to the current
+/// default, once. An interval someone picked in Settings stays. Only the app
+/// runs it, as it starts and before it takes a Settings save, so the two
+/// can't race: nothing else writes the configuration.
+pub(crate) fn adopt_default(db: &rusqlite::Connection) -> Result<()> {
+    let mut config = db::get(db, "config")?;
+    // A profile without a configuration has nothing to move.
+    if !config.is_object() || !config[MIGRATED].is_null() {
+        return Ok(());
+    }
+    let moved = config["syncMinutes"] == 15 && config["syncMinutesChosen"] != true;
+    if moved {
+        config["syncMinutes"] = json!(Interval::DEFAULT_MINUTES);
+    }
+    config[MIGRATED] = json!(moved);
+    db::set(db, "config", &config)
 }
 
 pub(crate) fn jitter(device: &str, project: &str, base: Duration) -> Duration {
@@ -53,6 +80,12 @@ mod tests {
             assert_ne!(first, offsets("mac-b"));
             assert!(first.windows(2).any(|pair| pair[0] != pair[1]));
         }
+    }
+
+    #[test]
+    fn a_profile_without_an_interval_syncs_every_five_minutes() {
+        let interval = Interval::from_config(&serde_json::json!({}));
+        assert_eq!(interval.duration(), Duration::from_secs(5 * 60));
     }
 
     #[test]

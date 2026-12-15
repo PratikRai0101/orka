@@ -100,7 +100,8 @@ struct RecoveryTests {
     }
 
     static func launchTests(_ scratch: URL) throws {
-        for command in ["--orka-claude-worktree-plugin", "--orka-claude-worktree-hook", "--orka-open-session"] {
+        for command in ["--orka-claude-worktree-plugin", "--orka-claude-worktree-hook", "--orka-open-session",
+                        "--orka-sync", "--orka-version", "--orka-native-test"] {
             try require(Launcher.isHeadless(arguments: [command]),
                         "\(command) keeps standard input and output attached to the desktop process")
             try require(Launcher.isHeadless(arguments: ["--profile", "worktree-qa", command]),

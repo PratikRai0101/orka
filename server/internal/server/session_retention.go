@@ -33,9 +33,11 @@ const sessionRetentionCandidates = `with session_documents as (
  union all select payload from orka.conflicts where project_id=$1 and not resolved
  union all select content from orka.review_requests where project_id=$1 and (payload->>'status'='pending' or content->'resource'->>'kind' is distinct from 'session')
  union all select payload from orka.mcp_operations where project_id=$1 and payload->'event'->'resource'->>'kind' is distinct from 'session' and payload->'receipt'->'event'->'resource'->>'kind' is distinct from 'session'
+ union all select input from orka.intake where project_id=$1 and status='queued'
 ), live_hashes as (
  select distinct h #>> '{}' as hash from root_documents
  cross join lateral jsonb_path_query(payload,'$.**.files[*].hash') h
+ union select unnest(hashes) from orka.deleted_resources where project_id=$1
 )
 select b.hash,b.size from orka.blobs b join candidate_hashes s using(hash)
 where b.project_id=$1 and b.created_at < now()-interval '24 hours'
@@ -132,7 +134,7 @@ func (s *Store) pruneSessionHistoryBatch(ctx context.Context, apply bool, after 
 			return result, err
 		}
 		if apply && part.ProjectsInspected > 0 {
-			removed, bytes, pending, err := s.removeSessionFiles(ctx, project)
+			removed, bytes, pending, err := s.removeBlobFiles(ctx, project, "")
 			part.FilesRemoved, part.BytesRemoved, part.PendingFiles = removed, bytes, pending
 			if err != nil {
 				result.add(part)
@@ -144,19 +146,28 @@ func (s *Store) pruneSessionHistoryBatch(ctx context.Context, apply bool, after 
 	return result, nil
 }
 
-func (s *Store) removeSessionFiles(ctx context.Context, project string) (int64, int64, int64, error) {
+func (s *Store) removeBlobFiles(ctx context.Context, project, erasedResourceID string) (int64, int64, int64, error) {
 	var removed, bytes, pending int64
 	_, err := s.transaction(ctx, func(q *Queries) any {
-		if q.One("select id from orka.projects where id=$1 for update skip locked", project) == nil {
+		lock := "select id from orka.projects where id=$1 for update"
+		if erasedResourceID == "" {
+			lock += " skip locked"
+		}
+		if q.One(lock, project) == nil {
 			return nil
 		}
-		files := q.Rows("select hash,size from orka.blob_file_cleanup where project_id=$1 order by hash limit $2 for update skip locked", project, sessionRetentionFiles)
+		var files []Object
+		if erasedResourceID != "" {
+			files = q.Rows("select hash,size from orka.blob_file_cleanup where project_id=$1 and erased_resource_id=$2 order by hash for update", project, erasedResourceID)
+		} else {
+			files = q.Rows("select hash,size from orka.blob_file_cleanup where project_id=$1 order by hash limit $2 for update skip locked", project, sessionRetentionFiles)
+		}
 		for _, file := range files {
 			hash := text(file["hash"])
 			// A re-upload of an identical hash wins over an old cleanup request.
 			if q.One("select 1 from orka.blobs where project_id=$1 and hash=$2", project, hash) == nil && q.err == nil {
 				if err := s.Blobs.Remove(project, hash); err != nil {
-					q.Check(fmt.Errorf("session file cleanup remains pending: %w", err))
+					q.Check(fmt.Errorf("blob file cleanup remains pending: %w", err))
 					return nil
 				}
 				removed++

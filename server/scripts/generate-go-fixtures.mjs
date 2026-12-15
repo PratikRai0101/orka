@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import {
   diffText,
   mergeText,
-  envCanonical,
+  canonicalJSON,
   resourceInput,
   sessionCopy,
   relativePath,
@@ -46,8 +46,8 @@ const values = [
 ];
 const canonicals = values.map((value) => ({
   value,
-  canonical: envCanonical(value),
-  hash: createHash("sha256").update(envCanonical(value)).digest("hex"),
+  canonical: canonicalJSON(value),
+  hash: createHash("sha256").update(canonicalJSON(value)).digest("hex"),
 }));
 const cases = [];
 const check = (name, schema, value) =>
@@ -70,6 +70,22 @@ for (const scope of ["", "src", "a/../b", "a\u0080b", "a//b", "a/", " a"])
     topic: " topic ",
     scope,
     provider: "manual",
+  });
+for (const provider of [
+  "codex",
+  "claude",
+  "pi",
+  "opencode",
+  "antigravity",
+  "manual",
+  "cursor",
+  "OpenCode",
+  "",
+])
+  check("memoryMetadata", memoryMetadata, {
+    topic: "topic",
+    scope: "",
+    provider,
   });
 const file = {
   path: "content.md",
@@ -94,6 +110,7 @@ for (const change of [
   { deleted: true },
   { deleted: true, files: [] },
   { source: "claude" },
+  { source: "pi" },
   { files: [file, file] },
   { kind: "plan" },
   {
@@ -118,6 +135,84 @@ const cachedSession = {
   logicalPath: "claude/session",
   files: [{ ...file, path: "session.jsonl" }],
 };
+const piSession = { ...cachedSession, source: "pi", logicalPath: "pi/session" };
+for (const candidate of [
+  piSession,
+  { ...piSession, deleted: true, files: [] },
+  {
+    ...piSession,
+    logicalPath: `copies/${piSession.resourceId}`,
+    deleted: true,
+    files: [],
+  },
+  { ...piSession, logicalPath: "copies/wrong-id" },
+  { ...piSession, logicalPath: "codex/session" },
+  {
+    ...piSession,
+    files: [...piSession.files, { ...file, path: "lineage/older.jsonl" }],
+  },
+])
+  check("resourceInput", resourceInput, candidate);
+for (const source of ["opencode", "antigravity"]) {
+  const session = {
+    ...cachedSession,
+    source,
+    logicalPath: `${source}/session`,
+  };
+  for (const candidate of [
+    session,
+    { ...session, deleted: true, files: [] },
+    { ...session, logicalPath: `copies/${session.resourceId}` },
+    { ...session, logicalPath: "pi/session" },
+    { ...session, kind: "memory" },
+    {
+      ...session,
+      files: [{ ...file, path: "session.jsonl", executable: true }],
+    },
+    {
+      ...session,
+      files: [...session.files, { ...file, path: "lineage/older.jsonl" }],
+    },
+  ])
+    check("resourceInput", resourceInput, candidate);
+}
+for (const source of ["pi", "opencode", "antigravity"]) {
+  const plan = {
+    ...resource,
+    kind: "plan",
+    source,
+    logicalPath: `${source}/plans/feature.md`,
+  };
+  for (const candidate of [
+    plan,
+    { ...plan, deleted: true, files: [] },
+    { ...plan, logicalPath: "claude/plans/feature.md" },
+    { ...plan, logicalPath: `${source}/plans/feature.txt` },
+    { ...plan, logicalPath: `copies/${plan.resourceId}` },
+    { ...plan, files: [file, { ...file, path: "notes.md" }] },
+    { ...plan, files: [{ ...file, path: "session.jsonl" }] },
+    { ...plan, files: [{ ...file, executable: true }] },
+    { ...plan, files: [{ ...file, size: 1_000_001 }] },
+    { ...plan, kind: "memory", logicalPath: `${source}/memory.md` },
+    {
+      ...plan,
+      kind: "skill",
+      logicalPath: "tool",
+      files: [{ ...file, path: "SKILL.md" }],
+    },
+    {
+      ...resource,
+      logicalPath: `knowledge/${resource.resourceId}.md`,
+      memory: { topic: "topic", scope: "", provider: source },
+    },
+  ])
+    check("resourceInput", resourceInput, candidate);
+}
+check("resourceInput", resourceInput, {
+  ...resource,
+  logicalPath: `knowledge/${resource.resourceId}.md`,
+  memory: { topic: "topic", scope: "", provider: "cursor" },
+});
 const copyRequest = {
   version: 2,
   id: resource.resourceId,

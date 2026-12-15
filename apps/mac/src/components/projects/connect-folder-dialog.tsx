@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { productAction, useDesktopFeature } from "../platform/desktop-usage.js";
+import { useProductAction } from "../platform/desktop-usage.js";
 import { invoke } from "../platform/product-command.js";
 import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
@@ -26,7 +26,7 @@ export function ConnectFolderDialog({
   onConnectGitHub?: () => void;
 }) {
   const relinking = Boolean(sourceId);
-  const startFeature = useDesktopFeature();
+  const startProductAction = useProductAction();
   const discovery = useProjectDiscovery({
     enabled: true,
     projectId,
@@ -51,13 +51,17 @@ export function ConnectFolderDialog({
 
   const browse = async () => {
     setError("");
-    productAction()("source_picker_opened");
-    const picked = await discovery.browseFolders(!relinking, defaultPath);
-    if (!picked.length) return;
-    if (relinking) {
-      setSelected([picked[0]]);
-    } else {
-      setSelected((previous) => [...new Set([...previous, ...picked])]);
+    startProductAction()("source_picker_opened");
+    try {
+      const picked = await discovery.browseFolders(!relinking, defaultPath);
+      if (!picked.length) return;
+      if (relinking) {
+        setSelected([picked[0]]);
+      } else {
+        setSelected((previous) => [...new Set([...previous, ...picked])]);
+      }
+    } catch (caught) {
+      setError(String(caught).replace(/^Error:\s*/, ""));
     }
   };
 
@@ -65,14 +69,14 @@ export function ConnectFolderDialog({
     if (!selected.length) return;
     setBusy(true);
     setError("");
-    const recordConnected = startFeature("feature:source_connected");
+    const record = startProductAction();
     try {
       const connected = await invoke<boolean>("connect_project_sources", {
         id: projectId,
         paths: selected,
         sourceId,
       });
-      if (connected === true) recordConnected();
+      if (connected) record("source_connected");
       await onConnected();
       onClose();
     } catch (caught) {

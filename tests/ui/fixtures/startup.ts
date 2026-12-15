@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page } from "../support/test.js";
 import type { Snapshot } from "../../../apps/mac/src/types.js";
 
 export interface StartupControls {
@@ -53,7 +53,15 @@ export async function startupFixture(
           }
           if (command === "plugin:deep-link|get_current") return [];
           if (command === "auth_capabilities")
-            return { version: 1, auth: { password: true, magicLink: true } };
+            return {
+              version: 1,
+              auth: {
+                password: true,
+                github: true,
+                magicLink: true,
+                emailCode: true,
+              },
+            };
           return null;
         },
       },

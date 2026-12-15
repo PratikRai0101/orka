@@ -1,0 +1,10 @@
+__ORKA_MCP_HOSTNAME__ {
+    @transport path /mcp /.well-known/oauth-protected-resource/mcp
+    handle @transport {
+        request_header -X-Orka-Hosted-Mcp-Key
+        reverse_proxy __ORKA_MCP_UPSTREAM__:8090
+    }
+    handle {
+        respond 404
+    }
+}

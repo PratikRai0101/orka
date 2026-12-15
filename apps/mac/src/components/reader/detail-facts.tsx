@@ -10,8 +10,8 @@ const isShared = (resource: Resource) =>
 export function sharingStatus(resource: Resource) {
   if (resource.oversizedLocalSession)
     return (
-      <span className="detail-status detail-status--warning">
-        On this Mac · over 128 MB
+      <span className="detail-status detail-status--neutral">
+        Local transcript
       </span>
     );
   if (!resource.local && !resource.localChanges) return null;
@@ -19,7 +19,11 @@ export function sharingStatus(resource: Resource) {
     <span
       className={`detail-status detail-status--${resource.local ? "neutral" : "warning"}`}
     >
-      {resource.local ? "On this Mac" : "Local changes"}
+      {!resource.local
+        ? "Local changes"
+        : resource.onlyMe
+          ? "Only me"
+          : "On this Mac"}
     </span>
   );
 }

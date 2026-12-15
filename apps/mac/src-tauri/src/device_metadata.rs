@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 use crate::db::{self, Result};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -203,7 +204,7 @@ pub fn stable_id(account: &Uuid) -> Option<String> {
     Some(derive_id(
         &platform_uuid(&registry)?,
         account,
-        crate::profiles::current(),
+        crate::host::get().profile(),
     ))
 }
 

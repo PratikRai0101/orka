@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { shareStatus, type ShareFacts } from "./share-status.js";
 
@@ -42,6 +43,13 @@ describe("shareStatus before sending", () => {
       pill: "Owners only",
       actionDisabled: true,
     });
+    // A consumer can't publish whatever access the item reports.
+    for (const access of [undefined, "read", "publish"] as const)
+      expect(pick({ access, consumer: true })).toMatchObject({
+        pill: "Consumers can’t publish",
+        actionLabel: "Share with team",
+        actionDisabled: true,
+      });
     expect(pick({ files: 0 })).toMatchObject({
       pill: "Nothing to share",
       actionDisabled: true,
@@ -152,6 +160,7 @@ describe("shareStatus while and after sending", () => {
         { files: 0 },
         { access: "read" as const },
         { access: "suggest" as const },
+        { consumer: true },
         { online: false },
         { source: "pi" as const },
       ])

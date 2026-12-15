@@ -22,7 +22,7 @@ import {
   fileState,
   metaDate,
 } from "../reader/detail-document.js";
-import type { SkillMarkdown } from "./skill-markdown.js";
+import type { SkillSummary } from "./use-skill-summaries.js";
 import { skillSharing } from "./skill-sharing.js";
 import { sourcePath } from "../projects/project-sources.js";
 import { useMemberLabel } from "../access/member-names.js";
@@ -43,7 +43,7 @@ const contentSkeleton = (
 export interface SkillDetailProps {
   resource: Resource;
   title: string;
-  skill: (SkillMarkdown & { key: string }) | null;
+  skill: SkillSummary | null;
   project: Project;
   user: string | null;
   busy: boolean;

@@ -1,9 +1,7 @@
 {
   "identifier": "main",
   "description": "Orka project sync window",
-  "windows": [
-    "main"
-  ],
+  "windows": ["main"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

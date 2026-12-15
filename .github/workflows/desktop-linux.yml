@@ -1,0 +1,123 @@
+name: Linux desktop
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/setup/**"
+      - ".github/workflows/desktop-linux.yml"
+      - ".node-version"
+      - "apps/mac/**"
+      - "bun.lock"
+      - "docs/dependency-licenses.md"
+      - "licenses/**"
+      - "package*.json"
+      - "scripts/bun-integrity.json"
+      - "scripts/check-linux-binary.sh"
+      - "scripts/dependency-licenses.ts"
+      - "scripts/install-bun.sh"
+      - "vendor/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/actions/setup/**"
+      - ".github/workflows/desktop-linux.yml"
+      - ".node-version"
+      - "apps/mac/**"
+      - "bun.lock"
+      - "docs/dependency-licenses.md"
+      - "licenses/**"
+      - "package*.json"
+      - "scripts/bun-integrity.json"
+      - "scripts/check-linux-binary.sh"
+      - "scripts/dependency-licenses.ts"
+      - "scripts/install-bun.sh"
+      - "vendor/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # thencee's engine companion as the CLI release builds it: the desktop crate
+  # without its desktop feature, on Ubuntu 22.04 and without GUI packages.
+  engine:
+    name: Linux thencee engine
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          components: clippy
+      - run: cargo clippy --locked --no-default-features -- -D warnings
+        working-directory: apps/mac/src-tauri
+      - run: cargo build --locked --no-default-features
+        working-directory: apps/mac/src-tauri
+      - name: Check that the engine runs and needs no GUI libraries or newer glibc
+        run: |
+          engine=apps/mac/src-tauri/target/debug/portable-workspace-mac
+          "$engine" --thencee-engine-version | grep -F '"standaloneSync":1'
+          scripts/check-linux-binary.sh "$engine"
+  build:
+    name: Linux desktop (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/setup
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          components: rustfmt, clippy
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            desktop-file-utils libayatana-appindicator3-dev libdbus-1-dev librsvg2-dev \
+            libwebkit2gtk-4.1-dev lsof unzip zip
+      - run: bun run licenses:check
+      - run: cargo fmt --check
+        working-directory: apps/mac/src-tauri
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: apps/mac/src-tauri
+      - run: cargo test --locked -- --test-threads=1
+        working-directory: apps/mac/src-tauri
+      - run: bun run --cwd apps/mac tauri build --ci --debug --bundles deb -- --locked
+      - name: Check Debian package contents
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=(apps/mac/src-tauri/target/debug/bundle/deb/*.deb)
+          test "${#packages[@]}" -eq 1
+          package="${packages[0]}"
+          test "$(dpkg-deb --field "$package" Architecture)" = "$(dpkg --print-architecture)"
+          dpkg-deb --field "$package" Depends | grep -Eq 'lib(ayatana-)?appindicator3-1([ ,(]|$)'
+          staging="$(mktemp -d)"
+          dpkg-deb --extract "$package" "$staging"
+          test -x "$staging/usr/bin/orka"
+          test -f "$staging/usr/lib/systemd/user/orka-sync@.service"
+          desktop-file-validate "$staging/usr/share/applications/"*.desktop
+          grep -Eq '^MimeType=.*x-scheme-handler/orka;' "$staging/usr/share/applications/"*.desktop
+          grep -Eq '^Exec=.* %u$' "$staging/usr/share/applications/"*.desktop
+          sha256sum "$package" > "$package.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-debian-${{ matrix.runner }}
+          path: |
+            apps/mac/src-tauri/target/debug/bundle/deb/*.deb
+            apps/mac/src-tauri/target/debug/bundle/deb/*.deb.sha256
+          if-no-files-found: error

@@ -1,23 +1,66 @@
 name: Backend checks
+run-name: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.merged && format('Verify merged main {0}', github.event.pull_request.merge_commit_sha) || 'Backend checks' }}
 on:
-  pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:
+  # Pause standalone runs to reduce GitHub Actions costs.
+  # pull_request:
+  #   branches: [main]
+  # pull_request_target:
+  #   branches: [main]
+  #   types: [closed]
+  # workflow_dispatch:
+  # This reusable entry point has no caller while release verification is paused.
   workflow_call:
 permissions:
   contents: read
 concurrency:
-  group: checks-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Only new validation for the same PR supersedes it. Keep exact-merge checks
+  # independent so the release workflow can reuse the result for each SHA.
+  group: backend-checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   checks:
+    # Use pull_request for unmerged code. A target event checks out only the
+    # exact commit that landed, never code from an open PR.
+    if: github.event_name != 'pull_request_target' || (github.event.pull_request.merged == true && github.event.pull_request.merge_commit_sha != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      run_images: ${{ steps.scope.outputs.run_images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.merge_commit_sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Determine image test scope
+        id: scope
+        env:
+          HAS_E2E_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'run-e2e') }}
+        run: |
+          run_images=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$HAS_E2E_LABEL" != true ]]; then
+            # Preserve the full image suite on merged main and the PR scope
+            # from #69. Check both paths when a deployment input moves.
+            changed_files=$(git diff --no-renames --name-only HEAD^1 HEAD -- \
+              deploy/ .dockerignore compose.yml compose.image.yml orka-server configure.sh \
+              SELF_HOSTING.md LICENSE THIRD_PARTY_NOTICES.md GO_THIRD_PARTY_NOTICES.md licenses/ \
+              packages/server-core/migrations/ tests/acceptance/ tests/bridge/ \
+              scripts/export-public-server.mjs scripts/managed/ scripts/release/ \
+              .github/workflows/ go.mod go.sum)
+            if [[ -z "$changed_files" ]]; then
+              run_images=false
+            fi
+          fi
+          echo "run_images=$run_images" >> "$GITHUB_OUTPUT"
+      - name: Scan git history for secrets
+        id: secret_scan
+        # Keep the other checks running and enforce the scan result below.
+        continue-on-error: true
+        run: |
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git . --log-opts="--all" --redact --no-banner
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -29,12 +72,13 @@ jobs:
       - run: npm ci
       - run: npm run build && npm run typecheck && npm run lint && npm run format:check && npm test
       - run: npm run test:go && go vet ./internal/... ./cmd/... && test -z "$(gofmt -l cmd internal packages/server-core/migrations)"
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./cmd/orka-server
+      - run: go test -race -tags orka_managed ./internal/... ./tests/acceptance/decision-replay
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -tags orka_managed ./cmd/orka-server
       - run: npm run contracts:check
       - run: npm run check:repository && npm run licenses:check
       - name: Check deployment lifecycle and shell scripts
         run: |
-          shellcheck configure.sh orka-server deploy/self-hosted/restore.sh scripts/managed/deploy-*.sh tests/deploy-*.sh deploy/ec2/backup.sh deploy/ec2/restore-check.sh
+          shellcheck configure.sh orka-server deploy/self-hosted/restore.sh scripts/managed/deploy-*.sh scripts/enable-hosted-mcp-for-existing-projects.sh tests/deploy-*.sh deploy/ec2/backup.sh deploy/ec2/restore-check.sh
           bash tests/deploy-host.sh
           bash tests/deploy-ssh.sh
           bash tests/deploy-network.sh
@@ -48,7 +92,12 @@ jobs:
           "$RUNNER_TEMP/actionlint"
       - run: npm audit --omit=dev --audit-level=high
       - run: PG_BIN=/usr/lib/postgresql/16/bin npm run test:integration
+      - name: Require a passing secret scan
+        if: steps.secret_scan.outcome != 'success'
+        run: exit 1
   images:
+    needs: checks
+    if: needs.checks.outputs.run_images == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -57,8 +106,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.merge_commit_sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - if: matrix.edition == 'oss'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
@@ -66,11 +117,23 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - run: npm ci && npm run build
-      - run: docker build --target ${{ matrix.edition }} -f deploy/Dockerfile -t orka-test:${{ matrix.edition }} .
+      - run: npm ci && npm run build:protocol
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: ${{ matrix.edition }}
+          tags: orka-test:${{ matrix.edition }}
+          load: true
+          cache-from: type=gha,scope=orka-${{ matrix.edition }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope=orka-{0},ignore-error=true', matrix.edition) || '' }}
       - run: npm run test:images -- ${{ matrix.edition }} orka-test:${{ matrix.edition }}
       - if: matrix.edition == 'oss'
         run: npm run test:images -- oss orka-test:oss compose.yml
+      - if: matrix.edition == 'oss'
+        name: Build the self-hosted test helper
+        run: go build -trimpath -tags orkatest -o artifacts/bin/orka-test-server ./cmd/orka-test-server
       - if: matrix.edition == 'oss'
         run: npm run test:self-hosted
       - if: matrix.edition == 'oss'

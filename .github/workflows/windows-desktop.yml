@@ -1,0 +1,45 @@
+name: Windows desktop
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-desktop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-desktop:
+    name: Windows desktop (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: arm64
+            runner: windows-11-arm
+          - architecture: x64
+            runner: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/setup
+        with:
+          install: "false"
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run build
+      - run: cargo check --locked --all-targets --manifest-path apps/mac/src-tauri/Cargo.toml
+      - run: cargo test --locked --manifest-path apps/mac/src-tauri/Cargo.toml windows_platform::tests -- --test-threads=1
+      - run: cargo test --locked --manifest-path apps/mac/src-tauri/Cargo.toml auth::credentials::tests -- --test-threads=1
+      - run: cargo test --locked --manifest-path apps/mac/src-tauri/Cargo.toml account_profile::tests -- --test-threads=1
+      - run: cargo test --locked --manifest-path apps/mac/src-tauri/Cargo.toml resource_commands::tests::nested_plan_and_resource_paths_use_native_separators -- --test-threads=1
+      - run: cargo test --locked --manifest-path apps/mac/src-tauri/Cargo.toml native::hook_tests::windows_folder_connection_preserves_provider_configuration -- --test-threads=1
+      - run: cargo test --locked --manifest-path apps/mac/src-tauri/Cargo.toml compat::tests::classifies_native_file_lock_contention -- --test-threads=1
+      - run: bun run --cwd apps/mac tauri build --ci --debug --bundles nsis

@@ -5,7 +5,6 @@ import {
   ToastProvider,
   ToastViewport,
   useToasts,
-  useToastNotice,
 } from "../../../apps/mac/src/components/ui/toasts.js";
 import { Modal } from "../../../apps/mac/src/components/ui/modal.js";
 import { Button } from "../../../apps/mac/src/components/ui/button.js";
@@ -15,7 +14,6 @@ const h = React.createElement;
 
 function Demo({ onProject }: { onProject: () => void }) {
   const { notify } = useToasts();
-  const notice = useToastNotice();
   const [open, setOpen] = useState(false);
   const [actions, setActions] = useState(0);
   const info = () =>
@@ -32,16 +30,6 @@ function Demo({ onProject }: { onProject: () => void }) {
         "div",
         { className: "actions" },
         h(Button, { onClick: info }, "Show info"),
-        h(
-          Button,
-          { onClick: () => notify({ title: "ENV set published" }) },
-          "Show ENV toast",
-        ),
-        h(
-          Button,
-          { onClick: () => notice("Reviewed draft ready") },
-          "Show ENV draft notice",
-        ),
         h(
           Button,
           {

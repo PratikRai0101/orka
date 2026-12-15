@@ -21,12 +21,7 @@ pub fn materialize(
     let root = Path::new(project["path"].as_str().ok_or("Connect a folder")?);
     let home = native::claude_home()?;
     fs::create_dir_all(&home).map_err(|e| e.to_string())?;
-    let name = root
-        .to_string_lossy()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect::<String>();
-    let destination = home.join("projects").join(name);
+    let destination = orka_sync::native_session::claude_directory(&home, root);
     packages::safe_directory(&home, &destination)?;
     let key = format!(
         "claudeImport:{}:{}:{}:{}",

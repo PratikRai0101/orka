@@ -140,12 +140,10 @@ export function MemberPermissions({
                   },
                 ]
               : []),
-            ...accessModes
-              .filter((value) => section.id !== "env" || value !== "suggest")
-              .map((value) => ({ value, label: accessNames[value] })),
-            ...(section.id === "env" && mode === "suggest"
-              ? [{ value: "suggest", label: "View only", disabled: true }]
-              : []),
+            ...accessModes.map((value) => ({
+              value,
+              label: accessNames[value],
+            })),
           ];
           return (
             <section
@@ -177,10 +175,7 @@ export function MemberPermissions({
                   });
                 }}
               />
-              {[
-                ...(section.id === "env" ? [] : ["suggest" as const]),
-                "publish" as const,
-              ].map((creation) => {
+              {(["suggest", "publish"] as const).map((creation) => {
                 const label =
                   creation === "suggest"
                     ? "Can suggest new items"

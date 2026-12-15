@@ -1,25 +1,36 @@
 use crate::{
     db::{self, Result},
-    native, profiles,
+    native,
+    plugin_process::AssistantApp,
+    profiles,
     session_launcher::{self, Tool},
 };
 use fs2::FileExt;
 use semver::Version;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(target_os = "macos")]
+use std::{ffi::CString, os::unix::ffi::OsStrExt};
 use std::{
-    ffi::CString,
     fs::{self, File, OpenOptions},
     io::{Cursor, Read},
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{OpenOptionsExt, PermissionsExt},
-    },
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
 };
 use zip::ZipArchive;
+
+#[path = "antigravity_plugin.rs"]
+mod antigravity;
+#[path = "global_setup.rs"]
+mod global;
+#[path = "opencode_plugin.rs"]
+mod opencode;
+#[path = "pi_extension.rs"]
+mod pi;
+
+use global::Assistant as _;
 
 const BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/orka-plugin.zip"));
 const MARKETPLACE: &str = "orka-production";
@@ -31,11 +42,178 @@ const CATALOGS: [&str; 2] = [
     ".claude-plugin/marketplace.json",
     ".agents/plugins/marketplace.json",
 ];
-// Packages up to 0.3.3 baked the app path in. Later ones run libexec/orka-mcp,
-// which finds the app wherever it is installed.
+// Fixed-path bundles predate the runtime resolver on macOS. Linux still
+// packages its installed bridge at a fixed path.
+#[cfg(target_os = "linux")]
+const LEGACY_BRIDGE: &str = env!("ORKA_LINUX_PLUGIN_BRIDGE");
+#[cfg(not(target_os = "linux"))]
 const LEGACY_BRIDGE: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
 const CLAUDE_BRIDGE: &str = "${CLAUDE_PLUGIN_ROOT}/libexec/orka-mcp";
+const CLAUDE_MCP: &str = ".mcp.json";
 const CODEX_MCP: &str = "./.codex-plugin/mcp.json";
+
+/// How an assistant reaches Orka: through the service's Hosted MCP, or
+/// through this app as its local connector.
+#[derive(Clone, Debug, PartialEq)]
+enum Transport {
+    Local,
+    Hosted(reqwest::Url),
+}
+
+/// The transport of each host that reads the shared plugin package. Each
+/// reads its own MCP manifest from it.
+#[derive(Clone, Debug, PartialEq)]
+struct Transports {
+    codex: Transport,
+    claude: Transport,
+}
+
+/// `hostedMcpServer` in `GET /v2/instance`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostedMcpServer {
+    url: String,
+    /// The assistants on a person's computer that can sign in to Hosted MCP
+    /// on this service, when the service lists them.
+    local_assistants: Option<Vec<String>>,
+}
+
+pub(crate) const USE_HOSTED: &str =
+    "This Orka service uses Hosted MCP. Update the Orka plugin in Settings → Connections, then reconnect in your assistant.";
+
+/// Uses Hosted MCP only for an assistant the service accepts, so that it never
+/// replaces a working local connector with one the assistant can't sign in to.
+fn advertised_transport(instance: &Value, tool: Tool) -> Transport {
+    let name = match tool {
+        Tool::Codex => "codex",
+        Tool::Claude => "claude_code",
+        // Orka sets up only the local connector for the others.
+        Tool::Pi | Tool::OpenCode | Tool::Antigravity => return Transport::Local,
+    };
+    let Ok(server) = HostedMcpServer::deserialize(&instance["hostedMcpServer"]) else {
+        return Transport::Local;
+    };
+    let accepted = match server.local_assistants {
+        Some(listed) => listed.iter().any(|assistant| assistant == name),
+        // Without the list, only Orka Cloud accepts the random loopback
+        // callbacks these CLIs sign in with. A self-hosted server's redirect
+        // allowlist refuses them.
+        None => instance["mode"] == "cloud",
+    };
+    match db::validate_url(&server.url) {
+        Ok(url) if accepted && url.host_str().is_some() && url.path() != "/" => {
+            Transport::Hosted(url)
+        }
+        _ => Transport::Local,
+    }
+}
+
+async fn current_transports() -> Result<(db::CacheScope, Transports)> {
+    let scope = db::CacheScope::current()?;
+    if scope.origin().is_empty() {
+        return Err("Connect Orka to a service before installing the plugin.".into());
+    }
+    let instance = crate::host::get()
+        .capabilities(scope.origin().into())
+        .await?;
+    if db::CacheScope::current()? != scope {
+        return Err(
+            "The Orka account or service changed. Reopen Connections and try again.".into(),
+        );
+    }
+    Ok((scope, Transports::advertised(&instance)))
+}
+
+/// Refuses the local connector to a verified assistant that Orka sets up with
+/// Hosted MCP on this service.
+pub(crate) async fn require_legacy_connector(
+    binding: &crate::plugin_connection::Binding,
+) -> Result<()> {
+    let tool = match binding.assistant_app {
+        Some(AssistantApp::Codex) => Tool::Codex,
+        Some(AssistantApp::ClaudeCode) => Tool::Claude,
+        // Orka sets up only the local connector for the others.
+        _ => return Ok(()),
+    };
+    let instance = crate::host::get()
+        .capabilities(binding.service_origin.clone())
+        .await?;
+    binding.check_current()?;
+    match advertised_transport(&instance, tool) {
+        Transport::Local => Ok(()),
+        Transport::Hosted(_) => Err(USE_HOSTED.into()),
+    }
+}
+
+fn hosted_manifest(url: &reqwest::Url, claude: bool) -> Value {
+    if claude {
+        serde_json::json!({"mcpServers":{"orka":{"type":"http","url":url.as_str()}}})
+    } else {
+        serde_json::json!({"mcpServers":{"orka":{"url":url.as_str()}}})
+    }
+}
+
+impl Transport {
+    fn key(&self) -> String {
+        match self {
+            Self::Local => "local".into(),
+            Self::Hosted(url) => db::digest(url.as_str().as_bytes()),
+        }
+    }
+}
+
+/// Settings shows only the kind of transport.
+impl Serialize for Transport {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Local => "local",
+            Self::Hosted(_) => "hosted",
+        })
+    }
+}
+
+impl Transports {
+    fn advertised(instance: &Value) -> Self {
+        Self {
+            codex: advertised_transport(instance, Tool::Codex),
+            claude: advertised_transport(instance, Tool::Claude),
+        }
+    }
+
+    fn of(&self, tool: Tool) -> &Transport {
+        match tool {
+            Tool::Codex => &self.codex,
+            Tool::Claude => &self.claude,
+            Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
+        }
+    }
+
+    /// The manifest Orka writes at `path` in place of the bundled one, which
+    /// runs the local connector.
+    fn manifest(&self, path: &Path) -> Option<Value> {
+        let (transport, claude) = if path == Path::new("orka/.mcp.json") {
+            (&self.claude, true)
+        } else if path == Path::new("orka/.codex-plugin/mcp.json") {
+            (&self.codex, false)
+        } else {
+            return None;
+        };
+        let Transport::Hosted(url) = transport else {
+            return None;
+        };
+        Some(hosted_manifest(url, claude))
+    }
+
+    /// Hosted manifests don't run this app, so where it is installed matters
+    /// only while the package also holds a local connector.
+    fn install_blocked(&self, blocked: Option<Status>) -> Option<Status> {
+        let local = self.codex == Transport::Local || self.claude == Transport::Local;
+        blocked.filter(|status| local || *status != Status::AppLocationRequired)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,6 +222,8 @@ enum Status {
     UpdateAvailable,
     UpToDate,
     ManagedElsewhere,
+    /// The assistant's CLI isn't installed where Orka looks for it.
+    NotFound,
     Unavailable,
     Disabled,
     Updated,
@@ -64,13 +244,72 @@ pub struct HostStatus {
     host: Tool,
     status: Status,
     installed_version: Option<String>,
+    /// How Orka connects this assistant on the current service, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transport: Option<Transport>,
+    /// This update moved the assistant between Hosted MCP and the local
+    /// connector, so it signs in, or asks for approval on this Mac, before it
+    /// can use Orka again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    transport_changed: bool,
+    /// Moving the assistant between Hosted MCP and the local connector waits
+    /// until Orka runs from Applications.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    switch_held: bool,
+    #[serde(skip)]
+    enabled_for_update: bool,
+    /// Why an install or update couldn't finish, written for people.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    /// Paths Orka left as they were because they differ from its copies.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    kept: Vec<String>,
+    /// Orka's setup files are present, so Remove can take them away.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    removable: bool,
+    /// Remove also took Orka's connector out of the assistant's configuration.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    connector_removed: bool,
+}
+
+impl HostStatus {
+    fn new(host: Tool, status: Status, installed_version: Option<String>) -> Self {
+        Self {
+            host,
+            status,
+            installed_version,
+            // Orka sets up only the local connector for these assistants.
+            transport: matches!(host, Tool::Pi | Tool::OpenCode | Tool::Antigravity)
+                .then_some(Transport::Local),
+            transport_changed: false,
+            switch_held: false,
+            enabled_for_update: true,
+            message: None,
+            kept: Vec::new(),
+            removable: false,
+            connector_removed: false,
+        }
+    }
+
+    /// Records how Orka connects Codex or Claude Code on the current service.
+    fn with_transport(mut self, transports: &Transports) -> Self {
+        self.transport = Some(transports.of(self.host).clone());
+        self
+    }
+
+    fn has_version(&self, version: &Version) -> bool {
+        self.installed_version
+            .as_deref()
+            .and_then(parse_version)
+            .is_some_and(|installed| installed.cmp_precedence(version).is_eq())
+    }
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginUpdates {
     bundled_version: String,
-    hosts: [HostStatus; 2],
+    hosts: Vec<HostStatus>,
 }
 
 struct Assistant {
@@ -91,6 +330,45 @@ enum PluginAction {
 }
 
 impl Assistant {
+    fn transport_record(&self, root: &Path) -> PathBuf {
+        root.join(match self.tool {
+            Tool::Codex => ".codex-transport",
+            Tool::Claude => ".claude-transport",
+            Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
+        })
+    }
+
+    /// The recorded transport's key. An install from before transports were
+    /// recorded has the local connector. `None` means the record can't be read.
+    fn recorded_key(&self, root: &Path) -> Option<String> {
+        let path = self.transport_record(root);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() => fs::read_to_string(path).ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Some(Transport::Local.key())
+            }
+            _ => None,
+        }
+    }
+
+    fn transport_matches(&self, root: &Path, transports: &Transports) -> bool {
+        self.recorded_key(root)
+            .is_some_and(|installed| installed == transports.of(self.tool).key())
+    }
+
+    /// Whether reaching `transports` moves the assistant between Hosted MCP
+    /// and the local connector. A new Hosted MCP address isn't a move: people
+    /// sign in the same way. A switch that didn't finish counts as one.
+    fn switches(&self, root: &Path, transports: &Transports) -> bool {
+        let local = matches!(transports.of(self.tool), Transport::Local);
+        match self.recorded_key(root) {
+            Some(installed) if installed != "pending" => {
+                (installed == Transport::Local.key()) != local
+            }
+            _ => true,
+        }
+    }
+
     fn cli(&self) -> Result<Command> {
         let binary = self.binary.as_ref().ok_or("Assistant CLI unavailable")?;
         let mut command = Command::new(binary);
@@ -112,18 +390,18 @@ impl Assistant {
     }
 
     fn inspect(&self, root: &Path, bundled: &Version, source: Option<&Version>) -> HostStatus {
-        let mut result = HostStatus {
-            host: self.tool,
-            status: Status::Unavailable,
-            installed_version: None,
-        };
+        let mut result = HostStatus::new(self.tool, Status::Unavailable, None);
+        if self.binary.is_none() {
+            result.status = Status::NotFound;
+            return result;
+        }
         let (args, id_key): (&[&str], _) = match self.tool {
             Tool::Codex => (
                 &["list", "--marketplace", MARKETPLACE, "--json"],
                 "pluginId",
             ),
             Tool::Claude => (&["list", "--json"], "id"),
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
         };
         let Ok(list) = self.command(args) else {
             return result;
@@ -131,7 +409,7 @@ impl Assistant {
         let entries = match self.tool {
             Tool::Codex => list["installed"].as_array(),
             Tool::Claude => list.as_array(),
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
         };
         let Some(entries) = entries else {
             return result;
@@ -140,7 +418,7 @@ impl Assistant {
         let entry = match self.tool {
             Tool::Codex => matching.next(),
             Tool::Claude => matching.find(|entry| entry["scope"] == "user"),
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
         };
         let Some(entry) = entry else {
             result.status = if lists_orka(entries, id_key) {
@@ -154,6 +432,7 @@ impl Assistant {
             return result;
         };
         result.installed_version = Some(version.to_string());
+        result.enabled_for_update = self.tool != Tool::Codex || entry["enabled"] == true;
         let Some(source) = source else {
             result.status = Status::ManagedElsewhere;
             return result;
@@ -167,7 +446,7 @@ impl Assistant {
             result.status = Status::UpToDate;
         } else if source.cmp_precedence(bundled).is_gt() {
             result.status = Status::ManagedElsewhere;
-        } else if self.tool == Tool::Codex && entry["enabled"].as_bool() != Some(true) {
+        } else if !result.enabled_for_update {
             // Codex's supported install command always enables the plugin.
             result.status = Status::Disabled;
         } else {
@@ -231,7 +510,7 @@ impl Assistant {
                     return Ok(Status::HostUpdateRequired);
                 }
             }
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
         }
         Ok(blocked.unwrap_or(Status::NotInstalled))
     }
@@ -241,7 +520,7 @@ impl Assistant {
         let markets = match self.tool {
             Tool::Codex => list["marketplaces"].as_array(),
             Tool::Claude => list.as_array(),
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
         }
         .ok_or("Couldn’t read configured marketplaces.")?;
         let mut matching = markets
@@ -261,7 +540,7 @@ impl Assistant {
                     && same_path(&market["path"], root)
                     && same_path(&market["installLocation"], root)
             }
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
         };
         Ok(if local && matching.next().is_none() {
             Marketplace::Local
@@ -277,12 +556,18 @@ impl Assistant {
                 entry["source"]["source"] == "local" && same_path(&entry["source"]["path"], &source)
             }
             Tool::Claude => same_path(&entry["readFromFolder"], &source),
-            Tool::Pi => unreachable!(),
+            Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
         };
         Ok(uses_source && self.marketplace(root)? == Marketplace::Local)
     }
 
-    fn apply(&self, root: &Path, version: &Version, action: PluginAction) -> HostStatus {
+    fn apply(
+        &self,
+        root: &Path,
+        version: &Version,
+        action: PluginAction,
+        transports: &Transports,
+    ) -> HostStatus {
         let args: &[&str] = match (self.tool, &action) {
             (Tool::Codex, _) => &["add", PLUGIN_ID, "--json"],
             (Tool::Claude, PluginAction::Install) => {
@@ -291,10 +576,30 @@ impl Assistant {
             (Tool::Claude, PluginAction::Update) => {
                 &["update", PLUGIN_ID, "--scope", "user", "--json"]
             }
-            (Tool::Pi, _) => unreachable!(),
+            (Tool::Pi | Tool::OpenCode | Tool::Antigravity, _) => unreachable!(),
         };
-        let _result = self.command(args);
+        let record = self.transport_record(root);
+        let transport_changed = !self.transport_matches(root, transports);
+        let switched = transport_changed && self.switches(root, transports);
+        // The marketplace package may already contain the new URL even when
+        // the host keeps its old copy. Leave a retryable marker across both
+        // failures and process exits. A matching version cannot clear it.
+        if transport_changed && db::atomic(&record, b"pending").is_err() {
+            return HostStatus::new(self.tool, Status::Error, None);
+        }
+        let command = self.command(args);
         let mut status = self.inspect(root, version, local_source_version(root).as_ref());
+        if transport_changed
+            && (command.is_err()
+                || status.status != Status::UpToDate
+                || db::atomic(&record, transports.of(self.tool).key().as_bytes()).is_err())
+        {
+            status.status = match action {
+                PluginAction::Install => Status::InstallError,
+                PluginAction::Update => Status::Error,
+            };
+            return status;
+        }
         status.status = match (action, status.status) {
             (PluginAction::Install, Status::UpToDate) => Status::Installed,
             (PluginAction::Install, Status::NotInstalled | Status::Unavailable) => {
@@ -304,6 +609,7 @@ impl Assistant {
             (PluginAction::Update, Status::UpToDate) => Status::Updated,
             (PluginAction::Update, _) => Status::Error,
         };
+        status.transport_changed = switched && status.status == Status::Updated;
         status
     }
 }
@@ -407,19 +713,32 @@ fn local_source_version(root: &Path) -> Option<Version> {
 
 fn standard_bridge(source: &Path, codex_manifest: &Value) -> bool {
     let server = |command: &str| serde_json::json!({"mcpServers": {"orka": {"command": command, "args": ["--orka-plugin"]}}});
-    let Some(claude) = json_file(&source.join(".mcp.json")) else {
+    let hosted = |manifest: &Value, claude: bool| {
+        manifest["mcpServers"]["orka"]["url"]
+            .as_str()
+            .and_then(|url| db::validate_url(url).ok())
+            .filter(|url| *manifest == hosted_manifest(url, claude))
+    };
+    let Some(claude) = json_file(&source.join(CLAUDE_MCP)) else {
         return false;
     };
     if claude == server(LEGACY_BRIDGE) {
         return true;
     }
-    let mut codex = server("./libexec/orka-mcp");
-    codex["mcpServers"]["orka"]["cwd"] = ".".into();
-    codex["mcpServers"]["orka"]["env_vars"] =
+    let Some(codex) = json_file(&source.join(CODEX_MCP)) else {
+        return false;
+    };
+    let mut local_codex = server("./libexec/orka-mcp");
+    local_codex["mcpServers"]["orka"]["cwd"] = ".".into();
+    local_codex["mcpServers"]["orka"]["env_vars"] =
         serde_json::json!(["ORKA_PLUGIN_BIN", "ORKA_PROFILE"]);
-    claude == server(CLAUDE_BRIDGE)
+    let (claude_url, codex_url) = (hosted(&claude, true), hosted(&codex, false));
+    // Each host's manifest runs the local connector, which Linux packages at a
+    // fixed path, or names the service's one Hosted MCP endpoint.
+    (claude == server(CLAUDE_BRIDGE) || claude_url.is_some())
+        && (codex == local_codex || codex == server(LEGACY_BRIDGE) || codex_url.is_some())
+        && (claude_url.is_none() || codex_url.is_none() || claude_url == codex_url)
         && codex_manifest["mcpServers"] == CODEX_MCP
-        && json_file(&source.join(CODEX_MCP)) == Some(codex)
 }
 
 fn bridge_record(home: &Path, profile: &str) -> PathBuf {
@@ -536,7 +855,11 @@ fn packaged_install_blocked() -> Option<Status> {
     None
 }
 
-fn package_matches_bundle(root: &Path, archive: &mut ZipArchive<Cursor<&[u8]>>) -> bool {
+fn package_matches_bundle(
+    root: &Path,
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    transports: &Transports,
+) -> bool {
     let mut files = 0;
     for entry in walkdir::WalkDir::new(root.join(PLUGIN_PATH)).follow_root_links(false) {
         let Ok(entry) = entry else { return false };
@@ -560,19 +883,26 @@ fn package_matches_bundle(root: &Path, archive: &mut ZipArchive<Cursor<&[u8]>>) 
         let Some(name) = entry.enclosed_name() else {
             return false;
         };
-        let path = root.join("plugins").join(name);
+        let path = root.join("plugins").join(&name);
         let Ok(metadata) = fs::symlink_metadata(&path) else {
             return false;
         };
         let mut bundled = Vec::new();
         if !metadata.is_file()
-            || metadata.len() != entry.size()
             || entry
                 .unix_mode()
                 .is_some_and(|mode| metadata.permissions().mode() & 0o111 != mode & 0o111)
-            || entry.read_to_end(&mut bundled).is_err()
-            || !fs::read(path).is_ok_and(|installed| installed == bundled)
         {
+            return false;
+        }
+        let matches = if let Some(expected) = transports.manifest(&name) {
+            json_file(&path) == Some(expected)
+        } else {
+            metadata.len() == entry.size()
+                && entry.read_to_end(&mut bundled).is_ok()
+                && fs::read(path).is_ok_and(|installed| installed == bundled)
+        };
+        if !matches {
             return false;
         }
         bundled_files += 1;
@@ -585,12 +915,13 @@ fn package_install_blocked(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
     version: &Version,
     source: Option<&Version>,
+    transports: &Transports,
 ) -> Option<Status> {
     match source {
         None if path_missing(root) => None,
         None => Some(Status::Unavailable),
         Some(source) if source.cmp_precedence(version).is_gt() => Some(Status::NewerPackage),
-        Some(_) if package_matches_bundle(root, archive) => None,
+        Some(_) if package_matches_bundle(root, archive, transports) => None,
         Some(_) => Some(Status::PackageUpdateRequired),
     }
 }
@@ -599,24 +930,47 @@ fn path_missing(path: &Path) -> bool {
     fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
+#[derive(Clone, Copy)]
+enum DirectoryRename {
+    ReplaceAtomically,
+    RequireNew,
+}
+
 #[cfg(target_os = "macos")]
-fn rename_directory(left: &Path, right: &Path, flags: libc::c_uint) -> std::io::Result<()> {
+fn rename_directory(left: &Path, right: &Path, operation: DirectoryRename) -> std::io::Result<()> {
     let left = CString::new(left.as_os_str().as_bytes())?;
     let right = CString::new(right.as_os_str().as_bytes())?;
-    if unsafe { libc::renamex_np(left.as_ptr(), right.as_ptr(), flags) } != 0 {
+    let result = unsafe {
+        let flags = match operation {
+            DirectoryRename::ReplaceAtomically => libc::RENAME_SWAP,
+            DirectoryRename::RequireNew => libc::RENAME_EXCL,
+        };
+        libc::renamex_np(left.as_ptr(), right.as_ptr(), flags)
+    };
+    if result != 0 {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn rename_directory(left: &Path, right: &Path, operation: DirectoryRename) -> std::io::Result<()> {
+    let flags = match operation {
+        DirectoryRename::ReplaceAtomically => libc::RENAME_EXCHANGE,
+        DirectoryRename::RequireNew => libc::RENAME_NOREPLACE,
+    };
+    crate::linux_platform::rename_directory(left, right, flags)
 }
 
 fn stage_package(
     root: &Path,
     archive: &mut ZipArchive<Cursor<&[u8]>>,
     version: &Version,
+    transports: &Transports,
 ) -> Result<()> {
     const ERROR: &str = "Couldn’t prepare the Orka plugin. Check that the local marketplace is writable and try again.";
     let staged = tempfile::tempdir_in(root).map_err(|_| ERROR)?;
-    archive.extract(staged.path()).map_err(|_| ERROR)?;
+    extract_package(archive, staged.path(), transports).map_err(|_| ERROR)?;
     if !local_source_version(root).is_some_and(|source| source.cmp_precedence(version).is_le()) {
         return Err("The local Orka marketplace changed. Reopen Connections and try again.".into());
     }
@@ -624,9 +978,26 @@ fn stage_package(
     rename_directory(
         &staged.path().join("orka"),
         &root.join(PLUGIN_PATH),
-        libc::RENAME_SWAP,
+        DirectoryRename::ReplaceAtomically,
     )
     .map_err(|_| ERROR)?;
+    Ok(())
+}
+
+fn extract_package(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    directory: &Path,
+    transports: &Transports,
+) -> Result<()> {
+    archive
+        .extract(directory)
+        .map_err(|error| error.to_string())?;
+    for name in ["orka/.mcp.json", "orka/.codex-plugin/mcp.json"] {
+        if let Some(manifest) = transports.manifest(Path::new(name)) {
+            fs::write(directory.join(name), manifest.to_string())
+                .map_err(|error| error.to_string())?;
+        }
+    }
     Ok(())
 }
 
@@ -678,7 +1049,11 @@ fn ensure_legacy_catalog(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn create_marketplace(root: &Path, archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<()> {
+fn create_marketplace(
+    root: &Path,
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    transports: &Transports,
+) -> Result<()> {
     const ERROR: &str = "Couldn’t prepare the local Orka marketplace.";
     let parent = root.parent().ok_or(ERROR)?;
     fs::create_dir_all(parent).map_err(|_| ERROR)?;
@@ -686,9 +1061,9 @@ fn create_marketplace(root: &Path, archive: &mut ZipArchive<Cursor<&[u8]>>) -> R
     let staged_root = staged.path().join("marketplace");
     let plugins = staged_root.join("plugins");
     fs::create_dir_all(&plugins).map_err(|_| ERROR)?;
-    archive.extract(&plugins).map_err(|_| ERROR)?;
+    extract_package(archive, &plugins, transports).map_err(|_| ERROR)?;
     ensure_legacy_catalog(&staged_root)?;
-    match rename_directory(&staged_root, root, libc::RENAME_EXCL) {
+    match rename_directory(&staged_root, root, DirectoryRename::RequireNew) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
         Err(_) => Err(ERROR.into()),
@@ -699,21 +1074,23 @@ fn install_plugin(
     root: &Path,
     assistant: &Assistant,
     blocked: Option<Status>,
+    transports: &Transports,
 ) -> Result<HostStatus> {
     let (mut archive, version) = bundle()?;
     let source = local_source_version(root);
-    let reason =
-        blocked.or_else(|| package_install_blocked(root, &mut archive, &version, source.as_ref()));
+    let reason = blocked.or_else(|| {
+        package_install_blocked(root, &mut archive, &version, source.as_ref(), transports)
+    });
     let status = assistant.inspect_installation(root, &version, source.as_ref(), reason);
     if status.status != Status::NotInstalled {
         return Ok(status);
     }
     if source.is_none() {
-        create_marketplace(root, &mut archive)?;
+        create_marketplace(root, &mut archive, transports)?;
     }
     let _lock = lock_marketplace(root)?;
     let source = local_source_version(root).ok_or("The local Orka marketplace changed.")?;
-    let reason = package_install_blocked(root, &mut archive, &version, Some(&source));
+    let reason = package_install_blocked(root, &mut archive, &version, Some(&source), transports);
     let current = assistant.inspect_installation(root, &version, Some(&source), reason);
     if current.status != Status::NotInstalled {
         return Ok(current);
@@ -741,7 +1118,7 @@ fn install_plugin(
             ..current
         });
     }
-    Ok(assistant.apply(root, &version, PluginAction::Install))
+    Ok(assistant.apply(root, &version, PluginAction::Install, transports))
 }
 
 fn check_or_update(
@@ -749,8 +1126,10 @@ fn check_or_update(
     assistants: &[Assistant; 2],
     update: bool,
     blocked: Option<Status>,
+    transports: &Transports,
 ) -> Result<PluginUpdates> {
     let (mut archive, version) = bundle()?;
+    let update = update && blocked != Some(Status::DefaultProfileRequired);
     let mut source = local_source_version(root);
     let _lock = if update
         && source
@@ -763,11 +1142,48 @@ fn check_or_update(
     } else {
         None
     };
-    let reason =
-        blocked.or_else(|| package_install_blocked(root, &mut archive, &version, source.as_ref()));
-    let mut hosts = assistants
-        .each_ref()
-        .map(|assistant| assistant.inspect_installation(root, &version, source.as_ref(), reason));
+    let reason = blocked.or_else(|| {
+        package_install_blocked(root, &mut archive, &version, source.as_ref(), transports)
+    });
+    let mut hosts: Vec<_> = assistants
+        .iter()
+        .map(|assistant| assistant.inspect_installation(root, &version, source.as_ref(), reason))
+        .collect();
+    if matches!(
+        reason,
+        None | Some(Status::PackageUpdateRequired | Status::AppLocationRequired)
+    ) {
+        let held = reason == Some(Status::AppLocationRequired);
+        let mut package_held = false;
+        for (assistant, host) in assistants.iter().zip(&mut hosts) {
+            let current = host.status == Status::UpToDate && host.has_version(&version);
+            let outdated =
+                held && matches!(host.status, Status::UpdateAvailable | Status::Disabled);
+            if (current || outdated) && !assistant.transport_matches(root, transports) {
+                package_held |= held;
+                host.status = if !host.enabled_for_update {
+                    Status::Disabled
+                } else if held {
+                    // The package still holds a local connector, which can't
+                    // find this copy of the app. Switching waits until it moves.
+                    Status::AppLocationRequired
+                } else {
+                    Status::UpdateAvailable
+                };
+                host.switch_held = host.status == Status::AppLocationRequired
+                    && assistant.switches(root, transports);
+            }
+        }
+        // Both hosts read one package, so updating either would also switch
+        // the held one.
+        if package_held {
+            for host in &mut hosts {
+                if host.status == Status::UpdateAvailable {
+                    host.status = Status::AppLocationRequired;
+                }
+            }
+        }
+    }
     if update
         && hosts.iter().any(|host| {
             matches!(
@@ -776,7 +1192,7 @@ fn check_or_update(
             )
         })
     {
-        stage_package(root, &mut archive, &version)?;
+        stage_package(root, &mut archive, &version, transports)?;
         for (assistant, host) in assistants.iter().zip(&mut hosts) {
             if host.status == Status::PackageUpdateRequired {
                 *host = assistant.inspect_installation(root, &version, Some(&version), blocked);
@@ -785,8 +1201,21 @@ fn check_or_update(
                 let current =
                     assistant.inspect(root, &version, local_source_version(root).as_ref());
                 *host = match current.status {
+                    Status::UpToDate
+                        if current.has_version(&version)
+                            && !assistant.transport_matches(root, transports) =>
+                    {
+                        if current.enabled_for_update {
+                            assistant.apply(root, &version, PluginAction::Update, transports)
+                        } else {
+                            HostStatus {
+                                status: Status::Disabled,
+                                ..current
+                            }
+                        }
+                    }
                     Status::UpdateAvailable => {
-                        assistant.apply(root, &version, PluginAction::Update)
+                        assistant.apply(root, &version, PluginAction::Update, transports)
                     }
                     Status::UpToDate => HostStatus {
                         status: Status::Updated,
@@ -803,7 +1232,10 @@ fn check_or_update(
     }
     Ok(PluginUpdates {
         bundled_version: version.to_string(),
-        hosts,
+        hosts: hosts
+            .into_iter()
+            .map(|host| host.with_transport(transports))
+            .collect(),
     })
 }
 
@@ -811,28 +1243,81 @@ fn marketplace_root() -> Result<PathBuf> {
     Ok(db::home()?.join(".local/share/orka/plugin-marketplace"))
 }
 
-fn plugin_updates(update: bool) -> Result<PluginUpdates> {
+fn plugin_updates(update: bool, transports: Option<&Transports>) -> Result<PluginUpdates> {
     let root = marketplace_root()?;
     let assistants =
         [(Tool::Codex, "codex"), (Tool::Claude, "claude")].map(|(tool, binary)| Assistant {
             tool,
             binary: native::binary(binary).ok(),
         });
-    check_or_update(&root, &assistants, update, packaged_install_blocked())
+    let blocked = packaged_install_blocked();
+    let mut updates = match transports {
+        Some(transports) => check_or_update(
+            &root,
+            &assistants,
+            update,
+            transports.install_blocked(blocked),
+            transports,
+        )?,
+        None => PluginUpdates {
+            bundled_version: bundle()?.1.to_string(),
+            hosts: assistants
+                .iter()
+                .map(|assistant| {
+                    let mut host = HostStatus::new(assistant.tool, Status::Unavailable, None);
+                    host.message = Some("Connect to your Orka service and try again.".into());
+                    host
+                })
+                .collect(),
+        },
+    };
+    updates.hosts.push(match opencode::OpenCode::current() {
+        Ok(opencode) => opencode.check_or_update(update, blocked),
+        Err(_) => HostStatus::new(Tool::OpenCode, Status::Unavailable, None),
+    });
+    updates.hosts.push(match pi::Pi::current() {
+        Ok(pi) => pi.check_or_update(update, blocked),
+        Err(_) => HostStatus::new(Tool::Pi, Status::Unavailable, None),
+    });
+    updates
+        .hosts
+        .push(match antigravity::Antigravity::current() {
+            Ok(antigravity) => antigravity.check_or_update(update, blocked),
+            Err(_) => HostStatus::new(Tool::Antigravity, Status::Unavailable, None),
+        });
+    Ok(updates)
 }
 
 #[tauri::command]
 pub async fn plugin_update_status() -> Result<PluginUpdates> {
-    tauri::async_runtime::spawn_blocking(|| plugin_updates(false))
+    let transports = current_transports()
+        .await
+        .ok()
+        .map(|(_, transports)| transports);
+    tauri::async_runtime::spawn_blocking(move || plugin_updates(false, transports.as_ref()))
         .await
         .map_err(|_| "Couldn’t check the Orka plugin versions.")?
 }
 
 #[tauri::command]
 pub async fn update_orka_plugins() -> Result<PluginUpdates> {
-    tauri::async_runtime::spawn_blocking(|| plugin_updates(true))
-        .await
-        .map_err(|_| "Couldn’t update the Orka plugins. Try again.")?
+    let transports = current_transports().await.ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = crate::projects::lock()?;
+        let current = db::CacheScope::current()?;
+        let transports = match &transports {
+            Some((scope, transports)) if *scope == current => Some(transports),
+            Some(_) => {
+                return Err(
+                    "The Orka account or service changed. Reopen Connections and try again.".into(),
+                )
+            }
+            None => None,
+        };
+        plugin_updates(true, transports)
+    })
+    .await
+    .map_err(|_| "Couldn’t update the Orka plugins. Try again.")?
 }
 
 #[tauri::command]
@@ -840,17 +1325,113 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
     let binary = match host {
         Tool::Codex => "codex",
         Tool::Claude => "claude",
-        Tool::Pi => return Err("This assistant does not support plugin installation here.".into()),
+        Tool::OpenCode => {
+            return tauri::async_runtime::spawn_blocking(|| {
+                Ok(opencode::OpenCode::current()?.install(packaged_install_blocked()))
+            })
+            .await
+            .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
+        }
+        Tool::Pi => {
+            return tauri::async_runtime::spawn_blocking(|| {
+                Ok(pi::Pi::current()?.install(packaged_install_blocked()))
+            })
+            .await
+            .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
+        }
+        Tool::Antigravity => {
+            return tauri::async_runtime::spawn_blocking(|| {
+                Ok(antigravity::Antigravity::current()?.install(packaged_install_blocked()))
+            })
+            .await
+            .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
+        }
     };
+    let (scope, transports) = current_transports().await?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _lock = crate::projects::lock()?;
+        if db::CacheScope::current()? != scope {
+            return Err(
+                "The Orka account or service changed. Reopen Connections and try again.".into(),
+            );
+        }
         let assistant = Assistant {
             tool: host,
             binary: native::binary(binary).ok(),
         };
-        install_plugin(&marketplace_root()?, &assistant, packaged_install_blocked())
+        let blocked = transports.install_blocked(packaged_install_blocked());
+        install_plugin(&marketplace_root()?, &assistant, blocked, &transports)
+            .map(|status| status.with_transport(&transports))
     })
     .await
     .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
+}
+
+/// Removes what Orka installed for OpenCode, Pi or Antigravity. Codex and
+/// Claude Code manage their plugins themselves.
+#[tauri::command]
+pub async fn remove_orka_plugin(host: Tool) -> Result<HostStatus> {
+    if !matches!(host, Tool::OpenCode | Tool::Pi | Tool::Antigravity) {
+        return Err("This assistant does not support plugin removal here.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        // Like installing, removing the one global setup is the default profile's.
+        if packaged_install_blocked() == Some(Status::DefaultProfileRequired) {
+            return Err("Open the default Orka profile to remove the plugin.".into());
+        }
+        match host {
+            Tool::Pi => pi::Pi::current()?.remove(),
+            Tool::Antigravity => antigravity::Antigravity::current()?.remove(),
+            _ => opencode::OpenCode::current()?.remove(),
+        }
+    })
+    .await
+    .map_err(|_| "Couldn’t remove the Orka plugin. Try again.")?
+}
+
+/// Runs an OpenCode setup operation as Settings does, without the packaged
+/// app checks, for acceptance runs of a debug build in an isolated home.
+#[cfg(debug_assertions)]
+pub fn test_opencode(operation: &str) -> Result<Value> {
+    let opencode = opencode::OpenCode::current()?;
+    let status = match operation {
+        "status" => opencode.inspect(None),
+        "install" => opencode.install(None),
+        "update" => opencode.check_or_update(true, None),
+        "remove" => opencode.remove()?,
+        _ => return Err("Unknown OpenCode operation".into()),
+    };
+    serde_json::to_value(status).map_err(|e| e.to_string())
+}
+
+/// Runs a Pi setup operation as Settings does, without the packaged app
+/// checks, for acceptance runs of a debug build in an isolated home.
+#[cfg(debug_assertions)]
+pub fn test_pi(operation: &str) -> Result<Value> {
+    let pi = pi::Pi::current()?;
+    let status = match operation {
+        "status" => pi.inspect(None),
+        "install" => pi.install(None),
+        "update" => pi.check_or_update(true, None),
+        "remove" => pi.remove()?,
+        _ => return Err("Unknown Pi operation".into()),
+    };
+    serde_json::to_value(status).map_err(|e| e.to_string())
+}
+
+/// Runs an Antigravity setup operation as Settings does, without the packaged
+/// app checks, for acceptance runs of a debug build in an isolated home.
+#[cfg(debug_assertions)]
+pub fn test_antigravity(operation: &str) -> Result<Value> {
+    let antigravity = antigravity::Antigravity::current()?;
+    let status = match operation {
+        "status" => antigravity.inspect(None),
+        "install" => antigravity.install(None),
+        "update" => antigravity.check_or_update(true, None),
+        "remove" => antigravity.remove()?,
+        _ => return Err("Unknown Antigravity operation".into()),
+    };
+    serde_json::to_value(status).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

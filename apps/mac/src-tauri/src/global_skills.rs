@@ -1,6 +1,6 @@
 use crate::{
     db::{self, Result},
-    governance, indexer, native, packages, projects, skill_usage,
+    governance, indexer, native, packages, pi_sessions, projects, skill_usage,
     sync_queue::{Priority, SyncQueue},
 };
 use rusqlite::Connection;
@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashSet},
+    ffi::OsString,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -38,12 +39,191 @@ pub struct Scan {
     usage: Option<skill_usage::Usage>,
 }
 
-fn roots() -> Result<Vec<(String, PathBuf)>> {
-    Ok(vec![
-        ("codex".into(), native::codex_home()?.join("skills")),
-        ("codex".into(), db::home()?.join(".agents/skills")),
-        ("claude".into(), native::claude_home()?.join("skills")),
-    ])
+/// Assistants whose own global skill folders Orka reads and installs into.
+pub(crate) const ASSISTANTS: [&str; 5] = ["codex", "claude", "opencode", "pi", "antigravity"];
+
+/// Assistants that load `~/.agents/skills`. Claude Code does not. Antigravity
+/// does from app 2.36.0 and CLI 1.5.16, preferring a skill with the same name
+/// under `~/.gemini`. Orka cannot cheaply tell an older Antigravity, which does
+/// not read it, so it assumes a current one.
+const AGENTS_FOLDER_READERS: [&str; 4] = ["codex", "opencode", "pi", "antigravity"];
+
+/// Where an assistant keeps its global skills.
+pub(crate) struct SkillFolders {
+    /// A folder of the assistant's own. Orka installs only once it exists.
+    pub(crate) home: PathBuf,
+    /// The global skill folder inside `home` that Orka installs into.
+    pub(crate) installed: PathBuf,
+    /// The other global skill folders the assistant reads.
+    also_read: Vec<PathBuf>,
+}
+
+/// An assistant's global skill folders on this machine.
+pub(crate) fn assistant_skills(assistant: &str) -> Result<SkillFolders> {
+    // Tests never read the developer's own configuration.
+    let test_home = cfg!(debug_assertions) && std::env::var_os("ORKA_TEST_HOME").is_some();
+    folders(assistant, &db::home()?, |name| {
+        std::env::var_os(name).filter(|_| !test_home)
+    })
+}
+
+/// An assistant's global skill folders in `home`, with `var` reading the
+/// variables that move OpenCode's and Pi's folders. Codex's and Claude's
+/// homes still come from the process environment, and Antigravity's folders
+/// depend on whether its CLI is found.
+fn folders(
+    assistant: &str,
+    home: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> Result<SkillFolders> {
+    // A relative folder would resolve against wherever Orka was started, so
+    // the assistant's default stands instead.
+    let moved = |configured: Option<PathBuf>, default: PathBuf| {
+        configured
+            .filter(|path| path.is_absolute())
+            .unwrap_or(default)
+    };
+    let skills_in = |home: PathBuf, also_read| SkillFolders {
+        installed: home.join("skills"),
+        home,
+        also_read,
+    };
+    Ok(match assistant {
+        "codex" => skills_in(native::codex_home()?, vec![]),
+        "claude" => skills_in(native::claude_home()?, vec![]),
+        "opencode" => {
+            // `XDG_CONFIG_HOME` moves it the way `XDG_DATA_HOME` moves the
+            // data folder Orka reads its sessions from.
+            let configured = var("XDG_CONFIG_HOME").map(PathBuf::from);
+            let config = moved(configured, home.join(".config")).join("opencode");
+            // OpenCode still reads the folder's older singular name.
+            let older = config.join("skill");
+            skills_in(config, vec![older])
+        }
+        "pi" => {
+            let configured =
+                var("PI_CODING_AGENT_DIR").map(|path| pi_sessions::expand_home(path.into(), home));
+            skills_in(moved(configured, home.join(".pi/agent")), vec![])
+        }
+        "antigravity" => {
+            // `~/.gemini` is Gemini CLI's too, so Antigravity's home is its own
+            // configuration folder, whose skills its app, CLI and IDE all read.
+            // The IDE also reads the legacy `antigravity/skills`, and the CLI
+            // its own data folder's and `~/.gemini/skills`. Gemini CLI reads
+            // that last folder too, so it is Antigravity's only when its CLI
+            // is installed.
+            let gemini = home.join(".gemini");
+            let mut also_read = vec![
+                gemini.join("antigravity/skills"),
+                gemini.join("antigravity-cli/skills"),
+            ];
+            if present("antigravity") {
+                also_read.push(gemini.join("skills"));
+            }
+            skills_in(gemini.join("config"), also_read)
+        }
+        _ => return Err("Unsupported coding agent".into()),
+    })
+}
+
+/// Whether this assistant's executable is on this machine, found by the same
+/// lookup that offers the assistant for sessions.
+fn present(assistant: &str) -> bool {
+    let found = native::installed(assistant).unwrap_or_default();
+    // Tests see only the assistants inside their temporary home.
+    if cfg!(debug_assertions) && std::env::var_os("ORKA_TEST_HOME").is_some() {
+        return db::home().is_ok_and(|home| found.iter().any(|binary| binary.starts_with(&home)));
+    }
+    !found.is_empty()
+}
+
+/// The assistants on this machine that load `~/.agents/skills`. When none is
+/// found, its skills stay Codex's, as they were when Orka knew only Codex.
+fn agents_folder_readers() -> Vec<&'static str> {
+    let readers: Vec<_> = AGENTS_FOLDER_READERS
+        .into_iter()
+        .filter(|assistant| present(assistant))
+        .collect();
+    if readers.is_empty() {
+        vec!["codex"]
+    } else {
+        readers
+    }
+}
+
+/// Every global skill folder with the assistant it belongs to. The shared
+/// `~/.agents/skills` belongs to none.
+pub(crate) fn roots() -> Result<Vec<(Option<&'static str>, PathBuf)>> {
+    let mut roots = Vec::new();
+    for assistant in ASSISTANTS {
+        let folders = assistant_skills(assistant)?;
+        for folder in std::iter::once(folders.installed).chain(folders.also_read) {
+            roots.push((Some(assistant), folder));
+        }
+    }
+    // The first root to reach a skill names it, so the shared folder stays
+    // where it has always been scanned: right after Codex's own.
+    roots.insert(1, (None, db::home()?.join(".agents/skills")));
+    Ok(roots)
+}
+
+#[test]
+fn opencode_and_pi_skill_folders_follow_only_absolute_environment_overrides() {
+    let home = Path::new("/Users/test");
+    let installed = |assistant, variables: &[(&str, &str)]| {
+        let lookup = |name: &str| {
+            variables
+                .iter()
+                .find(|(variable, _)| *variable == name)
+                .map(|(_, value)| OsString::from(value))
+        };
+        let found = folders(assistant, home, lookup).unwrap();
+        assert!(found.installed.starts_with(&found.home));
+        (found.installed, found.also_read)
+    };
+    let opencode = home.join(".config/opencode");
+    let pi = home.join(".pi/agent/skills");
+    assert_eq!(
+        installed("opencode", &[]),
+        (opencode.join("skills"), vec![opencode.join("skill")])
+    );
+    assert_eq!(installed("pi", &[]), (pi.clone(), vec![]));
+
+    let custom = Path::new("/custom/opencode");
+    assert_eq!(
+        installed("opencode", &[("XDG_CONFIG_HOME", "/custom")]),
+        (custom.join("skills"), vec![custom.join("skill")])
+    );
+    for (value, expected) in [
+        ("/custom/pi", Path::new("/custom/pi/skills").to_path_buf()),
+        ("~/custom/pi", home.join("custom/pi/skills")),
+    ] {
+        assert_eq!(
+            installed("pi", &[("PI_CODING_AGENT_DIR", value)]).0,
+            expected
+        );
+    }
+    // Each variable moves only its own assistant.
+    let both = [
+        ("XDG_CONFIG_HOME", "/custom"),
+        ("PI_CODING_AGENT_DIR", "/other"),
+    ];
+    assert_eq!(installed("opencode", &both).0, custom.join("skills"));
+    assert_eq!(installed("pi", &both).0, Path::new("/other/skills"));
+    // Empty and relative values would resolve against wherever Orka was
+    // started, so they count as unset.
+    for value in ["", "relative", "./relative", "~other/pi"] {
+        assert_eq!(
+            installed("opencode", &[("XDG_CONFIG_HOME", value)]).0,
+            opencode.join("skills"),
+            "{value}"
+        );
+        assert_eq!(
+            installed("pi", &[("PI_CODING_AGENT_DIR", value)]).0,
+            pi,
+            "{value}"
+        );
+    }
 }
 
 fn inspect(path: &Path) -> Result<(String, usize)> {
@@ -82,6 +262,27 @@ fn inspect(path: &Path) -> Result<(String, usize)> {
     Ok((markdown, count))
 }
 
+/// A skill's name as assistants know it: the top-level `name` in its
+/// `SKILL.md` front matter, or its folder's name when that is missing.
+fn declared_name(skill: &GlobalSkill) -> &str {
+    let mut lines = skill.markdown.trim_start_matches('\u{feff}').lines();
+    let mut name = None;
+    if lines.next() == Some("---") {
+        for line in lines {
+            if line == "---" {
+                return name
+                    .filter(|name: &&str| !name.is_empty())
+                    .unwrap_or(&skill.name);
+            }
+            name = name.or_else(|| {
+                let value = line.strip_prefix("name:")?.trim();
+                Some(value.trim_matches(['"', '\'']).trim())
+            });
+        }
+    }
+    &skill.name
+}
+
 fn available(db: &Connection, project: &Value, name: &str) -> Result<bool> {
     let id = indexer::scoped_resource_id(db, project, "skill", name)?;
     let resource = db::rows(db, "SELECT value FROM resources WHERE id=?", &[&id])?;
@@ -103,15 +304,26 @@ fn available(db: &Connection, project: &Value, name: &str) -> Result<bool> {
 pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
     let mut skills: BTreeMap<PathBuf, GlobalSkill> = BTreeMap::new();
     let mut errors = Vec::new();
-    for (source, root) in roots()? {
+    let antigravity_config = assistant_skills("antigravity")?.installed;
+    let mut config_skills = HashSet::new();
+    for (owner, root) in roots()? {
         match fs::metadata(&root) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            // A folder that does not exist, or whose parent is a file, holds no skills.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue
+            }
             Err(e) => {
                 errors.push(format!("Cannot scan {}: {e}", root.display()));
                 continue;
             }
             Ok(_) => (),
         }
+        let readers = owner.map_or_else(agents_folder_readers, |assistant| vec![assistant]);
         let mut entries = WalkDir::new(&root).follow_links(true).into_iter();
         while let Some(entry) = entries.next() {
             let entry = match entry {
@@ -132,9 +344,14 @@ pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
                     continue;
                 }
             };
+            if root == antigravity_config {
+                config_skills.insert(path.clone());
+            }
             if let Some(skill) = skills.get_mut(&path) {
-                if !skill.sources.contains(&source) {
-                    skill.sources.push(source.clone());
+                for reader in &readers {
+                    if !skill.sources.iter().any(|source| source == reader) {
+                        skill.sources.push(reader.to_string());
+                    }
                 }
                 continue;
             }
@@ -144,7 +361,7 @@ pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
                 exists: !available(db, project, &name)?,
                 name,
                 path,
-                sources: vec![source.clone()],
+                sources: readers.iter().map(|reader| reader.to_string()).collect(),
                 markdown: String::new(),
                 file_count: 0,
                 error: None,
@@ -163,6 +380,24 @@ pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
                 Err(error) => skill.error = Some(error),
             }
             skills.insert(skill.path.clone(), skill);
+        }
+    }
+    // Antigravity's app and CLI load a skill in its configuration folder over
+    // one with the same declared name in `~/.agents/skills`, so that copy is
+    // not also Antigravity's. Its other folders don't count: the app doesn't
+    // read the CLI's own, and only the IDE reads the legacy one. With no
+    // other reader left, the copy is Codex's, as when no reader is found.
+    let overridden: HashSet<_> = config_skills
+        .iter()
+        .filter_map(|path| skills.get(path))
+        .map(|skill| declared_name(skill).to_owned())
+        .collect();
+    for skill in skills.values_mut() {
+        if overridden.contains(declared_name(skill)) && !config_skills.contains(&skill.path) {
+            skill.sources.retain(|source| source != "antigravity");
+            if skill.sources.is_empty() {
+                skill.sources.push("codex".into());
+            }
         }
     }
     Ok(Scan {
@@ -221,7 +456,9 @@ fn install(db: &Connection, project: &Value, skill: &GlobalSkill) -> Result<Valu
     ];
     packages::install_mirrors(db, project, &id, &paths, &files)?;
     db::set(db, &format!("global-skill-origin:{id}"), &json!(true))?;
-    let sharing = projects::sharing_allowed(project, "skill");
+    // A consumer can't publish, so the skill stays on this Mac as with sharing off.
+    let sharing =
+        projects::sharing_allowed(project, "skill") && project["knowledgeRole"] != "consumer";
     let status = if governance::governed(project) || !sharing {
         let resource = json!({"resourceId":id,"kind":"skill","source":"shared","logicalPath":skill.name,"title":skill.name,"files":files,"deleted":false});
         let draft = governance::capture(db, project, &resource, &json!(paths))?;
@@ -309,7 +546,8 @@ pub fn adopt_import(
     candidate["paths"] = json!(paths);
     let guards = crate::sync::live_hash(&candidate, "skill", root).unwrap_or_default();
     let hash = indexer::manifest_hash(&resource["files"]);
-    if guards.len() != 2 || guards.iter().any(|guard| guard != &hash) {
+    let local = indexer::local_manifest_hash("skill", &resource["files"]);
+    if guards.len() != 2 || guards.iter().any(|guard| guard != &local) {
         return Ok(binding);
     }
     candidate["base"] = resource.clone();
@@ -423,9 +661,8 @@ pub fn local_skill(db: &Connection, id: &str) -> Result<Option<Value>> {
     Ok(None)
 }
 
-#[tauri::command]
 pub async fn scan_global_skills(project_id: String, source_id: Option<String>) -> Result<Scan> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let scope = db::CacheScope::current()?;
         let db = scope.open()?;
         let project = governance::project(&db, &project_id)?;
@@ -438,13 +675,12 @@ pub async fn scan_global_skills(project_id: String, source_id: Option<String>) -
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
 pub async fn add_global_skill(
     project_id: String,
     skill_id: String,
     source_id: Option<String>,
 ) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         add_source_when_ready(
             &project_id,
             &skill_id,
@@ -456,13 +692,12 @@ pub async fn add_global_skill(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
 pub async fn add_global_skills(
     project_id: String,
     skill_ids: Vec<String>,
     source_id: Option<String>,
 ) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         add_many_when_ready(
             &project_id,
             &skill_ids,

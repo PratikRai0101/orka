@@ -1,15 +1,15 @@
-use crate::commands::{
-    inspection_source, session_snapshot_hash, InspectionSource, SessionSnapshotSelection,
-};
-use crate::db::{CacheScope, Result};
+use crate::db::{self, CacheScope, Result};
 use crate::session_translation::{self, Message};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
+#[cfg(not(unix))]
+use std::io::{Seek, SeekFrom};
 use std::ops::Range;
+#[cfg(unix)]
 use std::os::unix::fs::FileExt;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -25,6 +25,24 @@ const TAPE_LIMIT: u64 = 512 * 1024 * 1024;
 const MAX_READERS: usize = 4;
 pub(crate) const PREVIEW_TOO_LARGE: &str = "transcript_preview_too_large";
 pub(crate) const SNAPSHOT_INVALIDATED: &str = "transcript_snapshot_invalidated";
+
+fn local_content_revision(resource: &Value, transcript: &OriginalTranscript) -> String {
+    let identity = json!([session_snapshot_hash(resource), transcript.revision()]);
+    db::digest(identity.to_string().as_bytes())
+}
+
+pub(crate) fn original_handoff_turns(
+    db: &rusqlite::Connection,
+    resource: &Value,
+    revision: &str,
+) -> Result<Vec<crate::handoffs::Turn>> {
+    let source = crate::local_resources::open_oversized_transcript(db, resource)?;
+    let transcript = OriginalTranscript::new(source)?;
+    if local_content_revision(resource, &transcript) != revision {
+        return Err(SNAPSHOT_INVALIDATED.into());
+    }
+    transcript.handoff_turns()
+}
 
 struct Reader {
     scope: CacheScope,
@@ -222,7 +240,7 @@ fn open_in_scope(
         .as_ref()
         .ok()
         .and_then(|data| data.original.as_ref())
-        .map(OriginalTranscript::revision);
+        .map(|original| local_content_revision(&resource, original));
     let reader = Arc::new(Reader {
         scope,
         id,
@@ -290,7 +308,6 @@ fn live_data(
     Ok((snapshot.resource, data))
 }
 
-#[tauri::command]
 pub async fn open_transcript(
     id: String,
     conflict_id: Option<String>,
@@ -298,7 +315,7 @@ pub async fn open_transcript(
 ) -> Result<TranscriptOpen> {
     let scope = CacheScope::current()?;
     let permit = PREPARE.acquire().await.map_err(|error| error.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let _permit = permit;
         open_in_scope(
             scope,
@@ -345,7 +362,6 @@ pub(crate) fn open_oversized_live_fixture(id: String) -> Result<TranscriptOpen> 
     })
 }
 
-#[tauri::command]
 pub async fn read_transcript(
     reader_id: String,
     offset: Option<u64>,
@@ -361,7 +377,7 @@ pub async fn read_transcript(
         .map(|(_, reader)| reader.clone())
         .ok_or(SNAPSHOT_INVALIDATED)?;
     let permit = PREPARE.acquire().await.map_err(|error| error.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let run = || -> Result<TranscriptPage> {
             reader.validate()?;
@@ -379,7 +395,6 @@ pub async fn read_transcript(
     .map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
 pub fn close_transcript(reader_id: String) -> Result<()> {
     close_reader(&reader_id)
 }
@@ -591,9 +606,27 @@ impl Tape {
             let length = (through - from) as usize;
             let initial = bytes.len();
             bytes.resize(initial + length, 0);
+            #[cfg(unix)]
             self.file
                 .read_exact_at(&mut bytes[initial..], range.start + from)
                 .map_err(|error| error.to_string())?;
+            #[cfg(not(unix))]
+            {
+                // The growing tape shares a cursor with its writer. Put it back
+                // even on a failed read so the next append cannot replace data.
+                let position = self
+                    .file
+                    .stream_position()
+                    .map_err(|error| error.to_string())?;
+                self.file
+                    .seek(SeekFrom::Start(range.start + from))
+                    .map_err(|error| error.to_string())?;
+                let read = self.file.read_exact(&mut bytes[initial..]);
+                self.file
+                    .seek(SeekFrom::Start(position))
+                    .map_err(|error| error.to_string())?;
+                read.map_err(|error| error.to_string())?;
+            }
         }
         finish_page(&bytes, start, backwards, Some(self.total))
     }
@@ -851,7 +884,7 @@ pub(crate) fn message_prefix(messages: &[Message]) -> Arc<[u8]> {
 
 fn prepare(reader: &Reader, first: bool) -> Result<Tape> {
     if first {
-        if let Some(prefix) = crate::commands::cached_transcript_prefix(
+        if let Some(prefix) = cached_transcript_prefix(
             &reader.scope,
             &reader.resource,
             reader.conflict_id.as_deref(),
@@ -885,6 +918,233 @@ fn prepare(reader: &Reader, first: bool) -> Result<Tape> {
         )?;
     }
     builder.finish()
+}
+
+const CONFLICT_PREVIEW_MISSING: &str = "Conflict changed; refresh before inspecting";
+
+pub(crate) struct InspectionSource {
+    pub(crate) resource: Value,
+    pub(crate) stored: bool,
+}
+
+impl InspectionSource {
+    pub(crate) fn read(self, db: &rusqlite::Connection) -> Result<crate::history::SessionRead> {
+        if self.stored {
+            Ok(crate::history::SessionRead::stored(self.resource))
+        } else {
+            crate::session_forks::reading_resource(db, &self.resource)
+        }
+    }
+}
+
+pub(crate) fn inspection_source(
+    db: &rusqlite::Connection,
+    id: &str,
+    conflict_id: Option<&str>,
+) -> Result<InspectionSource> {
+    let resource = match crate::local_resources::resource(db, id) {
+        Ok(resource) if resource["deleted"] == true => {
+            crate::global_skills::local_skill(db, id)?.unwrap_or(resource)
+        }
+        Ok(resource) => resource,
+        Err(error) => crate::global_skills::local_skill(db, id)?.ok_or(error)?,
+    };
+    let Some(conflict_id) = conflict_id else {
+        if resource["kind"] == "session" {
+            let shared = db::rows(db,
+                "SELECT r.value FROM resources r WHERE r.id=?1 AND r.project=?2 AND EXISTS (
+                    SELECT 1 FROM conflicts WHERE project=r.project AND json_extract(value,'$.resourceId')=r.id)",
+                &[&id, &resource["projectId"].as_str()],
+            )?.into_iter().next();
+            if let Some(shared) = shared {
+                return Ok(InspectionSource {
+                    resource: shared,
+                    stored: true,
+                });
+            }
+        }
+        return Ok(InspectionSource {
+            resource,
+            stored: false,
+        });
+    };
+    let project_id = resource["projectId"].as_str().ok_or("Missing project")?;
+    let conflict = db::rows(
+        db,
+        "SELECT value FROM conflicts WHERE id=? AND project=?",
+        &[&conflict_id, &project_id],
+    )?
+    .into_iter()
+    .next()
+    .ok_or(CONFLICT_PREVIEW_MISSING)?;
+    let candidate = &conflict["candidate"];
+    if conflict["resourceId"] != id
+        || candidate["resourceId"] != id
+        || candidate["projectId"] != project_id
+    {
+        return Err("Conflict belongs to another resource".into());
+    }
+    Ok(InspectionSource {
+        resource: candidate.clone(),
+        stored: true,
+    })
+}
+
+pub(crate) struct Conversation {
+    pub(crate) turns: Vec<crate::session_presentation::Message>,
+    transcript_prefix: Option<Arc<[u8]>>,
+    pub(crate) session_snapshot: SessionSnapshotSelection,
+}
+
+type Conversations = Vec<(db::CacheScope, String, Option<String>, Arc<Conversation>)>;
+static CONVERSATIONS: LazyLock<Mutex<Conversations>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+pub(crate) fn conversation_key(resource: &Value, live: bool) -> String {
+    db::digest(
+        json!([
+            resource["projectId"],
+            resource["resourceId"],
+            resource["source"],
+            resource["files"],
+            live,
+        ])
+        .to_string()
+        .as_bytes(),
+    )
+}
+
+pub(crate) fn cached_conversation(
+    scope: &db::CacheScope,
+    snapshot: &str,
+    conflict: Option<&str>,
+) -> Result<Option<Arc<Conversation>>> {
+    Ok(CONVERSATIONS
+        .lock()
+        .map_err(|_| "Conversation cache unavailable")?
+        .iter()
+        .find(|(s, hash, c, _)| s == scope && hash == snapshot && c.as_deref() == conflict)
+        .map(|(_, _, _, value)| Arc::clone(value)))
+}
+
+pub(crate) fn cached_transcript_prefix(
+    scope: &db::CacheScope,
+    resource: &Value,
+    conflict: Option<&str>,
+) -> Result<Option<Arc<[u8]>>> {
+    Ok(
+        cached_conversation(scope, &conversation_key(resource, false), conflict)?
+            .and_then(|value| value.transcript_prefix.clone()),
+    )
+}
+
+pub(crate) fn conversation_turns(
+    snapshot: &crate::history::SessionRead,
+    scope: db::CacheScope,
+    conflict: Option<String>,
+) -> Result<Arc<Conversation>> {
+    let key = conversation_key(&snapshot.resource, snapshot.is_live());
+    if let Some(value) = cached_conversation(&scope, &key, conflict.as_deref())? {
+        return Ok(value);
+    }
+    let records = if snapshot.is_live() {
+        snapshot.records()?
+    } else {
+        crate::history::resource_records_with(&snapshot.resource, &scope.blob_reader())?.into()
+    };
+    let messages = crate::session_translation::messages(&records);
+    let prefix = (!snapshot.is_live() && can_cache_prefix(&snapshot.resource, &records))
+        .then(|| message_prefix(&messages));
+    let value = Arc::new(Conversation {
+        turns: crate::session_presentation::readable_turns(messages),
+        transcript_prefix: prefix,
+        session_snapshot: SessionSnapshotSelection::hashed(
+            conflict.clone(),
+            session_snapshot_hash(&snapshot.resource),
+        ),
+    });
+    let mut cache = CONVERSATIONS
+        .lock()
+        .map_err(|_| "Conversation cache unavailable")?;
+    if cache.len() >= 6 {
+        cache.remove(0);
+    }
+    cache.push((scope, key, conflict, Arc::clone(&value)));
+    Ok(value)
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSnapshotSelection {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) conflict_id: Option<String>,
+    #[serde(flatten)]
+    version: SessionSnapshotVersion,
+}
+
+impl SessionSnapshotSelection {
+    pub(crate) fn hashed(conflict_id: Option<String>, snapshot_hash: String) -> Self {
+        Self {
+            conflict_id,
+            version: SessionSnapshotVersion::Hash { snapshot_hash },
+        }
+    }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+enum SessionSnapshotVersion {
+    Hash { snapshot_hash: String },
+    Reviewed { reviewed: Value },
+}
+
+pub(crate) const SESSION_SNAPSHOT_CHANGED: &str = "session_snapshot_changed";
+
+pub(crate) fn session_snapshot_hash(session: &Value) -> String {
+    let mut files = session["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|file| (file["path"].as_str(), file["hash"].as_str()))
+        .collect::<Vec<_>>();
+    files.sort_by_key(|file| file.0);
+    let snapshot = json!([
+        session["projectId"],
+        session["resourceId"],
+        session["source"],
+        files
+    ]);
+    db::digest(snapshot.to_string().as_bytes())
+}
+
+pub(crate) fn validated_session_snapshot(
+    db: &rusqlite::Connection,
+    id: &str,
+    snapshot: &SessionSnapshotSelection,
+) -> Result<crate::history::SessionRead> {
+    let source = inspection_source(db, id, snapshot.conflict_id.as_deref()).map_err(|error| {
+        if error == CONFLICT_PREVIEW_MISSING {
+            SESSION_SNAPSHOT_CHANGED.into()
+        } else {
+            error
+        }
+    })?;
+    let expected = match &snapshot.version {
+        SessionSnapshotVersion::Hash { snapshot_hash } => snapshot_hash.clone(),
+        SessionSnapshotVersion::Reviewed { reviewed } => {
+            if !source.stored || source.resource["deleted"] == true {
+                return Err(SESSION_SNAPSHOT_CHANGED.into());
+            }
+            session_snapshot_hash(reviewed)
+        }
+    };
+    let resource = source.read(db)?;
+    if resource.resource["kind"] != "session" {
+        return Err("Choose a session version".into());
+    }
+    if session_snapshot_hash(&resource.resource) != expected {
+        return Err(SESSION_SNAPSHOT_CHANGED.into());
+    }
+    Ok(resource)
 }
 
 #[cfg(test)]

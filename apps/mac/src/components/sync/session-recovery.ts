@@ -44,7 +44,7 @@ export function recoveryEpisodes(
     if (
       !current ||
       current.kind !== "session" ||
-      current.deleted !== true ||
+      !Object.is(current.deleted, true) ||
       current.owner !== state.user ||
       !current.owner ||
       !current.projectId ||
@@ -74,7 +74,7 @@ export function recoveryEpisodes(
       incoming.owner !== current.owner ||
       incoming.updatedBy !== conflict.author ||
       incoming.kind !== "session" ||
-      incoming.deleted !== false ||
+      !Object.is(incoming.deleted, false) ||
       !incoming.files?.length ||
       incoming.projectId !== current.projectId ||
       incoming.resourceId !== current.resourceId ||

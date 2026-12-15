@@ -64,7 +64,7 @@ def baseline_source(commit, owned_path):
             git("worktree", "remove", "--force", str(worktree))
 
 def build(cargo, source, test):
-    if not (source / "node_modules/@portable/protocol/fixtures/env-signature.json").is_file():
+    if not (source / "node_modules/@portable/protocol/package.json").is_file():
         command(["npm", "ci", "--prefer-offline"], cwd=source)
     args = [cargo, "test" if test else "build", "--locked", "--message-format=json"]
     if test:

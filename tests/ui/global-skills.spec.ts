@@ -1,5 +1,11 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
+import { expectPreviewOf, previewCard } from "./fixtures/preview-card.js";
+import {
+  addSkillsButton as trigger,
+  addSkillsCheckbox as pick,
+  addSkillsPopover as popover,
+} from "./fixtures/skills-index.js";
 
 async function fixture(page: Page, mode = "normal") {
   await page.addInitScript((mode) => {
@@ -74,6 +80,45 @@ async function fixture(page: Page, mode = "normal") {
       ...skill,
       path: `/Users/test/.${skill.sources[0]}/skills/${skill.name}`,
     }));
+    // Global skills from the other assistants' folders and the folder they share.
+    const otherAssistants = [
+      {
+        id: "opencode",
+        name: "incident-summary",
+        sources: ["opencode"],
+        path: "/Users/test/.config/opencode/skills/incident-summary",
+        markdown:
+          "---\nname: Incident summary\ndescription: Summarize an incident for the team.\n---\n# Incident",
+        fileCount: 2,
+      },
+      {
+        id: "pi",
+        name: "migration-writer",
+        sources: ["pi"],
+        path: "/Users/test/.pi/agent/skills/migration-writer",
+        markdown:
+          "---\nname: Migration writer\ndescription: Write a reversible migration.\n---\n# Migration",
+        fileCount: 1,
+      },
+      {
+        id: "antigravity",
+        name: "onboarding-check",
+        sources: ["antigravity"],
+        path: "/Users/test/.gemini/config/skills/onboarding-check",
+        markdown:
+          "---\nname: Onboarding check\ndescription: Walk through first-run setup.\n---\n# Onboarding",
+        fileCount: 1,
+      },
+      {
+        id: "agents",
+        name: "team-update",
+        sources: ["codex", "opencode", "pi"],
+        path: "/Users/test/.agents/skills/team-update",
+        markdown:
+          "---\nname: Team update\ndescription: Draft a short update for the team.\n---\n# Update",
+        fileCount: 4,
+      },
+    ].map((skill) => ({ exists: false, error: null, ...skill }));
     Object.assign(window, {
       invokeCalls: calls,
       isTauri: true,
@@ -97,8 +142,12 @@ async function fixture(page: Page, mode = "normal") {
                   id: "one",
                   name: "Orka",
                   path: mode === "disconnected" ? null : "/test/orka",
-                  role: "owner",
-                  governed: mode === "governed" || mode === "approval",
+                  role: mode === "consumer" ? "member" : "owner",
+                  governed: ["governed", "approval", "consumer"].includes(mode),
+                  ...(mode === "consumer" && {
+                    knowledgeRoles: true,
+                    knowledgeRole: "consumer",
+                  }),
                   ...(mode === "repositories"
                     ? {
                         sources: [
@@ -236,7 +285,7 @@ async function fixture(page: Page, mode = "normal") {
               skills:
                 mode === "empty"
                   ? []
-                  : skills
+                  : [...skills, ...otherAssistants]
                       .filter(
                         (skill) =>
                           !(
@@ -276,7 +325,16 @@ async function fixture(page: Page, mode = "normal") {
             usageCount += 1;
             const usage = {
               counts: mode.startsWith("usage-")
-                ? { "extra-0": 15, claude: 12, codex: 8 }
+                ? {
+                    "extra-0": 15,
+                    "extra-1": 0,
+                    claude: 12,
+                    codex: 8,
+                    agents: 2,
+                    opencode: 0,
+                    pi: 5,
+                    antigravity: 0,
+                  }
                 : {},
               partial: false,
             };
@@ -348,7 +406,12 @@ async function fixture(page: Page, mode = "normal") {
                       error:
                         "A skill with this folder name is already in the project. Existing files were preserved.",
                     }
-                  : { skillId, result: { status: "queued" } },
+                  : {
+                      skillId,
+                      result: {
+                        status: mode === "consumer" ? "local" : "queued",
+                      },
+                    },
             );
             added ||= results.some(
               (result) => result.skillId === "codex" && result.result,
@@ -385,15 +448,6 @@ async function fixture(page: Page, mode = "normal") {
   await page.getByRole("button", { name: /^Skills/ }).click();
 }
 
-const trigger = (page: Page) =>
-  page.getByRole("button", { name: /^Add (global )?skills$/i });
-const popover = (page: Page) =>
-  page.getByRole("dialog", { name: "Add global skills", exact: true });
-const pick = (page: Page, name: string) =>
-  popover(page).getByRole("checkbox", {
-    name: `Select skill: ${name}`,
-    exact: true,
-  });
 const rows = (page: Page) => page.locator(".index-table tbody tr");
 const calls = (page: Page, name: string) =>
   page.evaluate(
@@ -401,6 +455,23 @@ const calls = (page: Page, name: string) =>
       (window as any).invokeCalls.filter((call: any) => call.name === name),
     name,
   );
+
+test("a consumer's added skill stays on this Mac and says why", async ({
+  page,
+}) => {
+  await fixture(page, "consumer");
+  await trigger(page).click();
+  await pick(page, "Code review").check();
+  await popover(page)
+    .getByRole("button", { name: "Add 1 skill", exact: true })
+    .click();
+  await expect(
+    page.getByText(
+      "Code review added on this Mac. Consumers can’t share skills.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+});
 
 for (const viewport of [
   { width: 1160, height: 800 },
@@ -417,7 +488,7 @@ for (const viewport of [
     await expect(pick(page, "Writing guide")).toBeVisible();
     await expect(pick(page, "existing")).toHaveCount(0);
     await expect(pick(page, "unsafe")).toHaveCount(0);
-    await expect(dialog.getByText("22 global skills")).toBeVisible();
+    await expect(dialog.getByText("26 global skills")).toBeVisible();
     const add = dialog.getByRole("button", { name: "Add skills", exact: true });
     await expect(add).toBeDisabled();
     await pick(page, "Code review").check();
@@ -425,8 +496,7 @@ for (const viewport of [
       dialog.getByRole("button", { name: "Add 1 skill", exact: true }),
     ).toBeEnabled();
     await pick(page, "Code review").focus();
-    const peek = dialog.getByRole("tooltip");
-    await expect(peek).toBeVisible();
+    const peek = await expectPreviewOf(page, pick(page, "Code review"), null);
     expect((await peek.boundingBox())!.x).toBeGreaterThanOrEqual(0);
     const box = (await dialog.boundingBox())!;
     expect(box.width).toBe(380);
@@ -435,6 +505,78 @@ for (const viewport of [
     await page.screenshot({
       path: `artifacts/add-skills-${viewport.width}.png`,
     });
+  });
+}
+
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 900, height: 640 },
+]) {
+  test(`skills from other assistants name them and are added the same way at ${viewport.width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await fixture(page);
+    await trigger(page).click();
+    const dialog = popover(page);
+    const search = dialog.getByRole("searchbox", {
+      name: "Search global skills",
+    });
+    const row = (name: string) =>
+      dialog.locator(".add-skills-row", { hasText: name });
+    const shared = "Codex, OpenCode, and Pi";
+    for (const [name, assistants, logos] of [
+      ["Code review", "Codex", 1],
+      ["Incident summary", "OpenCode", 0],
+      ["Migration writer", "Pi", 0],
+      ["Onboarding check", "Antigravity", 0],
+      ["Team update", shared, 1],
+    ] as const) {
+      const marks = row(name).getByRole("img", {
+        name: assistants,
+        exact: true,
+      });
+      await expect(marks).toHaveCount(1);
+      await expect(marks.locator("img")).toHaveCount(logos);
+      await expect(marks.locator("svg")).toHaveCount(
+        assistants === "Codex" ? 0 : 1,
+      );
+    }
+    const peek = previewCard(page);
+    await pick(page, "Code review").focus();
+    await expectPreviewOf(page, pick(page, "Code review"), null);
+    await expect(peek).toContainText("/Users/test/.codex/skills/review");
+    await expect(peek.getByText("Codex", { exact: true })).toHaveCount(0);
+    await search.fill("update");
+    await pick(page, "Team update").focus();
+    await expectPreviewOf(page, pick(page, "Team update"), null);
+    await expect(peek).toContainText("/Users/test/.agents/skills/team-update");
+    await expect(peek.getByText(shared, { exact: true })).toBeVisible();
+    await expect(pick(page, "Team update")).toHaveAccessibleDescription(
+      new RegExp(`^Team update ${shared} Draft (?!.*OpenCode)`),
+    );
+    const peekBox = (await peek.boundingBox())!;
+    expect(peekBox.x).toBeGreaterThanOrEqual(0);
+    expect(peekBox.y + peekBox.height).toBeLessThanOrEqual(viewport.height);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.screenshot({
+      path: `artifacts/add-skills-assistants-${viewport.width}.png`,
+    });
+    await search.fill("incident");
+    await pick(page, "Incident summary").focus();
+    await expect(peek.getByText("OpenCode", { exact: true })).toBeVisible();
+    await pick(page, "Incident summary").check();
+    await search.fill("");
+    await pick(page, "Team update").check();
+    await dialog
+      .getByRole("button", { name: "Add 2 skills", exact: true })
+      .click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("2 skills added to Orka")).toBeVisible();
+    expect((await calls(page, "add_global_skills"))[0].args.skillIds).toEqual([
+      "opencode",
+      "agents",
+    ]);
   });
 }
 
@@ -459,7 +601,7 @@ test("search matches names and reveals skills that cannot be added", async ({
   await expect(pick(page, "unsafe")).toBeDisabled();
   await expect(dialog.getByText("Can’t be added")).toBeVisible();
   await search.fill("guide");
-  await expect(dialog.getByText("1 of 22 match")).toBeVisible();
+  await expect(dialog.getByText("1 of 26 match")).toBeVisible();
 });
 
 test("the picker ranks cached usage first and applies a fresh ranking", async ({
@@ -477,9 +619,9 @@ test("the picker ranks cached usage first and applies a fresh ranking", async ({
   await expect(names.nth(0)).toHaveText("Extra skill 0");
   await expect(names.nth(1)).toHaveText("Writing guide");
   await pick(page, "Writing guide").focus();
-  await expect(dialog.getByRole("tooltip")).toContainText(
-    "Detected in 12 chats",
-  );
+  await expect(
+    await expectPreviewOf(page, pick(page, "Writing guide"), null),
+  ).toContainText("Detected in 12 chats");
 });
 
 test("the picker waits for keyboard focus to leave the list before reordering", async ({
@@ -548,6 +690,47 @@ test("clearing a no-match search shows rankings that arrived during hover", asyn
   await expect(names.first()).toHaveText("Extra skill 0");
 });
 
+test("chat counts show for skills that Codex or Claude load and for any skill a chat used", async ({
+  page,
+}) => {
+  await fixture(page, "usage-ready");
+  await trigger(page).click();
+  const dialog = popover(page);
+  const names = dialog.locator(".add-skills-name");
+  await expect(names.first()).toHaveText("Extra skill 0");
+  const order = await names.allTextContents();
+  expect(order.slice(0, 5)).toEqual([
+    "Extra skill 0",
+    "Writing guide",
+    "Code review",
+    "Migration writer",
+    "Team update",
+  ]);
+  expect(order.slice(-2)).toEqual(["Incident summary", "Onboarding check"]);
+  const search = dialog.getByRole("searchbox", {
+    name: "Search global skills",
+  });
+  const peek = previewCard(page);
+  for (const [name, usage] of [
+    ["Migration writer", "Detected in 5 chats"],
+    ["Team update", "Detected in 2 chats"],
+    ["Extra skill 1", "Detected in 0 chats"],
+  ]) {
+    await search.fill(name);
+    await pick(page, name).focus();
+    await expect(peek).toContainText(usage);
+  }
+  for (const [name, description] of [
+    ["Incident summary", "Summarize an incident"],
+    ["Onboarding check", "Walk through first-run setup."],
+  ]) {
+    await search.fill(name);
+    await pick(page, name).focus();
+    await expect(peek).toContainText(description);
+    await expect(peek).not.toContainText("Detected in");
+  }
+});
+
 test("hover and focus open a skill's details beside the popover", async ({
   page,
 }) => {
@@ -555,7 +738,7 @@ test("hover and focus open a skill's details beside the popover", async ({
   await trigger(page).click();
   const dialog = popover(page);
   await dialog.locator(".add-skills-row", { hasText: "Code review" }).hover();
-  const peek = dialog.getByRole("tooltip");
+  const peek = await expectPreviewOf(page, pick(page, "Code review"), null);
   await expect(peek).toContainText("Code review");
   await expect(peek).toContainText(
     "Review changes with supporting scripts and references.",
@@ -662,7 +845,7 @@ test("a skill's description opens on hover and marks global imports", async ({
   await fixture(page, "local");
   const row = rows(page).first();
   await row.hover();
-  const peek = row.getByRole("tooltip");
+  const peek = await expectPreviewOf(page, row.locator(".index-table-open"));
   await expect(peek).toContainText("From your global skills");
 });
 
@@ -727,7 +910,7 @@ test("without a folder the popover offers to connect one; an empty scan says so"
     popover(page).getByRole("heading", { name: "Nothing to add" }),
   ).toBeVisible();
   await expect(
-    popover(page).getByText("No global skills found in Codex or Claude."),
+    popover(page).getByText("No global skills found on this Mac."),
   ).toBeVisible();
 });
 
@@ -790,10 +973,13 @@ test("adding locks the popover until the one request finishes", async ({
     .poll(async () =>
       (await calls(page, "record_desktop_usage")).flatMap(
         ({ args }: { args: { events: string[] } }) =>
-          args.events.filter((event) => event.startsWith("feature:")),
+          args.events.filter(
+            (event) =>
+              event === "skill_imported" || event.startsWith("feature:"),
+          ),
       ),
     )
-    .toEqual(["feature:skill_imported"]);
+    .toEqual(["skill_imported"]);
   await plans.click();
   await expect(
     page.getByRole("heading", { name: "Plans", exact: true }),

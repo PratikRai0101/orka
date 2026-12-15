@@ -76,28 +76,6 @@ function RepositoryOptions({ options }: { options: RepositoryOptionData[] }) {
   );
 }
 
-export function RepositoryFilter({
-  repositories,
-  value,
-  onChange,
-}: {
-  repositories: Repository[];
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <RepositorySelect
-      className="workspace-repository-filter"
-      label="Filter by repository"
-      repositories={repositories}
-      includeAll
-      value={value}
-      placeholder="All repositories"
-      onChange={onChange}
-    />
-  );
-}
-
 export function RepositorySelect({
   repositories,
   labelSources = repositories,

@@ -30,17 +30,9 @@ secret detection or control over arbitrary copies made outside Orka.
 
 ## Orka Cloud product analytics
 
-The [product event catalogue](../apps/mac/src-tauri/src/product-events.txt) lists the fixed names and dimensions available on a compatible managed service. Orka records foreground screens after a 750 ms dwell, explicit feature outcomes, and a daily sync registration. Examples include the section of Settings visited, a confirmed change from 15 minutes to 5 minutes, the category of sharing enabled, and a connector tool completing. Searches use result-count buckets. Repeated connector calls coalesce by tool and outcome. Events omit resource IDs, names, paths, query text, tool arguments and results, credentials, and ENV data.
+The [product event catalogue](../apps/mac/src-tauri/src/product-events.txt) lists the fixed names and dimensions available on a compatible managed service. Orka records foreground screens after a 750 ms dwell, explicit feature outcomes, and a daily sync registration. Examples include the section of Settings visited, a confirmed change from 15 minutes to 5 minutes, the category of sharing enabled, and a connector tool completing. Searches use result-count buckets. Repeated connector calls coalesce by tool and outcome. Events omit resource IDs, names, paths, query text, tool arguments and results, and credentials.
 
 Signed-in events share a stable HMAC of the account ID across desktop, dashboard and API. The managed API may update the PostHog person profile with the account's GoTrue-confirmed email. Anonymous authentication lifecycle events use independent random IDs, disable person profiles and omit email. Update or recovery outcomes require a matching local account scope and a compatible app to reopen within one day. Managed capture is best effort and bounded by account and service budgets. Self-hosted servers keep capture disabled.
-
-## Environment-variable sets
-
-ENV sharing is a separate manual workflow. Enabling the category does not scan dotenv files or publish anything automatically. A user imports or pastes values, reviews keys and recipients, and explicitly publishes an encrypted set. Devices exchange approval codes through a trusted channel before receiving decryption access.
-
-The server receives ciphertext and access metadata. Native encryption uses age, signed manifests, and device-specific keys. Access metadata is visible to the service. Removing access cannot erase values or keys a recipient previously obtained. This describes the implementation; it is not a claim of an independent cryptographic audit.
-
-Pulling a set creates a temporary draft. Applying values is a separate operation with a preview, restricted to an untracked, ignored dotenv file inside the connected project. ENV data is excluded from ordinary resource exports and background sync.
 
 ## Trust boundaries
 
@@ -54,7 +46,7 @@ Pulling a set creates a temporary draft. Applying values is a separate operation
 
 ## Development and reporting
 
-Tests must use generated identities and synthetic conversations. Do not copy native home directories, Keychain exports, real ENV values, live databases, or production backups into fixtures. Use the isolated test harnesses described in [CONTRIBUTING.md](../CONTRIBUTING.md).
+Tests must use generated identities and synthetic conversations. Do not copy native home directories, Keychain exports, real dotenv values, live databases, or production backups into fixtures. Use the isolated test homes the existing fixtures create.
 
 See [SECURITY.md](../SECURITY.md) for private reporting and credential-exposure handling.
 

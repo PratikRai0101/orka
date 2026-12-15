@@ -1,0 +1,282 @@
+{
+  "account": "4e7d2c1b-0a9f-4e8d-b7c6-a5f4e3d2c1b0",
+  "cases": [
+    {
+      "approvalPayloadHash": "4eafb8c6be99d6de1167a7d1408f5edae420661239f9787205e80ea8017ba979",
+      "change": "{\"baseRevision\":0,\"deviceId\":\"9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d\",\"id\":\"602a43e7-710d-5e9d-9bcd-87aea1d047a0\",\"projectId\":\"6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f\",\"resource\":{\"contextSources\":[],\"deleted\":false,\"files\":[{\"executable\":false,\"hash\":\"e04809716ff2bd85e3c5aebff41d8fed9d6ab30d811f29474fa3eb84d74ba12f\",\"path\":\"content.md\",\"size\":28}],\"kind\":\"memory\",\"logicalPath\":\"knowledge/d44d4f20-13e9-56ed-922b-9b28f7a08bf9.md\",\"memory\":{\"provider\":\"claude\",\"scope\":\"\",\"supersedes\":[],\"topic\":\"deploys.md\"},\"resourceId\":\"d44d4f20-13e9-56ed-922b-9b28f7a08bf9\",\"source\":\"shared\",\"sourceId\":\"a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d\",\"title\":\"deploys.md\"},\"version\":2}",
+      "changeId": "602a43e7-710d-5e9d-9bcd-87aea1d047a0",
+      "contents": {
+        "content.md": "Deploys go out on Tuesdays.\n"
+      },
+      "existingRevision": null,
+      "exposedSources": [],
+      "local": {
+        "contextSources": [],
+        "deleted": false,
+        "files": [
+          {
+            "executable": false,
+            "hash": "e04809716ff2bd85e3c5aebff41d8fed9d6ab30d811f29474fa3eb84d74ba12f",
+            "path": "content.md",
+            "size": 28
+          }
+        ],
+        "kind": "memory",
+        "logicalPath": "claude/deploys.md",
+        "resourceId": "3fae4183-3c71-5d9c-90a1-3318fffc15e0",
+        "source": "claude",
+        "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "title": "deploys.md"
+      },
+      "payloadHash": "2bec261f8c592a00405cbcf119f9ca95774f5deddd21dddf69263c512421a6e6",
+      "resource": {
+        "contextSources": [],
+        "deleted": false,
+        "files": [
+          {
+            "executable": false,
+            "hash": "e04809716ff2bd85e3c5aebff41d8fed9d6ab30d811f29474fa3eb84d74ba12f",
+            "path": "content.md",
+            "size": 28
+          }
+        ],
+        "kind": "memory",
+        "logicalPath": "knowledge/d44d4f20-13e9-56ed-922b-9b28f7a08bf9.md",
+        "memory": {
+          "provider": "claude",
+          "scope": "",
+          "supersedes": [],
+          "topic": "deploys.md"
+        },
+        "resourceId": "d44d4f20-13e9-56ed-922b-9b28f7a08bf9",
+        "source": "shared",
+        "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "title": "deploys.md"
+      }
+    },
+    {
+      "approvalPayloadHash": "5e9c20ce8b8efae1a060b895c2529454be6119cd98e530b6a6619c65369c8574",
+      "change": "{\"baseRevision\":2,\"deviceId\":\"9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d\",\"id\":\"a88910dd-80eb-5f3d-8617-1b57f7f5587c\",\"projectId\":\"6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f\",\"resource\":{\"contextSources\":[],\"deleted\":false,\"files\":[{\"executable\":false,\"hash\":\"3b313c14676fdf511214ae250186f171bd9ad75d7d67f45ffed54f093f12fcd2\",\"path\":\"content.md\",\"size\":64}],\"kind\":\"memory\",\"logicalPath\":\"instructions/AGENTS.md\",\"resourceId\":\"d9354a28-dfdd-5323-b5cc-78ebf4b25c8c\",\"source\":\"shared\",\"sourceId\":\"a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d\",\"title\":\"AGENTS.md\"},\"version\":2}",
+      "changeId": "a88910dd-80eb-5f3d-8617-1b57f7f5587c",
+      "contents": {
+        "content.md": "# Agents\n\nRun `cargo test` before you push.\nKeep commits small.\n"
+      },
+      "existingRevision": 2,
+      "exposedSources": [],
+      "local": {
+        "contextSources": [],
+        "deleted": false,
+        "files": [
+          {
+            "executable": false,
+            "hash": "3b313c14676fdf511214ae250186f171bd9ad75d7d67f45ffed54f093f12fcd2",
+            "path": "content.md",
+            "size": 64
+          }
+        ],
+        "kind": "memory",
+        "logicalPath": "instructions/AGENTS.md",
+        "resourceId": "d9354a28-dfdd-5323-b5cc-78ebf4b25c8c",
+        "source": "shared",
+        "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "title": "AGENTS.md"
+      },
+      "payloadHash": "5ce7aa61152f0fb700b050bf7e3256052fa37503937a4c41f53e8d3356bfa710",
+      "resource": {
+        "contextSources": [],
+        "deleted": false,
+        "files": [
+          {
+            "executable": false,
+            "hash": "3b313c14676fdf511214ae250186f171bd9ad75d7d67f45ffed54f093f12fcd2",
+            "path": "content.md",
+            "size": 64
+          }
+        ],
+        "kind": "memory",
+        "logicalPath": "instructions/AGENTS.md",
+        "resourceId": "d9354a28-dfdd-5323-b5cc-78ebf4b25c8c",
+        "source": "shared",
+        "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "title": "AGENTS.md"
+      }
+    },
+    {
+      "approvalPayloadHash": "4489bd918d47802f75a30599d66721b09fcf5be0494090a17476b081146a595c",
+      "change": "{\"baseRevision\":0,\"deviceId\":\"9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d\",\"id\":\"ef09d5c8-daa7-55f9-a1d6-5a278910d410\",\"projectId\":\"6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f\",\"resource\":{\"contextSources\":[],\"deleted\":false,\"files\":[{\"executable\":false,\"hash\":\"3d5f4b658ed039c88a3ff61fc9fb9f014c88011e62e64cd507998ccbabf088a4\",\"path\":\"SKILL.md\",\"size\":71},{\"executable\":true,\"hash\":\"306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb\",\"path\":\"scripts/check.sh\",\"size\":17}],\"kind\":\"skill\",\"logicalPath\":\"review\",\"resourceId\":\"da2c66b1-058f-50d2-9d43-be7612776533\",\"source\":\"shared\",\"sourceId\":\"a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d\",\"title\":\"review\"},\"version\":2}",
+      "changeId": "ef09d5c8-daa7-55f9-a1d6-5a278910d410",
+      "contents": {
+        "SKILL.md": "---\nname: review\ndescription: Review a change\n---\nRead the diff first.\n",
+        "scripts/check.sh": "#!/bin/sh\nexit 0\n"
+      },
+      "existingRevision": null,
+      "exposedSources": [],
+      "local": {
+        "contextSources": [],
+        "deleted": false,
+        "files": [
+          {
+            "executable": false,
+            "hash": "3d5f4b658ed039c88a3ff61fc9fb9f014c88011e62e64cd507998ccbabf088a4",
+            "path": "SKILL.md",
+            "size": 71
+          },
+          {
+            "executable": true,
+            "hash": "306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb",
+            "path": "scripts/check.sh",
+            "size": 17
+          }
+        ],
+        "kind": "skill",
+        "logicalPath": "review",
+        "resourceId": "da2c66b1-058f-50d2-9d43-be7612776533",
+        "source": "shared",
+        "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "title": "review"
+      },
+      "payloadHash": "342d02f8ffce3f655817d78beb0522a5a9d5ea622690915fbb107530f4183fed",
+      "resource": {
+        "contextSources": [],
+        "deleted": false,
+        "files": [
+          {
+            "executable": false,
+            "hash": "3d5f4b658ed039c88a3ff61fc9fb9f014c88011e62e64cd507998ccbabf088a4",
+            "path": "SKILL.md",
+            "size": 71
+          },
+          {
+            "executable": true,
+            "hash": "306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb",
+            "path": "scripts/check.sh",
+            "size": 17
+          }
+        ],
+        "kind": "skill",
+        "logicalPath": "review",
+        "resourceId": "da2c66b1-058f-50d2-9d43-be7612776533",
+        "source": "shared",
+        "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "title": "review"
+      }
+    },
+    {
+      "approvalPayloadHash": "76cff48c95b1e3348e1216c7816eeaaa5571c6acf9306a96cc13fb8a4cc14031",
+      "change": "{\"baseRevision\":0,\"deviceId\":\"9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d\",\"id\":\"365d12b5-c91e-53aa-b157-02c8744dfa41\",\"projectId\":\"6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f\",\"resource\":{\"contextSources\":[],\"deleted\":false,\"files\":[{\"executable\":false,\"hash\":\"3c58255b55dc4e29cae521f8f345128c0eabf630a092f92a39951186bc58f4ef\",\"path\":\"content.md\",\"size\":47}],\"kind\":\"plan\",\"logicalPath\":\"codex/files/ship.md\",\"resourceId\":\"30cd65e9-f011-560f-887d-4daa0b37c063\",\"source\":\"codex\",\"sourceId\":\"a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d\",\"title\":\"Ship it\"},\"version\":2}",
+      "changeId": "365d12b5-c91e-53aa-b157-02c8744dfa41",
+      "contents": {
+        "content.md": "# Ship it\n\n1. Tag the release.\n2. Announce it.\n"
+      },
+      "existingRevision": null,
+      "exposedSources": [],
+      "local": {
+        "contextSources": [],
+        "deleted": false,
+        "files": [
+          {
+            "executable": false,
+            "hash": "3c58255b55dc4e29cae521f8f345128c0eabf630a092f92a39951186bc58f4ef",
+            "path": "content.md",
+            "size": 47
+          }
+        ],
+        "kind": "plan",
+        "logicalPath": "codex/files/ship.md",
+        "resourceId": "30cd65e9-f011-560f-887d-4daa0b37c063",
+        "source": "codex",
+        "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "title": "Ship it"
+      },
+      "payloadHash": "023398745c2adf61084a8e79ccd95635364e09783302fe563f42ef9c969ead31",
+      "resource": {
+        "contextSources": [],
+        "deleted": false,
+        "files": [
+          {
+            "executable": false,
+            "hash": "3c58255b55dc4e29cae521f8f345128c0eabf630a092f92a39951186bc58f4ef",
+            "path": "content.md",
+            "size": 47
+          }
+        ],
+        "kind": "plan",
+        "logicalPath": "codex/files/ship.md",
+        "resourceId": "30cd65e9-f011-560f-887d-4daa0b37c063",
+        "source": "codex",
+        "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "title": "Ship it"
+      }
+    },
+    {
+      "approvalPayloadHash": "73f89b15b7c22acc95b8fcdfb5b0bf765a7752f4570c95691ad624e98e609eff",
+      "change": "{\"baseRevision\":0,\"deviceId\":\"9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d\",\"id\":\"d757d45a-f823-5fc7-945e-d94dd6692f31\",\"projectId\":\"6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f\",\"resource\":{\"contextSources\":[\"1a000000-0000-4000-8000-000000000001\",\"2b000000-0000-4000-8000-000000000001\",\"2b000000-0000-4000-8000-000000000002\",\"3c000000-0000-4000-8000-000000000001\",\"4d000000-0000-4000-8000-000000000001\"],\"deleted\":false,\"files\":[{\"executable\":false,\"hash\":\"1494ac343fe1b2fd50d5fdf7e0d680711648883bee3e3b445bf196ea3ed09a7c\",\"path\":\"content.md\",\"size\":53}],\"kind\":\"plan\",\"logicalPath\":\"claude/files/next.md\",\"resourceId\":\"57c51e1d-7c7b-55e0-8b79-ff260b67fd0f\",\"source\":\"claude\",\"sourceId\":\"a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d\",\"title\":\"Next\"},\"version\":2}",
+      "changeId": "d757d45a-f823-5fc7-945e-d94dd6692f31",
+      "contents": {
+        "content.md": "# Next\n\nUse the package manager the team settled on.\n"
+      },
+      "existingRevision": null,
+      "exposedSources": [
+        "1a000000-0000-4000-8000-000000000001",
+        "2b000000-0000-4000-8000-000000000001",
+        "2b000000-0000-4000-8000-000000000002",
+        "3c000000-0000-4000-8000-000000000001",
+        "4d000000-0000-4000-8000-000000000001"
+      ],
+      "local": {
+        "contextSources": [
+          "1a000000-0000-4000-8000-000000000001",
+          "2b000000-0000-4000-8000-000000000001",
+          "2b000000-0000-4000-8000-000000000002",
+          "3c000000-0000-4000-8000-000000000001",
+          "4d000000-0000-4000-8000-000000000001"
+        ],
+        "deleted": false,
+        "files": [
+          {
+            "executable": false,
+            "hash": "1494ac343fe1b2fd50d5fdf7e0d680711648883bee3e3b445bf196ea3ed09a7c",
+            "path": "content.md",
+            "size": 53
+          }
+        ],
+        "kind": "plan",
+        "logicalPath": "claude/files/next.md",
+        "resourceId": "57c51e1d-7c7b-55e0-8b79-ff260b67fd0f",
+        "source": "claude",
+        "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "title": "Next"
+      },
+      "payloadHash": "2e4b7f447dcf7e64ea1a40fd6f3a453b21ed7082cab4f02d96437e10f4827d71",
+      "resource": {
+        "contextSources": [
+          "1a000000-0000-4000-8000-000000000001",
+          "2b000000-0000-4000-8000-000000000001",
+          "2b000000-0000-4000-8000-000000000002",
+          "3c000000-0000-4000-8000-000000000001",
+          "4d000000-0000-4000-8000-000000000001"
+        ],
+        "deleted": false,
+        "files": [
+          {
+            "executable": false,
+            "hash": "1494ac343fe1b2fd50d5fdf7e0d680711648883bee3e3b445bf196ea3ed09a7c",
+            "path": "content.md",
+            "size": 53
+          }
+        ],
+        "kind": "plan",
+        "logicalPath": "claude/files/next.md",
+        "resourceId": "57c51e1d-7c7b-55e0-8b79-ff260b67fd0f",
+        "source": "claude",
+        "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "title": "Next"
+      }
+    }
+  ],
+  "device": "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+  "generatedFrom": "Copies of the desktop app's indexer::collect (catalog-only) and indexer::scanned_sources, sources::resource_id, context_sharing::publication_resource, the change in selective_sharing::preview_from_local_with_progress and db::payload_hash at 40be9eb. exposedSources is what governance::prepare_context records at the checkout root after pull-scenario.json syncs.",
+  "projectId": "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f",
+  "service": "https://api.tryorka.ai",
+  "sourceId": "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+}

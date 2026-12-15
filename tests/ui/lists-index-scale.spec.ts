@@ -1,7 +1,11 @@
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "./support/test.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
+import {
+  expectPreviewOf,
+  previewCard as peek,
+  tab,
+} from "./fixtures/preview-card.js";
 
-const peek = (page: Page) => page.locator(".index-table").getByRole("tooltip");
 const title = (page: Page, name: string) =>
   page.locator(".index-table").getByRole("button", { name, exact: true });
 const actions = (page: Page, name: string) =>
@@ -63,9 +67,6 @@ const nextSnapshot = async (page: Page) => {
   );
 };
 
-const tab = (page: Page, browserName: string) =>
-  page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
-
 const peekWait = 600;
 
 test("a row's peek opens when Tab reaches it, but not when focus comes back to it", async ({
@@ -78,7 +79,7 @@ test("a row's peek opens when Tab reaches it, but not when focus comes back to i
   await actions(page, first).focus();
   await tab(page, browserName);
   await expect(title(page, second)).toBeFocused();
-  await expect(peek(page)).toBeVisible();
+  await expectPreviewOf(page, title(page, second));
   await tab(page, browserName);
   await expect(actions(page, second)).toBeFocused();
   await page.keyboard.press("Enter");
@@ -113,8 +114,9 @@ test("after a row leaves under its open menu, other rows still open their peek",
   await expect(leaving).toHaveCount(0);
   await expect(page.getByRole("menu")).toHaveCount(0);
   await page.mouse.move(0, 0);
-  await title(page, "Repository filter across collections").hover();
-  await expect(peek(page)).toBeVisible();
+  const next = title(page, "Repository filter across collections");
+  await next.hover();
+  await expectPreviewOf(page, next);
 });
 
 test("a refresh never scrolls the list back to the focused row", async ({
@@ -288,8 +290,9 @@ test("a peek with a long path stays inside the list at the minimum window", asyn
   }, view.y + view.height);
   const row = rows.nth(index);
   await page.mouse.move(0, 0);
-  await row.locator(".index-table-open").hover();
-  const tip = row.getByRole("tooltip");
+  const name = row.locator(".index-table-open");
+  await name.hover();
+  const tip = await expectPreviewOf(page, name);
   await expect(tip).toContainText("a-long-folder-name-for-the-peek");
   const box = (await tip.boundingBox())!;
   expect(box.height).toBeGreaterThan(188);
@@ -379,7 +382,7 @@ test("scrolled rows stay hidden above the toolbar after a discovery warning", as
 }) => {
   await open(page, "Sessions", { sessions: 200, discovery: "failed" });
   await expect(
-    page.getByText("Some local sessions couldn’t be checked"),
+    page.getByText("Some local sessions couldn’t be read"),
   ).toBeVisible();
   await expectHeadingsUnderToolbar(page);
 });

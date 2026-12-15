@@ -6,6 +6,11 @@ const states = {
     message: "This skill is on this Mac and hasn’t been shared.",
     reviewable: true,
   },
+  onlyMe: {
+    label: "Only me",
+    message: "This skill is saved as Only me and hasn’t been shared.",
+    reviewable: true,
+  },
   queued: {
     label: "Sharing queued",
     message:
@@ -33,4 +38,4 @@ const states = {
 };
 
 export const skillSharing = (resource: ProjectResource) =>
-  states[resource.sharing ?? "local"];
+  states[resource.sharing ?? (resource.onlyMe ? "onlyMe" : "local")];

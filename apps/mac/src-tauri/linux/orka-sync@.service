@@ -1,0 +1,14 @@
+[Unit]
+Description=Orka background sync (%i)
+PartOf=graphical-session.target
+After=dbus.socket
+ConditionFileIsExecutable=/usr/bin/orka
+
+[Service]
+ExecStart=/usr/bin/orka --orka-agent --profile %i
+Restart=on-failure
+RestartSec=10
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target

@@ -166,8 +166,7 @@ fn project_export_keeps_its_blob_scope_and_discards_output_after_service_switch(
 #[test]
 fn project_export_reads_private_cache_without_discovery_or_writes() {
     let mut f = Fixture::new();
-    f.project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    f.project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":false});
     let id = f.project["id"].as_str().unwrap().to_owned();
     db::upsert(&f.db, "projects", &id, &id, &f.project).unwrap();
     let original = f.root.join("CLAUDE.md");

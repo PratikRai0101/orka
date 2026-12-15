@@ -9,6 +9,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
+  TerminalIcon,
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
@@ -25,18 +26,20 @@ import { createPortal } from "react-dom";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
 import { invoke } from "../platform/product-command.js";
-import type { Project } from "../../types.js";
+import type { Project, ResourceSource } from "../../types.js";
 import { Button } from "../ui/button.js";
-import { useDesktopFeature } from "../platform/desktop-usage.js";
 import { Icon } from "../ui/icon.js";
 import { activeSources, repositoryLabel } from "../projects/project-sources.js";
+import { isSnapshotSource, sourceName } from "../projects/source-label.js";
 import { readSkillMarkdown } from "./skill-markdown.js";
 import { useToastEscape, useToasts } from "../ui/toasts.js";
 import { useConnectProject } from "../projects/use-project-setup.js";
+import { isConsumer } from "../access/knowledge-roles.js";
+import { useHoverPreview } from "../ui/use-hover-preview.js";
 import "../ui/item-menu.css";
 import "./global-skill-import.css";
 
-type Agent = "codex" | "claude";
+type Agent = Exclude<ResourceSource, "shared">;
 interface GlobalSkill {
   id: string;
   name: string;
@@ -62,7 +65,6 @@ interface ImportResult {
 }
 type Run = (action: () => Promise<unknown>) => Promise<void>;
 
-const PEEK_DELAY = 400;
 const SYNC_WAIT_MS = 5000;
 const STALE_SKILL = "Global skill unavailable. Scan again.";
 const NAME_TAKEN =
@@ -72,7 +74,12 @@ const reason = (error?: string) =>
     ? "A skill with the same folder name is already in this project."
     : error;
 
-const agentName = (agent: Agent) => (agent === "codex" ? "Codex" : "Claude");
+const agentList = new Intl.ListFormat("en", { type: "conjunction" });
+const agentNames = (agents: Agent[]) =>
+  agentList.format(agents.map(sourceName));
+const sharesTerminalIcon = (agents: Agent[]) => agents.some(isSnapshotSource);
+const usageCounted = (agents: Agent[]) =>
+  agents.includes("codex") || agents.includes("claude");
 const plural = (count: number) => (count === 1 ? "skill" : "skills");
 
 function AgentLogos({ agents }: { agents: Agent[] }) {
@@ -80,18 +87,23 @@ function AgentLogos({ agents }: { agents: Agent[] }) {
     <span
       className="add-skills-agents"
       role="img"
-      aria-label={agents.map(agentName).join(" and ")}
+      aria-label={agentNames(agents)}
     >
-      {agents.map((agent) => (
-        <img
-          key={agent}
-          src={`${import.meta.env.BASE_URL}source-icons/${agent}.svg`}
-          width={14}
-          height={14}
-          alt=""
-          draggable={false}
-        />
-      ))}
+      {agents
+        .filter((agent) => !isSnapshotSource(agent))
+        .map((agent) => (
+          <img
+            key={agent}
+            src={`${import.meta.env.BASE_URL}source-icons/${agent}.svg`}
+            width={14}
+            height={14}
+            alt=""
+            draggable={false}
+          />
+        ))}
+      {sharesTerminalIcon(agents) && (
+        <TerminalIcon size={14} aria-hidden="true" />
+      )}
     </span>
   );
 }
@@ -217,7 +229,6 @@ function AddSkills({
 }) {
   const { notify } = useToasts();
   const connectProject = useConnectProject();
-  const startFeature = useDesktopFeature();
   const repositories = useMemo(
     () => activeSources(project.sources ?? []).filter((source) => source.path),
     [project.sources],
@@ -243,7 +254,7 @@ function AddSkills({
   const [waiting, setWaiting] = useState(false);
   const [retry, setRetry] = useState("");
   const [failed, setFailed] = useState<Record<string, string>>({});
-  const [peek, setPeek] = useState<{
+  const [peek, preview] = useHoverPreview<{
     id: string;
     top: number;
     maxWidth: number;
@@ -251,7 +262,6 @@ function AddSkills({
   }>();
   const active = useRef(true);
   const generation = useRef(0);
-  const peekTimer = useRef(0);
   const list = useRef<HTMLUListElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const pendingUsage = useRef<SkillUsage>(undefined);
@@ -266,7 +276,6 @@ function AddSkills({
     setSelected(new Set());
     setFailed({});
     setRetry("");
-    setPeek(undefined);
   }
 
   const rescan = useCallback(async () => {
@@ -290,10 +299,10 @@ function AddSkills({
     return () => {
       active.current = false;
       generation.current += 1;
-      window.clearTimeout(peekTimer.current);
+      preview.hide();
       window.cancelAnimationFrame(rankingFrame.current);
     };
-  }, [rescan, target]);
+  }, [rescan, target, preview]);
 
   const applyRanking = useCallback(() => {
     window.cancelAnimationFrame(rankingFrame.current);
@@ -327,12 +336,13 @@ function AddSkills({
       (scan?.skills ?? [])
         .map((skill) => {
           const { name, description } = readSkillMarkdown(skill.markdown);
+          const count = scan?.usage?.counts[skill.id];
           return {
             ...skill,
             folder: skill.name,
             name: name || skill.name,
             description,
-            count: scan?.usage?.counts[skill.id],
+            count: count || usageCounted(skill.sources) ? count : undefined,
           };
         })
         .sort(
@@ -396,7 +406,7 @@ function AddSkills({
         notify({
           kind: "success",
           ...feedback,
-          title: `${subject} added on this Mac. Sharing is off for skills.`,
+          title: `${subject} added on this Mac. ${isConsumer(project) ? "Consumers can’t share skills." : "Sharing is off for skills."}`,
         });
       else
         notify({
@@ -424,7 +434,6 @@ function AddSkills({
     if (locked || !target || !chosen.length) return;
     const record = productAction();
     record("skill_import_started");
-    const recordImported = startFeature("feature:skill_imported");
     setPending(true);
     onAdding(true);
     setRetry("");
@@ -447,7 +456,7 @@ function AddSkills({
         );
         answered = true;
         const added = results.filter((item) => item.result);
-        if (added.length) recordImported();
+        if (added.length) record("skill_imported");
         if (added.length < attempted.length) record("skill_import_failed");
         let stale = results.filter((item) => item.error === STALE_SKILL);
         const dead = results.filter(
@@ -532,8 +541,7 @@ function AddSkills({
     }
   };
 
-  const openPeek = (id: string, row: HTMLElement, delay: number) => {
-    window.clearTimeout(peekTimer.current);
+  const openPeek = (id: string, row: HTMLElement, hover?: boolean) => {
     const popover = row.closest<HTMLElement>(".add-skills-popover");
     if (!popover) return;
     const { left, right, top } = popover.getBoundingClientRect();
@@ -541,14 +549,7 @@ function AddSkills({
     const rightSpace = window.innerWidth - right;
     const side = left >= 321 || left >= rightSpace ? "left" : "right";
     const maxWidth = (side === "left" ? left : rightSpace) - 21;
-    peekTimer.current = window.setTimeout(
-      () => setPeek({ id, top: rowTop, maxWidth, side }),
-      delay,
-    );
-  };
-  const closePeek = () => {
-    window.clearTimeout(peekTimer.current);
-    setPeek(undefined);
+    preview.show({ id, top: rowTop, maxWidth, side }, hover);
   };
   const peeked = peek && skills.find((skill) => skill.id === peek.id);
 
@@ -734,7 +735,7 @@ function AddSkills({
                 ? "Every global skill on this Mac is already in this project."
                 : scan.errors.length
                   ? "No global skills could be read on this Mac."
-                  : "No global skills found in Codex or Claude."}
+                  : "No global skills found on this Mac."}
           </p>
           {scan.errors.map((error, index) => (
             <p key={index} className="add-skills-note" role="status">
@@ -782,7 +783,6 @@ function AddSkills({
               onPointerLeave={applyRanking}
               onBlurCapture={applyRanking}
               onKeyDown={moveFocus}
-              onScroll={closePeek}
             >
               {visible.map((skill) => {
                 const reason = unavailable(skill);
@@ -792,13 +792,13 @@ function AddSkills({
                       className="add-skills-row"
                       data-unavailable={reason ? "" : undefined}
                       onPointerEnter={(event) =>
-                        openPeek(skill.id, event.currentTarget, PEEK_DELAY)
+                        openPeek(skill.id, event.currentTarget, true)
                       }
-                      onPointerLeave={closePeek}
+                      onPointerLeave={preview.leave}
                       onFocus={(event) =>
-                        openPeek(skill.id, event.currentTarget, 0)
+                        openPeek(skill.id, event.currentTarget)
                       }
-                      onBlur={closePeek}
+                      onBlur={preview.leave}
                     >
                       <input
                         type="checkbox"
@@ -892,7 +892,7 @@ function AddSkills({
       {peeked && peek && (
         <div
           id={peekId}
-          className="add-skills-peek"
+          className="ui-preview-card add-skills-peek"
           role="tooltip"
           data-side={peek.side}
           style={{
@@ -930,6 +930,16 @@ function AddSkills({
             <FolderIcon size={12} aria-hidden="true" />
             <span>{middle(peeked.path)}</span>
           </p>
+          {sharesTerminalIcon(peeked.sources) && (
+            <p
+              className="add-skills-peek-meta"
+              data-agents=""
+              aria-hidden="true"
+            >
+              <TerminalIcon size={12} aria-hidden="true" />
+              <span>{agentNames(peeked.sources)}</span>
+            </p>
+          )}
         </div>
       )}
     </div>

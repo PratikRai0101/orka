@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { settingsFixture } from "./fixtures/settings.js";
 
 test("invite modes stay grouped and link rules appear once after copying", async ({

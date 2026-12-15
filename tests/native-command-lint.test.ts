@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ESLint } from "eslint";
+import { lintRuleIds } from "./lint-sandbox.js";
 
 await test("renderer lint keeps Tauri invoke on the typed bridge", async () => {
-  const eslint = new ESLint();
-  const filePath = "apps/mac/src/components/workspace/use-workspace.ts";
+  const filePath = "apps/mac/src/components/workspace/zz-lint-sample.ts";
   const cases = [
     [
       'import { invoke as raw } from "@tauri-apps/api/core"; void raw("snapshott");',
@@ -43,12 +42,18 @@ await test("renderer lint keeps Tauri invoke on the typed bridge", async () => {
     ["void import(`@tauri-apps/api/event`);", null],
   ] as const;
 
-  for (const [source, restrictedBy] of cases) {
-    const [result] = await eslint.lintText(source, { filePath });
+  const results = await Promise.all(
+    cases.map(([source]) => lintRuleIds(source, filePath)),
+  );
+  cases.forEach(([source, restrictedBy], index) =>
     assert.deepEqual(
-      result.messages.map(({ ruleId }) => ruleId),
+      results[index]
+        .filter((rule) =>
+          /^eslint\(no-restricted-(imports|syntax)\)$/.test(rule),
+        )
+        .map((rule) => rule.slice(7, -1)),
       restrictedBy ? [restrictedBy] : [],
       source,
-    );
-  }
+    ),
+  );
 });

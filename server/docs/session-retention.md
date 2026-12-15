@@ -1,7 +1,7 @@
 # Latest session snapshots and storage cleanup
 
 Orka keeps the latest complete shared snapshot of each session, including its
-native conversation and inherited lineage files. Memory, skill, plan and ENV
+native conversation and inherited lineage files. Memory, skill and plan
 history are unchanged. Session revision browsing/comparison is unavailable;
 unresolved session conflicts and pending reviews retain the files needed for a
 safe decision.

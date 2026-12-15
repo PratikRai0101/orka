@@ -32,7 +32,7 @@ export function useLocalResources({
   page,
   user,
   serviceOrigin,
-  syncMinutes = 15,
+  syncMinutes = 5,
 }: {
   scope: string;
   project: Project | undefined;

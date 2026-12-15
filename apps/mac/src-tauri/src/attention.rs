@@ -86,7 +86,10 @@ fn matching_paths(project: &Value, resource: &Value, binding: &Value) -> Result<
         resource["kind"].as_str().ok_or("Missing kind")?,
         root,
     )?;
-    let accepted = indexer::manifest_hash(&resource["files"]);
+    let accepted = indexer::local_manifest_hash(
+        resource["kind"].as_str().unwrap_or_default(),
+        &resource["files"],
+    );
     Ok(
         (!guards.is_empty() && guards.iter().all(|hash| hash == &accepted))
             .then(|| json!({"paths":paths,"guards":guards})),

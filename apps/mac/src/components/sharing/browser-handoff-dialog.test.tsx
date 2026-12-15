@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import {
   act,
   cleanup,
@@ -206,7 +207,7 @@ test("loads candidates, preselects recommended memories, toggles bulk actions, a
   expect(urlField.value).toBe(validUrl);
 
   const copyBtn = screen.getByRole("button", { name: "Copy link" });
-  expect(document.activeElement).toBe(copyBtn);
+  await waitFor(() => expect(document.activeElement).toBe(copyBtn));
   expect(screen.getByRole("status").textContent).toBe(
     "Copy this link before closing. Orka cannot show it again.",
   );
@@ -506,6 +507,82 @@ test("handles an empty handoff after retrying the load", async () => {
       }) as HTMLButtonElement
     ).disabled,
   ).toBe(true);
+});
+
+test("hands off an OpenCode session without claiming it has no tool calls", async () => {
+  const outdated =
+    "This Orka service doesn’t support browser handoffs from OpenCode sessions yet. Update the service and try again.";
+  const seenRequestIds: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "handoff_candidates")
+      return {
+        ...defaultCandidates,
+        session: {
+          ...defaultCandidates.session,
+          source: "opencode",
+          messageCount: 2,
+          toolCallCount: 0,
+        },
+      } satisfies HandoffCandidates;
+    if (command === "create_handoff") {
+      const input = (args as { input: { requestId: string } }).input;
+      seenRequestIds.push(input.requestId);
+      if (seenRequestIds.length === 1)
+        throw { kind: "general", message: outdated, preserveRequestId: false };
+      if (seenRequestIds.length === 2)
+        throw {
+          kind: "secret",
+          message:
+            "This handoff still contains a recognized secret. Nothing was shared.",
+          preserveRequestId: false,
+        };
+      return defaultReceipt(input.requestId, { messageCount: 2 });
+    }
+    return {};
+  });
+
+  render(
+    <BrowserHandoffDialog
+      resource={{ ...sessionResource, kind: "session", source: "opencode" }}
+      accountId="alice"
+      serviceOrigin="https://api.example"
+      linkOrigin="https://dashboard.example"
+      stale={false}
+      onClose={vi.fn()}
+    />,
+  );
+
+  const summary = await screen.findByRole("region", {
+    name: "Session summary",
+  });
+  expect(within(summary).getByText("OpenCode")).toBeTruthy();
+  expect(within(summary).getByText("2 messages")).toBeTruthy();
+  expect(summary.textContent).not.toContain("tool call");
+  expect(
+    await screen.findByText(
+      "Handoffs don’t include tool calls from OpenCode sessions.",
+    ),
+  ).toBeTruthy();
+  expect(
+    (
+      screen.getByRole("switch", {
+        name: "Include tool calls",
+      }) as HTMLInputElement
+    ).disabled,
+  ).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(outdated);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  const secret = await screen.findByText("Secret blocked this handoff");
+  expect(secret.parentElement?.textContent).toContain(
+    "Uncheck a memory, then try again.",
+  );
+  expect(secret.parentElement?.textContent).not.toContain("tool calls");
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByLabelText("Handoff link");
+  expect(seenRequestIds).toHaveLength(3);
+  expect(new Set(seenRequestIds).size).toBe(3);
 });
 
 test("rejects malformed receipt URLs and handles clipboard copy failure gracefully", async () => {

@@ -81,6 +81,92 @@ fn plugin_skill_install_preserves_complete_packages_agent_targets_and_existing_f
 }
 
 #[test]
+fn plugin_skill_install_reaches_each_assistants_own_global_folder_and_lists_its_provider() {
+    let f = Fixture::new();
+    let mut request = input(&f);
+    let r = skill(&f);
+    let files = r["files"].as_array().unwrap().clone();
+    request["snapshotHash"] = json!(indexer::manifest_hash(&r["files"]));
+    let home = f._home.path();
+    // Gemini CLI also keeps `~/.gemini`, so that folder alone does not show
+    // that Antigravity has run here.
+    fs::create_dir_all(home.join(".gemini/skills")).unwrap();
+    for (target, assistant_home, installed) in [
+        (
+            "opencode",
+            ".config/opencode",
+            ".config/opencode/skills/example",
+        ),
+        ("pi", ".pi/agent", ".pi/agent/skills/example"),
+        (
+            "antigravity",
+            ".gemini/config",
+            ".gemini/config/skills/example",
+        ),
+    ] {
+        let installed = home.join(installed);
+        request["target"] = json!(target);
+        let missing = operations::install(&f.db, &f.project, &r, &request).unwrap_err();
+        assert!(
+            missing.contains("home is unavailable"),
+            "{target}: {missing}"
+        );
+        assert!(!home.join(assistant_home).exists(), "{target}");
+        fs::create_dir_all(home.join(assistant_home)).unwrap();
+        let result = operations::install(&f.db, &f.project, &r, &request).unwrap();
+        crate::plugin_mcp::check_output("install_skill", &result).unwrap();
+        assert_eq!(result["target"], target);
+        assert_eq!(result["paths"], json!([installed]));
+        assert_eq!(packages::directory(&installed).unwrap(), files, "{target}");
+        fs::write(installed.join("notes.txt"), "Private notes").unwrap();
+        assert!(operations::install(&f.db, &f.project, &r, &request)
+            .unwrap_err()
+            .contains("preserved"));
+        assert_eq!(
+            fs::read_to_string(installed.join("notes.txt")).unwrap(),
+            "Private notes"
+        );
+        fs::remove_file(installed.join("notes.txt")).unwrap();
+    }
+    request["target"] = json!("cursor");
+    assert!(operations::install(&f.db, &f.project, &r, &request)
+        .unwrap_err()
+        .contains("Unsupported"));
+    assert!(!f.root.join(".agents").exists());
+    assert!(!f.root.join(".claude").exists());
+
+    let shared = home.join(".agents/skills/shared-example");
+    fs::create_dir_all(&shared).unwrap();
+    fs::write(shared.join("SKILL.md"), "Shared folder fixture").unwrap();
+    let providers = |title: &str| {
+        let list = operations::skills(&f.db, &f.project, &input(&f)).unwrap();
+        crate::plugin_mcp::check_output("list_local_skills", &list).unwrap();
+        assert!(list["errors"].as_array().unwrap().is_empty(), "{list}");
+        let mut providers: Vec<_> = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["origin"] == "global" && item["title"] == title)
+            .map(|item| item["providers"].to_string())
+            .collect();
+        providers.sort();
+        providers
+    };
+    assert_eq!(
+        providers("example"),
+        [r#"["antigravity"]"#, r#"["opencode"]"#, r#"["pi"]"#]
+    );
+    // The shared folder lists the assistants installed here, as the picker
+    // does, and Codex when none is.
+    assert_eq!(providers("shared-example"), [r#"["codex"]"#]);
+    for executable in ["opencode", "pi"] {
+        super::global_skill_tests::assistant_cli(&f, executable);
+    }
+    assert_eq!(providers("shared-example"), [r#"["opencode","pi"]"#]);
+    assert!(f.outbox().is_empty());
+}
+
+#[test]
 fn plugin_skill_install_rejects_stale_secret_symlink_and_escaping_packages() {
     let f = Fixture::new();
     let mut request = input(&f);
@@ -325,7 +411,7 @@ fn plugin_dispatch_validates_tool_contracts_and_reaches_bound_operations() {
         f.project["id"]
     );
     let definitions = crate::plugin_mcp::tools();
-    assert_eq!(definitions.as_array().unwrap().len(), 28);
+    assert_eq!(definitions.as_array().unwrap().len(), 37);
     assert_eq!(
         runtime
             .block_on(crate::plugin_mcp::call(

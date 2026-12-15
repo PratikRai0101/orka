@@ -7,15 +7,13 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-pub const QUEUE_PATH: &str = "/local/selected-share";
+pub const QUEUE_PATH: &str = db::SELECTED_SHARE_PATH;
 const SELECTED_SHARING_UPGRADE: &str =
     "Update the Orka service to support one-off sharing. The selected snapshot is queued on this Mac.";
 pub(crate) const LEGACY_UNGOVERNED: &str =
     "409: This project does not use approvals. Review the snapshot again to confirm a direct share.";
 const LEGACY_CHANGED: &str =
     "409: The shared item changed before Orka confirmed the earlier share. Check the shared version and review the snapshot again.";
-pub(crate) const PI_SERVICE_UPGRADE: &str =
-    "Update the Orka service to share Pi sessions. The selected snapshot is queued on this Mac.";
 
 pub(crate) const OWNER_DECISION_PENDING: &str =
     "503: Memory consolidation pending: owner_decision_pending";
@@ -74,28 +72,34 @@ pub fn catalog(db: &Connection, project: &Value, input: &Value) -> Result<Value>
 }
 
 pub(crate) async fn configure_team_preview(input: &mut Value) {
-    if input["kind"] != "session" || input["compactSession"] == true {
+    if input["kind"] != "session" {
         return;
     }
-    let (Some(owner), Some(origin)) =
-        (input["accountId"].as_str(), input["serviceOrigin"].as_str())
-    else {
+    input["sessionFiles"] = json!(false);
+    let (Some(owner), Some(origin)) = (
+        input["accountId"].as_str().map(str::to_owned),
+        input["serviceOrigin"].as_str().map(str::to_owned),
+    ) else {
         return;
     };
+    let (owner, origin) = (owner.as_str(), origin.as_str());
     let Ok(caps) = sync::api_at(owner, origin, "GET", "/v2/projects/capabilities", None).await
     else {
         return; // An offline preview cannot bypass the later capability check.
     };
     if caps["teamCompactSessions"] != 1 {
+        // A compact request cannot fall back to sharing the full session.
         return;
     }
-    let preferences =
-        super::private_cloud::preferences("cloud-session-preferences", owner, origin, None).await;
+    input["compactSession"] = json!(true);
+    input["sessionFiles"] = json!(caps["sessionFiles"] == 1);
     if !input["includeToolCalls"].is_boolean() {
+        let preferences =
+            super::private_cloud::preferences("cloud-session-preferences", owner, origin, None)
+                .await;
         input["includeToolCalls"] =
             json!(preferences.is_ok_and(|prefs| prefs["includeToolCalls"] == true));
     }
-    input["compactSession"] = json!(true);
 }
 
 pub fn preview(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
@@ -160,6 +164,7 @@ pub(crate) fn preview_from_local_with_progress(
     let is_pi = resource["source"] == "pi";
     let compact = resource["kind"] == "session" && input["compactSession"] == true;
     let include_tools = compact && input["includeToolCalls"] == true;
+    let file_source = (compact && input["sessionFiles"] == true).then_some((db, &scoped));
     let pi_scope = if resource["nativeSession"] == true {
         let snapshot = crate::local_resources::live_session(db, project, local)?;
         if resource["files"] != json!(snapshot.content.manifest()) {
@@ -172,6 +177,7 @@ pub(crate) fn preview_from_local_with_progress(
                 &mut resource,
                 &snapshot.redacted_records,
                 include_tools,
+                file_source,
             )?;
         } else {
             resource["files"] = json!(snapshot.content.persist()?);
@@ -185,7 +191,7 @@ pub(crate) fn preview_from_local_with_progress(
             .transpose()?
     } else if compact {
         let records = crate::history::resource_records(&resource)?;
-        crate::team_compact_session::prepare(&mut resource, &records, include_tools)?;
+        crate::team_compact_session::prepare(&mut resource, &records, include_tools, file_source)?;
         None
     } else if is_pi {
         Some(pi_preview_scope(&crate::history::resource_records(
@@ -227,11 +233,15 @@ pub(crate) fn preview_from_local_with_progress(
     let change = json!({"version":2,"id":change_id,"projectId":project["id"],"deviceId":db::device(db)?,"baseRevision":base,"resource":resource});
     let edited_at =
         crate::memory_upload_review::edit_time_from_paths(&local["resource"], &local["paths"]);
+    // The shared files of a compact or redacted snapshot differ from the
+    // agent's own session, so the preview keeps the manifest it was made from.
+    let native_manifest = (local["resource"]["nativeSession"] == true)
+        .then(|| indexer::manifest_hash(&local["resource"]["files"]));
     let expires = chrono::Utc::now().timestamp() + 600;
     db::set(
         db,
         &format!("share-preview:{token}"),
-        &json!({"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"projectId":project["id"],"sourceId":resource["sourceId"],"path":scoped["path"],"folderIdentity":scoped["folderIdentity"],"paths":local["paths"],"nativeId":local["nativeId"],"localResourceId":local["resource"]["resourceId"],"expires":expires,"requireApproval":publication_mode.as_deref() == Some("suggest"),"memoryEditedAtMs":edited_at,"change":change}),
+        &json!({"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"projectId":project["id"],"sourceId":resource["sourceId"],"path":scoped["path"],"folderIdentity":scoped["folderIdentity"],"paths":local["paths"],"nativeId":local["nativeId"],"nativeManifest":native_manifest,"localResourceId":local["resource"]["resourceId"],"expires":expires,"requireApproval":publication_mode.as_deref() == Some("suggest"),"memoryEditedAtMs":edited_at,"change":change}),
     )?;
     let bytes: u64 = resource["files"]
         .as_array()
@@ -239,10 +249,16 @@ pub(crate) fn preview_from_local_with_progress(
         .iter()
         .filter_map(|file| file["size"].as_u64())
         .sum();
-    let note = if compact {
+    let note = if file_source.is_some() {
+        "Team members can see this conversation and any project-relative file paths it touched."
+    } else if compact {
         "Team members can read this compressed conversation and use it to start a continuation."
     } else if is_pi {
         "This snapshot includes all saved branches, including abandoned branches, tool records and reasoning omitted from the reader. Later edits and future turns stay private unless you share again."
+    } else if resource["source"] == "opencode" {
+        "This snapshot includes reasoning, tool records and OpenCode prompts not shown in the reader. Future turns stay private unless you share again."
+    } else if resource["source"] == "antigravity" {
+        "This snapshot includes your messages, replies, reasoning and tool calls Orka could read from the conversation. Browser state, checkpoints and file previews are not included. Future turns stay private unless you share again."
     } else {
         "This exact snapshot will be shared. Later edits and future turns remain private unless automatic sharing is enabled or you explicitly share again."
     };
@@ -254,91 +270,6 @@ pub(crate) fn preview_from_local_with_progress(
         preview["piScope"] = scope;
     }
     Ok(preview)
-}
-
-fn payload_hash(change: &Value, require_approval: bool, legacy_review: Option<&str>) -> String {
-    if let Some(confirmation) = legacy_review {
-        db::digest(
-            json!(["reconcile-before-review", confirmation, change])
-                .to_string()
-                .as_bytes(),
-        )
-    } else if require_approval {
-        db::digest(
-            json!(["submit-for-approval", change])
-                .to_string()
-                .as_bytes(),
-        )
-    } else {
-        db::digest(change.to_string().as_bytes())
-    }
-}
-
-pub(crate) fn migrate_share_destinations(db: &Connection) -> Result<()> {
-    const LEGACY: &str = "key GLOB 'selected-share:*'
-        AND json_extract(value,'$.status')='queued'
-        AND json_type(value,'$.requireApproval') IS NULL";
-    db.execute_batch(&format!(
-        "CREATE INDEX IF NOT EXISTS selected_share_missing_destination ON meta(key) WHERE {LEGACY}"
-    ))
-    .map_err(|e| e.to_string())?;
-    let from = format!(
-        "FROM (SELECT key,value FROM meta WHERE {LEGACY}) m
-         JOIN outbox o ON o.id=substr(m.key,length('selected-share:')+1)
-         LEFT JOIN projects p ON p.id=o.project WHERE o.path=?1"
-    );
-    let exists: bool = db
-        .query_row(
-            &format!("SELECT EXISTS(SELECT 1 {from})"),
-            [QUEUE_PATH],
-            |row| row.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    if !exists {
-        return Ok(());
-    }
-    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    let rows = db::rows(
-        &tx,
-        &format!(
-            "SELECT json_object(
-            'id',o.id, 'project',o.project, 'change',json(o.value), 'receipt',json(m.value),
-            'review',json_type(p.value,'$.governed') IS NOT 'false') {from}"
-        ),
-        &[&QUEUE_PATH],
-    )?;
-    for row in rows {
-        let change = &row["change"];
-        let mut receipt = row["receipt"].clone();
-        if receipt["requestId"] != row["id"]
-            || change["id"] != row["id"]
-            || receipt["projectId"] != row["project"]
-            || change["projectId"] != row["project"]
-            || receipt["payloadHash"] != payload_hash(change, false, None)
-        {
-            continue;
-        }
-        let review = row["review"] != 0;
-        receipt["requireApproval"] = json!(review);
-        if review {
-            receipt["legacyReview"] = json!("inferred");
-        }
-        receipt["payloadHash"] = json!(payload_hash(
-            change,
-            review,
-            receipt["legacyReview"].as_str()
-        ));
-        db::set(
-            &tx,
-            &format!(
-                "selected-share:{}",
-                row["id"].as_str().ok_or("Missing share request")?
-            ),
-            &receipt,
-        )?;
-    }
-    tx.commit().map_err(|e| e.to_string())
 }
 
 pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
@@ -397,7 +328,7 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
         .or(legacy_review.then_some("inferred"));
     if !prior.is_null() {
         if prior["payloadHash"]
-            != payload_hash(change, was_approval_only, prior["legacyReview"].as_str())
+            != db::payload_hash(change, was_approval_only, prior["legacyReview"].as_str())
         {
             return Err("Share request no longer matches the preview".into());
         }
@@ -455,8 +386,11 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
                 .map_err(|e| e.to_string())?;
         }
     }
-    let hash = payload_hash(change, require_approval, legacy_consent);
+    let hash = db::payload_hash(change, require_approval, legacy_consent);
     let mut receipt = json!({"requestId":id,"projectId":project["id"],"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"payloadHash":hash,"requireApproval":require_approval,"status":"queued","automaticSharingChanged":false,"paths":preview["paths"],"nativeId":preview["nativeId"],"localResourceId":preview["localResourceId"],"path":preview["path"],"folderIdentity":preview["folderIdentity"]});
+    if preview["nativeManifest"].is_string() {
+        receipt["nativeManifest"] = preview["nativeManifest"].clone();
+    }
     let edited_at = if prior.is_null() {
         &preview["memoryEditedAtMs"]
     } else {
@@ -519,7 +453,7 @@ fn authorization(db: &Connection, queued: &Value) -> Result<Option<(String, Valu
         && receipt["projectId"] == queued["project"]
         && queued["value"]["projectId"] == queued["project"]
         && receipt["payloadHash"]
-            == payload_hash(
+            == db::payload_hash(
                 &queued["value"],
                 require_approval,
                 receipt["legacyReview"].as_str(),
@@ -713,8 +647,9 @@ pub async fn send(db: &Connection, owner: &str, queued: &Value) -> Result<Value>
     if capabilities["selectedSharing"] != 1 {
         return Err(SELECTED_SHARING_UPGRADE.into());
     }
-    if queued["value"]["resource"]["source"] == "pi" && capabilities["piSessions"] != 1 {
-        return Err(PI_SERVICE_UPGRADE.into());
+    let source = queued["value"]["resource"]["source"].as_str().unwrap_or("");
+    if !crate::agent_sessions::accepted(&queued["value"]["resource"], &capabilities) {
+        return Err(crate::agent_sessions::service_upgrade(source).unwrap_or_default());
     }
     let device = queued["value"]["deviceId"]
         .as_str()
@@ -761,6 +696,7 @@ pub async fn send(db: &Connection, owner: &str, queued: &Value) -> Result<Value>
         let change = &queued["value"];
         let path = crate::memory_upload_review::MemoryPush::from_capabilities(&capabilities)
             .selected_path(db, change, receipt["memoryEditedAtMs"].as_i64())?;
+        let path = crate::intake_receipts::path(&path, capabilities["intake"] == 1);
         sync::api_at(owner, &origin, "POST", &path, Some(change)).await?
     };
     if result["status"] == "approval_required"
@@ -863,7 +799,7 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
             }
             crate::memory_upload_review::apply_memory_event(db, &result["receipt"], outcome)?;
             if status == "published"
-                && actual["source"] != "pi"
+                && !crate::agent_sessions::snapshot_source(&actual["source"])
                 && actual["resourceId"] == receipt["localResourceId"]
                 && actual["files"] == selected["files"]
                 && receipt["paths"]
@@ -917,6 +853,9 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
         }
         _ => return Err("Invalid selected share receipt".into()),
     }
+    if crate::agent_sessions::snapshot_source(&queued["value"]["resource"]["source"]) {
+        remember_shared_session(db, queued, &receipt, status, result)?;
+    }
     if !matches!(status, "held" | "rejected")
         && (status != "review_closed" || result["request"]["status"] == "approved")
     {
@@ -925,6 +864,7 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
     receipt["status"] = json!(status);
     receipt["result"] = result.clone();
     receipt["result"]["status"] = json!(status);
+    crate::intake_receipts::record_summary(db, &queued["value"], &result["receipt"])?;
     db::set(db, &format!("selected-share:{id}"), &receipt)?;
     let waiting = awaiting_owner(&receipt);
     if waiting {
@@ -939,6 +879,61 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
     Ok(waiting)
 }
 
+/// Record which Pi, OpenCode or Antigravity session on this Mac a snapshot was
+/// made from: `lastSeenHash` is the session's own manifest and `writeGuard` the
+/// snapshot's, which differ for a compact or redacted snapshot. A conflict or a
+/// suggestion is recorded too, because the person's version can still become
+/// the shared one.
+fn remember_shared_session(
+    db: &Connection,
+    queued: &Value,
+    receipt: &Value,
+    status: &str,
+    result: &Value,
+) -> Result<()> {
+    let selected = &queued["value"]["resource"];
+    // A receipt queued by an earlier version has no session manifest.
+    let (Some(native_id), Some(native)) = (
+        receipt["nativeId"].as_str(),
+        receipt["nativeManifest"].as_str(),
+    ) else {
+        return Ok(());
+    };
+    if !matches!(status, "published" | "conflict" | "approval_required")
+        || selected["resourceId"] != receipt["localResourceId"]
+    {
+        return Ok(());
+    }
+    let project_id = queued["project"].as_str().ok_or("Missing project")?;
+    let project = governance::project(db, project_id)?;
+    if !sources::for_resource(&project, selected).is_some_and(|source| {
+        source["path"] == receipt["path"] && source["folderIdentity"] == receipt["folderIdentity"]
+    }) {
+        return Ok(());
+    }
+    let resource_id = selected["resourceId"].as_str().ok_or("Missing resource")?;
+    let mut binding = indexer::binding(db, resource_id)?;
+    let paths = binding["paths"].as_array().map_or(0, Vec::len);
+    // An OpenCode copy's binding keeps its mirror path and the base it was
+    // opened with. Once every path of a binding is gone, Orka 0.3.34 and
+    // earlier send a deletion at the binding's base, so that base must not
+    // follow a share.
+    if paths == 0 {
+        binding["paths"] = json!([]);
+        binding["nativeId"] = json!(native_id);
+        if status == "published" {
+            let shared = &result["receipt"]["event"]["resource"];
+            binding["base"] = shared.clone();
+            binding["reviewedRevision"] = shared["revision"].clone();
+            binding["installationState"] = json!("current");
+        }
+    }
+    binding["lastSeenHash"] = json!(native);
+    binding["writeGuard"] = json!(indexer::manifest_hash(&selected["files"]));
+    binding["guards"] = json!(vec![native; paths]);
+    db::upsert(db, "bindings", resource_id, project_id, &binding)
+}
+
 pub async fn command(action: &str, input: &Value) -> Result<Value> {
     command_bound(action, input, None).await
 }
@@ -946,7 +941,7 @@ pub async fn command(action: &str, input: &Value) -> Result<Value> {
 pub(crate) async fn plugin_command(
     action: &str,
     input: &Value,
-    binding: &crate::plugin_connection::Binding,
+    binding: &dyn crate::host::AssistantConnection,
 ) -> Result<Value> {
     command_bound(action, input, Some(binding)).await
 }
@@ -954,22 +949,49 @@ pub(crate) async fn plugin_command(
 async fn command_bound(
     action: &str,
     input: &Value,
-    binding: Option<&crate::plugin_connection::Binding>,
+    binding: Option<&dyn crate::host::AssistantConnection>,
 ) -> Result<Value> {
-    let _lock = projects::lock()?;
-    if let Some(binding) = binding {
-        binding.check_current()?;
+    let check = || binding.map_or(Ok(()), |binding| binding.check_current());
+    check()?;
+    // The service refuses a consumer's share, so nothing is prepared or
+    // queued unless the service says this user contributes now. That check
+    // can rewrite every project, so it holds the whole workspace.
+    let consumer = |project: &Value| {
+        matches!(action, "preview_share" | "share_selected")
+            && project["knowledgeRole"] == "consumer"
+    };
+    // Listing and previewing refresh the catalog, which holds SQLite's write
+    // lock while it scans. Skills scan only skill folders, so they refresh
+    // beside other projects' syncs, as handoff skill discovery does. Memories
+    // walk the repository, and sessions and plans read the assistants'
+    // history, so, as in the Library, they refresh with the whole workspace.
+    let long_scan =
+        matches!(action, "list_local_resources" | "preview_share") && input["kind"] != "skill";
+    let workspace = |project: &Value| long_scan || consumer(project);
+    let project = context(&db::open()?, input)?;
+    let mut prepared = input.clone();
+    let configured = action == "preview_share" && !consumer(&project);
+    if configured {
+        // Ask the service what it accepts before waiting for a lock.
+        configure_team_preview(&mut prepared).await;
     }
-    let db = db::open()?;
-    let project = context(&db, input)?;
+    let (_lock, mut project) = hold(input, project, workspace, check).await?;
+    let mut db = db::open()?;
+    // A sync of another project can write between this tool's reads and writes.
+    db.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
+    if consumer(&project) {
+        let owner = input["accountId"].as_str().ok_or("Sign in required")?;
+        project = projects::refuse_consumer(&db, owner, project).await?;
+        context(&db::open()?, input)?;
+        check()?;
+    }
     match action {
         "list_local_resources" => catalog(&db, &project, input),
         "preview_share" => {
-            let mut prepared = input.clone();
-            configure_team_preview(&mut prepared).await;
-            context(&db::open()?, input)?;
-            if let Some(binding) = binding {
-                binding.check_current()?;
+            if !configured {
+                configure_team_preview(&mut prepared).await;
+                context(&db::open()?, input)?;
+                check()?;
             }
             preview(&db, &project, &prepared)
         }
@@ -981,9 +1003,7 @@ async fn command_bound(
             {
                 let result = replay_review(&db, input, receipt).await?;
                 context(&db::open()?, input)?;
-                if let Some(binding) = binding {
-                    binding.check_current()?;
-                }
+                check()?;
                 return Ok(result);
             }
             if receipt["status"] != "queued" {
@@ -999,6 +1019,8 @@ async fn command_bound(
                     json!({"requestId":id,"status":"queued","error":queued["error"],"automaticSharingChanged":false}),
                 );
             }
+            // Still holding the project, so the sync this share requested
+            // can't send the same item.
             let attempt = send(&db, owner, &queued).await;
             match attempt {
                 Ok(result) => {
@@ -1029,10 +1051,36 @@ async fn command_bound(
     }
 }
 
+/// Waits a few seconds for the project's lock, or for the whole workspace
+/// when `workspace` says the work needs it, and returns the project as it is
+/// once held.
+async fn hold(
+    input: &Value,
+    mut project: Value,
+    workspace: impl Fn(&Value) -> bool,
+    check: impl Fn() -> Result<()>,
+) -> Result<(projects::OperationLock, Value)> {
+    let deadline = std::time::Instant::now() + projects::TOOL_WAIT;
+    let mut whole = workspace(&project);
+    loop {
+        let id = project["id"].as_str().ok_or("Missing project")?;
+        let wait = deadline.saturating_duration_since(std::time::Instant::now());
+        let lock = projects::wait_for_scope_async((!whole).then(|| id.to_owned()), wait).await?;
+        check()?;
+        project = context(&db::open()?, input)?;
+        if whole || !workspace(&project) {
+            return Ok((lock, project));
+        }
+        // A sync changed the role while this waited.
+        drop(lock);
+        whole = true;
+    }
+}
+
 pub(crate) fn queued_receipt(id: &str, error: &str) -> Value {
     let mut receipt =
         json!({"requestId":id,"status":"queued","error":error,"automaticSharingChanged":false});
-    if error == SELECTED_SHARING_UPGRADE || error == PI_SERVICE_UPGRADE {
+    if error == SELECTED_SHARING_UPGRADE || crate::agent_sessions::service_upgrade_error(error) {
         receipt["reason"] = json!("unsupported");
     } else if sync::project_held_error(error) {
         receipt["reason"] = json!("project_inactive");

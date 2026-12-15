@@ -54,6 +54,7 @@ export interface ShareFacts {
   stale: boolean;
   files?: number;
   access?: AccessMode;
+  consumer?: boolean;
   online: boolean;
 }
 
@@ -219,10 +220,10 @@ export function shareStatus(facts: ShareFacts): ShareStatus {
       label,
       true,
     );
-  if (facts.access === "hidden" || facts.access === "read")
+  if (facts.consumer || facts.access === "hidden" || facts.access === "read")
     return status(
       "Share with team",
-      "Owners only",
+      facts.consumer ? "Consumers can’t publish" : "Owners only",
       "neutral",
       "lock",
       "share",

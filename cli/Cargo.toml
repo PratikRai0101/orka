@@ -1,0 +1,75 @@
+[package]
+name = "thencee"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+repository = "https://github.com/quaylabshq/orka"
+description = "Pull and share project context from the command line"
+publish = false
+
+# A separate workspace keeps Cargo from joining this crate to the desktop app.
+[workspace]
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["now"] }
+dirs = "7"
+reqwest = { version = "0.12", default-features = false, features = [
+  "blocking",
+  "json",
+  "rustls-tls",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+uuid = { version = "1", features = ["v4", "v5"] }
+orka-core = { path = "../apps/mac/src-tauri/crates/orka-core" }
+orka-sync = { path = "../apps/mac/src-tauri/crates/orka-sync" }
+
+[dev-dependencies]
+sha2 = "0.11"
+
+[target.'cfg(unix)'.dependencies]
+# To open a pipe without waiting for a writer.
+libc = "0.2"
+# Resolve and publish native session copies relative to retained directories.
+rustix = { version = "1", features = ["fs", "process"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+# The keychain errors keyring passes on, to tell when the keychain can't ask.
+security-framework = "3"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+# Protect process handles and create native session copies relative to verified folders.
+windows-sys = { version = "0.61", features = [
+  "Wdk_Foundation",
+  "Wdk_Storage_FileSystem",
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+] }
+
+# The Secret Service over zbus, in Rust: no libdbus to link, so the static
+# musl builds work. The `vendored` libdbus fails to link for aarch64 musl.
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = [
+  "async-secret-service",
+  "async-io",
+  "crypto-rust",
+] }
+# Read an unlocked credential without asking Secret Service to unlock it.
+secret-service = { version = "4", features = ["rt-async-io-crypto-rust"] }
+
+# The tests pin debug builds of thencee, up to 140 MB on Linux, and hash
+# them. Unoptimized SHA-256 made each pin take over a second.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "s"
+panic = "abort"

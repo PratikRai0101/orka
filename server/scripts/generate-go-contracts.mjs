@@ -19,8 +19,8 @@ const refinements = new Map([
     "relativePath",
     "resourceInput",
     "memoryMetadata",
-    "envManifest",
     "addProjectSources",
+    "hostedMCPConnectionProjectsUpdate",
   ].map((name) => [protocol[name], name]),
   [protocol.githubRepository.shape.cloneUrl, "repositoryCloneURL"],
   [
@@ -86,7 +86,10 @@ const toolBytes =
       name: t.name,
       description: t.description,
       scope: t.scope,
-      inputSchema: z.toJSONSchema(t.schema),
+      // Handoff selection arrays are filled in by the runtime when omitted.
+      inputSchema: z.toJSONSchema(t.schema, {
+        io: t.name === "prepare_claude_handoff" ? "input" : "output",
+      }),
     })),
     null,
     2,
@@ -95,6 +98,15 @@ if (process.argv.includes("--check")) {
   if (readFileSync(toolsOutput, "utf8") !== toolBytes)
     throw new Error("MCP tool schema drift");
 } else writeFileSync(toolsOutput, toolBytes);
+
+// The Go tests check that Hosted MCP advertises only this frozen list.
+const hostedToolsOutput = "internal/server/hosted-mcp-tools.json";
+const hostedToolBytes =
+  JSON.stringify(protocol.hostedMCPToolContract, null, 2) + "\n";
+if (process.argv.includes("--check")) {
+  if (readFileSync(hostedToolsOutput, "utf8") !== hostedToolBytes)
+    throw new Error("Hosted MCP tool contract drift");
+} else writeFileSync(hostedToolsOutput, hostedToolBytes);
 
 const transportOutput = "internal/server/mcp-transport.json";
 const transportBytes =

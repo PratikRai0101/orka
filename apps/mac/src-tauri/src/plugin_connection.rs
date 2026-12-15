@@ -6,26 +6,46 @@ use crate::{
 };
 use fs2::FileExt;
 use serde_json::{json, Value};
-use std::fs;
+use std::{fs, time::Duration};
 use uuid::Uuid;
 
 pub const RECONNECT: &str =
     "Reconnect the Orka connector in your assistant, then approve the new session in Orka.";
 const STATE_FILE: &str = "plugin-connection.json";
+/// How long registration and approval wait for a workspace sync, an account
+/// change or another exclusive operation to finish. These hold the lock for
+/// local work and a few requests to the service. The bridge starts a
+/// registration when the assistant connects, and a tool call that finds it
+/// busy tries once more, so a call waits at most twice this. A longer hold
+/// answers busy until a later attempt.
+const WORKSPACE_WAIT: Duration = Duration::from_secs(5);
 pub(crate) const OPEN_SESSION_SCOPE: &str = "orka.open_session";
-const SCOPES: [&str; 4] = ["orka.read", "orka.write", "orka.manage", OPEN_SESSION_SCOPE];
+pub(crate) const INBOX_SCOPE: &str = "orka.inbox";
+const FEEDBACK_SCOPE: &str = "orka.feedback";
+pub(crate) const HANDOFF_READ_SCOPE: &str = "orka.handoffs.read";
+pub(crate) const HANDOFF_CREATE_SCOPE: &str = "orka.handoffs.create";
+const SCOPES: [&str; 8] = [
+    "orka.read",
+    "orka.write",
+    "orka.manage",
+    OPEN_SESSION_SCOPE,
+    INBOX_SCOPE,
+    FEEDBACK_SCOPE,
+    HANDOFF_READ_SCOPE,
+    HANDOFF_CREATE_SCOPE,
+];
 
 fn state_lock() -> Result<fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
     let root = db::root()?;
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+    let mut opts = fs::OpenOptions::new();
+    opts.create(true).truncate(false).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = opts
         .open(root.join("plugin-connection.lock"))
         .map_err(|e| e.to_string())?;
     file.lock_exclusive().map_err(|e| e.to_string())?;
@@ -169,6 +189,14 @@ pub(crate) struct Binding {
     pub(crate) generation: String,
     #[serde(default)]
     pub(crate) session_id: Option<String>,
+    #[serde(skip)]
+    pub(crate) source_agent: Option<&'static str>,
+    /// The assistant Orka verified for this session, if any.
+    #[cfg(unix)]
+    #[serde(skip)]
+    pub(crate) assistant_app: Option<AssistantApp>,
+    #[serde(skip)]
+    pub(crate) inbox_write_allowed: bool,
 }
 
 impl Binding {
@@ -186,6 +214,10 @@ impl Binding {
             device_id: db::device(&db)?,
             generation: generation()?,
             session_id: None,
+            source_agent: None,
+            #[cfg(unix)]
+            assistant_app: None,
+            inbox_write_allowed: false,
         })
     }
 
@@ -208,6 +240,12 @@ impl Binding {
             }
         }
         Ok(())
+    }
+}
+
+impl crate::host::AssistantConnection for Binding {
+    fn check_current(&self) -> Result<()> {
+        Binding::check_current(self)
     }
 }
 
@@ -263,6 +301,10 @@ fn preview(value: &Value) -> Value {
             ),
             "orka.manage" => Some("Manage project permissions and review requests."),
             OPEN_SESSION_SCOPE => Some("Open selected sessions in Codex or Claude."),
+            INBOX_SCOPE => Some("Read your Only me and team inbox messages. Write access also allows sending and managing messages."),
+            FEEDBACK_SCOPE => Some("Report product issues to Orka administrators when signed in to Orka Cloud."),
+            HANDOFF_READ_SCOPE => Some("List browser handoffs you own or can access."),
+            HANDOFF_CREATE_SCOPE => Some("Publish a browser handoff, including links anyone can open."),
             _ => None,
         })
         .collect();
@@ -282,7 +324,10 @@ pub(crate) fn initialize_session(
     if secret.len() != 64 || !secret.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err("Invalid connector credential".into());
     }
-    let Some(_operation) = projects::try_lock()? else {
+    // Holding the workspace shared keeps the account and service from changing
+    // while the session binds to them. Project syncs and other registrations
+    // hold it shared too, and the state lock orders the writes.
+    let Some(_operation) = projects::wait_for_shared_lock(WORKSPACE_WAIT)? else {
         return Ok(json!({"state":"busy"}));
     };
     let binding = Binding::current().ok();
@@ -445,7 +490,7 @@ pub(crate) fn identify_session(id: &str, secret: &str, peer: &Peer) -> Result<()
     Ok(())
 }
 
-pub(crate) fn authorize(id: &str, secret: &str, scope: &str) -> Result<Binding> {
+pub(crate) fn authorize(id: &str, secret: &str, scopes: &[&str]) -> Result<Binding> {
     let value = {
         let _lock = state_lock()?;
         session(&live_state()?, id, secret)?.clone()
@@ -461,16 +506,31 @@ pub(crate) fn authorize(id: &str, secret: &str, scope: &str) -> Result<Binding> 
     let mut binding: Binding =
         serde_json::from_value(value["binding"].clone()).map_err(|_| RECONNECT)?;
     binding.check_current()?;
-    if !value["scopes"]
-        .as_array()
-        .is_some_and(|s| s.contains(&json!(scope)))
-    {
+    let has_scope = |scope: &str| {
+        value["scopes"]
+            .as_array()
+            .is_some_and(|granted| granted.iter().any(|item| item == scope))
+    };
+    if let Some(scope) = scopes.iter().find(|scope| !has_scope(scope)) {
         return Err(format!("This connector session lacks {scope}. In Orka Settings → Connections, revoke its access, then reconnect in your assistant and approve the required access."));
     }
     if account(&db::open()?)?["id"] != binding.account_id {
         return Err(RECONNECT.into());
     }
     binding.session_id = value["id"].as_str().map(String::from);
+    binding.inbox_write_allowed = has_scope(INBOX_SCOPE) && has_scope("orka.write");
+    binding.source_agent = match value["assistantApp"].as_str() {
+        Some("codex") => Some("codex"),
+        Some("claude_code" | "claude_desktop") => Some("claude"),
+        Some("opencode") => Some("opencode"),
+        Some("antigravity") => Some("antigravity"),
+        _ => None,
+    };
+    #[cfg(unix)]
+    {
+        binding.assistant_app =
+            serde_json::from_value::<AssistantApp>(value["assistantApp"].clone()).ok();
+    }
     Ok(binding)
 }
 
@@ -617,7 +677,16 @@ pub(crate) fn session_status(id: &str, secret: &str) -> Result<Value> {
 
 #[tauri::command]
 pub async fn plugin_authorization(operation: String, input: Value) -> Result<Value> {
-    let _operation = projects::lock()?;
+    // As in registration, a shared hold keeps the account and service from
+    // changing and runs beside project syncs. The state lock orders the writes.
+    // Cancel doesn't wait: denying a request can't widen access, and one that
+    // an account change makes stale is no longer pending. Waiting would fail it
+    // during a long hold, and the approval dialog would open again.
+    let _operation = if operation == "cancel" {
+        None
+    } else {
+        Some(projects::wait_for_shared_lock_async(WORKSPACE_WAIT).await?)
+    };
     let current = Binding::current().ok();
     let actual = account(&db::open()?).unwrap_or(Value::Null);
     let Some(current) = current.filter(|binding| actual["id"] == binding.account_id) else {
@@ -685,10 +754,19 @@ pub async fn plugin_authorization(operation: String, input: Value) -> Result<Val
     if operation != "approve" {
         return Err("Unknown connector action".into());
     }
-    let scopes = input
-        .get("scopes")
-        .cloned()
-        .unwrap_or_else(|| value["requestedScopes"].clone());
+    let scopes = input.get("scopes").cloned().unwrap_or_else(|| {
+        json!(value["requestedScopes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|scope| {
+                !matches!(
+                    scope.as_str(),
+                    Some(INBOX_SCOPE | FEEDBACK_SCOPE | HANDOFF_READ_SCOPE | HANDOFF_CREATE_SCOPE)
+                )
+            })
+            .collect::<Vec<_>>())
+    });
     let list = scopes.as_array().ok_or("Choose connector access")?;
     let requested = value["requestedScopes"]
         .as_array()

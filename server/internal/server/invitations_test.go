@@ -27,15 +27,49 @@ func TestInvitationEmailValidation(t *testing.T) {
 	}
 }
 
+func TestInviteExpiry(t *testing.T) {
+	utc := func(hour, minute int) time.Time { return time.Date(2026, 11, 25, hour, minute, 0, 0, time.UTC) }
+	expiresAt := utc(14, 0)
+	for _, tc := range []struct {
+		name      string
+		expiresAt time.Time
+		now       time.Time
+		want      string
+	}{
+		{"seven days", expiresAt, utc(14, 0).AddDate(0, 0, -7), "This invite expires on 25 Nov 2026 at 14:00 UTC, 7 days after it was sent, and can be used once."},
+		{"one day exact", expiresAt, utc(14, 0).AddDate(0, 0, -1), "This invite expires on 25 Nov 2026 at 14:00 UTC, 1 day after it was sent, and can be used once."},
+		{"just under one day reads one day", expiresAt, utc(14, 0).AddDate(0, 0, -1).Add(250 * time.Millisecond), "This invite expires on 25 Nov 2026 at 14:00 UTC, 1 day after it was sent, and can be used once."},
+		{"just over one day reads one day", expiresAt, utc(14, 0).AddDate(0, 0, -1).Add(-2 * time.Second), "This invite expires on 25 Nov 2026 at 14:00 UTC, 1 day after it was sent, and can be used once."},
+		{"25 hours rounds to one day", expiresAt, utc(13, 0).AddDate(0, 0, -1), "This invite expires on 25 Nov 2026 at 14:00 UTC, 1 day after it was sent, and can be used once."},
+		{"36 hours rounds to two days", expiresAt, utc(2, 0).AddDate(0, 0, -1), "This invite expires on 25 Nov 2026 at 14:00 UTC, 2 days after it was sent, and can be used once."},
+		{"47 hours rounds to two days", expiresAt, utc(15, 0).AddDate(0, 0, -2), "This invite expires on 25 Nov 2026 at 14:00 UTC, 2 days after it was sent, and can be used once."},
+		{"23.5 hours rounds to one day", expiresAt, utc(14, 30).AddDate(0, 0, -1), "This invite expires on 25 Nov 2026 at 14:00 UTC, 1 day after it was sent, and can be used once."},
+		{"hours round to nearest", expiresAt, utc(10, 30), "This invite expires on 25 Nov 2026 at 14:00 UTC, 4 hours after it was sent, and can be used once."},
+		{"hours round down", expiresAt, utc(10, 50), "This invite expires on 25 Nov 2026 at 14:00 UTC, 3 hours after it was sent, and can be used once."},
+		{"one hour exact", expiresAt, utc(13, 0), "This invite expires on 25 Nov 2026 at 14:00 UTC, 1 hour after it was sent, and can be used once."},
+		{"just over an hour", expiresAt, utc(12, 50), "This invite expires on 25 Nov 2026 at 14:00 UTC, 1 hour after it was sent, and can be used once."},
+		{"under one hour", expiresAt, utc(13, 30), "This invite expires on 25 Nov 2026 at 14:00 UTC, less than an hour after it was sent, and can be used once."},
+		{"already expired", expiresAt, utc(14, 0).Add(time.Second), "This invite expires on 25 Nov 2026 at 14:00 UTC and can be used once."},
+		{"non-UTC expiry is shown in UTC", time.Date(2026, 11, 25, 16, 0, 0, 0, time.FixedZone("UTC+2", 2*60*60)), utc(14, 0).AddDate(0, 0, -7), "This invite expires on 25 Nov 2026 at 14:00 UTC, 7 days after it was sent, and can be used once."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := inviteExpiry(tc.expiresAt, tc.now); got != tc.want {
+				t.Errorf("inviteExpiry = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestInvitationMailContent(t *testing.T) {
 	link := "https://team.example/join/" + strings.Repeat("ab", 24)
+	now := time.Date(2026, 11, 18, 14, 0, 0, 0, time.UTC)
 	for _, name := range []string{"Alex", "", "  "} {
 		inviter := "Alex"
 		if strings.TrimSpace(name) == "" {
 			inviter = "alex@example.com"
 		}
 		invite := invitationEmail{To: "person@example.com", Project: `<Team & "project"><script>`, Link: link, InviterName: name, InviterEmail: "alex@example.com", ExpiresAt: time.Date(2026, 11, 25, 16, 0, 0, 0, time.FixedZone("UTC+2", 2*60*60))}
-		raw, from, err := invitationMessage("Orka <invite@example.com>", invite)
+		raw, from, err := invitationMessage("Orka <invite@example.com>", invite, now)
 		if err != nil || from != "invite@example.com" {
 			t.Fatalf("message: %s %v", from, err)
 		}
@@ -65,11 +99,23 @@ func TestInvitationMailContent(t *testing.T) {
 				t.Fatal(err)
 			}
 			body := string(raw)
-			if !strings.Contains(body, link) || !strings.Contains(body, "person@example.com") || !strings.Contains(body, inviter) || !strings.Contains(body, "25 Nov 2026 at 14:00 UTC") || !strings.Contains(body, "You need an account on this Orka service with person@example.com to accept.") {
+			if !strings.Contains(body, link) || !strings.Contains(body, "person@example.com") || !strings.Contains(body, inviter) || !strings.Contains(body, "This invite expires on 25 Nov 2026 at 14:00 UTC, 7 days after it was sent, and can be used once.") || !strings.Contains(body, "Sign in to Orka with person@example.com to review and join.") {
 				t.Errorf("incomplete invitation: %s", body)
+			}
+			if strings.Contains(body, "You need an account") {
+				t.Errorf("repeated account requirement: %s", body)
 			}
 			if i == 0 && !strings.Contains(body, invite.Project) {
 				t.Errorf("missing project: %s", body)
+			}
+			if i == 0 && !strings.Contains(body, "Join the project: "+link) {
+				t.Errorf("missing plain link: %s", body)
+			}
+			if i == 1 && !strings.Contains(body, "Or open this link: <a href=\""+link+"\"") {
+				t.Errorf("missing fallback link: %s", body)
+			}
+			if i == 1 && (!strings.Contains(body, `style="max-width:480px`) || !strings.Contains(body, "text-decoration:none") || strings.Contains(body, "<img") || strings.Contains(body, "<table")) {
+				t.Errorf("unexpected layout: %s", body)
 			}
 			if i == 1 {
 				assertEmailDocument(t, body)
@@ -89,7 +135,7 @@ func TestInvitationSubjectLineLengths(t *testing.T) {
 				InviterName: strings.Repeat(tc.character, 80),
 				Project:     strings.Repeat(tc.character, 100),
 			}
-			raw, _, err := invitationMessage("invite@example.com", invite)
+			raw, _, err := invitationMessage("invite@example.com", invite, time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -126,14 +172,14 @@ func TestInvitationSenderIdentity(t *testing.T) {
 	} {
 		t.Run(tc.subject+tc.email, func(t *testing.T) {
 			invite := invitationEmail{Project: "Harbor", InviterName: tc.name, InviterEmail: tc.email}
-			subject, plain, html := invite.content()
+			subject, plain, html := invite.content(time.Now())
 			if subject != tc.subject+" invited you to Harbor on Orka" {
 				t.Errorf("subject: %q", subject)
 			}
 			if !strings.HasPrefix(plain, tc.plain+" invited you to join Harbor on Orka.") {
 				t.Errorf("plain sender identity: %s", plain)
 			}
-			if !strings.HasPrefix(string(html), "<p>"+tc.html+" invited you to join <strong>Harbor</strong> on Orka.</p>") {
+			if !strings.Contains(string(html), "<p style=\"margin:0 0 16px\">"+tc.html+" invited you to join <strong>Harbor</strong> on Orka.</p>") {
 				t.Errorf("HTML sender identity: %s", html)
 			}
 		})
@@ -142,7 +188,7 @@ func TestInvitationSenderIdentity(t *testing.T) {
 
 func TestInvitationSubjectHeaderInjection(t *testing.T) {
 	invite := invitationEmail{To: "person@example.com", Project: "Harbor\r\nBcc: attacker@example.com", InviterName: "Alex"}
-	raw, _, err := invitationMessage("invite@example.com", invite)
+	raw, _, err := invitationMessage("invite@example.com", invite, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +236,7 @@ func TestInvitationSMTPHeaders(t *testing.T) {
 	for _, tc := range invitationReplyToCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			invite := invitationEmail{To: "person@example.com", InviterName: "Alex", InviterEmail: tc.email}
-			raw, _, err := invitationMessage("Orka <invite@mail.example.com>", invite)
+			raw, _, err := invitationMessage("Orka <invite@mail.example.com>", invite, time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -222,7 +268,7 @@ func TestInvitationSMTPHeaders(t *testing.T) {
 
 func TestInvitationSMTPMessageIDWithNonASCIIDomain(t *testing.T) {
 	invite := invitationEmail{To: "person@example.com"}
-	raw, from, err := invitationMessage("Orka <invite@exämple.com>", invite)
+	raw, from, err := invitationMessage("Orka <invite@exämple.com>", invite, time.Now())
 	if err != nil || from != "invite@exämple.com" {
 		t.Fatalf("message: %s %v", from, err)
 	}
@@ -279,7 +325,7 @@ func TestInvitationResendAndFallback(t *testing.T) {
 		}
 		for _, kind := range []string{"text", "html"} {
 			body := text(field(value, kind))
-			for _, want := range []string{inviter, "person@example.com", "25 Nov 2026 at 14:00 UTC", "You need an account on this Orka service with person@example.com to accept.", "https://team.example/join/token"} {
+			for _, want := range []string{inviter, "person@example.com", "UTC, 1 day after it was sent, and can be used once.", "https://team.example/join/token", "Sign in to Orka with person@example.com to review and join.", "If you weren't expecting it, ignore this email."} {
 				if !strings.Contains(body, want) {
 					t.Errorf("%s missing %q: %s", kind, want, body)
 				}
@@ -302,7 +348,7 @@ func TestInvitationResendAndFallback(t *testing.T) {
 	if !api.invitationEmailAvailable() {
 		t.Fatal("configured email unavailable")
 	}
-	invite := invitationEmail{To: "person@example.com", Project: "<script>", Link: "https://team.example/join/token", InviterName: "Alex", InviterEmail: "alex@example.com", ExpiresAt: time.Date(2026, 11, 25, 14, 0, 0, 0, time.UTC)}
+	invite := invitationEmail{To: "person@example.com", Project: "<script>", Link: "https://team.example/join/token", InviterName: "Alex", InviterEmail: "alex@example.com", ExpiresAt: time.Now().UTC().Add(24 * time.Hour)}
 	if err := api.sendInvitation(context.Background(), invite, "hash"); err != nil {
 		t.Fatal(err)
 	}

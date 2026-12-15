@@ -250,7 +250,10 @@ pub(crate) fn detach_retained(db: &Connection, project: &str, resource: &str) ->
     for mut record in db::rows(db, "SELECT value FROM drafts WHERE project=? AND json_extract(value,'$.resource.resourceId')=? AND json_extract(value,'$.status')='retained' AND json_type(value,'$.sharedFiles')='array'", &[&project,&resource])? {
         let id = record["id"].as_str().ok_or("Missing retained skill ID")?.to_owned();
         let mut mirrors = record["mirrors"].as_array().cloned().unwrap_or_default();
-        mirrors.retain(|m| m["files"] != record["baseFiles"] && m["files"] != record["sharedFiles"] && m["files"].as_array().is_some_and(|files| !files.is_empty()));
+        // Without operating-system metadata, which those revisions and the
+        // mirrors an older app recorded may hold.
+        let (base, shared) = (crate::packages::skill_files(&record["baseFiles"]), crate::packages::skill_files(&record["sharedFiles"]));
+        mirrors.retain(|m| { let files = crate::packages::skill_files(&m["files"]); files != base && files != shared && files.as_array().is_some_and(|files| !files.is_empty()) });
         if let Some(first) = mirrors.first() {
             record["resource"]["files"] = first["files"].clone();
             record["mirrors"] = json!(mirrors);
@@ -298,9 +301,10 @@ pub(crate) fn defer_scan(
         if !base_is_current {
             if shared["deleted"] == true
                 && installed.is_some_and(|base| {
+                    let installed_files = crate::packages::skill_files(&base["files"]);
                     copies
                         .iter()
-                        .filter(|(_, files)| *files != base["files"])
+                        .filter(|(_, files)| *files != installed_files)
                         .count()
                         <= 1
                 })
@@ -316,8 +320,10 @@ pub(crate) fn defer_scan(
             hold_unsent_drafts(db, project_id, id)?;
             return Ok(true);
         }
-        let local_differs = copies.iter().any(|(_, files)| *files != shared["files"]);
-        if (mirrors_differ && copies.iter().all(|(_, files)| *files != shared["files"]))
+        // A copy never holds the metadata a shared revision may.
+        let shared_files = crate::packages::skill_files(&shared["files"]);
+        let local_differs = copies.iter().any(|(_, files)| *files != shared_files);
+        if (mirrors_differ && copies.iter().all(|(_, files)| *files != shared_files))
             || (!binding["keptLocalSkill"].is_null() && local_differs)
         {
             if reconcile(db, project, &shared, binding, copies)? == Outcome::Review {
@@ -390,6 +396,9 @@ pub(crate) fn reconcile(
             return Ok(Outcome::Queued);
         }
     }
+    // The copies never hold the operating-system metadata that the shared
+    // and installed revisions may, so these are merged without it.
+    let shared_files = crate::packages::skill_files(&shared["files"]);
     let can_retain = project["governed"] == true
         && project["sharing"]["skill"] == true
         && shared["access"]["mode"] == "publish"
@@ -433,8 +442,8 @@ pub(crate) fn reconcile(
         })
         .and_then(|base| {
             crate::skill_decision::candidate(
-                &base["files"],
-                &shared["files"],
+                &crate::packages::skill_files(&base["files"]),
+                &shared_files,
                 copies.iter().map(|(_, files)| files),
             )
         });
@@ -445,15 +454,16 @@ pub(crate) fn reconcile(
             if shared["deleted"] == true {
                 return None;
             }
+            let base_files = crate::packages::skill_files(&base["files"]);
             copies
                 .iter()
                 .filter(|(_, files)| files.as_array().is_some_and(|f| !f.is_empty()))
-                .try_fold(shared["files"].clone(), |candidate, (_, files)| {
-                    merge_manifest(&base["files"], &candidate, files)
+                .try_fold(shared_files.clone(), |candidate, (_, files)| {
+                    merge_manifest(&base_files, &candidate, files)
                 })
         })
     });
-    if candidate.as_ref() == Some(&shared["files"]) {
+    if candidate.as_ref() == Some(&shared_files) {
         retire_candidates(db, project_id, id, None)?;
         return Ok(Outcome::Install);
     }

@@ -8,7 +8,6 @@ use std::{
     collections::{BTreeSet, HashMap},
     fs,
     io::{self, BufRead, BufReader, Read},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -82,7 +81,14 @@ pub(crate) fn session_identity<'a>(
     let id = metadata[key]
         .as_str()
         .ok_or_else(|| SessionReadError::unavailable("Missing native ID"))?;
-    Uuid::parse_str(id).map_err(|_| SessionReadError::unavailable("Invalid native session ID"))?;
+    if tool == "opencode" {
+        if !session_translation::opencode_session_id(id) {
+            return Err(SessionReadError::unavailable("Invalid native session ID"));
+        }
+    } else {
+        Uuid::parse_str(id)
+            .map_err(|_| SessionReadError::unavailable("Invalid native session ID"))?;
+    }
     Ok(id)
 }
 
@@ -233,11 +239,14 @@ pub(crate) fn session_file(path: &Path) -> Result<fs::File> {
     if !info.is_file() || info.file_type().is_symlink() {
         return Err("History must be a regular file".into());
     }
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(native_read_error)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(native_read_error)?;
     if !file.metadata().map_err(native_read_error)?.is_file() {
         return Err("History must be a regular file".into());
     }
@@ -1570,13 +1579,17 @@ pub(crate) fn session_snapshot(
             ancestor_cwds,
         });
     }
-    if tool == "pi" {
+    if crate::agent_sessions::snapshot_source(tool) {
         let (_, cwd, _) = native::session_info(tool, &leaf_records)?;
         if let Some(root) = scope {
             let cwd = cwd.canonicalize().unwrap_or(cwd);
             let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
             if !cwd.starts_with(root) {
-                return Err("Pi session belongs to a different repository".into());
+                return Err(format!(
+                    "{} session belongs to a different repository",
+                    crate::agent_sessions::name(tool)
+                )
+                .into());
             }
         }
     }
@@ -1619,13 +1632,13 @@ pub(crate) fn session_content(
         return history.content();
     }
     let mut records = native::complete_records(&read(path, None)?)?;
-    if tool == "pi" {
+    if crate::agent_sessions::snapshot_source(tool) {
         let (_, cwd, _) = native::session_info(tool, &records)?;
         if let Some(root) = scope {
             let cwd = cwd.canonicalize().unwrap_or(cwd);
             let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
             if !cwd.starts_with(root) {
-                return Err("Pi session belongs to a different repository".into());
+                return Err("Session belongs to a different repository".into());
             }
         }
     }
@@ -1678,8 +1691,11 @@ pub(crate) fn resource_records_with(
         .ok_or("Missing transcript")?;
     let records =
         native::complete_records(&read_blob(file["hash"].as_str().ok_or("Missing hash")?)?)?;
-    if resource["source"] == "pi" {
-        native::validate_session_import("pi", &records)?;
+    if let Some(source) = resource["source"]
+        .as_str()
+        .filter(|source| crate::agent_sessions::snapshot_source(*source))
+    {
+        native::validate_session_import(source, &records)?;
     }
     Ok(records)
 }

@@ -77,7 +77,10 @@ export function ProjectSetupDialog({
   const creating = mode === "create";
   const showLocalPicker =
     creating && (sourceMode === "folder" || connectingFolders);
-  const discovery = useProjectDiscovery({ enabled: showLocalPicker });
+  const discovery = useProjectDiscovery({
+    enabled: showLocalPicker,
+    folderCandidates: selection.candidates,
+  });
   const action = creating ? "Create project" : "Join project";
   const title = connectingFolders
     ? "Connect project folders"
@@ -230,6 +233,8 @@ export function ProjectSetupDialog({
                   error={discovery.error}
                   incomplete={discovery.incomplete}
                   onRescan={() => void discovery.refresh()}
+                  onScanParent={() => run(selection.scan)}
+                  scanCount={selection.scanCount}
                   onBrowseFolders={() =>
                     run(async () => {
                       const picked = await discovery.browseFolders(true);
@@ -354,22 +359,29 @@ export function ProjectEmptyState({
 
 export function FolderConnectionPrompt({
   projectName,
+  platform,
   busy,
   onConnect,
   repositories = false,
 }: {
   projectName: string;
+  platform?: string;
   busy: boolean;
   onConnect: () => void;
   repositories?: boolean;
 }) {
+  const headingId = useId();
+  const title =
+    platform === "windows" || platform === "linux"
+      ? "Connect this device"
+      : "Connect this Mac";
   return (
-    <section className="folder-connection" aria-label="Connect this Mac">
+    <section className="folder-connection" aria-labelledby={headingId}>
       <div className="connection-symbol">
         <FolderIcon size={18} aria-hidden="true" />
       </div>
       <div className="min-w-0 flex-1">
-        <h2>Connect this Mac</h2>
+        <h2 id={headingId}>{title}</h2>
         <p>
           {repositories ? (
             <>

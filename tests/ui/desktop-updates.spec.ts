@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
 
@@ -86,7 +86,7 @@ test("the expanded sidebar shows the compact update card in Settings and across 
   const changelog = review.getByRole("link", { name: "View changelog" });
   await expect(changelog).toHaveAttribute(
     "href",
-    "https://github.com/whysosaket/orka/releases/tag/v0.3.1",
+    "https://github.com/quaylabshq/thencee/releases/tag/v0.3.1",
   );
   await changelog.click();
   await expect
@@ -286,7 +286,7 @@ test("available release notes are collapsed, keyboard expandable, and link to th
   });
   await expect(changelog).toHaveAttribute(
     "href",
-    "https://github.com/whysosaket/orka/releases/tag/v0.3.1",
+    "https://github.com/quaylabshq/thencee/releases/tag/v0.3.1",
   );
   await changelog.click();
   await expect

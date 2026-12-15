@@ -1,5 +1,8 @@
-import { expect, type Page } from "@playwright/test";
-import type { ProjectResource } from "../../../apps/mac/src/types.js";
+import { expect, type Page } from "../support/test.js";
+import type {
+  ProjectResource,
+  SnapshotSource,
+} from "../../../apps/mac/src/types.js";
 
 export interface LibraryState {
   user: string;
@@ -16,6 +19,9 @@ export interface LibraryState {
   finishCatalogs: (() => void)[];
   tail: number;
   syncMinutes: number;
+  /** IDs of items the account saved as Only me. */
+  privateItems: string[];
+  privateSaving?: boolean;
 }
 
 export type LibraryWindow = Window & { library: LibraryState };
@@ -27,7 +33,12 @@ export async function resourceLibraryFixture(
     emptyLocal?: boolean;
     defer?: boolean;
     team?: boolean;
+    online?: boolean;
     restricted?: boolean;
+    /** The project uses knowledge roles, and this person is a Member with this role. */
+    knowledgeRole?: "contributor" | "consumer";
+    /** The service's current role when it differs from the one this Mac last saw. */
+    catalogKnowledgeRole?: "contributor" | "consumer";
     memoryAccess?: Pick<
       NonNullable<ProjectResource["access"]>,
       "mode" | "create"
@@ -43,9 +54,26 @@ export async function resourceLibraryFixture(
     publicLinks?: boolean;
     browserHandoffs?: boolean;
     privateCloud?: boolean;
+    /** False once the project Owner turns off Only me saving. */
+    privateSaving?: boolean;
+    /** The Owner turned Only me saving off after this Mac last synced. */
+    savingTurnedOff?: boolean;
+    /** The project shares sessions with the team automatically. */
+    automaticSessions?: boolean;
+    /** The service predates Only me copies of OpenCode and Antigravity sessions. */
+    privateCloudOutdated?: boolean;
+    /** The service refuses the save after the preview. */
+    privateCloudSaveFails?: boolean;
     teamCompactSessions?: boolean;
+    teamSessionFiles?: boolean;
+    compactTeamPreviewDisabled?: boolean;
     browserHandoffSkills?: boolean;
+    browserHandoffProjects?: boolean;
     piSession?: boolean;
+    openCodeSession?: boolean;
+    antigravitySession?: boolean;
+    /** Adds a teammate's plan from each of Pi, OpenCode and Antigravity. */
+    assistantPlans?: boolean;
     localSkill?: boolean;
   } = {},
 ) {
@@ -63,13 +91,15 @@ export async function resourceLibraryFixture(
       finishCatalogs: [],
       tail: 0,
       syncMinutes: 1,
+      privateItems: [],
+      privateSaving: options.privateSaving,
     };
     const resource = (
       kind: "memory" | "session" | "plan" | "skill",
       id: string,
       title: string,
       owner: string,
-      extra: Partial<Exclude<ProjectResource, { source: "pi" }>> = {},
+      extra: Partial<Exclude<ProjectResource, { source: SnapshotSource }>> = {},
     ): ProjectResource => ({
       resourceId: `${kind}-${id}`,
       projectId: "project",
@@ -113,6 +143,42 @@ export async function resourceLibraryFixture(
             "mira",
             { updatedBy: "user", source: "claude" },
           ),
+          ...(options.antigravitySession && kind === "session"
+            ? [
+                {
+                  ...resource(
+                    "session",
+                    "agy-shared",
+                    "Shared fixture conversation",
+                    "mira",
+                  ),
+                  kind: "session" as const,
+                  source: "antigravity" as const,
+                },
+              ]
+            : []),
+          ...(options.assistantPlans && kind === "plan"
+            ? (
+                [
+                  ["pi", "Pi release plan", "pi/plans/release.md"],
+                  [
+                    "opencode",
+                    "OpenCode migration plan",
+                    "opencode/plans/migration.md",
+                  ],
+                  [
+                    "antigravity",
+                    "Antigravity implementation plan",
+                    "antigravity/brain/conversation/implementation_plan.md",
+                  ],
+                ] as const
+              ).map(([source, title, logicalPath]) => ({
+                ...resource("plan", source, title, "mira"),
+                kind: "plan" as const,
+                source,
+                logicalPath,
+              }))
+            : []),
           ...Array.from({ length: options.extraRows ?? 0 }, (_, index) =>
             resource(
               kind,
@@ -161,6 +227,21 @@ export async function resourceLibraryFixture(
                 },
               ],
             }),
+            ...(options.antigravitySession && kind === "session"
+              ? [
+                  {
+                    ...resource(
+                      "session",
+                      "agy",
+                      "Fixture conversation",
+                      "user",
+                      { local: true, revision: 0 },
+                    ),
+                    kind: "session" as const,
+                    source: "antigravity" as const,
+                  },
+                ]
+              : []),
             ...(options.piSession && kind === "session"
               ? [
                   {
@@ -171,6 +252,22 @@ export async function resourceLibraryFixture(
                     kind: "session" as const,
                     source: "pi" as const,
                     logicalPath: "pi/fixture",
+                  },
+                ]
+              : []),
+            ...(options.openCodeSession && kind === "session"
+              ? [
+                  {
+                    ...resource(
+                      "session",
+                      "opencode",
+                      "Private OpenCode session",
+                      "user",
+                      { local: true, revision: 0 },
+                    ),
+                    kind: "session" as const,
+                    source: "opencode" as const,
+                    logicalPath: "opencode/fixture",
                   },
                 ]
               : []),
@@ -192,6 +289,30 @@ export async function resourceLibraryFixture(
                   : {}),
               })),
           ];
+    // A contributor publishes in every category but ENV; a consumer reads.
+    const catalogRole = options.catalogKnowledgeRole ?? options.knowledgeRole;
+    const roleAccess = Object.fromEntries(
+      ["instructions", "memory", "skill", "plan", "session"].map((category) => [
+        category,
+        catalogRole === "contributor"
+          ? { mode: "publish", create: "publish" }
+          : { mode: "read", create: "hidden" },
+      ]),
+    );
+    const rolePolicies = {
+      admin: {
+        memory: "write",
+        session: "write",
+        plan: "write",
+        skill: "write",
+      },
+      member: {
+        memory: "read",
+        session: "read",
+        plan: "write",
+        skill: "write",
+      },
+    };
     Object.assign(window, {
       library,
       isTauri: true,
@@ -202,13 +323,25 @@ export async function resourceLibraryFixture(
         invoke: async (command: string, args: Record<string, unknown> = {}) => {
           library.calls.push({ command, args });
           if (command === "governance_command" && args.action === "catalog")
-            return {
-              requests: [],
-              members: [],
-              governed: options.restricted ?? false,
-              owner: !options.restricted,
-              role: options.restricted ? "member" : "owner",
-            };
+            return options.knowledgeRole
+              ? {
+                  requests: [],
+                  members: [],
+                  governed: true,
+                  owner: false,
+                  role: "member",
+                  rolePolicies,
+                  knowledgeRoles: true,
+                  knowledgeRole: catalogRole,
+                  access: roleAccess,
+                }
+              : {
+                  requests: [],
+                  members: [],
+                  governed: options.restricted ?? false,
+                  owner: !options.restricted,
+                  role: options.restricted ? "member" : "owner",
+                };
           if (command === "snapshot")
             return {
               user: library.user,
@@ -225,14 +358,23 @@ export async function resourceLibraryFixture(
                 {
                   id: "project",
                   name: "Library",
-                  role: options.restricted ? "member" : "owner",
-                  governed: options.restricted,
+                  role:
+                    options.restricted || options.knowledgeRole
+                      ? "member"
+                      : "owner",
+                  governed:
+                    options.restricted || Boolean(options.knowledgeRole),
+                  ...(options.knowledgeRole && {
+                    rolePolicies,
+                    knowledgeRoles: true,
+                    knowledgeRole: options.knowledgeRole,
+                  }),
+                  privateSaving: library.privateSaving,
                   sharing: {
                     memory: false,
-                    session: false,
+                    session: options.automaticSessions ?? false,
                     plan: false,
                     skill: false,
-                    env: false,
                   },
                   path: options.withoutRepositories
                     ? "/synthetic/library/desktop"
@@ -256,18 +398,21 @@ export async function resourceLibraryFixture(
                 },
               ],
               resources: shared,
+              privateItems: library.privateItems,
               localSkills: options.localSkill ? local("skill") : [],
               governance: [
                 {
                   projectId: "project",
                   catalog: {
-                    access: options.restricted
-                      ? {
-                          memory: options.memoryAccess ?? { mode: "hidden" },
-                          session: { mode: "hidden" },
-                          plan: { mode: "hidden" },
-                        }
-                      : {},
+                    access: options.knowledgeRole
+                      ? roleAccess
+                      : options.restricted
+                        ? {
+                            memory: options.memoryAccess ?? { mode: "hidden" },
+                            session: { mode: "hidden" },
+                            plan: { mode: "hidden" },
+                          }
+                        : {},
                     members: [
                       ...(options.team
                         ? [{ id: "user", role: "owner", name: "Alex" }]
@@ -287,7 +432,7 @@ export async function resourceLibraryFixture(
               activity: [],
               outbox: [],
               errors: [],
-              sync: { online: false },
+              sync: { online: options.online ?? false },
               daemon: { running: true },
               devices: [],
               deviceId: "mac",
@@ -309,8 +454,29 @@ export async function resourceLibraryFixture(
               }),
               ...(options.teamCompactSessions && { teamCompactSessions: 1 }),
               ...(options.browserHandoffSkills && { browserHandoffSkills: 1 }),
+              ...(options.browserHandoffProjects && {
+                browserHandoffProjects: 1,
+              }),
               auth: { browserOrigin: "https://dashboard.example" },
             };
+          if (
+            options.browserHandoffs &&
+            command === "handoff_candidates" &&
+            args.sessionId === "session-local"
+          ) {
+            const title = "Private session notes";
+            return {
+              sessionSnapshot: { snapshotHash: "fixture-handoff", title },
+              session: {
+                id: args.sessionId,
+                title,
+                source: "codex",
+                messageCount: 5,
+                toolCallCount: 1,
+              },
+              memories: [],
+            };
+          }
           if (
             command === "settings_command" &&
             args.action === "cloud-session-preferences"
@@ -321,6 +487,11 @@ export async function resourceLibraryFixture(
             args.action === "preview-private-cloud"
           ) {
             const input = args.input as Record<string, unknown>;
+            if (
+              options.privateCloudOutdated &&
+              input.resourceId === "session-opencode"
+            )
+              throw "This Orka service doesn’t support Only me copies of OpenCode sessions yet. Update the service and try again.";
             return {
               title: "Private session notes",
               snapshotHash: input.includeToolCalls ? "with-tools" : "no-tools",
@@ -333,14 +504,34 @@ export async function resourceLibraryFixture(
           if (
             command === "resource_command" &&
             args.action === "save-private-cloud"
-          )
-            return { id: "session-local", revision: 1 };
+          ) {
+            if (options.savingTurnedOff) {
+              library.privateSaving = false;
+              throw "The project owner turned off Only me saving for this project";
+            }
+            if (options.privateCloudSaveFails)
+              throw "This item changed. Review the updated copy before saving.";
+            const { resourceId } = args.input as { resourceId: string };
+            library.privateItems = [...library.privateItems, resourceId];
+            return { id: resourceId, revision: 1 };
+          }
           if (
             options.teamCompactSessions &&
             command === "resource_command" &&
             args.action === "preview-share"
           ) {
             const input = args.input as Record<string, unknown>;
+            if (
+              options.compactTeamPreviewDisabled &&
+              input.resourceId === "session-pi"
+            )
+              return {
+                title: "Private Pi session",
+                previewToken: "full-pi-session",
+                piScope: { entries: 24, offBranchEntries: 7 },
+                files: [{ path: "session.jsonl", size: 1200 }],
+                note: "This snapshot includes all saved branches, including abandoned branches, tool records and reasoning omitted from the reader.",
+              };
             return {
               title: "Private session notes",
               previewToken: input.includeToolCalls
@@ -353,7 +544,9 @@ export async function resourceLibraryFixture(
                   size: input.includeToolCalls ? 900 : 300,
                 },
               ],
-              note: "Team members can read this compressed conversation and use it to start a continuation.",
+              note: options.teamSessionFiles
+                ? "Team members can see this conversation and any project-relative file paths it touched."
+                : "Team members can read this compressed conversation and use it to start a continuation.",
             };
           }
           if (command === "sync_progress")

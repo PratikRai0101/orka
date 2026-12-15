@@ -321,6 +321,11 @@ fn git_dirs(path: &Path) -> Option<(PathBuf, PathBuf)> {
     };
     Some((directory, common))
 }
+/// The Git folder of the checkout at `path`, as its `.git` names it, whether
+/// or not Git can use it.
+pub(crate) fn named_git_directory(path: &Path) -> Option<PathBuf> {
+    git_dirs(path).map(|(directory, _)| directory)
+}
 fn resolved(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -370,6 +375,20 @@ pub(crate) fn has_worktree_metadata(path: &Path) -> bool {
                 .is_some_and(|name| name == "worktrees")
                 && dir.join("gitdir").is_file())
     })
+}
+
+/// The Git directory of the working tree at `path`, and the common directory
+/// of its repository, as Git finds them: from `.git`, a directory or a file
+/// naming one, and that directory's `commondir`. Unlike `registered_worktree`,
+/// this finds a linked worktree's own after it moved without Git. `None`
+/// unless Git would use them.
+pub(crate) fn git_directories(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let (directory, common) = git_dirs(path)?;
+    (directory.join("HEAD").is_file()
+        && common.join("objects").is_dir()
+        && common.join("refs").is_dir()
+        && (directory != common || !is_bare_git_directory(&common)))
+    .then_some((directory, common))
 }
 
 pub(crate) fn primary_common_dir(path: &Path) -> Option<PathBuf> {
@@ -1191,42 +1210,38 @@ fn match_targets(
 
 fn cache_key(
     connected: &BTreeMap<PathBuf, u64>,
+    info: &BTreeMap<PathBuf, (String, String)>,
+    targets: &MatchTargets,
     project_id: Option<&str>,
     source_id: Option<&str>,
 ) -> String {
-    let mut raw = format!(
-        "profile={}|project={}|source={}|",
-        crate::profiles::current(),
-        project_id.unwrap_or_default(),
-        source_id.unwrap_or_default()
-    );
-    for (path, pending) in connected {
-        raw.push_str(&format!("{}:{pending};", path.display()));
-    }
-    db::digest(raw.as_bytes())
+    let connected: Vec<_> = connected
+        .iter()
+        .map(|(path, pending)| (path.to_string_lossy(), pending, info.get(path)))
+        .collect();
+    db::digest(
+        json!([
+            project_id,
+            source_id,
+            connected,
+            targets.remote_keys,
+            targets.names
+        ])
+        .to_string()
+        .as_bytes(),
+    )
 }
 
 pub fn discover(path: Option<&str>) -> Result<Value> {
     discover_projects_sync(true, path, None, None)
 }
 
-#[tauri::command]
-pub async fn discover_projects(
-    force: Option<bool>,
-    path: Option<String>,
-    project_id: Option<String>,
-    source_id: Option<String>,
-) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || {
-        discover_projects_sync(
-            force.unwrap_or(false),
-            path.as_deref(),
-            project_id.as_deref(),
-            source_id.as_deref(),
-        )
-    })
-    .await
-    .map_err(|error| error.to_string())?
+fn ensure_scope(scope: &db::CacheScope) -> Result<()> {
+    if db::CacheScope::current()? == *scope {
+        Ok(())
+    } else {
+        Err("Your account or service changed. Scan for projects again.".into())
+    }
 }
 
 pub fn discover_projects_sync(
@@ -1235,18 +1250,33 @@ pub fn discover_projects_sync(
     project_id: Option<&str>,
     source_id: Option<&str>,
 ) -> Result<Value> {
-    let home = db::home()?;
-    let db = db::open()?;
-    let connected_folders = connected_folders(&db)?;
-    let key =
-        (path.is_none() && !force).then(|| cache_key(&connected_folders, project_id, source_id));
-    if let Some(ref key) = key {
-        if let Some(cached) = cache::get(key) {
-            return Ok(cached);
-        }
+    if force && path.is_none() {
+        cache::invalidate();
     }
+    let generation = cache::generation();
+    let scope = db::CacheScope::current()?;
+    let home = db::home()?;
+    let db = scope.open()?;
+    let connected_folders = connected_folders(&db)?;
     let connected_info = connected_project_info(&db)?;
     let targets = match_targets(&db, project_id, source_id);
+    let key = path.is_none().then(|| {
+        cache_key(
+            &connected_folders,
+            &connected_info,
+            &targets,
+            project_id,
+            source_id,
+        )
+    });
+    if let Some(cached) = key
+        .as_deref()
+        .filter(|_| !force)
+        .and_then(|key| cache::get(&scope, key, generation))
+    {
+        ensure_scope(&scope)?;
+        return Ok(cached);
+    }
     let mut found = BTreeMap::new();
     let mut budget = Budget::new();
     if let Some(path) = path {
@@ -1374,41 +1404,14 @@ pub fn discover_projects_sync(
         "truncated": budget.truncated,
         "incomplete": budget.incomplete()
     });
+    ensure_scope(&scope)?;
     if let Some(key) = key {
-        cache::set(key, payload.clone());
+        cache::set(scope, key, generation, payload.clone());
     }
     Ok(payload)
 }
 
-pub fn normalize_remote(raw: &str) -> Option<String> {
-    let raw = raw.trim().trim_end_matches('/').trim_end_matches(".git");
-    let url = if raw.contains("://") {
-        reqwest::Url::parse(raw).ok()?
-    } else {
-        let (host, path) = raw.split_once(':')?;
-        reqwest::Url::parse(&format!("ssh://{}/{}", host.rsplit('@').next()?, path)).ok()?
-    };
-    if !["https", "http", "ssh", "git"].contains(&url.scheme()) {
-        return None;
-    }
-    let mut host = url.host_str()?.to_lowercase();
-    let path = url.path().trim_matches('/').trim_end_matches(".git");
-    let path = if host == "github.com" {
-        path.to_lowercase()
-    } else {
-        path.to_string()
-    };
-    if let Some(port) = url
-        .port()
-        .filter(|port| !matches!((url.scheme(), *port), ("ssh", 22) | ("git", 9418)))
-    {
-        host = format!("{host}:{port}");
-    }
-    if path.is_empty() {
-        return None;
-    }
-    Some(format!("{host}/{path}"))
-}
+pub use orka_core::sources::normalize_remote;
 /// `owner/repo` from the checkout's origin remote, or its first other remote.
 fn repository_name(root: &Path, deadline: Instant) -> Option<String> {
     let (origin, other) = remote_urls(root, Some(deadline)).ok()?;
@@ -1416,9 +1419,7 @@ fn repository_name(root: &Path, deadline: Instant) -> Option<String> {
     let (_, path) = remote.split_once('/')?;
     Some(path.to_owned())
 }
-pub(crate) fn key_for_remote(url: &str) -> Option<String> {
-    normalize_remote(url).map(|value| db::digest(format!("orka-remote-v1:{value}").as_bytes()))
-}
+pub(crate) use orka_core::sources::key_for_remote;
 
 pub fn remote_key(path: &str) -> Result<Option<String>> {
     let root = fs::canonicalize(path).map_err(|_| "Project folder is unavailable")?;
@@ -2770,6 +2771,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg(unix)]
     fn folder_search_stops_at_three_levels_and_ignores_symlinks() {
         let temp = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(temp.path()).unwrap();

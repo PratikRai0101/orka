@@ -26,7 +26,6 @@ import {
 import { Button } from "./button.js";
 import { spring } from "../../lib/springs.js";
 import { noticeToast } from "./toast-copy.js";
-import { ENV_ENABLED } from "../../lib/features.js";
 
 export const TOAST_DURATION_MS = 5000;
 export type ToastInput = {
@@ -59,7 +58,7 @@ const ToastContext = createContext<{
   navigate: (destination: ToastDestination) => void;
   navigation: React.RefObject<((destination: ToastDestination) => void) | null>;
 } | null>(null);
-export type ToastDestination = "requests" | "env" | "sync";
+export type ToastDestination = "requests" | "sync";
 
 export function ToastProvider({
   scope,
@@ -126,7 +125,6 @@ export function ToastProvider({
   const notify = useCallback(
     (input: ToastInput) => {
       if (!input.title || scopeRef.current !== scope) return;
-      if (!ENV_ENABLED && /\bENVs?\b/.test(input.title)) return;
       const target = input.returnFocusTo ?? interactionTarget.current;
       const item: Toast = {
         ...input,
@@ -313,10 +311,7 @@ export function useToastNotice() {
         ? "sync"
         : /^Request |^Suggestion /.test(toast.title)
           ? "requests"
-          : /^ENV set published|^Old ENV set|draft ready$/.test(toast.title)
-            ? "env"
-            : null;
-      if (!ENV_ENABLED && destination === "env") return;
+          : null;
       notify({
         ...toast,
         action: destination
@@ -324,13 +319,9 @@ export function useToastNotice() {
               label:
                 destination === "sync"
                   ? "View status"
-                  : destination === "requests"
-                    ? /needs a fresh review/.test(toast.title)
-                      ? "Review"
-                      : "View requests"
-                    : /draft ready$/.test(toast.title)
-                      ? "Review draft"
-                      : "View ENVs",
+                  : /needs a fresh review/.test(toast.title)
+                    ? "Review"
+                    : "View requests",
               onClick: () => navigate(destination),
             }
           : undefined,

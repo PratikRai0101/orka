@@ -184,7 +184,7 @@ try {
     !(remaining.data as { id: string }[]).some((t) => t.id === thread.id),
   );
   console.log(
-    "Codex legacy import, project registration, history listing, resume, and archive verified without a model turn. Run npm run test:native-paginated for the paginated adapter.",
+    "Codex legacy import, project registration, history listing, resume, and archive verified without a model turn. Run bun run test:native-paginated for the paginated adapter.",
   );
   console.log(
     "Claude Desktop automatic sidebar registration and both desktop visual checks remain release gates.",

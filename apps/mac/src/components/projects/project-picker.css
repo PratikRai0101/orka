@@ -203,3 +203,20 @@ label.project-picker__row > input {
   gap: 8px;
   width: 100%;
 }
+
+@media (max-height: 700px) {
+  .create-project-modal .project-picker {
+    gap: 6px;
+    margin-block: 8px;
+  }
+
+  .create-project-modal .project-picker__list {
+    max-height: 104px;
+  }
+
+  .create-project-modal .project-picker__empty,
+  .create-project-modal .project-picker__loading {
+    margin: 0;
+    padding-block: 4px;
+  }
+}

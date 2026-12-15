@@ -13,13 +13,13 @@ spec.loader.exec_module(verifier)
 
 
 class BackupTests(unittest.TestCase):
-    def check(self, mode="w:gz", failure=None):
+    def check(self, mode="w:gz", failure=None, directory_name="project"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             content = b"shared content\n" * 100000
             digest = hashlib.sha256(content).hexdigest()
-            name = "blobs/project/" + digest
-            (root / "manifest").write_text(f"project {digest} {len(content)}\n")
+            name = f"blobs/{directory_name}/{digest}"
+            (root / "manifest").write_text(f"{directory_name} {digest} {len(content)}\n")
             with tarfile.open(root / "archive", mode) as archive:
                 if failure != "missing":
                     body = b"x" + content[1:] if failure == "hash" else content
@@ -46,6 +46,13 @@ class BackupTests(unittest.TestCase):
         for mode in ("w:gz", "w"):
             with self.subTest(mode=mode):
                 self.check(mode)
+
+    def test_handoff_payloads_use_nested_archive_directories(self):
+        directory = "handoffs/4e50b58a-8ab1-4036-82ad-427ec8f43c05"
+        self.check(directory_name=directory)
+        for failure in ("missing", "hash", "size"):
+            with self.subTest(failure=failure), self.assertRaises(ValueError):
+                self.check(failure=failure, directory_name=directory)
 
     def test_rejects_missing_corrupt_duplicate_and_unsafe_entries(self):
         for failure in ("missing", "hash", "size", "duplicate", "traversal", "symlink"):

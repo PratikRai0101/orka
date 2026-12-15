@@ -26,6 +26,7 @@ export type RecoverySelection = { path?: string; previousRemote: string };
 export function RepositoryRecovery({
   source,
   projectId,
+  projectName,
   owner,
   call,
   onClose,
@@ -36,6 +37,7 @@ export function RepositoryRecovery({
 }: {
   source: RepositorySource;
   projectId: string;
+  projectName: string;
   owner: boolean;
   call: RepositoryController["call"];
   onClose: (selection?: RecoverySelection) => void;
@@ -49,7 +51,7 @@ export function RepositoryRecovery({
     selection?.previousRemote ?? "",
   );
   const [verification, setVerification] = useState<Verification>();
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"primary" | "check-again">();
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [repairDetails, setRepairDetails] = useState(Boolean(previousRemote));
@@ -59,6 +61,8 @@ export function RepositoryRecovery({
   const found =
     verification?.repository?.fullName ?? verification?.checkoutRemote;
   const state = verification?.state;
+  const busy = pending !== undefined;
+  const needsOwner = state === "needs-owner" && !owner;
   const repairable =
     owner &&
     verification?.state === "repairable" &&
@@ -73,21 +77,24 @@ export function RepositoryRecovery({
         }
       : null;
 
-  async function run(task: () => Promise<void>) {
+  async function run(
+    task: () => Promise<void>,
+    action: NonNullable<typeof pending> = "primary",
+  ) {
     setError("");
     setCopied(false);
-    setBusy(true);
+    setPending(action);
     try {
       await task();
     } catch (error) {
       setError(String(error));
     } finally {
-      setBusy(false);
+      setPending(undefined);
     }
   }
 
   async function verify(folder: string) {
-    setVerification(undefined);
+    if (!needsOwner || folder !== path) setVerification(undefined);
     const result = await call<Verification>("verify-source-folder", {
       projectId,
       sourceId: source.id,
@@ -132,6 +139,21 @@ export function RepositoryRecovery({
     onConnected();
   }
 
+  async function copyOwnerRequest() {
+    const request = [
+      `Could you verify the GitHub repository for the “${source.name}” source in the “${projectName}” Orka project?`,
+      ...(found ? [`My checkout points to ${found}.`] : []),
+      "In Orka, select the project and open Settings → General. Under Source folders, open this source’s options and choose Repair connection (or Locate Folder or Reconnect folder, if shown). Select a checkout. If the repository moved, enter its original GitHub repository to verify the move.",
+      "Please let me know when I can check my folder again.",
+    ].join("\n\n");
+    try {
+      await navigator.clipboard.writeText(request);
+      setCopied(true);
+    } catch {
+      setError("Couldn’t copy the request. Try again.");
+    }
+  }
+
   const canConnect = state === "verified" || repairable || Boolean(matching);
   const canCheck = Boolean(path) && (state !== "different" || repairDetails);
   const primary = alreadyConnected
@@ -142,11 +164,13 @@ export function RepositoryRecovery({
         ? "Connect matching source"
         : canConnect
           ? "Connect folder"
-          : !canCheck
-            ? "Choose folder"
-            : state === "unavailable"
-              ? "Retry"
-              : "Check folder";
+          : needsOwner
+            ? "Copy request for owner"
+            : !canCheck
+              ? "Choose folder"
+              : state === "unavailable"
+                ? "Retry"
+                : "Check folder";
   const originalRemote = verification?.previousRemote ?? previousRemote.trim();
   const movedRemote =
     repairable &&
@@ -165,10 +189,10 @@ export function RepositoryRecovery({
           : state === "different"
             ? (verification?.message ??
               "This folder belongs to a different repository.")
-            : state === "needs-owner"
-              ? owner
-                ? ""
-                : "A project owner needs to verify the original repository."
+            : needsOwner
+              ? copied
+                ? "Request copied. Send it to a project owner, then check again after they verify the repository."
+                : "Ask a project owner to verify this repository. Check again after they finish."
               : state === "unavailable"
                 ? "Couldn’t verify this folder."
                 : "";
@@ -191,6 +215,16 @@ export function RepositoryRecovery({
               Later
             </Button>
           )}
+          {needsOwner && path && (
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => void run(() => verify(path), "check-again")}
+            >
+              {pending === "check-again" && <ActivityIndicator />}
+              Check again
+            </Button>
+          )}
           <Button
             size="sm"
             variant="primary"
@@ -202,13 +236,15 @@ export function RepositoryRecovery({
                     void run(
                       canConnect
                         ? connect
-                        : canCheck
-                          ? () => verify(path!)
-                          : chooseFolder,
+                        : needsOwner
+                          ? copyOwnerRequest
+                          : canCheck
+                            ? () => verify(path!)
+                            : chooseFolder,
                     )
             }
           >
-            {busy && <ActivityIndicator />}
+            {pending === "primary" && <ActivityIndicator />}
             {primary}
           </Button>
         </>
@@ -283,23 +319,6 @@ export function RepositoryRecovery({
       {state === "different" && !matching && owner && onAddRepository && (
         <Button size="sm" disabled={busy} onClick={onAddRepository}>
           Add as separate source
-        </Button>
-      )}
-      {verification?.state === "needs-owner" && !owner && (
-        <Button
-          size="sm"
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              await navigator.clipboard.writeText(
-                `Could you check the Git repository for the Orka source “${source.name}”?` +
-                  (found ? ` My checkout points to ${found}.` : ""),
-              );
-              setCopied(true);
-            })
-          }
-        >
-          {copied ? "Copied" : "Copy for owner"}
         </Button>
       )}
       {owner &&

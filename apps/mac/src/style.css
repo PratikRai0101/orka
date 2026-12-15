@@ -1,5 +1,4 @@
 @import "./design-system.css";
-@import "./components/env/env.css";
 @import "./components/settings/settings.css";
 @import "./components/connectors/plugin-connections.css";
 
@@ -125,11 +124,9 @@
   cursor: pointer;
 }
 .source-folder-path {
+  @apply truncate;
   display: block;
   color: var(--text-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .source-scan-message {
   color: var(--text-secondary);
@@ -241,8 +238,24 @@
 }
 
 @layer components {
+  [data-window-controls="standalone"] {
+    --window-controls-height: var(--button-lg-height);
+    --app-viewport-height: calc(100vh - var(--window-controls-height));
+  }
+  .desktop-window-controls {
+    @apply flex items-center px-2;
+    height: var(--window-controls-height);
+    background: var(--surface-primary);
+  }
+  .desktop-window-drag-region {
+    @apply flex-1 self-stretch;
+  }
+  .desktop-window-buttons {
+    @apply flex gap-1;
+  }
   .app-startup {
-    @apply grid min-h-screen place-items-center px-8 py-16;
+    @apply grid place-items-center px-8 py-16;
+    min-height: var(--app-viewport-height, 100vh);
   }
   .app-startup__content {
     @apply flex w-full max-w-md flex-col items-center gap-4 text-center;
@@ -258,9 +271,9 @@
     justify-content: center;
     gap: var(--button-sm-gap);
     transition:
-      opacity 160ms cubic-bezier(0.23, 1, 0.32, 1),
-      filter 160ms cubic-bezier(0.23, 1, 0.32, 1),
-      transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+      opacity var(--motion-duration-150) var(--motion-ease),
+      filter var(--motion-duration-150) var(--motion-ease),
+      transform var(--motion-duration-150) var(--motion-ease);
   }
   .copy-link-success,
   .copy-link-button[data-copied="true"] .copy-link-default {
@@ -281,10 +294,12 @@
     transition: none;
   }
   .app {
-    @apply flex h-screen overflow-hidden bg-canvas;
+    @apply flex overflow-hidden bg-canvas;
+    height: var(--app-viewport-height, 100vh);
   }
   .sidebar {
-    @apply sticky top-0 flex h-screen w-60 shrink-0 flex-col gap-5 bg-sidebar px-3 pb-5 pt-4;
+    @apply sticky top-0 flex w-60 shrink-0 flex-col gap-5 bg-sidebar px-3 pb-5 pt-4;
+    height: var(--app-viewport-height, 100vh);
   }
   .sidebar button {
     border: 0;
@@ -304,7 +319,7 @@
       color 120ms ease;
   }
   .sidebar .project-section > span,
-  .sidebar .project-section small,
+  .sidebar .project-section-total,
   .sidebar .navigation-action > span:not(.ui-icon),
   .project-selector-label,
   .project-selector-chevron {
@@ -352,7 +367,7 @@
     transition: none;
   }
   .sidebar-collapsed .project-section > span,
-  .sidebar-collapsed .project-section small,
+  .sidebar-collapsed .project-section-total,
   .sidebar-collapsed .project-selector-label,
   .sidebar-collapsed .project-selector-chevron,
   .sidebar-collapsed .navigation-action > span:not(.ui-icon) {
@@ -363,7 +378,7 @@
     pointer-events: none;
   }
   .sidebar-toggle {
-    transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+    transition: transform var(--motion-duration-100) var(--motion-ease);
   }
   .sidebar-toggle:active:not(:focus-visible) {
     transform: scale(0.97);
@@ -376,15 +391,8 @@
     @apply shrink-0;
     height: 24px;
   }
-  .project-selector-actions {
-    display: flex;
-    flex-shrink: 0;
-    gap: 2px;
-  }
-  .sidebar-collapsed .project-selector-actions {
-    flex-direction: column;
-    align-items: center;
-    width: 100%;
+  [data-window-controls] .sidebar-window-controls {
+    display: none;
   }
   .project-selector {
     @apply inline-flex min-w-0 flex-1 items-center justify-between gap-2 bg-transparent text-label-sm;
@@ -434,8 +442,20 @@
   .project-section[aria-current="page"] {
     @apply text-foreground;
   }
-  .project-section small {
+  .project-section-total {
     @apply ml-auto font-sans text-body-2xs tabular-nums text-muted;
+  }
+  .project-section-badge {
+    @apply ml-auto rounded-full px-2 py-0.5 text-label-badge tabular-nums;
+    background: var(--action-solid);
+    color: var(--text-on-solid);
+  }
+  .project-section-badge[data-status="pending"] {
+    background: var(--amber-surface);
+    color: var(--amber-text);
+  }
+  .sidebar-collapsed .project-section-badge {
+    @apply absolute end-0 top-0 px-1 py-0 leading-none;
   }
   .project-menu {
     @apply z-30 w-[280px] overflow-hidden rounded-lg border border-line bg-raised shadow-2xl;
@@ -455,17 +475,11 @@
     outline: 1px solid var(--border-focus);
     outline-offset: -1px;
   }
-  .project-menu-folder {
-    @apply shrink-0 text-secondary;
-  }
-  .project-menu-scroll {
-    @apply flex h-6 items-center justify-center text-secondary;
-  }
   .project-selector:hover:not(:disabled) {
     box-shadow: inset 0 0 0 100vmax var(--state-hover);
   }
   .project-section:hover:not(:disabled),
-  .project-section:hover:not(:disabled) small,
+  .project-section:hover:not(:disabled) .project-section-total,
   .navigation-action:hover:not(:disabled) {
     @apply text-foreground;
   }
@@ -533,8 +547,7 @@
     border-radius: var(--radius-surface);
     box-shadow: var(--shadow-workspace);
   }
-  .app > main > header,
-  .banner {
+  .app > main > header {
     @apply shrink-0;
   }
   header {
@@ -550,14 +563,21 @@
   .workspace-header-actions {
     @apply ml-auto flex shrink-0 items-center gap-2;
   }
+  [data-window-controls="integrated"] .app > main > .workspace-header {
+    @apply pr-2;
+  }
   .workspace-heading {
     @apply flex min-w-0 shrink-0 items-center gap-2;
   }
   .workspace-header h1 {
     @apply m-0 shrink-0 text-label-sm;
   }
-  .workspace-header .page-actions {
-    @apply ml-auto flex-nowrap;
+  [data-window-controls="integrated"] .workspace-heading,
+  [data-window-controls="integrated"] .workspace-heading h1 {
+    @apply shrink;
+  }
+  [data-window-controls="integrated"] .workspace-heading h1 {
+    @apply truncate;
   }
   .path {
     @apply mt-1.5 break-all font-sans text-body-xs text-muted;
@@ -565,9 +585,6 @@
   }
   .actions {
     @apply flex flex-wrap items-center gap-2;
-  }
-  .spacer {
-    @apply flex-1;
   }
   .source-label {
     @apply inline-flex items-center gap-1.5 text-xs font-normal text-secondary;
@@ -831,15 +848,6 @@
   }
   .resource-actions-popover {
     @apply z-50 flex min-w-48 max-w-[calc(100vw-32px)] flex-col gap-1 rounded-lg bg-raised p-1.5 shadow-2xl;
-    transform-origin: var(--radix-popover-content-transform-origin);
-  }
-  .resource-actions-popover[data-state="open"][data-motion="pointer"] {
-    animation: project-menu-appear var(--motion-control-duration)
-      var(--motion-control-ease);
-  }
-  .resource-actions-popover[data-state="closed"][data-motion="pointer"] {
-    animation: popover-disappear var(--motion-popover-exit-duration) ease-in;
-    pointer-events: none;
   }
   .resource-actions-popover .ui-button {
     @apply w-full justify-start;
@@ -1051,13 +1059,6 @@
     text-decoration: none;
     display: inline-block;
   }
-  .banner {
-    @apply flex items-center justify-between gap-4 border-b border-line bg-panel px-7 py-3 text-body-xs;
-    overflow-wrap: anywhere;
-  }
-  .banner button {
-    @apply shrink-0;
-  }
   .error {
     @apply border-l-2 border-strong bg-raised text-foreground;
   }
@@ -1078,7 +1079,8 @@
     @apply mx-auto flex max-w-md flex-col items-center justify-center px-6 py-16 text-center text-secondary;
   }
   .sign-in {
-    @apply flex h-screen flex-col items-center overflow-y-auto p-8;
+    @apply flex flex-col items-center overflow-y-auto p-8;
+    height: var(--app-viewport-height, 100vh);
   }
   .service-connection {
     @apply flex flex-col gap-3;
@@ -1098,25 +1100,6 @@
     @apply my-auto flex w-full max-w-[440px] shrink-0 flex-col gap-4 border border-line bg-panel p-6;
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-workspace);
-  }
-  .auth-heading {
-    @apply flex flex-col gap-2;
-  }
-  .auth-navigation {
-    @apply flex items-center justify-between gap-3 text-body-xs text-secondary;
-  }
-  .auth-heading h1 {
-    @apply m-0 text-heading-sm;
-    outline: none;
-  }
-  .auth-heading p {
-    @apply m-0 text-body-sm text-secondary;
-  }
-  .auth-credentials {
-    @apply flex flex-col gap-3 border-t border-line pt-4;
-  }
-  .auth-divider {
-    @apply m-0 text-center text-body-xs text-muted;
   }
   .auth .setup-error {
     @apply m-0;
@@ -1157,9 +1140,6 @@
   .source-folders-heading h3 {
     @apply m-0 text-label-sm;
   }
-  .source-folders-empty {
-    @apply flex min-h-[88px] items-center justify-center rounded-xl bg-raised;
-  }
   .source-folder-list {
     @apply overflow-hidden rounded-xl bg-raised;
   }
@@ -1171,9 +1151,6 @@
   }
   .source-folder-name {
     @apply min-w-0 flex-1 truncate;
-  }
-  .change-source-folder {
-    @apply w-full justify-start rounded-none;
   }
   .modal.ui-modal .create-project-status {
     @apply m-0 min-w-0 flex-1 text-body-xs text-secondary;
@@ -1197,6 +1174,12 @@
   .create-project-fields .project-invite-service p {
     @apply m-0;
   }
+  .project-invite-role [data-placeholder] {
+    @apply text-muted;
+  }
+  .create-project-fields > .ui-field + .ui-field {
+    @apply mt-4;
+  }
   .project-sharing-choices {
     @apply overflow-hidden rounded-lg bg-surface-tertiary;
   }
@@ -1210,8 +1193,7 @@
   .project-sharing-copy {
     @apply flex min-w-0 flex-1 flex-col;
   }
-  .project-sharing-choice .permission-select-trigger,
-  .onboarding-flow__sharing-row .permission-select-trigger {
+  .project-sharing-choice .permission-select-trigger {
     width: auto;
     min-width: 164px;
     flex-shrink: 0;
@@ -1220,9 +1202,6 @@
   }
   .project-sharing-choice strong {
     @apply text-label-sm;
-  }
-  .project-sharing-description {
-    @apply text-body-xs text-secondary;
   }
   .create-project-modal .project-sharing-choice {
     padding-block: 4px;
@@ -1313,8 +1292,7 @@
   }
   .resource-detail,
   .resource-index-body,
-  .session-preview-status,
-  .banner {
+  .session-preview-status {
     @apply px-5;
   }
   .folder-connection {
@@ -1340,29 +1318,14 @@
   left: -100000px;
   top: 0;
 }
-@keyframes project-menu-appear {
-  from {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
 @keyframes sync-activity-spin {
   to {
     transform: rotate(360deg);
   }
 }
-@keyframes popover-disappear {
-  from {
-    opacity: 1;
-    transform: scale(1);
-  }
+@keyframes overlay-fade-out {
   to {
     opacity: 0;
-    transform: scale(0.97);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1576,10 +1539,6 @@
   .management-content {
     padding: 20px 20px 68px;
   }
-  .members-page .management-log-button {
-    right: 20px;
-    bottom: 16px;
-  }
   .member-row > .management-meta {
     display: none;
   }
@@ -1667,12 +1626,6 @@
   flex: 1;
   min-width: 0;
 }
-.management-log-button {
-  position: absolute;
-  right: 32px;
-  bottom: 20px;
-  z-index: 5;
-}
 .management-danger {
   color: var(--red-text);
 }
@@ -1740,11 +1693,9 @@
   border-radius: 6px;
 }
 .project-menu-item > span {
+  @apply truncate;
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .project-menu-item:focus-visible {
   outline-offset: -2px;
@@ -1818,8 +1769,7 @@
   line-height: var(--body-sm-line-height);
   overflow-wrap: anywhere;
 }
-.workspace-header .sync-status,
-.workspace-header .workspace-repository-filter {
+.workspace-header .sync-status {
   width: auto;
   min-height: var(--button-sm-height);
   height: var(--button-sm-height);
@@ -1831,12 +1781,6 @@
   font-size: var(--button-sm-font-size);
   line-height: var(--button-sm-line-height);
   color: var(--text-primary);
-}
-.workspace-header .workspace-repository-filter {
-  width: 200px;
-}
-.workspace-repository-filter > span {
-  flex: 1;
 }
 .repository-select-trigger > svg {
   flex-shrink: 0;
@@ -1878,14 +1822,12 @@
 .repository-menu-option:focus-visible {
   outline: 1px solid var(--border-focus);
 }
-.workspace-header .sync-status:hover,
-.workspace-header .workspace-repository-filter:hover,
-.workspace-header .workspace-repository-filter[data-state="open"] {
+.workspace-header .sync-status:hover {
   box-shadow: inset 0 0 0 100vmax var(--state-hover);
 }
 .sidebar-collapsed .project-selector {
   flex: 1 1 auto;
 }
-.sidebar-collapsed .project-section small {
+.sidebar-collapsed .project-section-total {
   display: none;
 }

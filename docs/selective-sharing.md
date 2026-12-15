@@ -9,8 +9,7 @@ project and account on this Mac.
 **Only when asked** pauses automatic uploads and keeps eligible items available
 for one-off sharing. Local browsing and incoming sync continue under either
 choice. Authorized shared content can download and apply to a connected
-folder subject to the usual access, review, and conflict checks. ENVs follow a
-separate manual workflow.
+folder subject to the usual access, review, and conflict checks.
 
 Share an eligible local item once from its menu in Orka: choose **Share with team…**, review the frozen snapshot, then confirm sharing. The installed plugin also provides an explicit one-off workflow for local memories and instruction files, full skills, native sessions, and plans, including embedded plans. Both routes preserve the automatic sharing settings and require the connected folder, access, and service capabilities for that item. The private discovery catalog is separate from shared resources and review drafts. Discovery uses the existing source scoping, filesystem guards, complete session/lineage reader, and secret-file exclusions; it does not queue uploads or enable a category.
 
@@ -26,11 +25,11 @@ If a refused copy is corrected and the service confirms the new publication, app
 
 Before sending any selected blobs, the native client checks the service's `selectedSharing: 1` capability and registers its existing device identity. `POST /v2/sharing/selected` accepts the existing v2 change schema. It uses ordinary publish authorization and conflict detection, or the existing immutable review-request path when suggestion is permitted. Membership, category/resource access, source audiences, provenance, and session ownership remain enforced by the shared core. Approval-required and conflicted results are not publication success.
 
-Selected sharing uses the existing v2 change wire schema and encrypted ENV format, without deployment variable changes. The native cache adds an isolated local catalog table. The backend endpoint and capability are shared by OSS and managed composition roots; existing servers keep their prior behavior and must be updated before selected publication can complete. This change does not deploy the service or replace installed desktop binaries.
+Selected sharing uses the existing v2 change wire schema, without deployment variable changes. The native cache adds an isolated local catalog table. The backend endpoint and capability are shared by OSS and managed composition roots; existing servers keep their prior behavior and must be updated before selected publication can complete. This change does not deploy the service or replace installed desktop binaries.
 
 ## Verification and rollout
 
-`npm run test:plugin-native` runs separate native broker and thin stdio bridge processes with a synthetic service, in-memory test Keychain and isolated agent homes. It covers native consent and scope failures, lifecycle invalidation, stale sessions, same-account app restart, exact queued retries and complete skill installation. Backend tests retain sharing categories, both hosting modes, membership removal, review policy, conflicts, forbidden ENV files and retry identity. UI checks cover consent, revocation, Settings, compact layouts, keyboard and accessibility. These fixtures do not establish signed installed-app distribution.
+`bun run test:plugin-native` runs separate native broker and thin stdio bridge processes with a synthetic service, in-memory test Keychain and isolated agent homes. It covers native consent and scope failures, lifecycle invalidation, stale sessions, same-account app restart, exact queued retries and complete skill installation. Backend tests retain sharing categories, both hosting modes, membership removal, review policy, conflicts, secret-file exclusions and retry identity. UI checks cover consent, revocation, Settings, compact layouts, keyboard and accessibility. These fixtures do not establish signed installed-app distribution.
 
 Codex accepts the desktop archive and loads both MCP servers; Claude Code validates it and inventories the workflow skills and two servers. These host checks do not claim a production publication. Packaging accepts an explicit executable path for a development build and defaults to the installed app path.
 

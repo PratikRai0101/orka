@@ -1,4 +1,31 @@
+{
+    # Caddy logs a request's URI and headers when the API is unreachable.
+    # Redact what works as a credential: a project invite's path, a signed
+    # blob link's query parameters, the token of a share or sign-in link,
+    # GitHub's sign-in code and a hosted MCP consent transaction, and any
+    # parameter whose name is percent-encoded, which the API would decode.
+    # Caddy hides Authorization and Cookie itself, but not the keys of the
+    # dashboard bridge and hosted MCP. Keep every request>uri filter a
+    # regexp: Caddy combines regexps on one field, but a regexp after a
+    # filter of another kind silently replaces it.
+    log {
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp /join/[^/?]+ /join/REDACTED
+                request>uri regexp ([?&](?:u|exp|sig|token|code|transaction))=[^&]* $1=REDACTED
+                request>uri regexp ([?&][^&=]*%[^&=]*)=[^&]* $1=REDACTED
+                request>headers>X-Orka-Dashboard-Key delete
+                request>headers>X-Orka-Hosted-Mcp-Key delete
+            }
+        }
+    }
+}
+
 {$DOMAIN} {
+    @mcp_internal path /_internal/hosted-mcp /_internal/hosted-mcp/*
+    respond @mcp_internal 404
+    request_header -X-Orka-Hosted-Mcp-Key
     encode zstd gzip
     request_body {
         max_size 128MB

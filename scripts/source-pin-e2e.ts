@@ -111,7 +111,7 @@ async function repo(path: string, remote?: string) {
 function mac(name: string) {
   const home = join(root, name);
   const user = randomUUID();
-  const child = spawn(binary, ["--orka-env-test"], {
+  const child = spawn(binary, ["--orka-native-test"], {
     env: {
       ...process.env,
       ORKA_TEST_HOME: home,

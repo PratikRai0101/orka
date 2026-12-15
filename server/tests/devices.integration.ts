@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Pool } from "pg";
 import { Store } from "./bridge/store.js";
+import { authSettings, type AuthSettings } from "./bridge/auth.js";
 import { Blobs } from "./fixtures/blobs.js";
 import { createApi } from "./bridge/main.js";
 import { acceptingMemoryResolver } from "./fixtures/memory-fixtures.js";
@@ -19,13 +20,13 @@ const families = [
   "mac-pro",
   "generic",
 ] as const;
-async function fixture() {
+async function fixture(settings?: AuthSettings) {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   const home = await mkdtemp(join(tmpdir(), "orka-devices-"));
   const owner = randomUUID(),
     outsider = randomUUID();
   const store = new Store(pool, new Blobs(home), acceptingMemoryResolver());
-  const server = createApi(store, async (token) => token);
+  const server = createApi(store, async (token) => token, undefined, settings);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   assert.ok(address && typeof address !== "string");
@@ -190,18 +191,193 @@ await test("device registration persists all six families and never downgrades k
   }
 });
 
+for (const mode of ["cloud", "self-hosted"])
+  await test(`only the device owner sees its computer name in ${mode}`, async () => {
+    const f = await fixture(authSettings({ DEPLOYMENT_MODE: mode }));
+    try {
+      const member = f.outsider;
+      const project = await f.store.createProject(f.owner, "Shared project");
+      await f.pool.query("insert into orka.members values($1,$2,'member')", [
+        project,
+        member,
+      ]);
+      const deviceId = randomUUID(),
+        session = randomUUID();
+      const name = "Member’s Studio Mac";
+      const registration = { id: deviceId, name: "Mac", privateName: name };
+      assert.equal(
+        (await f.api("/v2/devices", registration, member)).status,
+        200,
+      );
+      assert.equal(
+        (await f.api("/v2/devices", { ...registration, privateName: "Other" }))
+          .status,
+        403,
+      );
+      // A client that cannot report its computer name preserves the private one.
+      assert.equal(
+        (await f.api("/v2/devices", { id: deviceId, name: "Mac" }, member))
+          .status,
+        200,
+      );
+      assert.equal(
+        (await f.api("/v2/devices", undefined, member)).value[0].name,
+        name,
+      );
+      assert.deepEqual((await f.api("/v2/devices")).value, []);
+      assert.equal(
+        (
+          await f.api(
+            "/v2/presence",
+            {
+              projectId: project,
+              deviceId,
+              sessions: [session],
+            },
+            member,
+          )
+        ).status,
+        200,
+      );
+
+      const pull = `/v2/sync/pull?projectId=${project}`;
+      const presence = {
+        resource_id: session,
+        device_id: deviceId,
+        owner: member,
+      };
+      assert.deepEqual((await f.api(pull, undefined, member)).value.presence, [
+        { ...presence, name },
+      ]);
+      assert.deepEqual((await f.api(pull)).value.presence, [
+        { ...presence, name: "Mac" },
+      ]);
+      const oldReader = await f.pool.query(
+        "select d.name from orka.presence p join orka.devices d on d.id=p.device_id where p.project_id=$1",
+        [project],
+      );
+      assert.deepEqual(oldReader.rows, [{ name: "Mac" }]);
+      assert.equal(
+        (
+          await f.api(
+            "/v2/devices",
+            { ...registration, privateName: "Mac" },
+            member,
+          )
+        ).status,
+        200,
+      );
+      assert.equal(
+        (await f.api("/v2/devices", undefined, member)).value[0].name,
+        "Mac",
+      );
+      assert.equal(
+        (await f.api("/v2/projects/capabilities")).value.privateDeviceNames,
+        1,
+      );
+    } finally {
+      await f.close();
+    }
+  });
+
+await test("device registrations from an older API keep the shared label generic", async () => {
+  const f = await fixture();
+  try {
+    const id = randomUUID();
+    // The previous API uses this statement for both first registration and refresh.
+    const oldRegistration = `insert into orka.devices(id,owner,name,last_seen,hardware_family)
+      values($1,$2,$3,now(),$4) on conflict(id) do update set name=excluded.name,last_seen=now(),
+      hardware_family=coalesce(nullif(excluded.hardware_family,'generic'),orka.devices.hardware_family,excluded.hardware_family)
+      where orka.devices.owner=excluded.owner returning id`;
+    await f.pool.query(oldRegistration, [
+      id,
+      f.owner,
+      "Older API Mac",
+      "laptop",
+    ]);
+    const renamed = "Renamed workstation";
+    await f.pool.query(oldRegistration, [id, f.owner, renamed, null]);
+    assert.deepEqual(
+      (
+        await f.pool.query(
+          "select name,private_name,hardware_family from orka.devices where id=$1",
+          [id],
+        )
+      ).rows,
+      [
+        {
+          name: "Mac",
+          private_name: "Older API Mac",
+          hardware_family: "laptop",
+        },
+      ],
+    );
+    assert.equal((await f.api("/v2/devices")).value[0].name, "Older API Mac");
+    assert.equal(
+      (await f.api("/v2/devices", { id, name: "Mac", privateName: renamed }))
+        .status,
+      200,
+    );
+    assert.equal((await f.api("/v2/devices")).value[0].name, renamed);
+    assert.equal(
+      (await f.pool.query("select name from orka.devices where id=$1", [id]))
+        .rows[0].name,
+      "Mac",
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+await test("the device list drops a Mac unseen for 30 days until it registers again", async () => {
+  const f = await fixture();
+  try {
+    const [recent, quiet, stale] = [randomUUID(), randomUUID(), randomUUID()];
+    for (const id of [recent, quiet, stale])
+      await f.api("/v2/devices", { id, name: "Mac", hardwareFamily: "laptop" });
+    await f.pool.query(
+      "update orka.devices set last_seen=now()-interval '29 days' where id=$1",
+      [quiet],
+    );
+    await f.pool.query(
+      "update orka.devices set last_seen=now()-interval '31 days' where id=$1",
+      [stale],
+    );
+    const listed = async () =>
+      ((await f.api("/v2/devices")).value as { id: string }[])
+        .map((row) => row.id)
+        .sort();
+    assert.deepEqual(await listed(), [recent, quiet].sort());
+    const kept = await f.pool.query(
+      "select hardware_family from orka.devices where id=$1",
+      [stale],
+    );
+    assert.equal(kept.rows[0].hardware_family, "laptop");
+    assert.equal(
+      (await f.api("/v2/devices", { id: stale, name: "Mac" })).status,
+      200,
+    );
+    assert.deepEqual(await listed(), [recent, quiet, stale].sort());
+  } finally {
+    await f.close();
+  }
+});
+
 await test(
   "native registration, Settings query, and snapshot retain This Mac hardware with older-service responses",
-  { skip: !process.env.ORKA_ENV_NATIVE_BIN },
+  { skip: !process.env.ORKA_TEST_NATIVE_BINARY },
   async () => {
     const f = await fixture();
-    const { startEnvMac } = await import("./fixtures/env-native.js");
+    const { startTestMac } = await import("./fixtures/native-mac.js");
     let older = false;
+    let legacyRegistration: { name: string; privateName?: string } | undefined;
     const proxy = createServer((request, response) => {
       void (async () => {
         const chunks: Buffer[] = [];
         for await (const chunk of request) chunks.push(Buffer.from(chunk));
         const body = Buffer.concat(chunks);
+        if (older && request.method === "POST" && request.url === "/v2/devices")
+          legacyRegistration = JSON.parse(body.toString());
         const upstream = await fetch(f.url + request.url, {
           method: request.method,
           headers: {
@@ -213,8 +389,10 @@ await test(
         });
         const value = await upstream.json();
         if (older && request.method === "GET") {
-          if (request.url === "/v2/projects/capabilities")
+          if (request.url === "/v2/projects/capabilities") {
             delete value.deviceHardware;
+            delete value.privateDeviceNames;
+          }
           if (request.url === "/v2/devices")
             for (const row of value) delete row.hardwareFamily;
         }
@@ -231,19 +409,18 @@ await test(
     const address = proxy.address();
     assert.ok(address && typeof address !== "string");
     const url = `http://127.0.0.1:${address.port}`;
-    let mac: Awaited<ReturnType<typeof startEnvMac>> | undefined;
+    let mac: Awaited<ReturnType<typeof startTestMac>> | undefined;
     try {
       const project = await f.store.createProject(
         f.owner,
         "Device hardware native acceptance",
       );
-      mac = await startEnvMac({
+      mac = await startTestMac({
         home: f.home,
         name: "native",
         user: f.owner,
         project,
         url,
-        enable: false,
       });
       await mac.request({ action: "sync" });
       const snapshot = await mac.request<{
@@ -312,6 +489,9 @@ await test(
       );
       assert.equal(after.length, 3);
       await mac.request({ action: "sync" });
+      assert.ok(legacyRegistration);
+      assert.equal(legacyRegistration.name, "Mac");
+      assert.ok(!Object.hasOwn(legacyRegistration, "privateName"));
       const refreshed = await mac.request<typeof snapshot>({
         action: "snapshot",
       });

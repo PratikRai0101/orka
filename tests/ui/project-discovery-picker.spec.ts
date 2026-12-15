@@ -1,5 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./support/test.js";
 
 type Call = { command: string; args: Record<string, unknown> };
 
@@ -8,153 +8,171 @@ async function setupDiscoveryApp(
   options: {
     hasExistingProject?: boolean;
     incomplete?: boolean;
+    discoveryFails?: boolean;
+    browseFails?: boolean;
   } = {},
 ) {
-  await page.addInitScript(({ hasExistingProject, incomplete }) => {
-    const calls: Call[] = [];
-    const now = Date.now();
-    const day = 86_400_000;
-    const discovered = [
-      {
-        name: "client-notes",
-        path: "/Users/dev/Work/client-notes",
-        displayPath: "~/Work/client-notes",
-        sources: ["codex"],
-        lastActiveAt: now - day,
-        sessions: 1,
-        readable: true,
-        alreadyConnected: false,
-        isGit: false,
-      },
-      {
-        name: "orka",
-        path: "/Users/dev/Work/orka",
-        displayPath: "~/Work/orka",
-        repository: "quaylabshq/orka",
-        sources: ["claude", "pi"],
-        lastActiveAt: now - 3 * day,
-        sessions: 12,
-        worktrees: 2,
-        readable: true,
-        alreadyConnected: false,
-        isGit: true,
-        matchHint: hasExistingProject ? "remote" : undefined,
-      },
-      {
-        name: "legacy-archive",
-        path: "/Users/dev/Work/legacy-archive",
-        displayPath: "~/Work/legacy-archive",
-        sources: ["claude"],
-        lastActiveAt: now - 90 * day,
-        sessions: 1,
-        readable: true,
-        alreadyConnected: false,
-        isGit: false,
-      },
-      {
-        name: "tmp-download",
-        path: "/Users/dev/Downloads/tmp-download",
-        displayPath: "~/Downloads/tmp-download",
-        sources: ["codex"],
-        lastActiveAt: now - 1_000,
-        sessions: 1,
-        readable: true,
-        alreadyConnected: false,
-        weakSignal: true,
-        isGit: false,
-      },
-    ];
-    let created: { id: string; name: string; paths: string[] } | null = null;
-    let connectedPaths: string[] = [];
-
-    Object.assign(window, {
-      discoveryCalls: calls,
-      isTauri: true,
-      __TAURI_INTERNALS__: {
-        transformCallback: () => 1,
-        unregisterCallback: () => {},
-        invoke: async (command: string, args: Record<string, unknown> = {}) => {
-          if (command === "snapshot") {
-            const projects = [];
-            if (hasExistingProject) {
-              projects.push({
-                id: "existing",
-                name: "Orka",
-                role: "owner",
-                sources: connectedPaths.map((path, index) => ({
-                  id: `src-${index}`,
-                  name: path.split("/").pop(),
-                  path,
-                })),
-              });
-            }
-            if (created) {
-              projects.push({
-                id: created.id,
-                name: created.name,
-                role: "owner",
-                sources: created.paths.map((path, index) => ({
-                  id: `created-src-${index}`,
-                  name: path.split("/").pop(),
-                  path,
-                })),
-              });
-            }
-            return {
-              user: "user",
-              config: { apiUrl: "https://test.orka", syncMinutes: 15 },
-              projects,
-              resources: [],
-              bindings: [],
-              conflicts: [],
-              activity: [],
-              outbox: [],
-              errors: [],
-              sync: { online: true },
-              daemon: { running: true },
-              devices: [],
-              deviceId: "mac",
-              background: true,
-            };
-          }
-          if (command === "sync_progress") {
-            return { user: "user", progress: null };
-          }
-          calls.push({ command, args });
-          if (command === "auth_capabilities") {
-            return { repositories: { github: 0 } };
-          }
-          if (command === "discover_projects") {
-            return {
-              projects: discovered,
-              tools: { claude: true, codex: true, pi: true },
-              truncated: Boolean(incomplete),
-              incomplete: Boolean(incomplete),
-            };
-          }
-          if (command === "cloud_action" && args.action === "create") {
-            const input = args.input as { name: string };
-            created = { id: "created-1", name: input.name, paths: [] };
-            return { id: "created-1" };
-          }
-          if (command === "connect_project_sources") {
-            const paths = args.paths as string[];
-            if (created && args.id === created.id) {
-              created.paths = paths;
-            } else {
-              connectedPaths = paths;
-            }
-            return true;
-          }
-          if (command === "plugin:dialog|open") {
-            return ["/Users/dev/Work/brand-new-plain-folder"];
-          }
-          if (command.startsWith("plugin:")) return null;
-          return {};
+  await page.addInitScript(
+    ({ hasExistingProject, incomplete, discoveryFails, browseFails }) => {
+      const calls: Call[] = [];
+      const now = Date.now();
+      const day = 86_400_000;
+      const discovered = [
+        {
+          name: "client-notes",
+          path: "/Users/dev/Work/client-notes",
+          displayPath: "~/Work/client-notes",
+          sources: ["codex"],
+          lastActiveAt: now - day,
+          sessions: 1,
+          readable: true,
+          alreadyConnected: false,
+          isGit: false,
         },
-      },
-    });
-  }, options);
+        {
+          name: "orka",
+          path: "/Users/dev/Work/orka",
+          displayPath: "~/Work/orka",
+          repository: "quaylabshq/orka",
+          sources: ["claude", "pi"],
+          lastActiveAt: now - 3 * day,
+          sessions: 12,
+          worktrees: 2,
+          readable: true,
+          alreadyConnected: false,
+          isGit: true,
+          matchHint: hasExistingProject ? "remote" : undefined,
+        },
+        {
+          name: "legacy-archive",
+          path: "/Users/dev/Work/legacy-archive",
+          displayPath: "~/Work/legacy-archive",
+          sources: ["claude"],
+          lastActiveAt: now - 90 * day,
+          sessions: 1,
+          readable: true,
+          alreadyConnected: false,
+          isGit: false,
+        },
+        {
+          name: "tmp-download",
+          path: "/Users/dev/Downloads/tmp-download",
+          displayPath: "~/Downloads/tmp-download",
+          sources: ["codex"],
+          lastActiveAt: now - 1_000,
+          sessions: 1,
+          readable: true,
+          alreadyConnected: false,
+          weakSignal: true,
+          isGit: false,
+        },
+      ];
+      let created: { id: string; name: string; paths: string[] } | null = null;
+      let connectedPaths: string[] = [];
+      let failDiscovery = discoveryFails;
+      let failBrowse = browseFails;
+
+      Object.assign(window, {
+        discoveryCalls: calls,
+        isTauri: true,
+        __TAURI_INTERNALS__: {
+          transformCallback: () => 1,
+          unregisterCallback: () => {},
+          invoke: async (
+            command: string,
+            args: Record<string, unknown> = {},
+          ) => {
+            if (command === "snapshot") {
+              const projects = [];
+              if (hasExistingProject) {
+                projects.push({
+                  id: "existing",
+                  name: "Orka",
+                  role: "owner",
+                  sources: connectedPaths.map((path, index) => ({
+                    id: `src-${index}`,
+                    name: path.split("/").pop(),
+                    path,
+                  })),
+                });
+              }
+              if (created) {
+                projects.push({
+                  id: created.id,
+                  name: created.name,
+                  role: "owner",
+                  sources: created.paths.map((path, index) => ({
+                    id: `created-src-${index}`,
+                    name: path.split("/").pop(),
+                    path,
+                  })),
+                });
+              }
+              return {
+                user: "user",
+                config: { apiUrl: "https://test.orka", syncMinutes: 15 },
+                projects,
+                resources: [],
+                bindings: [],
+                conflicts: [],
+                activity: [],
+                outbox: [],
+                errors: [],
+                sync: { online: true },
+                daemon: { running: true },
+                devices: [],
+                deviceId: "mac",
+                background: true,
+              };
+            }
+            if (command === "sync_progress") {
+              return { user: "user", progress: null };
+            }
+            calls.push({ command, args });
+            if (command === "auth_capabilities") {
+              return { repositories: { github: 0 } };
+            }
+            if (command === "discover_projects") {
+              if (failDiscovery) {
+                failDiscovery = false;
+                throw new Error("Unable to read recent projects");
+              }
+              return {
+                projects: discovered,
+                tools: { claude: true, codex: true, pi: true },
+                truncated: Boolean(incomplete),
+                incomplete: Boolean(incomplete),
+              };
+            }
+            if (command === "cloud_action" && args.action === "create") {
+              const input = args.input as { name: string };
+              created = { id: "created-1", name: input.name, paths: [] };
+              return { id: "created-1" };
+            }
+            if (command === "connect_project_sources") {
+              const paths = args.paths as string[];
+              if (created && args.id === created.id) {
+                created.paths = paths;
+              } else {
+                connectedPaths = paths;
+              }
+              return true;
+            }
+            if (command === "plugin:dialog|open") {
+              if (failBrowse) {
+                failBrowse = false;
+                throw new Error("Unable to open folder picker");
+              }
+              return ["/Users/dev/Work/brand-new-plain-folder"];
+            }
+            if (command.startsWith("plugin:")) return null;
+            return {};
+          },
+        },
+      });
+    },
+    options,
+  );
   await page.goto("/");
 }
 
@@ -193,6 +211,15 @@ test("skipped onboarding user connects yesterday's non-Git workspace from Add Pr
   await expect(
     dialog.getByRole("textbox", { name: "Project name" }),
   ).toHaveValue("client-notes");
+  await search.press("Enter");
+  await expect(dialog).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      (window as unknown as { discoveryCalls: Call[] }).discoveryCalls.some(
+        ({ command }) => command === "cloud_action",
+      ),
+    ),
+  ).toBe(false);
 
   expect(
     (await new AxeBuilder({ page }).include('[role="dialog"]').analyze())
@@ -245,4 +272,32 @@ test("folder with no agent history connects directly via Browse folders from Con
     paths: ["/Users/dev/Work/brand-new-plain-folder"],
     sourceId: undefined,
   });
+});
+
+test("failed discovery and folder browsing can be retried", async ({
+  page,
+}) => {
+  await setupDiscoveryApp(page, {
+    hasExistingProject: true,
+    discoveryFails: true,
+    browseFails: true,
+  });
+  await page
+    .getByRole("button", { name: "Connect folder", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Connect folder to Orka" });
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Unable to read recent projects",
+  );
+  await dialog.getByRole("button", { name: "Rescan" }).click();
+  await expect(dialog.getByText("Suggested match")).toBeVisible();
+  const browse = dialog.getByRole("button", { name: "Browse folders" });
+  await browse.click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Unable to open folder picker",
+  );
+  await browse.click();
+  await expect(
+    dialog.getByRole("checkbox", { name: /brand-new-plain-folder/ }),
+  ).toBeChecked();
 });

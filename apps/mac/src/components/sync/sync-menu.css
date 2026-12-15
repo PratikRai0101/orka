@@ -137,9 +137,7 @@
 
 .sync-now-copy strong > span:last-child,
 .sync-now-copy p {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @apply truncate;
 }
 
 .sync-now-copy p {
@@ -230,15 +228,6 @@
   animation: sync-activity-spin 1s linear infinite;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sync-ring {
-    animation: none;
-  }
-  .sync-now-track > span {
-    transition: none;
-  }
-}
-
 .sync-tabs {
   display: flex;
   flex-shrink: 0;
@@ -298,35 +287,62 @@
   );
 }
 
+.sync-needs-group {
+  padding: 0 8px;
+}
+
 .sync-needs-group:first-child {
-  padding-top: 4px;
+  padding-top: 8px;
 }
 
-.sync-needs-project {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 10px 16px 4px;
-  color: var(--text-tertiary);
+.sync-needs-group + .sync-needs-group {
+  margin-top: 4px;
+}
+
+.sync-needs-project.ui-button {
+  width: 100%;
+  justify-content: flex-start;
+  background: var(--state-hover);
+}
+
+.sync-needs-project.ui-button:hover {
+  background: var(--state-pressed);
+}
+
+.sync-needs-project:focus-visible {
+  outline-offset: -2px;
+}
+
+.sync-needs-project > svg {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.sync-needs-project[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+
+.sync-project-name {
+  @apply truncate;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+}
+
+.sync-project-priority {
+  color: var(--text-secondary);
   font-size: var(--body-caption-font-size);
-  line-height: var(--body-caption-line-height);
-}
-
-.sync-needs-project .ui-icon {
-  --icon-container: 12px;
-}
-
-.sync-needs-project > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: var(--body-caption-font-weight);
 }
 
 .sync-needs {
   margin: 0;
-  padding: 0 8px;
+  padding: 0;
   list-style: none;
+}
+
+.sync-needs.sync-recent {
+  padding: 8px 8px 0;
 }
 
 .sync-needs-row {
@@ -337,7 +353,7 @@
   border-radius: var(--radius-control);
 }
 
-.sync-needs-row:hover {
+.sync-needs-row:has(.sync-row-action):hover {
   background: var(--state-pressed);
 }
 
@@ -350,9 +366,7 @@
 }
 
 .sync-needs-copy > * {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @apply truncate;
 }
 
 .sync-needs-copy strong {
@@ -401,15 +415,27 @@
 }
 
 .sync-next-name {
+  @apply truncate;
   min-width: 0;
   flex: 1;
-  overflow: hidden;
   color: var(--text-primary);
   font-size: var(--body-sm-font-size);
   line-height: var(--body-sm-line-height);
   letter-spacing: var(--body-sm-letter-spacing);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.sync-next-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sync-next-note {
+  color: var(--text-secondary);
+  font-size: var(--body-caption-font-size);
+  line-height: var(--body-caption-line-height);
 }
 
 .sync-pill {
@@ -548,4 +574,18 @@
 
 .session-recovery-result .ui-button {
   justify-self: start;
+}
+
+.workspace-header .sync-status.sync-status--badge {
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border-radius: var(--onboarding-radius-pill);
+  background: transparent;
+}
+.workspace-header .sync-status.sync-status--badge:hover {
+  box-shadow: none;
+}
+.sync-status--badge:hover .ob-state {
+  box-shadow: var(--onboarding-hover-overlay);
 }

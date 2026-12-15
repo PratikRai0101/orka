@@ -1,7 +1,7 @@
 use crate::{
     db::{self, Result},
-    env,
     governance::DetachProject,
+    host::Progress,
     sync,
     sync_queue::{Priority, SyncQueue},
 };
@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     fs::{File, OpenOptions},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -61,7 +62,8 @@ pub struct Sharing {
     skill: bool,
     session: bool,
     plan: bool,
-    env: bool,
+    #[serde(default, rename = "env", skip_serializing)]
+    _retired_env: bool,
 }
 
 impl Sharing {
@@ -69,18 +71,13 @@ impl Sharing {
         Self {
             memory: true,
             skill: true,
-            plan: false,
-            session: false,
-            env: false,
+            ..Self::default()
         }
     }
 }
 
 pub fn sharing_allowed(project: &Value, kind: &str) -> bool {
-    if kind == "env" && !env::enabled() {
-        return false;
-    }
-    if !matches!(kind, "memory" | "skill" | "session" | "plan" | "env") {
+    if !matches!(kind, "memory" | "skill" | "session" | "plan") {
         return false;
     }
     project["sharing"].is_null() || project["sharing"][kind] == true
@@ -118,15 +115,15 @@ pub fn require_capture(db: &Connection, id: &str, kind: &str) -> Result<()> {
 }
 
 pub(crate) trait ProjectLifecycle {
-    fn queued_changes(&self, project: &str, purging: bool) -> Result<bool>;
+    fn require_no_pending_work(&self, project: &str, purging: bool, action: &str) -> Result<()>;
     fn mark_deleted(&self, project: &str, receipt: &Value) -> Result<()>;
     fn purge_local(&self, project: &str) -> Result<()>;
     fn leave(&self, project: &str) -> Result<()>;
 }
 
 impl ProjectLifecycle for Connection {
-    fn queued_changes(&self, project: &str, purging: bool) -> Result<bool> {
-        self.query_row(
+    fn require_no_pending_work(&self, project: &str, purging: bool, action: &str) -> Result<()> {
+        let (queued, retained): (bool, bool) = self.query_row(
             "SELECT EXISTS(
                 SELECT 1 FROM outbox WHERE project=?1 AND NOT (
                     ?2 AND path='/v2/sync/push' AND error IS NULL AND EXISTS (
@@ -138,14 +135,22 @@ impl ProjectLifecycle for Connection {
                         AND NOT EXISTS (SELECT 1 FROM meta WHERE key='sessionOutboxRedaction:'||outbox.id)
                     )
                 )
-                UNION ALL SELECT 1 FROM meta WHERE key LIKE 'env:%:pending:%'
+            ), EXISTS(
+                SELECT 1 FROM meta WHERE key LIKE 'env:%:pending:%'
                 AND json_extract(value,'$.header.manifest.projectId')=?1
                 AND json_extract(value,'$.sourceRemoval') IS NULL
             )",
             rusqlite::params![project, purging],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        if retained {
+            return Err("To preserve encrypted publications from an older version, Orka has blocked this action. The encrypted data remains on this device.".into());
+        }
+        if queued {
+            return Err(format!("Sync queued changes before {action}."));
+        }
+        Ok(())
     }
 
     fn mark_deleted(&self, project: &str, receipt: &Value) -> Result<()> {
@@ -208,6 +213,34 @@ pub(crate) fn queued_resource_kind<'a>(path: &str, resource: &'a Value) -> &'a s
     }
 }
 
+// Orka's file locks, in the order an operation takes them. Nothing waits for a
+// lock while it holds one later in this list, so the app, the sync worker and
+// assistants' tools can't deadlock. Each is in the profile's data folder,
+// except the sync slot, which all profiles share.
+//
+// 1. `sync-slot.lock`: the one sync that runs at a time, across profiles.
+// 2. `workspace-waiters.lock`: held shared by one of the app's own operations
+//    while it waits for the whole workspace, by [`wait_for_lock`], so that
+//    syncs yield to it. Assistants' tools and connector registrations wait
+//    without it, so a running sync doesn't stop for them.
+// 3. `workspace.lock`: exclusive for work on the whole workspace, such as an
+//    account-wide sync or an account or service change. Shared for work that
+//    needs the account and service to stay the same, such as one project's
+//    sync or a connector registration.
+// 4. `project-<digest>.lock`: one project's sync or local work, taken only
+//    with the workspace held shared, by [`try_lock_scope`].
+// 5. `auth-refresh.lock`: a token refresh, and the Keychain session changes
+//    that must not land in the middle of one.
+// 6. `plugin-connection.lock`: connector sessions and approvals.
+//
+// SQLite's write lock comes last. Work that holds only its project keeps its
+// write transactions short, since other projects' syncs wait for them.
+//
+// Outside syncs, an operation holds no lock across a request to the service
+// when it can read what it needs first and check the binding or account again
+// afterwards. Work that records what the service answers keeps its lock while
+// it waits. A share, for one, keeps its project, or the sync it requested
+// could send the same item too.
 fn lock_file(name: &str) -> Result<File> {
     OpenOptions::new()
         .read(true)
@@ -266,7 +299,7 @@ fn try_lock_file(name: &str, shared: bool) -> Result<Option<File>> {
     };
     match result {
         Ok(()) => Ok(Some(file)),
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+        Err(error) if crate::compat::lock_is_contended(&error) => Ok(None),
         Err(error) => Err(format!("Cannot access the project lock: {error}")),
     }
 }
@@ -286,7 +319,7 @@ pub fn wait_for_lock(timeout: Duration) -> Result<File> {
 pub const FOREGROUND_LOCK_WAIT: Duration = Duration::from_secs(30);
 
 pub async fn wait_for_lock_async(timeout: Duration) -> Result<File> {
-    tauri::async_runtime::spawn_blocking(move || wait_for_lock(timeout))
+    tokio::task::spawn_blocking(move || wait_for_lock(timeout))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -304,7 +337,7 @@ pub fn wait_for_lock_unless(timeout: Duration, cancelled: impl Fn() -> bool) -> 
         }
         match file.try_lock_exclusive() {
             Ok(()) => return Ok(file),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            Err(error) if crate::compat::lock_is_contended(&error) => {
                 let remaining = timeout.saturating_sub(start.elapsed());
                 if remaining.is_zero() {
                     return Err("Sync or another project operation is still running. Try again after it finishes.".into());
@@ -316,16 +349,83 @@ pub fn wait_for_lock_unless(timeout: Duration, cancelled: impl Fn() -> bool) -> 
     }
 }
 
+/// Waits up to `timeout` to hold the workspace lock shared. That keeps the
+/// account and service from changing, and runs alongside project syncs and
+/// other shared holders. `None` when a workspace sync or another exclusive
+/// operation still holds it. Unlike [`wait_for_lock`], it doesn't ask syncs
+/// to yield.
+pub(crate) fn wait_for_shared_lock(timeout: Duration) -> Result<Option<File>> {
+    let file = lock_file("workspace.lock")?;
+    let start = Instant::now();
+    loop {
+        match FileExt::try_lock_shared(&file) {
+            Ok(()) => return Ok(Some(file)),
+            Err(error) if crate::compat::lock_is_contended(&error) => {
+                let remaining = timeout.saturating_sub(start.elapsed());
+                if remaining.is_zero() {
+                    return Ok(None);
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(50)));
+            }
+            Err(error) => return Err(format!("Cannot access the project lock: {error}")),
+        }
+    }
+}
+
+/// [`wait_for_shared_lock`] off the async runtime, and busy when it gives up.
+pub(crate) async fn wait_for_shared_lock_async(timeout: Duration) -> Result<File> {
+    tokio::task::spawn_blocking(move || wait_for_shared_lock(timeout))
+        .await
+        .map_err(|error| error.to_string())??
+        .ok_or_else(|| LOCK_BUSY.into())
+}
+
+/// How long an assistant's local tool waits for the locks its work needs
+/// before it answers busy.
+pub(crate) const TOOL_WAIT: Duration = Duration::from_secs(5);
+
+/// Waits up to `timeout` for [`try_lock_scope`]: one project's lock, or the
+/// whole workspace without a project. `None` when a sync or another operation
+/// still holds it. Like [`wait_for_shared_lock`], it doesn't ask syncs to
+/// yield.
+pub(crate) fn wait_for_scope(
+    project: Option<&str>,
+    timeout: Duration,
+) -> Result<Option<OperationLock>> {
+    let start = Instant::now();
+    loop {
+        if let Some(lock) = try_lock_scope(project)? {
+            return Ok(Some(lock));
+        }
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(50)));
+    }
+}
+
+/// [`wait_for_scope`] off the async runtime, and busy when it gives up.
+pub(crate) async fn wait_for_scope_async(
+    project: Option<String>,
+    timeout: Duration,
+) -> Result<OperationLock> {
+    tokio::task::spawn_blocking(move || wait_for_scope(project.as_deref(), timeout))
+        .await
+        .map_err(|error| error.to_string())??
+        .ok_or_else(|| LOCK_BUSY.into())
+}
+
 pub fn foreground_waiting() -> Result<bool> {
     let waiting = lock_file("workspace-waiters.lock")?;
     match waiting.try_lock_exclusive() {
         Ok(()) => Ok(false),
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(true),
+        Err(error) if crate::compat::lock_is_contended(&error) => Ok(true),
         Err(error) => Err(error.to_string()),
     }
 }
 
-fn is_active(db: &Connection, id: &str) -> Result<bool> {
+pub(crate) fn is_active(db: &Connection, id: &str) -> Result<bool> {
     db.query_row(
         &format!("SELECT EXISTS(SELECT 1 FROM projects WHERE id=? AND {ACTIVE})"),
         [id],
@@ -421,7 +521,6 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let mut detached = Vec::new();
-    let mut revoked = false;
     for item in remote {
         let id = item["id"].as_str().ok_or("Missing project")?;
         let old = db::rows(&tx, "SELECT value FROM projects WHERE id=?", &[&id])?
@@ -529,20 +628,99 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
             if project["detachedAt"].is_null() {
                 detached.push(id.clone());
             }
-            revoked |= project["revoked"] != true;
             project["revoked"] = json!(true);
             db::upsert(&tx, "projects", &id, "", &project)?;
         }
     }
     retry_legacy_denials(&tx)?;
     tx.commit().map_err(|e| e.to_string())?;
-    if revoked {
-        env::clear();
-    }
     for id in detached {
         db.detach_project(&id)?;
     }
     Ok(())
+}
+
+/// How long a role check waits for the service in all. It holds the workspace
+/// lock.
+const ROLE_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Refuses a consumer's share or upload, and returns the project otherwise.
+/// The local role changes only when sync connects, so a consumer's role is
+/// read again from the project list sync reads before refusing. When the
+/// service doesn't confirm a role, the local role decides.
+pub(crate) async fn refuse_consumer(db: &Connection, owner: &str, project: Value) -> Result<Value> {
+    if project["knowledgeRole"] != "consumer" {
+        return Ok(project);
+    }
+    let deadline = tokio::time::Instant::now() + ROLE_CHECK_TIMEOUT;
+    let id = project["id"].as_str().ok_or("Missing project")?;
+    let answer = tokio::time::timeout_at(deadline, sync::api_as(owner, "GET", CATALOG_PATH, None))
+        .await
+        .unwrap_or_else(|_| Err("Cloud unavailable; local work stays queued".into()));
+    let catalog = answer.map_err(|error| {
+        let refusal = sync::consumer_refusal(&project);
+        if sync::temporary_service_failure(&error) {
+            format!("{refusal} If your role just changed, sync and try again.")
+        } else if sync::signed_out(&error) {
+            format!("{refusal} If your role just changed, sign in again, then try again.")
+        } else {
+            format!("{refusal} Orka couldn’t check for a role change: {error}")
+        }
+    })?;
+    // The service's answer decides; sync saves the rest of the list later.
+    let listed = catalog
+        .as_array()
+        .and_then(|projects| projects.iter().find(|listed| listed["id"] == id));
+    if let Some(listed) = listed.filter(|listed| listed["knowledgeRole"] == "consumer") {
+        return Err(sync::consumer_refusal(listed));
+    }
+    merge_catalog(db, &catalog)?;
+    let project = crate::governance::project(db, id)?;
+    if project["knowledgeRole"] == "consumer" {
+        return Err(sync::consumer_refusal(&project));
+    }
+    refresh_permissions(db, owner, &project, deadline).await?;
+    Ok(project)
+}
+
+/// The permissions this Mac cached for a consumer are stale once the service
+/// gives another role. The governance catalog is read again, by the role
+/// check's deadline, and each shared item's access is unknown until the next
+/// sync reads it again.
+async fn refresh_permissions(
+    db: &Connection,
+    owner: &str,
+    project: &Value,
+    deadline: tokio::time::Instant,
+) -> Result<()> {
+    if project["governed"] != true {
+        return Ok(());
+    }
+    let id = project["id"].as_str().ok_or("Missing project")?;
+    let key = format!("governance:{id}");
+    let answer = tokio::time::timeout_at(
+        deadline,
+        sync::api_as(
+            owner,
+            "POST",
+            "/v2/governance/action",
+            Some(&json!({"action":"catalog","input":{"projectId":id}})),
+        ),
+    )
+    .await;
+    match answer {
+        Ok(Ok(catalog)) => db::set(db, &key, &catalog)?,
+        // Without a catalog, what this user may publish is unknown until sync.
+        _ => {
+            db.execute("DELETE FROM meta WHERE key=?", [&key])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    db::set(
+        db,
+        &format!("policyRevision:{id}"),
+        &json!(crate::context_sharing::STALE_POLICY_REVISION),
+    )
 }
 
 pub fn remove_local(db: &Connection, id: &str) -> Result<()> {
@@ -583,7 +761,6 @@ pub fn remove_local(db: &Connection, id: &str) -> Result<()> {
     }
     tx.execute("DELETE FROM errors WHERE source=?", [id])
         .map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM meta WHERE key LIKE 'env:%' AND (json_extract(value,'$.header.manifest.projectId')=? OR json_extract(value,'$.projectId')=?)",[id,id]).map_err(|e| e.to_string())?;
     tx.execute(
         "DELETE FROM meta WHERE key GLOB 'heldCapture:*' AND json_extract(value,'$.projectId')=?",
         [id],
@@ -593,14 +770,13 @@ pub fn remove_local(db: &Connection, id: &str) -> Result<()> {
     crate::scan_cache::clear_project(&tx, id)?;
     crate::sync::clear_reconciliation(&tx, id)?;
     tx.commit().map_err(|e| e.to_string())?;
-    env::clear();
     Ok(())
 }
 
 async fn set_sharing_kind(id: &str, input: &Value) -> Result<Value> {
     let kind = input["kind"]
         .as_str()
-        .filter(|kind| matches!(*kind, "memory" | "skill" | "session" | "plan" | "env"))
+        .filter(|kind| matches!(*kind, "memory" | "skill" | "session" | "plan"))
         .ok_or("Choose a sharing category")?;
     let enabled = input["enabled"].as_bool().ok_or("Choose a sharing mode")?;
     let scope = db::CacheScope::current()?;
@@ -613,7 +789,7 @@ async fn set_sharing_kind(id: &str, input: &Value) -> Result<Value> {
     let tx = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     active(&tx, id)?;
-    let legacy = json!({"memory":true,"skill":true,"session":true,"plan":true,"env":true});
+    let legacy = json!({"memory":true,"skill":true,"session":true,"plan":true});
     let sharing: String = tx
         .query_row(
             "UPDATE projects SET value=json_set(value,'$.sharing',
@@ -631,13 +807,9 @@ async fn set_sharing_kind(id: &str, input: &Value) -> Result<Value> {
     let sharing: Value = serde_json::from_str(&sharing).map_err(|e| e.to_string())?;
     SyncQueue::request(&tx, id, Priority::User, "project")?;
     tx.commit().map_err(|e| e.to_string())?;
-    if kind == "env" {
-        env::clear();
-    }
     Ok(sharing)
 }
 
-#[tauri::command]
 pub async fn project_command(action: String, input: Value) -> Result<Value> {
     if matches!(action.as_str(), "capabilities" | "list") {
         let db = db::open()?;
@@ -647,12 +819,11 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
         if action == "capabilities" {
             return Ok(capabilities);
         }
-        let capable = capabilities["lifecycle"] == 1;
         let list = sync::api_as(owner, "GET", CATALOG_PATH, None).await?;
         let _lock = lock()?;
         merge_catalog(&db, &list)?;
         return Ok(
-            json!({"supported":capable,"projects":db::rows(&db,"SELECT value FROM projects ORDER BY json_extract(value,'$.name')",&[])?}),
+            json!({"projects":db::rows(&db,"SELECT value FROM projects ORDER BY json_extract(value,'$.name')",&[])?}),
         );
     }
     let id = input["projectId"].as_str().ok_or("Choose a project")?;
@@ -759,9 +930,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             }
             let source_id = input["sourceId"].as_str().ok_or("Choose a source folder")?;
             uuid::Uuid::parse_str(source_id).map_err(|_| "Invalid source folder")?;
-            if db.queued_changes(id, false)? {
-                return Err("Sync queued changes and finish pending ENV publications before removing a source folder".into());
-            }
+            db.require_no_pending_work(id, false, "removing a source folder")?;
             if sync::api_as(&owner, "GET", "/v2/projects/capabilities", None).await?
                 ["sourcesRemoval"]
                 != 1
@@ -801,7 +970,6 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             if let Ok(remote) = sync::api_as(&owner, "GET", CATALOG_PATH, None).await {
                 merge_catalog(&db, &remote)?;
             }
-            env::clear();
         }
         "sharing" => {
             active(&db, id)?;
@@ -813,7 +981,6 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
                 .ok_or("Project not found")?;
             project["sharing"] = json!(sharing);
             db::upsert(&db, "projects", id, id, &project)?;
-            env::clear();
         }
         "remove" => remove_local(&db, id)?,
         "show" => {
@@ -829,9 +996,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
         }
         "leave" => {
             active(&db, id)?;
-            if db.queued_changes(id, false)? {
-                return Err("Sync queued changes and finish pending ENV publications before leaving this project".into());
-            }
+            db.require_no_pending_work(id, false, "leaving this project")?;
             let expected = input["expectedPolicyRevision"]
                 .as_u64()
                 .ok_or("Refresh the project's membership and try again")?;
@@ -843,7 +1008,6 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             )
             .await?;
             db.leave(id)?;
-            env::clear();
         }
         "archive" | "restore" | "delete" | "purge" | "rename" => {
             if action == "rename" {
@@ -854,12 +1018,8 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
                     return Err("This service does not support shared project renaming. Update the server and try again.".into());
                 }
             }
-            if matches!(action.as_str(), "delete" | "purge")
-                && db.queued_changes(id, action == "purge")?
-            {
-                return Err("Sync queued changes and finish pending ENV publications before deleting this project".into());
-            }
             if matches!(action.as_str(), "delete" | "purge") {
+                db.require_no_pending_work(id, action == "purge", "deleting this project")?;
                 require_soft_delete(
                     &sync::api_as(&owner, "GET", "/v2/projects/capabilities", None).await?,
                 )?;
@@ -868,9 +1028,6 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             request["action"] = json!(action);
             let receipt =
                 sync::api_as(&owner, "POST", "/v2/projects/action", Some(&request)).await?;
-            if action != "rename" {
-                env::clear();
-            }
             if action == "restore" {
                 apply_restore_receipt(&db, id, &receipt)?;
                 return Ok(json!({"ok":true}));
@@ -906,4 +1063,193 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
     }
     SyncQueue::request(&db, id, Priority::User, "project")?;
     Ok(json!({"ok":true}))
+}
+
+pub(crate) static PROJECT_SETUP_CANCEL: AtomicU64 = AtomicU64::new(0);
+const PROJECT_SETUP_WAIT: Duration = Duration::from_secs(10 * 60);
+
+async fn project_setup_lock(progress: Option<&dyn Progress>) -> Result<File> {
+    let Some(progress) = progress else {
+        return lock();
+    };
+    let generation = PROJECT_SETUP_CANCEL.load(Ordering::SeqCst);
+    if let Some(lock) = try_lock()? {
+        return Ok(lock);
+    }
+    let account = setup_account()?;
+    progress.report(json!({"waiting": true}));
+    let lock = tokio::task::spawn_blocking(move || {
+        wait_for_lock_unless(PROJECT_SETUP_WAIT, || {
+            PROJECT_SETUP_CANCEL.load(Ordering::SeqCst) != generation
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    if setup_account()? != account {
+        return Err(
+            "Your account or service changed while waiting for sync. Nothing was changed.".into(),
+        );
+    }
+    progress.report(json!({"waiting": false}));
+    Ok(lock)
+}
+fn setup_account() -> Result<(Value, Value)> {
+    let db = db::open()?;
+    Ok((
+        db::get(&db, "user")?,
+        db::get(&db, "config")?["apiUrl"].clone(),
+    ))
+}
+pub(crate) async fn cloud_action_scoped(
+    action: String,
+    input: Value,
+    scope: Option<(&str, &str)>,
+    progress: Option<&dyn Progress>,
+) -> Result<Value> {
+    let adding = matches!(action.as_str(), "create" | "join" | "accept-invite");
+    let sharing = if adding {
+        Some(if input.get("sharing").is_some() {
+            serde_json::from_value::<Sharing>(input["sharing"].clone())
+                .map_err(|_| "Invalid project sharing choices")?
+        } else {
+            Sharing::new_project()
+        })
+    } else {
+        None
+    };
+    let _lock = if adding {
+        Some(project_setup_lock(progress).await?)
+    } else {
+        None
+    };
+    if let Some((owner, service)) = scope {
+        let db = db::open()?;
+        if db::get(&db, "user")? != owner || db::get(&db, "config")?["apiUrl"] != service {
+            return Err("Account or service changed. Reopen onboarding.".into());
+        }
+    }
+    let mut request = input;
+    if adding {
+        request
+            .as_object_mut()
+            .ok_or("Invalid project input")?
+            .remove("sharing");
+    }
+    if action == "join" {
+        if let Some(service) = request
+            .as_object_mut()
+            .and_then(|input| input.remove("serviceUrl"))
+        {
+            let config = db::get(&db::open()?, "config")?;
+            validate_invite_service(&service, &config["apiUrl"])?;
+        }
+    }
+    if action == "create" {
+        if let Ok(caps) = sync::api("GET", "/v2/projects/capabilities", None).await {
+            if caps["governance"] == 1 {
+                request["governance"] = json!(1);
+            }
+            if caps["rolePolicies"] == 1 {
+                request["rolePolicies"] = json!(1);
+            }
+            // The project starts with knowledge roles and its Owner contributes.
+            if caps["knowledgeRoles"] == 1 {
+                request["knowledgeRoles"] = json!(1);
+            }
+        }
+    }
+    let path = project_endpoint(&action)?;
+    let mut r = sync::api("POST", path, Some(&request)).await?;
+    if let Some(sharing) = sharing {
+        let id = r["id"].as_str().ok_or("Missing project")?;
+        let db = db::open()?;
+        let mut project = db::rows(&db, "SELECT value FROM projects WHERE id=?", &[&id])?
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| json!({"id":id,"name":request["name"].as_str().unwrap_or("Joined project"),"role":if action == "create" {"owner"} else {"member"}}));
+        project["sharing"] = json!(sharing);
+        if !project["sources"].is_array() {
+            project["sources"] = json!([]);
+        }
+        db::upsert(&db, "projects", id, id, &project)?;
+        SyncQueue::request(&db, id, Priority::User, "project")?;
+        if let Ok(list) = sync::api("GET", CATALOG_PATH, None).await {
+            merge_catalog(&db, &list)?;
+        }
+        let current = db::rows(&db, "SELECT value FROM projects WHERE id=?", &[&id])?
+            .into_iter()
+            .next()
+            .unwrap_or(Value::Null);
+        if (action == "create"
+            || current["sources"].as_array().is_some_and(|sources| {
+                sources
+                    .iter()
+                    .any(|source| source["repository"]["id"].is_string())
+            }))
+            && sync::api("GET", "/v2/instance", None)
+                .await
+                .is_ok_and(|caps| caps["repositories"]["github"] == 1)
+        {
+            r["repositorySetup"] = json!(true);
+        }
+    }
+    Ok(r)
+}
+
+pub(crate) fn project_endpoint(action: &str) -> Result<&'static str> {
+    Ok(match action {
+        "create" => "/v2/projects",
+        "invite" => "/v2/invites",
+        "revoke-invite" => "/v2/invites/revoke",
+        "preview-invite" => "/v2/invites/preview",
+        "join" => "/v2/join",
+        "accept-invite" => "/v2/invites/accept",
+        _ => return Err("Unknown project action".into()),
+    })
+}
+
+fn validate_invite_service(expected: &Value, current: &Value) -> Result<()> {
+    let expected = db::validate_url(expected.as_str().ok_or("Invalid invite service")?)?;
+    let current = db::validate_url(current.as_str().ok_or("Configure the service")?)?;
+    let expected = expected.as_str().trim_end_matches('/');
+    let current = current.as_str().trim_end_matches('/');
+    if expected != current && !(db::is_managed_origin(expected) && db::is_managed_origin(current)) {
+        return Err(
+            "Switch to the invite's service and sign in before joining this project".into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod invite_tests {
+    use super::*;
+
+    #[test]
+    fn invites_are_bound_to_the_selected_service() {
+        assert!(validate_invite_service(
+            &json!("https://ORKA.example:443/"),
+            &json!("https://orka.example")
+        )
+        .is_ok());
+        assert!(validate_invite_service(
+            &json!("http://127.0.0.1:8080"),
+            &json!("http://127.0.0.1:8080/")
+        )
+        .is_ok());
+        assert!(validate_invite_service(
+            &json!("https://api.thencee.com"),
+            &json!("https://api.tryorka.ai")
+        )
+        .is_ok());
+        for service in [
+            json!(null),
+            json!("https://other.example"),
+            json!("https://orka.example/path"),
+            json!("http://orka.example"),
+            json!("https://user:secret@orka.example"),
+        ] {
+            assert!(validate_invite_service(&service, &json!("https://orka.example")).is_err());
+        }
+    }
 }

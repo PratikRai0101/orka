@@ -2,9 +2,10 @@ use super::{blob_hash, candidate, inspect, lock_for_apply, open_lock, RUNTIME_LO
 use crate::{db, native};
 use fs2::FileExt;
 use serde_json::{json, Value};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 use std::{
     fs::{self, File},
-    os::unix::fs::symlink,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -158,6 +159,7 @@ fn cleanup_preserves_every_durable_reference_across_legacy_and_service_accounts(
 }
 
 #[test]
+#[cfg(unix)]
 fn cleanup_skips_live_profiles_unsafe_files_and_ambiguous_databases() {
     let state = tempfile::tempdir().unwrap();
     let root = state.path();

@@ -20,7 +20,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { Store, HttpError } from "./bridge/store.js";
 import { Blobs } from "./fixtures/blobs.js";
 import { createApi } from "./bridge/main.js";
-import { startEnvMac, type EnvMac } from "./fixtures/env-native.js";
+import { startTestMac, type TestMac } from "./fixtures/native-mac.js";
 
 const binary = process.env.ORKA_TEST_NATIVE_BINARY;
 const records = (text: string): unknown[] =>
@@ -47,7 +47,7 @@ await test(
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const origin = `http://127.0.0.1:${address.port}`;
-    let mac: EnvMac | undefined;
+    let mac: TestMac | undefined;
     const native = <T = Record<string, unknown>>(input: unknown) =>
       mac!.request<T>(input);
     let client: Client | undefined;
@@ -57,14 +57,13 @@ await test(
         "Native selected fixture",
         true,
       );
-      mac = await startEnvMac({
+      mac = await startTestMac({
         home,
         name: "selected",
         user: owner,
         url: origin,
         project: projectId,
         binary,
-        enable: false,
       });
       const root = await realpath(mac.path);
       const env = {
@@ -83,7 +82,6 @@ await test(
         skill: false,
         plan: false,
         session: false,
-        env: false,
       };
       await native({
         action: "project",

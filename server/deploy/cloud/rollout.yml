@@ -1,0 +1,46 @@
+# Applied by the managed deployment workflow. The manual Compose stack does not
+# use this overlay.
+services:
+  api:
+    stop_grace_period: 45s
+    environment:
+      ORKA_MANAGED_MIGRATIONS: external
+      ORKA_HOSTED_MCP_PUBLIC_URL: ${ORKA_HOSTED_MCP_PUBLIC_URL:-}
+      ORKA_HOSTED_MCP_GATEWAY_KEY: ${ORKA_HOSTED_MCP_GATEWAY_KEY:-}
+      ORKA_HOSTED_MCP_PREFER_STANDALONE: ${ORKA_HOSTED_MCP_PREFER_STANDALONE:-false}
+  hosted-mcp:
+    profiles: [hosted-mcp]
+    image: ${ORKA_IMAGE:-ghcr.io/whysosaket/orka-api:0.3.0}
+    command: [orka-server, serve-hosted-mcp]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      PORT: 8090
+      ORKA_HOSTED_MCP_API_ORIGIN: https://${DOMAIN}
+      ORKA_HOSTED_MCP_PUBLIC_URL: ${ORKA_HOSTED_MCP_PUBLIC_URL:-}
+      ORKA_HOSTED_MCP_GATEWAY_KEY: ${ORKA_HOSTED_MCP_GATEWAY_KEY:-}
+      ORKA_HOSTED_MCP_UPSTREAM_URL: http://caddy:8080/_internal/hosted-mcp
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: "0.5"
+    mem_limit: 128m
+    healthcheck:
+      test: [CMD, orka-server, healthcheck]
+      interval: 5s
+      timeout: 4s
+      retries: 5
+  caddy:
+    command: [caddy, run, --config, /etc/orka/Caddyfile, --adapter, caddyfile]
+    networks:
+      default:
+        aliases: [api]
+    # The active ingress must survive pruning the release that installed it.
+    volumes: !override
+      - type: bind
+        source: ${DATA_ROOT:-/srv/orka}/caddy
+        target: /data
+      - type: bind
+        source: ${ORKA_ROUTES_DIR:?Set ORKA_ROUTES_DIR}
+        target: /etc/orka
+        read_only: true

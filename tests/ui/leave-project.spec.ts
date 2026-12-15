@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { settingsFixture, settingsCalls } from "./fixtures/settings.js";
 
 test("a member sees Leave project and can confirm it without typing", async ({
@@ -77,7 +77,7 @@ test("a refused leave keeps its message in the open dialog", async ({
     .getByRole("button", { name: "Leave project", exact: true })
     .click();
   await expect(dialog.getByRole("alert")).toContainText(
-    "Sync queued changes and finish pending ENV publications before leaving this project",
+    "Sync queued changes before leaving this project.",
   );
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Stay", exact: true }).click();

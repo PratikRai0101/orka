@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import {
   cleanup,
   fireEvent,
@@ -157,9 +158,7 @@ test("a refused leave keeps the message in the open dialog", async () => {
         name === "project_command" &&
         (args as { action?: string }).action === "leave"
       )
-        throw new Error(
-          "Sync queued changes and finish pending ENV publications before leaving this project",
-        );
+        throw new Error("Sync queued changes before leaving this project.");
       return { ok: true };
     },
   });
@@ -198,11 +197,11 @@ test("an owner refusal points to transferring ownership from Members", async () 
   ).toBeTruthy();
 });
 
-test("a refused delete keeps the dialog open with the service message", async () => {
+test("a refused delete explains why older encrypted data must stay on this device", async () => {
   const { dialog, field, confirm } = await openDelete();
   vi.mocked(invoke).mockRejectedValueOnce(
     new Error(
-      "Sync queued changes and finish pending ENV publications before deleting this project",
+      "To preserve encrypted publications from an older version, Orka has blocked this action. The encrypted data remains on this device.",
     ),
   );
   fireEvent.change(field, { target: { value: "Orka" } });
@@ -210,7 +209,11 @@ test("a refused delete keeps the dialog open with the service message", async ()
     expect((confirm as HTMLButtonElement).disabled).toBe(false),
   );
   confirm.click();
-  expect(await within(dialog).findByText(/Sync queued changes/)).toBeTruthy();
+  expect(
+    await within(dialog).findByText(
+      /The encrypted data remains on this device/,
+    ),
+  ).toBeTruthy();
   expect(screen.getByRole("dialog")).toBe(dialog);
 });
 

@@ -116,15 +116,13 @@ fn cached_session_still_detects_referenced_plan_edits_and_enabling_plan_sharing(
     );
 
     let mut sessions_only = f.project.clone();
-    sessions_only["sharing"] =
-        json!({"memory":false,"skill":false,"session":true,"plan":false,"env":false});
+    sessions_only["sharing"] = json!({"memory":false,"skill":false,"session":true,"plan":false});
     indexer::scan(&f.db, &sessions_only).unwrap();
     assert_eq!(history::read_counts(&claude_path), (1, 0));
     assert!(!f.resources().iter().any(|r| r["kind"] == "plan"));
 
     let mut with_plans = f.project.clone();
-    with_plans["sharing"] =
-        json!({"memory":false,"skill":false,"session":true,"plan":true,"env":false});
+    with_plans["sharing"] = json!({"memory":false,"skill":false,"session":true,"plan":true});
     indexer::scan(&f.db, &with_plans).unwrap();
     assert_eq!(history::read_counts(&claude_path), (2, 0));
     f.db.execute("DELETE FROM outbox", []).unwrap();
@@ -1235,7 +1233,7 @@ fn incremental_sync_skips_current_resources_repairs_stale_caches_and_honors_canc
 
     let origin = format!("http://{addr}");
     db::set(&f.db, "config", &json!({"apiUrl": origin})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
     crate::auth::test_session(&json!({
         "user": {"id": owner},
@@ -1626,6 +1624,8 @@ fn preflight_fresh_preserves_multi_source_scan_errors_and_runs_post_authorize_sc
     let addr = listener.local_addr().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_srv = Arc::clone(&stop);
+    let shared = Arc::new(AtomicBool::new(false));
+    let shared_srv = Arc::clone(&shared);
     let projects_payload = json!([multi_project, gov_project]);
 
     let server = std::thread::spawn(move || {
@@ -1671,8 +1671,19 @@ fn preflight_fresh_preserves_multi_source_scan_errors_and_runs_post_authorize_sc
             let mut parts = first.split_whitespace();
             let method = parts.next().unwrap_or("");
             let path = parts.next().unwrap_or("");
+            let body: Value = serde_json::from_slice(&buf[header_end..]).unwrap_or(Value::Null);
 
-            let resp_bytes: Vec<u8> = if method == "POST" && path == "/v2/devices/register" {
+            let resp_bytes: Vec<u8> = if method == "POST" && path.starts_with("/v2/sync/push") {
+                let mut resource = body["resource"].clone();
+                if resource["logicalPath"] == "instructions/AGENTS.md" {
+                    shared_srv.store(true, Ordering::Relaxed);
+                }
+                resource["projectId"] = body["projectId"].clone();
+                resource["revision"] = json!(1);
+                json!({"conflict": false, "event": {"resource": resource, "conflicts": [], "related": [], "activity": null}})
+                    .to_string()
+                    .into_bytes()
+            } else if method == "POST" && path == "/v2/devices/register" {
                 json!({"capabilities": {}}).to_string().into_bytes()
             } else if method == "GET" && path.starts_with("/v2/projects/capabilities") {
                 b"{}".to_vec()
@@ -1703,7 +1714,7 @@ fn preflight_fresh_preserves_multi_source_scan_errors_and_runs_post_authorize_sc
 
     let origin = format!("http://{addr}");
     db::set(&f.db, "config", &json!({"apiUrl": origin})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
     crate::auth::test_session(&json!({
         "user": {"id": owner},
@@ -1740,15 +1751,11 @@ fn preflight_fresh_preserves_multi_source_scan_errors_and_runs_post_authorize_sc
         "expected multi-source scan error to be preserved, got {bad_errors:?}"
     );
 
-    let gov_outbox = db::rows(
-        &account_db,
-        "SELECT value FROM outbox WHERE project=?",
-        &[&gov_id],
-    )
-    .unwrap();
+    // The sync scans the governed project after its first pull, once
+    // authorize() fetched permissions, and sends what that scan queued.
     assert!(
-        !gov_outbox.is_empty(),
-        "expected governed first sync to queue AGENTS.md after authorize() fetched permissions"
+        shared.load(Ordering::Relaxed),
+        "expected governed first sync to share AGENTS.md after authorize() fetched permissions"
     );
 
     stop.store(true, Ordering::Relaxed);

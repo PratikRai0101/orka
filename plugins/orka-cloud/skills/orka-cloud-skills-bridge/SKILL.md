@@ -1,6 +1,6 @@
 ---
 name: orka-cloud-skills-bridge
-description: Discover and read revision-pinned team or Private Cloud skills from Orka Hosted MCP inside a cloud workspace (such as Grok Bot) without local Mac installation tools.
+description: Discover and read revision-pinned team or Only me skills from Orka Hosted MCP inside a cloud workspace (such as Grok Bot) without local Mac installation tools.
 ---
 
 # Read and apply Orka Cloud skills

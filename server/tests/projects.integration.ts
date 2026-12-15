@@ -8,8 +8,7 @@ import { Pool } from "pg";
 import { Store } from "./bridge/store.js";
 import { Blobs, bytesHash } from "./fixtures/blobs.js";
 import { createApi } from "./bridge/main.js";
-import { identity, version } from "./fixtures/env-fixtures.js";
-import { startEnvMac, type EnvMac } from "./fixtures/env-native.js";
+import { startTestMac, type TestMac } from "./fixtures/native-mac.js";
 
 await test("shared project names are owner-only, validated, revisioned, and retryable", async () => {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -141,11 +140,12 @@ await test("project lifecycle: owner permissions, archive boundaries, restoratio
   const home = await mkdtemp(join(tmpdir(), "orka-projects-"));
   const blobs = new Blobs(join(home, "blobs"));
   const store = new Store(pool, blobs);
-  const owner = identity(),
+  const owner = randomUUID(),
+    device = randomUUID(),
     member = randomUUID(),
     outsider = randomUUID();
   const server = createApi(store, async (token) => token);
-  const macs: EnvMac[] = [];
+  const macs: TestMac[] = [];
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   assert.ok(address && typeof address !== "string");
@@ -154,7 +154,7 @@ await test("project lifecycle: owner permissions, archive boundaries, restoratio
     path: string,
     method = "GET",
     input?: unknown,
-    user = owner.device.owner,
+    user = owner,
   ) => {
     const r = await fetch(url + path, {
       method,
@@ -166,29 +166,9 @@ await test("project lifecycle: owner permissions, archive boundaries, restoratio
     });
     return { status: r.status, value: await r.json() };
   };
-  const env = async (operation: string, input: unknown) => {
-    const call = {
-      format: 1,
-      deviceId: owner.device.id,
-      time: Date.now(),
-      nonce: randomUUID(),
-      operation,
-      input,
-    };
-    return api("/v2/env/action", "POST", {
-      call,
-      signature: owner.signature(call),
-    });
-  };
   try {
-    const project = await store.createProject(
-      owner.device.owner,
-      "Disposable project",
-    );
-    const other = await store.createProject(
-      owner.device.owner,
-      "Keep this project",
-    );
+    const project = await store.createProject(owner, "Disposable project");
+    const other = await store.createProject(owner, "Keep this project");
     const invite = await api("/v2/invites", "POST", { projectId: project });
     assert.equal(
       (await api("/v2/join", "POST", { token: invite.value.token }, member))
@@ -210,12 +190,12 @@ await test("project lifecycle: owner permissions, archive boundaries, restoratio
       hash,
       content.length,
     ]);
-    await store.device(owner.device.owner, owner.device.id, "Mac");
+    await store.device(owner, device, "Mac");
     const change = {
       version: 2,
       id: randomUUID(),
       projectId: project,
-      deviceId: owner.device.id,
+      deviceId: device,
       baseRevision: 0,
       resource: {
         resourceId: randomUUID(),
@@ -230,16 +210,6 @@ await test("project lifecycle: owner permissions, archive boundaries, restoratio
       },
     };
     assert.equal((await api("/v2/sync/push", "POST", change)).status, 200);
-    assert.equal((await env("enroll", owner.device)).status, 200);
-    const first = version(owner, project);
-    const publication = {
-      requestId: randomUUID(),
-      expectedRevision: 0,
-      expectedAccessRevision: 0,
-      version: first,
-    };
-    assert.equal((await env("mutate", publication)).status, 200);
-    const scope = { projectId: project, setId: first.manifest.setId };
     const action = {
       requestId: randomUUID(),
       projectId: project,
@@ -257,14 +227,13 @@ await test("project lifecycle: owner permissions, archive boundaries, restoratio
     assert.equal(capabilities.projectRestoreWindowDays, 7);
     assert.equal((await fetch(url + "/v2/projects/capabilities")).status, 401);
 
-    if (process.env.ORKA_ENV_NATIVE_BIN) {
-      const mac = await startEnvMac({
+    if (process.env.ORKA_TEST_NATIVE_BINARY) {
+      const mac = await startTestMac({
         home,
         name: "local",
-        user: owner.device.owner,
+        user: owner,
         project,
         url,
-        enable: false,
       });
       macs.push(mac);
       const run = (action: string, input: Record<string, unknown> = {}) =>
@@ -338,8 +307,6 @@ await test("project lifecycle: owner permissions, archive boundaries, restoratio
       (await api("/v2/invites", "POST", { projectId: project })).status,
       403,
     );
-    assert.equal((await env("read", scope)).status, 403);
-    assert.equal((await env("mutate", publication)).status, 403);
     assert.equal(
       (await api("/v2/join", "POST", { token: unused.value.token }, outsider))
         .status,
@@ -368,7 +335,6 @@ await test("project lifecycle: owner permissions, archive boundaries, restoratio
       }),
     ]);
     assert.deepEqual(simultaneous.map((r) => r.status).sort(), [200, 409]);
-    assert.equal((await env("read", scope)).status, 200);
     assert.equal((await api(`/v2/sync/pull?projectId=${project}`)).status, 200);
     assert.equal(
       (await api("/v2/join", "POST", { token: unused.value.token }, outsider))
@@ -405,7 +371,7 @@ await test("project lifecycle: owner permissions, archive boundaries, restoratio
       await api("/v2/projects/action", "POST", deletion),
       deleted,
     );
-    const list = async (query = "", user = owner.device.owner) => {
+    const list = async (query = "", user = owner) => {
       const result = await api(`/v2/projects${query}`, "GET", undefined, user);
       assert.equal(result.status, 200);
       return result.value.find((p: { id: string }) => p.id === project);
@@ -435,7 +401,6 @@ await test("project lifecycle: owner permissions, archive boundaries, restoratio
       `/v2/blobs/${project}/${hash}`,
     ])
       assert.equal((await api(path)).status, 403);
-    assert.equal((await env("read", scope)).status, 403);
     assert.equal(
       (
         await api("/v2/projects/action", "POST", {
@@ -470,11 +435,10 @@ await test("project lifecycle: owner permissions, archive boundaries, restoratio
     for (const field of ["deletedAt", "purgeAfter", "archivedAt"])
       assert.equal(restored[field], null);
     const restoredBlob = await fetch(`${url}/v2/blobs/${project}/${hash}`, {
-      headers: { Authorization: `Bearer ${owner.device.owner}` },
+      headers: { Authorization: `Bearer ${owner}` },
     });
     assert.equal(restoredBlob.status, 200);
     assert.deepEqual(Buffer.from(await restoredBlob.arrayBuffer()), content);
-    assert.equal((await env("read", scope)).status, 200);
 
     const deleteAgain = {
       ...deletion,
@@ -550,7 +514,6 @@ await test("project lifecycle: owner permissions, archive boundaries, restoratio
       "1",
     );
     assert.deepEqual(await api("/v2/projects/action", "POST", purge), purged);
-    assert.equal((await env("read", scope)).status, 403);
     assert.equal((await api(`/v2/sync/pull?projectId=${project}`)).status, 403);
     for (const table of [
       "projects",
@@ -559,10 +522,6 @@ await test("project lifecycle: owner permissions, archive boundaries, restoratio
       "snapshots",
       "events",
       "receipts",
-      "env_sets",
-      "env_headers",
-      "env_receipts",
-      "env_activity",
       "blobs",
       "project_blob_cleanup",
     ])

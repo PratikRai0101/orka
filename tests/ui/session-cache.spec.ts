@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 
 test("reopening a growing local session refreshes behind its cached turns", async ({

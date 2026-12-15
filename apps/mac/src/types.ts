@@ -9,12 +9,14 @@ import type {
   EffectiveAccess,
   RolePolicies,
 } from "@portable/protocol";
-export type ResourceSource = Resource["source"] | "pi";
+/** Agents whose sessions Orka shares as snapshots, selected or automatic. */
+export type SnapshotSource = "pi" | "opencode" | "antigravity";
+export type ResourceSource = Resource["source"] | SnapshotSource;
 export type WorkspaceResource =
   | Resource
   | (Omit<Resource, "source" | "kind"> & {
-      source: "pi";
-      kind: "session";
+      source: SnapshotSource;
+      kind: "session" | "plan";
     });
 export type ProjectResource = WorkspaceResource & {
   repositoryName?: string;
@@ -26,6 +28,7 @@ export type ProjectResource = WorkspaceResource & {
   sharedRevision?: number;
   global?: boolean;
   sharing?: "queued" | "approval" | "paused" | "blocked";
+  onlyMe?: true;
   fork?: {
     parentId: string;
     nativeId: string | null;
@@ -35,9 +38,10 @@ export type ProjectResource = WorkspaceResource & {
   localForkId?: string;
   nativeForkParentId?: string;
 };
-export type ProjectPage =
-  "home" | "env" | "members" | "reviews" | Resource["kind"];
-export type ProjectSharing = Record<Resource["kind"] | "env", boolean>;
+export type ProjectPage = "home" | "members" | "reviews" | Resource["kind"];
+export type ProjectSharing = Record<Resource["kind"], boolean>;
+// Adapted from the knowledge roles API contract; the next protocol vendor update replaces this type.
+export type KnowledgeRole = "contributor" | "consumer";
 export interface ProjectMember {
   id: string;
   role: string;
@@ -46,6 +50,8 @@ export interface ProjectMember {
   email?: string | null;
   avatarUrl?: string | null;
   avatarData?: string | null;
+  // Adapted from the knowledge roles API contract; the next protocol vendor update replaces this field.
+  knowledgeRole?: KnowledgeRole | null;
 }
 export interface Project {
   id: string;
@@ -70,7 +76,11 @@ export interface Project {
   role: "owner" | "admin" | "member";
   sharing?: ProjectSharing | null;
   governed?: boolean;
+  privateSaving?: boolean;
   rolePolicies?: RolePolicies | null;
+  // Adapted from the knowledge roles API contract; the next protocol vendor update replaces these fields.
+  knowledgeRoles?: boolean;
+  knowledgeRole?: KnowledgeRole | null;
   policyRevision?: number;
   lifecycleRevision?: number;
   archivedAt?: string | null;
@@ -112,11 +122,30 @@ export interface SyncQueueEntry {
   notBefore: string | null;
   cancelRequested?: boolean;
 }
+export interface HeldOnlyMeSkill {
+  projectId: string;
+  id: string;
+  title: string;
+  installed: boolean;
+}
+export interface SyncReceipt {
+  id: string;
+  projectId: string;
+  resourceId: string;
+  kind: "memory" | "instructions" | "plan" | "skill" | "session";
+  outcome: "kept" | "merged" | "held" | "dropped" | "rejected";
+  reason: string | null;
+  decidedAt: string;
+}
 export interface Snapshot {
+  sessionFilesNoticePending?: boolean;
+  syncMinutesMigrated?: boolean;
   onboarding?: import("./components/onboarding/model.js").OnboardingInfo;
   accountProfile?:
     import("./components/onboarding/model.js").AccountProfile | null;
   localSkills?: ProjectResource[];
+  privateItems?: string[];
+  onlyMeHeld?: HeldOnlyMeSkill[];
   drafts?: LocalDraft[];
   reviewRequests?: ReviewRequest[];
   governance?: {
@@ -127,15 +156,19 @@ export interface Snapshot {
     };
   }[];
   profile?: string;
+  platform?: string;
   user: string | null;
   config: {
     apiUrl: string;
     syncMinutes: number;
+    syncMinutesChosen?: boolean;
     mode?: ServiceMode;
     cloudUrl?: string;
     selfHostedUrl?: string;
   } | null;
   projects: Project[];
+  lastProjectId?: string | null;
+  projectSelectionEpoch?: number;
   inactive?: Project[];
   deletedProjects?: Project[];
   archivedProjects?: Project[];
@@ -157,6 +190,7 @@ export interface Snapshot {
     /** Native identified a temporary upload failure eligible for automatic retry. */
     transientFailure?: boolean;
   }[];
+  receipts?: SyncReceipt[] | null;
   errors: { source: string; error: string }[];
   sync: {
     online: boolean;
@@ -208,6 +242,16 @@ export type SessionSnapshotSelection =
         files: Pick<Resource["files"][number], "path" | "hash">[];
       };
     };
+
+export type LocalHandoffSelection = {
+  localContentRevision: string;
+  conversationHash?: string;
+  conflictId?: never;
+};
+
+export type HandoffSessionSelection =
+  | (SessionSnapshotSelection & { localContentRevision?: never })
+  | LocalHandoffSelection;
 
 export interface SessionTranscriptOpen {
   readerId: string;

@@ -1,8 +1,9 @@
+import { defaultProjectRules } from "@portable/protocol";
 import { displayText } from "../library/resource-presentation.js";
 import { invoke } from "../platform/product-command.js";
-import { ENV_ENABLED } from "../../lib/features.js";
 import type { FileManifestEntry } from "../reader/diff-model.js";
-import type { ProjectMember } from "../../types.js";
+import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
+import type { KnowledgeRole, ProjectMember } from "../../types.js";
 import type {
   AccessMode,
   AccessRule,
@@ -16,18 +17,26 @@ import type {
 export interface GovernanceCatalog {
   role?: "owner" | "admin" | "member";
   rolePolicies?: RolePolicies | null;
+  // Adapted from the knowledge roles API contract; the next protocol vendor update replaces these fields.
+  knowledgeRoles?: boolean;
+  knowledgeRole?: KnowledgeRole | null;
   governed: boolean;
   owner: boolean;
   policyRevision: number;
   policy: ProjectRules;
   access: Record<string, EffectiveAccess>;
   members: ProjectMember[];
-  pendingInvites?: { email: string; expiresAt: string }[];
+  pendingInvites?: {
+    email: string;
+    expiresAt: string;
+    // Adapted from the knowledge roles API contract; the next protocol vendor update replaces this field.
+    knowledgeRole?: KnowledgeRole | null;
+  }[];
   memberRules: { userId: string; class: keyof ProjectRules; rule: ClassRule }[];
   resourceRules?: { resourceId: string; userId: string; rule: AccessRule }[];
   resourceCount: number;
   requests: ReviewRequest[];
-  envSets?: { resourceId: string; title: string }[];
+  envSets?: { resourceId: string }[];
 }
 export interface InstallPreview {
   token: string;
@@ -51,6 +60,31 @@ export const governanceCall = <T>(
   action: string,
   input: Record<string, unknown>,
 ) => invoke<T>("governance_command", { action, input });
+export function useGovernanceCatalog(
+  projectId: string,
+  revision?: number | string,
+  enabled?: boolean,
+) {
+  return useWorkspaceQuery(
+    ["governance-catalog", projectId],
+    async () => {
+      const catalog = await governanceCall<GovernanceCatalog>("catalog", {
+        projectId,
+      });
+      if (!Array.isArray(catalog.members))
+        throw new Error("The service returned an invalid member list.");
+      return { ...catalog, requests: catalog.requests ?? [] };
+    },
+    null,
+    revision,
+    enabled,
+  );
+}
+export const activationRules = {
+  ...defaultProjectRules,
+  env: { mode: "read", create: "suggest", canShare: false },
+} satisfies ProjectRules & { env: ClassRule };
+
 export const accessModes: AccessMode[] = [
   "hidden",
   "read",
@@ -63,7 +97,7 @@ export const accessNames: Record<AccessMode, string> = {
   suggest: "Suggest changes",
   publish: "Can edit",
 };
-const allPermissionSections: {
+export const permissionSections: {
   id: string;
   label: string;
   classes: (keyof ProjectRules)[];
@@ -88,15 +122,7 @@ const allPermissionSections: {
     label: "Sessions",
     classes: ["session"],
   },
-  {
-    id: "env",
-    label: "ENV sets",
-    classes: ["env"],
-  },
 ];
-export const permissionSections = allPermissionSections.filter(
-  (section) => ENV_ENABLED || section.id !== "env",
-);
 export const memberLabel = (
   id: string,
   user: string | null,

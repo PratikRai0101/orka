@@ -183,14 +183,6 @@ func validateResourceContract(name string, value any) error {
 		if !validMCPScope(text(value)) {
 			return bad("Invalid request")
 		}
-	case "envManifest":
-		if number(field(value, "revision")) < 1 || number(field(value, "accessRevision")) < 1 {
-			return bad("Invalid request")
-		}
-	case "envHeader", "envVersion":
-		return validateResourceContract("envManifest", field(value, "manifest"))
-	case "envMutation":
-		return validateResourceContract("envManifest", field(field(value, "version"), "manifest"))
 	case "memoryMetadata":
 		if !safePath(text(field(value, "scope")), true) {
 			return bad("Invalid request")
@@ -210,6 +202,16 @@ func validateResourceContract(name string, value any) error {
 		}
 		if len(unique(ids)) != len(ids) {
 			return bad("Invalid request")
+		}
+	case "hostedMCPConnectionProjectsUpdate":
+		for _, key := range []string{"projectIds", "expectedProjectIds"} {
+			ids := []string{}
+			for _, id := range array(field(value, key)) {
+				ids = append(ids, strings.ToLower(text(id)))
+			}
+			if len(unique(ids)) != len(ids) {
+				return bad("Invalid request")
+			}
 		}
 	}
 	return nil
@@ -248,7 +250,12 @@ var knowledgePath = regexp.MustCompile(`^knowledge/[0-9a-f-]{36}\.md$`)
 func validateResource(r Object) error {
 	fail := func() error { return bad("Invalid request") }
 	path, kind, source := text(r["logicalPath"]), text(r["kind"]), text(r["source"])
-	if !safePath(path, false) {
+	compact := r["sessionFormat"] == cloudTranscriptFormat
+	sessionPath := "session.jsonl"
+	if compact {
+		sessionPath = teamSessionFilePath
+	}
+	if !safePath(path, false) || (compact && kind != "session") {
 		return fail()
 	}
 	files := array(r["files"])
@@ -264,13 +271,19 @@ func validateResource(r Object) error {
 		seen[p] = true
 		size += number(f["size"])
 		skillFile = skillFile || p == "SKILL.md"
-		sessionFile = sessionFile || p == "session.jsonl"
+		sessionFile = sessionFile || p == sessionPath
 		if kind == "skill" && (isEnvPath(p) || number(f["size"]) > 1000000) {
 			return fail()
 		}
 	}
 	deleted := flag(r["deleted"])
 	if (!deleted && len(files) == 0) || (deleted && len(files) > 0) {
+		return fail()
+	}
+	// These sources share sessions and, under the plan rule below, plans. They
+	// have no memory or skill form.
+	if nativeSnapshotSource(source) && kind != "plan" && (kind != "session" || !validNativeSnapshotPath(source, path, text(r["resourceId"])) ||
+		(!deleted && (len(files) != 1 || !sessionFile || flag(field(files[0], "executable"))))) {
 		return fail()
 	}
 	switch kind {
@@ -302,7 +315,9 @@ func validateResource(r Object) error {
 			return fail()
 		}
 	case "session":
-		if source == "shared" || (!deleted && !sessionFile) || size > 256*1024*1024 {
+		if source == "shared" || (!deleted && (!sessionFile || (compact &&
+			(len(files) != 1 || flag(field(files[0], "executable")) || size < 1 || size > teamSessionMaxGzip)))) ||
+			size > 256*1024*1024 {
 			return fail()
 		}
 	}

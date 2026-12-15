@@ -293,7 +293,7 @@ const user = randomUUID(),
   addedSourceId = randomUUID();
 let revision = 1;
 function native() {
-  const child = spawn(binary, ["--orka-env-test"], {
+  const child = spawn(binary, ["--orka-native-test"], {
     env: {
       ...process.env,
       ORKA_TEST_HOME: home,

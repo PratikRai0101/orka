@@ -1,5 +1,6 @@
 use crate::{
     db::{self, Result},
+    host::Completion,
     projects, sources, sync,
 };
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,6 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::ipc::{Channel, JavaScriptChannelId};
 use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -405,7 +405,7 @@ async fn clone_job(
     context: Context,
     mut job: Value,
     canceled: Arc<AtomicBool>,
-    completion: Option<Channel<bool>>,
+    completion: Option<Completion>,
 ) {
     let mut cloned = false;
     let result: Result<bool> = async {
@@ -460,39 +460,38 @@ async fn clone_job(
         } else {
             "repository_clone_failed"
         };
-        crate::desktop_usage::native_event(&context.user, &context.service, name);
+        crate::host::get().record_usage(&context.user, &context.service, &[name], None);
     }
-    let connected = result.as_ref().is_ok_and(|connected| *connected);
-    if let Err(error) = result {
-        job["state"] = json!(if canceled.load(Ordering::Relaxed) {
-            "canceled"
-        } else {
-            "failed"
-        });
-        job["message"] = json!(error);
-    }
-    if save(&context, &job).is_ok() && connected {
-        if let Some(completion) = completion {
-            let _ = completion.send(true);
-        }
-    }
+    settle(
+        &context,
+        &mut job,
+        result,
+        canceled.load(Ordering::Relaxed),
+        completion,
+    );
     JOBS.lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(job["id"].as_str().unwrap_or(""));
 }
 
-#[tauri::command(rename = "repository_command")]
-pub async fn repository_command_view(
-    action: String,
-    input: Value,
-    context: Context,
-    on_clone_connected: Option<JavaScriptChannelId>,
-    webview: tauri::Webview,
-) -> Result<Value> {
-    let completion = on_clone_connected
-        .filter(|_| webview.label() == "main" && action == "clone")
-        .map(|id| id.channel_on(webview));
-    run_repository_command(action, input, context, completion).await
+/// Saves how a clone ended and, once it is saved as connected, tells the app.
+fn settle(
+    context: &Context,
+    job: &mut Value,
+    result: Result<bool>,
+    canceled: bool,
+    completion: Option<Completion>,
+) {
+    let connected = result.as_ref().is_ok_and(|connected| *connected);
+    if let Err(error) = result {
+        job["state"] = json!(if canceled { "canceled" } else { "failed" });
+        job["message"] = json!(error);
+    }
+    if save(context, job).is_ok() && connected {
+        if let Some(completion) = completion {
+            completion();
+        }
+    }
 }
 
 #[cfg(any(debug_assertions, test))]
@@ -504,11 +503,11 @@ pub(crate) async fn repository_command(
     run_repository_command(action, input, context, None).await
 }
 
-async fn run_repository_command(
+pub(crate) async fn run_repository_command(
     action: String,
     input: Value,
     context: Context,
-    completion: Option<Channel<bool>>,
+    completion: Option<Completion>,
 ) -> Result<Value> {
     context.check()?;
     if action == "capabilities" {
@@ -541,7 +540,7 @@ async fn run_repository_command(
         return recovery::folder_command(&context, &action, input).await;
     }
     if action == "review-source-folders" {
-        return recovery::review_folders(&context, input);
+        return recovery::review_folders(&context.database()?, input);
     }
     if action == "connect-source-folder" {
         let project = input["projectId"].as_str().ok_or("Missing project")?;
@@ -587,15 +586,11 @@ async fn run_repository_command(
         {
             return Err("Choose a GitHub.com URL".into());
         }
-        let status = std::process::Command::new("/usr/bin/open")
-            .arg(url.as_str())
-            .status()
+        tokio::task::spawn_blocking(move || crate::native::open_default(url.as_str()))
+            .await
+            .map_err(|_| "Cannot open GitHub in your browser")?
             .map_err(|_| "Cannot open GitHub in your browser")?;
-        return if status.success() {
-            Ok(json!({"ok":true}))
-        } else {
-            Err("Cannot open GitHub in your browser".into())
-        };
+        return Ok(json!({"ok":true}));
     }
     if action == "cancel-clone" || action == "retry-connect" {
         let id = Uuid::parse_str(input["id"].as_str().ok_or("Missing clone job")?)
@@ -860,6 +855,70 @@ async fn refresh_catalog(context: &Context) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_clone_reports_its_connection_once_and_a_failure_never() {
+        use std::sync::atomic::AtomicUsize;
+        /// A completion and how often it ran.
+        fn counted() -> (Arc<AtomicUsize>, Option<Completion>) {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let counter = calls.clone();
+            let completion: Completion = Box::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            });
+            (calls, Some(completion))
+        }
+        let f = crate::tests::Fixture::new();
+        let context = Context {
+            user: db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned(),
+            service: "http://127.0.0.1:1".into(),
+        };
+        let saved = |job: &Value| {
+            let key = format!("repository-job:{}", job["id"].as_str().unwrap());
+            db::get(&context.database().unwrap(), &key).unwrap()["state"].clone()
+        };
+
+        let job = json!({"id":Uuid::new_v4(),"state":"queued"});
+        let (calls, completion) = counted();
+        let stopped = Arc::new(AtomicBool::new(false));
+        tokio::runtime::Runtime::new().unwrap().block_on(clone_job(
+            context.clone(),
+            job.clone(),
+            stopped,
+            completion,
+        ));
+        assert_eq!(saved(&job), "failed");
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        for (result, canceled, state, reports) in [
+            (Ok(true), false, "connected", 1),
+            (Ok(false), false, "connected", 0),
+            (Err("Git transfer failed".to_owned()), false, "failed", 0),
+            (Err("Clone canceled".to_owned()), true, "canceled", 0),
+        ] {
+            let mut job = json!({"id":Uuid::new_v4(),"state":"connected"});
+            let (calls, completion) = counted();
+            settle(&context, &mut job, result, canceled, completion);
+            assert_eq!(saved(&job), state);
+            assert_eq!(calls.load(Ordering::SeqCst), reports, "{state}");
+        }
+
+        let unsaved = Context {
+            user: "not-an-account".into(),
+            service: context.service.clone(),
+        };
+        let (calls, completion) = counted();
+        settle(
+            &unsaved,
+            &mut json!({"id":Uuid::new_v4()}),
+            Ok(true),
+            false,
+            completion,
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
     #[test]
     fn matching_connected_checkout_reuses_its_source_and_rejects_ambiguity() {
         let temp = tempfile::tempdir().unwrap();

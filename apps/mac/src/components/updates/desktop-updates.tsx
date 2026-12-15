@@ -64,7 +64,7 @@ export function UpdateChangelog({
   return (
     <a
       className="sidebar-update-changelog"
-      href={`https://github.com/whysosaket/orka/releases/tag/v${encodeURIComponent(version)}`}
+      href={`https://github.com/quaylabshq/thencee/releases/tag/v${encodeURIComponent(version)}`}
       target="_blank"
       rel="noopener noreferrer"
       onClick={open}

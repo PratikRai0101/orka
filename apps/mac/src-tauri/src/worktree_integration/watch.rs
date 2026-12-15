@@ -2,7 +2,6 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -77,7 +76,11 @@ impl Watches {
             .into_iter()
             .filter_map(|common| {
                 let meta = fs::metadata(common).ok()?;
-                meta.is_dir().then_some((common, (meta.dev(), meta.ino())))
+                if !meta.is_dir() {
+                    return None;
+                }
+                let identity = crate::compat::path_identity(common, &meta).ok()?;
+                Some((common, identity))
             })
             .collect();
         self.subscriptions

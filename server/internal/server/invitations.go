@@ -68,7 +68,42 @@ func (invite invitationEmail) replyTo() string {
 	return email
 }
 
-func (invite invitationEmail) content() (string, string, emailHTML) {
+// inviteExpiry leads with the absolute UTC deadline, which stays true however
+// late the email is opened, and states the window relative to the send.
+func inviteExpiry(expiresAt, now time.Time) string {
+	deadline := "This invite expires on " + expiresAt.UTC().Format("02 Jan 2006 at 15:04 UTC")
+	window := inviteWindow(expiresAt.Sub(now))
+	if window == "" {
+		return deadline + " and can be used once."
+	}
+	return deadline + ", " + window + " after it was sent, and can be used once."
+}
+
+// inviteWindow rounds the time between send and expiry to the nearest unit:
+// invites are sent moments after the database sets expires_at, so a 1 day
+// invite has just under (or, with clock skew, just over) 24h left. Both must
+// read "1 day".
+func inviteWindow(window time.Duration) string {
+	count := func(n int, unit string) string {
+		if n == 1 {
+			return "1 " + unit
+		}
+		return fmt.Sprintf("%d %ss", n, unit)
+	}
+	hours := int(window.Round(time.Hour) / time.Hour)
+	switch {
+	case window <= 0:
+		return ""
+	case window < time.Hour:
+		return "less than an hour"
+	case hours < 24:
+		return count(hours, "hour")
+	default:
+		return count(int(window.Round(24*time.Hour)/(24*time.Hour)), "day")
+	}
+}
+
+func (invite invitationEmail) content(now time.Time) (string, string, emailHTML) {
 	inviter, email := strings.TrimSpace(invite.InviterName), strings.TrimSpace(invite.InviterEmail)
 	if inviter == "" {
 		inviter = email
@@ -80,10 +115,16 @@ func (invite invitationEmail) content() (string, string, emailHTML) {
 	if email != "" && inviter != email {
 		inviter += " (" + email + ")"
 	}
-	expiry := invite.ExpiresAt.UTC().Format("02 Jan 2006 at 15:04 UTC")
-	account := "You need an account on this Orka service with " + invite.To + " to accept."
-	plain := fmt.Sprintf("%s invited you to join %s on Orka.\n\n%s\n\n%s\nSign in with %s, then review and confirm joining in Orka.\n\nThis invite expires on %s and can be used once. If you weren't expecting it, ignore this email.", inviter, invite.Project, invite.Link, account, invite.To, expiry)
-	content := `<p>` + escapeHTML(inviter) + ` invited you to join <strong>` + escapeHTML(invite.Project) + `</strong> on Orka.</p><p><a href="` + escapeHTML(invite.Link) + `">Join project</a></p><p>` + escapeHTML(account) + `</p><p>Sign in with ` + escapeHTML(invite.To) + `, then review and confirm joining in Orka.</p><p>This invite expires on ` + escapeHTML(expiry) + ` and can be used once. If you weren't expecting it, ignore this email.</p>`
+	expiry, action := inviteExpiry(invite.ExpiresAt, now), "Sign in to Orka with "+invite.To+" to review and join."
+	plain := fmt.Sprintf("%s invited you to join %s on Orka.\n\nJoin the project: %s\n\n%s\n\n%s If you weren't expecting it, ignore this email.", inviter, invite.Project, invite.Link, action, expiry)
+	link := escapeHTML(invite.Link)
+	content := `<div style="max-width:480px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#1f2328">` +
+		`<p style="margin:0 0 16px">` + escapeHTML(inviter) + ` invited you to join <strong>` + escapeHTML(invite.Project) + `</strong> on Orka.</p>` +
+		`<p style="margin:0 0 16px"><a href="` + link + `" style="display:inline-block;padding:12px 20px;background:#1f2328;color:#ffffff;border-radius:6px;text-decoration:none">Join project</a></p>` +
+		`<p style="margin:0 0 16px">` + escapeHTML(action) + `</p>` +
+		`<p style="margin:0 0 16px;font-size:13px;color:#57606a;word-break:break-all">Or open this link: <a href="` + link + `" style="color:#0969da">` + link + `</a></p>` +
+		`<p style="margin:0;font-size:13px;color:#57606a">` + escapeHTML(expiry) + ` If you weren't expecting it, ignore this email.</p>` +
+		`</div>`
 	return subject, plain, emailHTML(content)
 }
 
@@ -113,7 +154,7 @@ func foldInvitationSubject(subject string) string {
 	return prefix + strings.Join(words, "\r\n ")
 }
 
-func invitationMessage(from string, invite invitationEmail) ([]byte, string, error) {
+func invitationMessage(from string, invite invitationEmail, now time.Time) ([]byte, string, error) {
 	sender, err := mail.ParseAddress(from)
 	if err != nil {
 		return nil, "", err
@@ -126,7 +167,7 @@ func invitationMessage(from string, invite invitationEmail) ([]byte, string, err
 	if !isASCII(domain) {
 		domain = "orka.invalid"
 	}
-	subject, plain, content := invite.content()
+	subject, plain, content := invite.content(now)
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	for _, part := range []struct{ kind, content string }{{"text/plain", plain}, {"text/html", content.document()}} {
@@ -165,7 +206,7 @@ func (a *API) sendInvitation(ctx context.Context, invite invitationEmail, hash s
 		if base == "" {
 			base = "https://api.resend.com"
 		}
-		subject, plain, content := invite.content()
+		subject, plain, content := invite.content(time.Now())
 		payload := Object{"from": a.Environment["RESEND_FROM"], "to": invite.To, "subject": subject, "text": plain, "html": content.document()}
 		if reply := invite.replyTo(); reply != "" {
 			payload["reply_to"] = reply
@@ -201,7 +242,7 @@ func (a *API) sendSMTPInvitation(ctx context.Context, invite invitationEmail) er
 	if err != nil || n < 1 || n > 65535 {
 		return fmt.Errorf("invalid SMTP port")
 	}
-	message, from, err := invitationMessage(a.Environment["SMTP_FROM"], invite)
+	message, from, err := invitationMessage(a.Environment["SMTP_FROM"], invite, time.Now())
 	if err != nil {
 		return err
 	}

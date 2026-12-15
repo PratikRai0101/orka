@@ -2,11 +2,11 @@
 //! project memories and skills served by Orka at an unlisted browser link.
 //! Nothing here changes sharing, sync or governance state.
 use crate::{
-    commands::{self, SessionSnapshotSelection},
     db::{self, Result},
     governance, indexer, local_resources, memory_context, native, projects, session_presentation,
     session_redaction::SessionRedactor,
     session_translation, sync,
+    transcript::{self, SessionSnapshotSelection},
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,13 @@ pub(crate) const UNCONFIRMED: &str =
     "Your Orka service didn’t confirm this handoff. Try again to get its link.";
 pub(crate) const TOO_LARGE: &str =
     "This handoff is too large for your Orka service. Turn off tool calls or attach fewer memories or skills. Nothing was shared.";
+/// The same, for a session whose tool calls Orka doesn't read.
+pub(crate) const TOO_LARGE_WITHOUT_TOOLS: &str =
+    "This handoff is too large for your Orka service. Attach fewer memories or skills. Nothing was shared.";
+/// A consumer in a project with knowledge roles can't add a handoff to it.
+/// The handoff dialog gives the same reason.
+pub(crate) const CONSUMER_PROJECT_HANDOFF: &str =
+    "You’re a consumer in this project. You can share an unlisted link, but not add a handoff to the project.";
 /// The leading code of every error for a secret that blocked a handoff,
 /// whether this Mac or the service found it.
 pub(crate) const SECRET_CODE: &str = "HANDOFF_SECRET";
@@ -59,6 +66,7 @@ pub(crate) const REVIEW_CHANGED: &str =
 struct HandoffService {
     origin: reqwest::Url,
     supports_skills: bool,
+    supports_projects: bool,
 }
 
 struct Scope {
@@ -155,7 +163,20 @@ impl Scope {
         Ok(Some(HandoffService {
             origin: browser_origin(&instance)?,
             supports_skills: instance["browserHandoffSkills"] == 1,
+            supports_projects: instance["browserHandoffProjects"] == 1,
         }))
+    }
+
+    /// Whether the service stores handoffs from this source. One without
+    /// `assistantSources` answers OpenCode and Antigravity with a server error.
+    async fn stores_source(&self, source: &str) -> Result<bool> {
+        if !matches!(source, "opencode" | "antigravity") {
+            return Ok(true);
+        }
+        match self.api("GET", "/v2/projects/capabilities", None).await {
+            Err(error) if error.starts_with("404:") => Ok(false),
+            other => Ok(other?["assistantSources"] == 1),
+        }
     }
 }
 
@@ -169,22 +190,32 @@ pub(crate) fn browser_origin(instance: &Value) -> Result<reqwest::Url> {
     Ok(url)
 }
 
-/// A link is only returned when it opens a handoff on the service's own browser
-/// origin at exactly `/handoff/<token>`, the token the Dashboard accepts.
-pub(crate) fn checked_link(raw: &str, browser: &reqwest::Url) -> Result<String> {
+/// An authenticated link must name the exact handoff ID. Unlisted links carry
+/// the server's opaque bearer token.
+pub(crate) fn checked_link(
+    raw: &str,
+    browser: &reqwest::Url,
+    authenticated_handoff_id: Option<&str>,
+) -> Result<String> {
     let invalid = "The Orka service returned an unexpected handoff link. Nothing was opened.";
     let url = reqwest::Url::parse(raw).map_err(|_| invalid)?;
     let token = url.path().strip_prefix("/handoff/").unwrap_or("");
+    let valid_key = match authenticated_handoff_id {
+        Some(id) => Uuid::parse_str(id).is_ok_and(|id| token == id.to_string()),
+        None => {
+            token.len() == 64
+                && token
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        }
+    };
     if url.origin() != browser.origin()
         || url.scheme() != browser.scheme()
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
-        || token.len() != 64
-        || !token
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        || !valid_key
     {
         return Err(invalid.into());
     }
@@ -192,13 +223,16 @@ pub(crate) fn checked_link(raw: &str, browser: &reqwest::Url) -> Result<String> 
 }
 
 type SentKey = (String, String, String);
+/// A handoff's exact bytes, the counts reported for them and its session source.
+type Sent = (Vec<u8>, [usize; 5], &'static str);
 
-/// What one request ID sent: its exact bytes and the counts reported for them.
+/// What one request ID sent: its exact bytes, their counts and their source.
 struct Sending {
     key: SentKey,
     selection: Value,
     body: Vec<u8>,
     summary: [usize; 5],
+    source: &'static str,
 }
 
 /// Recent unconfirmed handoffs. A retry after a timeout or lost acknowledgement
@@ -250,7 +284,7 @@ fn remember(sending: Sending) {
 }
 
 /// The bytes already sent for this request ID with the same selection.
-fn resend(key: &SentKey, selection: &Value) -> Result<Option<(Vec<u8>, [usize; 5])>> {
+fn resend(key: &SentKey, selection: &Value) -> Result<Option<Sent>> {
     let cache = sent();
     let Some(sending) = cache.iter().find(|sending| sending.key == *key) else {
         return Ok(None);
@@ -259,11 +293,15 @@ fn resend(key: &SentKey, selection: &Value) -> Result<Option<(Vec<u8>, [usize; 5
         // Keep the original bytes recoverable after a lost acknowledgement.
         return Err("This request ID was already used for a different handoff".into());
     }
-    Ok(Some((sending.body.clone(), sending.summary)))
+    Ok(Some((
+        sending.body.clone(),
+        sending.summary,
+        sending.source,
+    )))
 }
 
 /// Map a rejected create to user copy. A secret keeps its leading code.
-fn create_error(status: u16, body: &Value) -> String {
+fn create_error(status: u16, body: &Value, source: &str) -> String {
     let message = body["error"].as_str().filter(|message| !message.is_empty());
     match status {
         422 if body["code"] == SECRET_CODE => format!(
@@ -271,7 +309,13 @@ fn create_error(status: u16, body: &Value) -> String {
             message
                 .unwrap_or("This handoff still contains a recognized secret. Nothing was shared.")
         ),
+        413 if !crate::agent_sessions::reads_tool_calls(source) => {
+            TOO_LARGE_WITHOUT_TOOLS.to_owned()
+        }
         413 => TOO_LARGE.to_owned(),
+        404 if message == Some("Project unavailable") =>
+            "This project is no longer available. Reopen the handoff and review its audience.".into(),
+        403 if body["code"] == "knowledge_role_consumer" => CONSUMER_PROJECT_HANDOFF.to_owned(),
         404 => UNSUPPORTED.to_owned(),
         429 => message
             .unwrap_or("You reached the limit for new handoffs. Try again later.")
@@ -285,9 +329,11 @@ fn create_error(status: u16, body: &Value) -> String {
     }
 }
 
-/// Statuses after which the same request ID can never succeed with these bytes.
-fn terminal(status: u16) -> bool {
+/// Responses after which the same request ID can never succeed with these bytes.
+/// A consumer's refusal is one: the next try leaves the project out.
+fn terminal(status: u16, body: &Value) -> bool {
     matches!(status, 400 | 404 | 409 | 413 | 422)
+        || (status == 403 && body["code"] == "knowledge_role_consumer")
 }
 
 fn service_error(error: String) -> String {
@@ -671,8 +717,16 @@ pub(crate) fn fit(body: &mut Value, turns: &mut [Turn]) -> Result<usize> {
         size = serde_json::to_vec(body).map_err(|e| e.to_string())?.len();
     }
     if size > PAYLOAD_LIMIT {
+        let advice = if body["source"]
+            .as_str()
+            .is_some_and(crate::agent_sessions::reads_tool_calls)
+        {
+            "Turn off tool calls or attach fewer memories or skills."
+        } else {
+            "Attach fewer memories or skills."
+        };
         return Err(format!(
-            "This handoff is too large to send ({:.1} MB of {:.1} MB). Turn off tool calls or attach fewer memories or skills.",
+            "This handoff is too large to send ({:.1} MB of {:.1} MB). {advice}",
             size as f64 / 1_000_000.0,
             PAYLOAD_LIMIT as f64 / 1_000_000.0
         ));
@@ -686,12 +740,44 @@ struct Session {
     source: &'static str,
     native_id: Option<String>,
     records: Vec<Value>,
+    original_turns: Option<Vec<Turn>>,
+}
+
+impl Session {
+    fn turns(&self, include_tools: bool) -> Result<Vec<Turn>> {
+        match &self.original_turns {
+            Some(turns) => Ok(turns.clone()),
+            None => transcript(&self.records, include_tools),
+        }
+    }
+
+    fn original_conversation_hash(&self) -> Result<Option<String>> {
+        self.original_turns
+            .as_ref()
+            .map(|turns| {
+                serde_json::to_vec(turns)
+                    .map(|bytes| db::digest(&bytes))
+                    .map_err(|error| error.to_string())
+            })
+            .transpose()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum HandoffSessionSelection {
+    Original {
+        local_content_revision: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        conversation_hash: Option<String>,
+    },
+    Snapshot(SessionSnapshotSelection),
 }
 
 fn session(
     db: &Connection,
     id: &str,
-    snapshot: Option<&SessionSnapshotSelection>,
+    selection: Option<&HandoffSessionSelection>,
 ) -> Result<Session> {
     Uuid::parse_str(id).map_err(|_| "Invalid session")?;
     let resource = local_resources::resource(db, id)?;
@@ -701,29 +787,53 @@ fn session(
     {
         return Err(SESSION_UNAVAILABLE.into());
     }
-    if local_resources::has_oversized_native_session(db, &resource)? {
-        return Err(crate::history::SESSION_SIZE_ERROR.into());
-    }
-    let read = match snapshot {
-        Some(snapshot) => commands::validated_session_snapshot(db, id, snapshot).map_err(|e| {
-            if e == commands::SESSION_SNAPSHOT_CHANGED {
-                REVIEW_CHANGED.to_owned()
-            } else {
-                e
+    let (resource, records, original_turns) = match selection {
+        Some(HandoffSessionSelection::Original {
+            local_content_revision,
+            ..
+        }) => {
+            if !resource["oversizedLocalSession"].is_object() {
+                return Err(REVIEW_CHANGED.into());
             }
-        })?,
-        None => commands::inspection_source(db, id, None)?.read(db)?,
+            let turns = transcript::original_handoff_turns(db, &resource, local_content_revision)
+                .map_err(|error| match error.as_str() {
+                transcript::SNAPSHOT_INVALIDATED => REVIEW_CHANGED.into(),
+                _ => error,
+            })?;
+            (resource, Vec::new(), Some(turns))
+        }
+        _ => {
+            if local_resources::has_oversized_native_session(db, &resource)? {
+                return Err(crate::history::SESSION_SIZE_ERROR.into());
+            }
+            let read = match selection {
+                Some(HandoffSessionSelection::Snapshot(snapshot)) => {
+                    transcript::validated_session_snapshot(db, id, snapshot).map_err(|error| {
+                        if error == transcript::SESSION_SNAPSHOT_CHANGED {
+                            REVIEW_CHANGED.to_owned()
+                        } else {
+                            error
+                        }
+                    })?
+                }
+                _ => transcript::inspection_source(db, id, None)?.read(db)?,
+            };
+            if read.resource["deleted"] == true || read.resource["access"]["mode"] == "hidden" {
+                return Err(SESSION_UNAVAILABLE.into());
+            }
+            (read.resource.clone(), read.records()?.into_owned(), None)
+        }
     };
-    if read.resource["deleted"] == true || read.resource["access"]["mode"] == "hidden" {
-        return Err(SESSION_UNAVAILABLE.into());
-    }
-    let records = read.records()?.into_owned();
-    let resource = read.resource;
     let source = match resource["source"].as_str() {
         Some("claude") => "claude",
         Some("codex") => "codex",
         Some("pi") => "pi",
-        _ => return Err("Browser handoffs support Claude Code, Codex and Pi sessions.".into()),
+        Some("opencode") => "opencode",
+        Some("antigravity") => "antigravity",
+        _ => return Err(
+            "Browser handoffs support Claude Code, Codex, Pi, OpenCode and Antigravity sessions."
+                .into(),
+        ),
     };
     let project =
         governance::project(db, resource["projectId"].as_str().ok_or("Missing project")?)?;
@@ -739,6 +849,7 @@ fn session(
         source,
         native_id,
         records,
+        original_turns,
     })
 }
 
@@ -955,23 +1066,36 @@ fn message_count(turns: &[Turn]) -> usize {
 #[derive(Serialize, Deserialize)]
 struct HandoffSnapshot {
     #[serde(flatten)]
-    selection: SessionSnapshotSelection,
+    selection: HandoffSessionSelection,
     title: String,
 }
 
 pub(crate) fn candidates_with(
     db: &Connection,
     session_id: &str,
-    selection: Option<&SessionSnapshotSelection>,
+    selection: Option<&HandoffSessionSelection>,
     include_skills: bool,
 ) -> Result<Value> {
     let session = session(db, session_id, selection)?;
     let title = clamp_title(&SessionRedactor::text(&session_title(&session)));
+    let selection = match selection {
+        Some(HandoffSessionSelection::Original {
+            local_content_revision,
+            ..
+        }) => HandoffSessionSelection::Original {
+            local_content_revision: local_content_revision.clone(),
+            conversation_hash: session.original_conversation_hash()?,
+        },
+        _ => HandoffSessionSelection::Snapshot(SessionSnapshotSelection::hashed(
+            selection.and_then(|selection| match selection {
+                HandoffSessionSelection::Snapshot(snapshot) => snapshot.conflict_id.clone(),
+                _ => None,
+            }),
+            transcript::session_snapshot_hash(&session.resource),
+        )),
+    };
     let snapshot = HandoffSnapshot {
-        selection: SessionSnapshotSelection::hashed(
-            selection.and_then(|s| s.conflict_id.clone()),
-            commands::session_snapshot_hash(&session.resource),
-        ),
+        selection,
         title: title.clone(),
     };
     let project_id = session.project["id"].as_str().ok_or("Missing project")?;
@@ -979,7 +1103,7 @@ pub(crate) fn candidates_with(
         Some(native) => native::handoff_session_memories(db, project_id, native)?,
         None => Vec::new(),
     };
-    let turns = transcript(&session.records, true)?;
+    let turns = session.turns(true)?;
     // Preselect what the session demonstrably relies on: root instructions and
     // the memories its answers cite. Memories delivered by Orka's prompt hook
     // were matched against each whole prompt, so they follow unselected.
@@ -1045,6 +1169,7 @@ pub(crate) struct Prepared {
     pub(crate) body: Value,
     /// The exact checked bytes that are sent.
     pub(crate) bytes: Vec<u8>,
+    source: &'static str,
     pub(crate) redactions: usize,
     pub(crate) messages: usize,
     pub(crate) tools: usize,
@@ -1060,6 +1185,7 @@ struct Request {
     note: Option<String>,
     include_tools: bool,
     skills: skills::Selection,
+    project_id: Option<Uuid>,
     id: String,
 }
 
@@ -1106,6 +1232,11 @@ fn request(input: &Value) -> Result<Request> {
             .to_string(),
         _ => return Err("Invalid handoff request".into()),
     };
+    let project_id = match &input["projectId"] {
+        Value::Null => None,
+        Value::String(id) => Some(Uuid::parse_str(id).map_err(|_| "Invalid handoff project")?),
+        _ => return Err("Invalid handoff project".into()),
+    };
     let snapshot =
         serde_json::from_value(input["sessionSnapshot"].clone()).map_err(|_| REVIEW_CHANGED)?;
     let memory_versions: std::collections::BTreeMap<String, String> =
@@ -1123,6 +1254,7 @@ fn request(input: &Value) -> Result<Request> {
         note,
         include_tools,
         skills: skills::selection(&input["skillVersions"])?,
+        project_id,
         id,
     })
 }
@@ -1137,12 +1269,35 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
                 _ => error,
             }
         })?;
+    if request.project_id.is_some_and(|id| {
+        session.resource["projectId"]
+            .as_str()
+            .and_then(|value| Uuid::parse_str(value).ok())
+            != Some(id)
+    }) {
+        return Err(REVIEW_CHANGED.into());
+    }
     let mut redactor = Redactor::default();
     let title = clamp_title(&redactor.text(&session_title(&session)));
     if title != request.snapshot.title {
         return Err(REVIEW_CHANGED.into());
     }
-    let mut turns = transcript(&session.records, request.include_tools)?;
+    if let HandoffSessionSelection::Original {
+        conversation_hash, ..
+    } = &request.snapshot.selection
+    {
+        // Some filesystems cannot distinguish a same-size edit from the
+        // reviewed file stamp. Require the exact dialogue reviewed in preview.
+        if conversation_hash.is_none()
+            || *conversation_hash != session.original_conversation_hash()?
+        {
+            return Err(REVIEW_CHANGED.into());
+        }
+    }
+    let include_tools = session.original_turns.is_none()
+        && request.include_tools
+        && crate::agent_sessions::reads_tool_calls(session.source);
+    let mut turns = session.turns(include_tools)?;
     if message_count(&turns) == 0 {
         return Err("This session has no readable conversation to hand off.".into());
     }
@@ -1186,9 +1341,12 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
         "requestId":request.id,
         "title":title,
         "source":session.source,
-        "includeToolCalls":request.include_tools,
+        "includeToolCalls":include_tools,
         "memories":memories,
     });
+    if let Some(project_id) = request.project_id {
+        body["projectId"] = json!(project_id.to_string());
+    }
     let skills = skills::prepare(db, &session.project, &request.skills, &mut redactor)?;
     if !skills.is_empty() {
         body["skills"] = json!(skills);
@@ -1211,6 +1369,7 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
         #[cfg(test)]
         body,
         bytes,
+        source: session.source,
         redactions: redactor.count,
         messages: message_count(&turns),
         tools: tool_count(&turns),
@@ -1301,6 +1460,7 @@ async fn create_in(
         request.note,
         request.include_tools,
         request.skills,
+        request.project_id.map(|id| id.to_string()),
     ]);
     // An earlier attempt's bytes may already be on the service, so a later
     // failure to reach it cannot say that nothing was shared.
@@ -1316,6 +1476,17 @@ async fn create_in(
         Ok(None) => return Err((UNSUPPORTED.into(), earlier)),
         Ok(Some(service)) => service,
     };
+    if request.project_id.is_some() && !service.supports_projects {
+        return Err((
+            if earlier {
+                UNCONFIRMED
+            } else {
+                "This service does not support project handoffs."
+            }
+            .into(),
+            earlier,
+        ));
+    }
     if !request.skills.is_empty() && !service.supports_skills {
         let message = if earlier {
             UNCONFIRMED
@@ -1324,7 +1495,7 @@ async fn create_in(
         };
         return Err((message.into(), earlier));
     }
-    let (body, summary) = match cached {
+    let (body, summary, source) = match cached {
         Some(sent) => sent,
         None => {
             let prepared = {
@@ -1339,15 +1510,33 @@ async fn create_in(
                 prepared.memories,
                 prepared.skills,
             ];
-            remember(Sending {
-                key: key.clone(),
-                selection,
-                body: prepared.bytes.clone(),
-                summary,
-            });
-            (prepared.bytes, summary)
+            (prepared.bytes, summary, prepared.source)
         }
     };
+    match scope.stores_source(source).await {
+        Ok(true) => {}
+        Ok(false) => {
+            let message = format!(
+                "This Orka service doesn’t support browser handoffs from {} sessions yet. Update the service and try again.",
+                crate::agent_sessions::name(source)
+            );
+            return Err((message, earlier));
+        }
+        Err(error) if error == UNREACHABLE => return Err((unsent.into(), earlier)),
+        Err(error) => {
+            let preserve = earlier && error != SCOPE_CHANGED;
+            return Err((error, preserve));
+        }
+    }
+    if !earlier {
+        remember(Sending {
+            key: key.clone(),
+            selection,
+            body: body.clone(),
+            summary,
+            source,
+        });
+    }
     if let Err(error) = scope.recheck() {
         if !earlier {
             forget(key);
@@ -1373,7 +1562,7 @@ async fn create_in(
                 }
                 earlier
             }
-            sync::Sent::Response(status, _) if terminal(*status) => {
+            sync::Sent::Response(status, body) if terminal(*status, body) => {
                 forget(key);
                 false
             }
@@ -1399,11 +1588,11 @@ async fn create_in(
         // Created or not, a retry with these bytes recovers the link.
         sync::Sent::Response(200..=299, _) => return Err((UNCONFIRMED.into(), true)),
         sync::Sent::Response(status, body) => {
-            let is_terminal = terminal(status);
+            let is_terminal = terminal(status, &body);
             if is_terminal {
                 forget(key);
             }
-            return Err((create_error(status, &body), !is_terminal));
+            return Err((create_error(status, &body, source), !is_terminal));
         }
     };
     let [redactions, messages, tools, memories, skills] = summary;
@@ -1422,12 +1611,18 @@ async fn create_in(
             true,
         )
     })?;
-    let url = checked_link(raw_url, &service.origin).map_err(|error| (error, true))?;
+    let id = id.to_string();
+    let url = checked_link(
+        raw_url,
+        &service.origin,
+        request.project_id.map(|_| id.as_str()),
+    )
+    .map_err(|error| (error, true))?;
     // Only a usable receipt releases the snapshot; until then a retry must
     // repeat these exact bytes to recover the link.
     forget(key);
     Ok(json!({
-        "id":id.to_string(),
+        "id":id,
         "url":url,
         "createdAt":receipt["createdAt"],
         "expiresAt":receipt["expiresAt"],
@@ -1490,7 +1685,7 @@ async fn list(scope: Scope) -> Result<Value> {
         }
         entry["url"] = handoff["url"]
             .as_str()
-            .and_then(|url| checked_link(url, &service.origin).ok())
+            .and_then(|url| checked_link(url, &service.origin, None).ok())
             .map_or(Value::Null, Value::String);
         handoffs.push(entry);
     }
@@ -1522,7 +1717,7 @@ pub(crate) async fn revoke_with(
 
 pub(crate) fn candidates_command(
     session_id: &str,
-    snapshot: Option<&SessionSnapshotSelection>,
+    snapshot: Option<&HandoffSessionSelection>,
     account: Option<String>,
     origin: Option<String>,
     include_skills: bool,
@@ -1539,15 +1734,14 @@ where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
 {
-    tauri::async_runtime::spawn_blocking(work)
+    tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
 pub async fn handoff_candidates(
     session_id: String,
-    session_snapshot: Option<SessionSnapshotSelection>,
+    session_snapshot: Option<HandoffSessionSelection>,
     account_id: Option<String>,
     service_origin: Option<String>,
     include_skills: Option<bool>,
@@ -1564,29 +1758,31 @@ pub async fn handoff_candidates(
     .await
 }
 
-#[tauri::command]
 pub async fn create_handoff(input: Value) -> std::result::Result<Value, CreateHandoffError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        tauri::async_runtime::block_on(create_outcome(input))
+    tokio::task::spawn_blocking(move || {
+        tokio::runtime::Handle::current().block_on(create_outcome(input))
     })
     .await
     .map_err(|error| CreateHandoffError::from_raw(error.to_string(), true))?
 }
 
-#[tauri::command]
 pub async fn list_handoffs(
     account_id: Option<String>,
     service_origin: Option<String>,
 ) -> Result<Value> {
-    blocking(move || tauri::async_runtime::block_on(list_with(account_id, service_origin))).await
+    blocking(move || {
+        tokio::runtime::Handle::current().block_on(list_with(account_id, service_origin))
+    })
+    .await
 }
 
-#[tauri::command]
 pub async fn revoke_handoff(
     id: String,
     account_id: Option<String>,
     service_origin: Option<String>,
 ) -> Result<Value> {
-    blocking(move || tauri::async_runtime::block_on(revoke_with(id, account_id, service_origin)))
-        .await
+    blocking(move || {
+        tokio::runtime::Handle::current().block_on(revoke_with(id, account_id, service_origin))
+    })
+    .await
 }

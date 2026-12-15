@@ -1,6 +1,12 @@
+// @vitest-environment jsdom
 import type { Resource, ReviewRequest } from "@portable/protocol";
 import { describe, expect, test } from "vitest";
-import type { Snapshot, SyncQueueEntry } from "../../types.js";
+import type {
+  LocalDraft,
+  Snapshot,
+  SyncQueueEntry,
+  SyncReceipt,
+} from "../../types.js";
 import {
   presentNow,
   resolveSyncPanel,
@@ -613,7 +619,7 @@ describe("Needs you", () => {
     ]);
   });
 
-  test("groups every project and identifies a lone group outside the selected project", () => {
+  test("names each project group regardless of the selected project", () => {
     const both = panel({
       resources: [
         ...conflicted.resources!,
@@ -656,10 +662,55 @@ describe("Needs you", () => {
       name: "Needs you, 2 items",
       indicator: { kind: "dot", tone: "amber" },
     });
-    expect(panel(conflicted).needsYou[0].label).toBeNull();
+    expect(panel(conflicted).needsYou[0].label).toBe("Product");
     expect(panel(conflicted, [], { projectId: "two" }).needsYou[0].label).toBe(
       "Product",
     );
+  });
+
+  test("a project with a missing folder comes first and keeps its other notifications", () => {
+    const result = panel(
+      {
+        ...conflicted,
+        projects: [
+          base.projects[0],
+          { ...base.projects[1], folderState: "reconnect" },
+          {
+            id: "three",
+            name: "Site",
+            role: "owner",
+            path: "/Users/me/site",
+            folderState: "reconnect",
+          },
+        ],
+        resources: [
+          ...conflicted.resources!,
+          resource("notes", "two", "plan", "Docs notes"),
+        ],
+        outbox: [
+          {
+            id: "up",
+            project: "two",
+            resourceId: "notes",
+            error: "403: Docs access changed",
+          },
+        ],
+      },
+      [],
+      { refreshError: "Snapshot unavailable" },
+    );
+    expect(
+      result.needsYou.map(({ projectId, rows }) => [
+        projectId,
+        rows.map((row) => row.kind),
+      ]),
+    ).toEqual([
+      ["two", ["folder", "uploadRejected"]],
+      ["three", ["folder"]],
+      [null, ["refreshError"]],
+      ["one", ["conflict"]],
+    ]);
+    expect(result.needsYouCount).toBe(5);
   });
 
   test("a missing folder absorbs its scan errors and keeps the project's other rows", () => {
@@ -695,8 +746,8 @@ describe("Needs you", () => {
         },
       ],
     });
-    expect(rows(result).map((row) => row.kind)).toEqual(["review", "folder"]);
-    expect(rows(result)[1]).toEqual({
+    expect(rows(result).map((row) => row.kind)).toEqual(["folder", "review"]);
+    expect(rows(result)[0]).toEqual({
       key: "one:folder:src",
       kind: "folder",
       heading: "Project folder",
@@ -743,9 +794,9 @@ describe("Needs you", () => {
       })),
     });
     expect(rows(result).map((row) => row.kind)).toEqual([
+      "folder",
       "request",
       "conflict",
-      "folder",
     ]);
   });
 
@@ -919,6 +970,59 @@ describe("Needs you", () => {
     ]);
   });
 
+  test("a consumer reads why the service refused their upload", () => {
+    const rejected = (role: "consumer" | "contributor", error: string) =>
+      rows(
+        panel({
+          projects: [
+            { ...base.projects[0], knowledgeRoles: true, knowledgeRole: role },
+          ],
+          resources: [resource("a", "one", "plan", "Roadmap")],
+          outbox: [{ id: "a", project: "one", resourceId: "a", error }],
+        }),
+      ).map((row) => row.reason);
+    const refusal =
+      "403: knowledge_role_consumer: Publishing requires permission; save a draft or submit a suggestion";
+    const notice =
+      "Rejected by server · You’re a consumer in this project. You can read and post in the Inbox, but not publish.";
+    // The service's code decides, since the role on this Mac can be stale.
+    expect(rejected("consumer", refusal)).toEqual([notice]);
+    expect(rejected("contributor", refusal)).toEqual([notice]);
+    const other = "403: Resource access denied";
+    expect(rejected("consumer", other)).toEqual([
+      `Rejected by server · ${other}`,
+    ]);
+    // A lost membership keeps its own message.
+    expect(rejected("consumer", "403: not_member: Not a member")).toEqual([
+      "Rejected by server · 403: not_member: Not a member",
+    ]);
+  });
+
+  test("a consumer's local edits stay on this Mac without asking to be shared", () => {
+    const edits = (role: "consumer" | "contributor") =>
+      rows(
+        panel({
+          projects: [
+            { ...base.projects[0], knowledgeRoles: true, knowledgeRole: role },
+          ],
+          resources: [resource("a", "one", "memory", "Saved learning")],
+          drafts: [
+            {
+              id: "draft-a",
+              projectId: "one",
+              status: "local",
+              createdAt: "2026-11-20T10:00:00Z",
+              resource: resource("a", "one", "memory", "Saved learning"),
+            },
+          ],
+        }),
+      ).map((row) => [row.kind, row.reason]);
+    expect(edits("contributor")).toEqual([
+      ["review", "Local changes ready to share"],
+    ]);
+    expect(edits("consumer")).toEqual([]);
+  });
+
   test("each attention item gets exactly one kind, in the registry order", () => {
     const resources = [
       resource("plan", "one", "plan", "Release notes"),
@@ -1035,6 +1139,28 @@ describe("Needs you", () => {
     });
   });
 
+  test("an Only me skill that didn't arrive says why without offering a retry", () => {
+    const failed = "Orka couldn’t install this Only me skill on this Mac.";
+    const result = panel({
+      projects: [base.projects[0]],
+      errors: [
+        { source: "one:only-me-skill:tools-id:team:tools", error: failed },
+        { source: "one:only-me-skill:notes-id:", error: failed },
+      ],
+    });
+    expect(
+      rows(result).map((row) => [
+        row.kind,
+        row.heading,
+        row.reason,
+        row.action,
+      ]),
+    ).toEqual([
+      ["onlyMeSkill", "team:tools", failed, null],
+      ["onlyMeSkill", "Only me skill", failed, null],
+    ]);
+  });
+
   test("scan recovery works before the item has a resource ID", () => {
     const errors = [
       {
@@ -1079,40 +1205,52 @@ describe("Needs you", () => {
     });
   });
 
-  test("setup and a failed action are workspace rows above the projects", () => {
-    const setup = (deferred: boolean, step = "review") =>
+  test("a failed setup project is a workspace row that retries with sync, and a paused setup has no row", () => {
+    const setup = (step: string, failed = false) =>
       ({
         step,
-        deferred,
         selected: ["/a", "/b", "/c"],
         projects: [
           { path: "/a", name: "Research", status: "synced" },
           { path: "/b", name: "Notes", status: "synced" },
-          { path: "/c", name: "Site", status: "pending" },
+          failed
+            ? {
+                path: "/c",
+                name: "Site",
+                status: "error",
+                error: "Folder unavailable",
+              }
+            : { path: "/c", name: "Site", status: "pending" },
+          { path: "/d", name: "Other", status: "error", error: "Unselected" },
         ],
       }) as unknown as NonNullable<Snapshot["onboarding"]>["setup"];
-    const paused = panel(
-      { onboarding: { setup: setup(false) } as Snapshot["onboarding"] },
+    const failed = panel(
+      {
+        onboarding: {
+          setup: setup("sync-error", true),
+        } as Snapshot["onboarding"],
+      },
       [],
       {
         actionError: { title: "Couldn’t save change", error: "No permission" },
       },
     );
     expect(
-      rows(paused).map((row) => [row.heading, row.reason, row.label]),
+      rows(failed).map((row) => [row.heading, row.reason, row.label]),
     ).toEqual([
       ["Couldn’t save change", "No permission", "Dismiss"],
-      ["Setup paused", "2 of 3 projects synced", "Resume"],
+      ["Site", "Setup failed · Folder unavailable", "Retry"],
     ]);
-    expect(paused.needsYou[0].projectId).toBeNull();
-    const saved = panel({
-      onboarding: { setup: setup(true) } as Snapshot["onboarding"],
-    });
-    expect(rows(saved).map((row) => row.heading)).toEqual(["Setup saved"]);
-    const running = panel({
-      onboarding: { setup: setup(false, "syncing") } as Snapshot["onboarding"],
-    });
-    expect(rows(running)).toEqual([]);
+    expect(failed.needsYou[0].projectId).toBeNull();
+    expect(rows(failed)[1].action).toEqual({ kind: "syncNow" });
+    for (const step of ["offline", "sync-error", "syncing", "retrying"])
+      expect(
+        rows(
+          panel({
+            onboarding: { setup: setup(step) } as Snapshot["onboarding"],
+          }),
+        ),
+      ).toEqual([]);
   });
 
   test("View details leads with the failed command even when a foreign upload has the same error", () => {
@@ -1188,6 +1326,43 @@ describe("Up next", () => {
     expect(result.defaultTab).toBe("upNext");
   });
 
+  test("an Only me skill held for its scripts is a note, not something that needs you", () => {
+    const result = panel({
+      onlyMeHeld: [
+        {
+          projectId: "one",
+          id: "deploy-id",
+          title: "deploy",
+          installed: false,
+        },
+        { projectId: "two", id: "notes-id", title: "notes", installed: true },
+        { projectId: "gone", id: "old-id", title: "old", installed: false },
+      ],
+    });
+    expect(result.needsYouCount).toBe(0);
+    expect(result.chip.count).toBe(0);
+    expect(
+      result.upNext.map((row) => [row.name, row.pill, row.tone, row.note]),
+    ).toEqual([
+      [
+        "deploy",
+        "Not installed",
+        "neutral",
+        "This Only me skill has scripts, so Orka doesn’t install it on this Mac.",
+      ],
+      [
+        "Docs · notes",
+        "Earlier version",
+        "neutral",
+        "The new version of this Only me skill has scripts, so Orka keeps the earlier version on this Mac.",
+      ],
+    ]);
+    expect(result.upNext.map((row) => row.title)).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
   test("a stopping project shown outside the Now block cannot be cancelled again", () => {
     const result = panel(
       { sync: { online: false, error: "503", reason: "service" } },
@@ -1197,6 +1372,403 @@ describe("Up next", () => {
       pill: "Stopping…",
       cancel: undefined,
     });
+  });
+});
+
+describe("Recent", () => {
+  const decidedAt = minutes(-5);
+  const receipt = (
+    id: string,
+    outcome: string,
+    reason: string | null = null,
+    extra: Partial<SyncReceipt> = {},
+  ): SyncReceipt => ({
+    id,
+    projectId: "one",
+    resourceId: id,
+    kind: "memory",
+    outcome: outcome as SyncReceipt["outcome"],
+    reason,
+    decidedAt,
+    ...extra,
+  });
+
+  test("a service that doesn't record receipts adds nothing", () => {
+    for (const receipts of [undefined, null]) {
+      const idle = panel({ receipts });
+      expect(idle.recent).toBeNull();
+      expect(idle.tabs).toEqual([]);
+      expect(panel({ ...conflicted, receipts }).tabs).toEqual([
+        "needsYou",
+        "upNext",
+      ]);
+    }
+  });
+
+  test("each upload reads as what became of it", () => {
+    const receipts = [
+      receipt("kept", "kept"),
+      receipt("merged", "merged"),
+      receipt("review", "held", "review"),
+      receipt("memory-hold", "held", "memory_hold"),
+      receipt("conflict", "held", "conflict", { kind: "session" }),
+      receipt("unchanged", "dropped", "unchanged"),
+      receipt("superseded", "dropped", "superseded"),
+      receipt("rejected-in-review", "dropped", "rejected_in_review"),
+      receipt("stale-in-review", "dropped", "stale_in_review"),
+      receipt("credential", "rejected", "credential_detected"),
+      receipt("skill-merge", "rejected", "skill_merge_conflict", {
+        kind: "skill",
+      }),
+      receipt("forbidden", "rejected", "upload_forbidden"),
+      receipt("consumer", "rejected", "knowledge_role_consumer"),
+      receipt("refused-conflict", "rejected", "upload_conflict"),
+      receipt("deleted", "rejected", "project_deleted"),
+      receipt("retries", "rejected", "intake_retries_exhausted"),
+      receipt("invalid", "rejected", "invalid_upload"),
+      receipt("held-later", "held", "a_later_reason"),
+      receipt("dropped-later", "dropped", "a_later_reason"),
+      receipt("queued", "queued"),
+    ];
+    expect(
+      panel({ receipts }).recent?.map((row) => [row.key, row.reason]),
+    ).toEqual([
+      ["receipt:kept", "Kept"],
+      ["receipt:merged", "Merged with a teammate’s edit"],
+      ["receipt:review", "Waiting on team"],
+      ["receipt:memory-hold", "Memory edit saved separately"],
+      ["receipt:conflict", "Changed elsewhere first"],
+      ["receipt:unchanged", "Already up to date"],
+      ["receipt:superseded", "Another version kept"],
+      ["receipt:rejected-in-review", "Rejected in review"],
+      ["receipt:stale-in-review", "Changed during review"],
+      ["receipt:credential", "Refused: contains a secret"],
+      ["receipt:skill-merge", "Couldn’t merge with a teammate’s edit"],
+      ["receipt:forbidden", "Refused: no permission"],
+      ["receipt:consumer", "Refused: no permission"],
+      ["receipt:refused-conflict", "Conflicted with the team copy"],
+      ["receipt:deleted", "Project was deleted"],
+      ["receipt:retries", "Upload failed after retries"],
+      ["receipt:invalid", "Upload refused"],
+      ["receipt:held-later", "On hold"],
+      ["receipt:dropped-later", "Not stored"],
+    ]);
+  });
+
+  test("a suggestion waiting for review reads the same in Up next and Recent", () => {
+    const result = panel({
+      reviewRequests: [
+        {
+          id: "request",
+          projectId: "one",
+          resourceId: "guide",
+          title: "Team guide",
+          author: "me",
+          type: "change",
+          status: "pending",
+          canReview: false,
+          unread: false,
+          createdAt: minutes(-10),
+          baseRevision: 1,
+          policyRevision: 1,
+          previewHash: "hash",
+        },
+      ],
+      receipts: [
+        receipt("suggested", "held", "review", { resourceId: "guide" }),
+      ],
+    });
+    expect(result.upNext.map(({ pill }) => pill)).toEqual(["Waiting on team"]);
+    expect(result.recent?.map(({ reason }) => reason)).toEqual([
+      "Waiting on team",
+    ]);
+  });
+
+  test("rows name the item, its project when it's another one, or its kind", () => {
+    const draft: LocalDraft = {
+      id: "draft",
+      projectId: "two",
+      resource: resource("drafted", "two", "plan", "Launch plan"),
+      status: "local",
+      createdAt: minutes(-30),
+    };
+    const result = panel({
+      resources: [resource("guide", "one", "memory", "Release notes")],
+      outbox: [
+        {
+          id: "upload",
+          project: "one",
+          resourceId: "refused",
+          title: "Deploy keys",
+          error: "422: This item contains a GitHub token.",
+        },
+      ],
+      drafts: [draft],
+      receipts: [
+        receipt("first", "kept", null, { resourceId: "guide" }),
+        receipt("second", "rejected", "credential_detected", {
+          resourceId: "refused",
+        }),
+        receipt("third", "kept", null, {
+          projectId: "two",
+          resourceId: "drafted",
+          kind: "plan",
+        }),
+        receipt("fourth", "kept", null, { kind: "session" }),
+        receipt("hidden", "kept", null, { projectId: "gone" }),
+      ],
+    });
+    expect(result.recent?.map((row) => [row.heading, row.action])).toEqual([
+      ["Release notes", null],
+      ["Deploy keys", null],
+      ["Docs · Launch plan", null],
+      ["Session", null],
+    ]);
+  });
+
+  test("a refused skill merge is a choice only while Needs you lists the skill", () => {
+    const guide = resource("guide", "one", "skill", "Writing guide");
+    const refused = receipt("refused", "rejected", "skill_merge_conflict", {
+      resourceId: "guide",
+      kind: "skill",
+    });
+    const refusal = panel({
+      resources: [guide],
+      outbox: [
+        {
+          id: "upload",
+          project: "one",
+          resourceId: "guide",
+          error:
+            "409: Skill files changed in both versions; review the overlapping changes",
+        },
+      ],
+      receipts: [refused],
+    });
+    const [needs] = rows(refusal);
+    expect(needs).toMatchObject({
+      kind: "uploadRejected",
+      label: "View",
+      action: { kind: "open", projectId: "one", resourceId: "guide" },
+    });
+    expect(refusal.recent).toEqual([
+      {
+        key: "receipt:refused",
+        heading: "Writing guide",
+        reason: "Needs your choice",
+        decidedAt,
+        label: "View",
+        accessibleLabel: "View Writing guide",
+        action: needs.action,
+      },
+    ]);
+
+    const later = panel({
+      resources: [guide],
+      receipts: [
+        receipt("later", "kept", null, { resourceId: "guide", kind: "skill" }),
+        refused,
+      ],
+    });
+    expect(later.needsYouCount).toBe(0);
+    expect(later.recent).toEqual([
+      {
+        key: "receipt:later",
+        heading: "Writing guide",
+        reason: "Kept",
+        decidedAt,
+        action: null,
+      },
+      {
+        key: "receipt:refused",
+        heading: "Writing guide",
+        reason: "Couldn’t merge with a teammate’s edit",
+        decidedAt,
+        action: null,
+      },
+    ]);
+  });
+
+  test("a choice borrows only a button that resolves it", () => {
+    const result = panel({
+      resources: [
+        resource("session", "one", "session", "Implementation session"),
+      ],
+      outbox: [
+        {
+          id: "upload",
+          project: "one",
+          resourceId: "session",
+          error: "503: Service unavailable",
+        },
+      ],
+      receipts: [
+        receipt("held", "held", "conflict", {
+          resourceId: "session",
+          kind: "session",
+        }),
+      ],
+    });
+    expect(rows(result).map(({ kind, label }) => [kind, label])).toEqual([
+      ["uploadFailed", "Retry project uploads"],
+    ]);
+    expect(result.recent).toEqual([
+      {
+        key: "receipt:held",
+        heading: "Implementation session",
+        reason: "Changed elsewhere first",
+        decidedAt,
+        action: null,
+      },
+    ]);
+  });
+
+  test("an Only me skill lends Recent no row and no button", () => {
+    const failed = "Orka couldn’t install this Only me skill on this Mac.";
+    const result = panel({
+      onlyMeHeld: [
+        { projectId: "one", id: "deploy-id", title: "deploy", installed: true },
+      ],
+      errors: [{ source: "one:only-me-skill:tools-id:tools", error: failed }],
+      receipts: [
+        receipt("refused", "rejected", "skill_merge_conflict", {
+          resourceId: "deploy-id",
+          kind: "skill",
+        }),
+        receipt("held", "held", "conflict", {
+          resourceId: "tools-id",
+          kind: "skill",
+        }),
+      ],
+    });
+    expect(result.needsYouCount).toBe(1);
+    expect(rows(result).map((row) => [row.kind, row.action])).toEqual([
+      ["onlyMeSkill", null],
+    ]);
+    expect(result.upNext.map((row) => row.key)).toEqual([
+      "only-me:one:deploy-id",
+    ]);
+    expect(result.recent?.map((row) => [row.key, row.action])).toEqual([
+      ["receipt:refused", null],
+      ["receipt:held", null],
+    ]);
+  });
+
+  test("a choice opens the skill's local review or the session's conflict", () => {
+    const result = panel({
+      ...conflicted,
+      resources: [
+        ...conflicted.resources!,
+        resource("guide", "two", "skill", "Writing guide"),
+      ],
+      bindings: [
+        {
+          resourceId: "guide",
+          projectId: "two",
+          installationState: "locally_modified",
+          skillReviewFingerprint: "both-changed",
+        },
+      ],
+      receipts: [
+        receipt("skill", "rejected", "skill_merge_conflict", {
+          projectId: "two",
+          resourceId: "guide",
+          kind: "skill",
+        }),
+        receipt("session", "held", "conflict", {
+          resourceId: "session",
+          kind: "session",
+        }),
+        receipt("settled", "held", "conflict", {
+          resourceId: "settled",
+          kind: "skill",
+        }),
+      ],
+    });
+    const [skill, session, settled] = result.recent!;
+    const needs = (kind: string) =>
+      rows(result).find((row) => row.kind === kind)?.action;
+    expect(needs("skillCopies")).toMatchObject({
+      kind: "review",
+      projectId: "two",
+    });
+    expect(skill).toMatchObject({
+      heading: "Docs · Writing guide",
+      label: "Review",
+      accessibleLabel: "Review Writing guide in Docs",
+      action: needs("skillCopies"),
+    });
+    expect(session).toMatchObject({
+      heading: "Implementation session",
+      label: "Resolve",
+      accessibleLabel: "Resolve Implementation session",
+      action: needs("conflict"),
+    });
+    expect(settled).toEqual({
+      key: "receipt:settled",
+      heading: "Skill",
+      reason: "Changed elsewhere first",
+      decidedAt,
+      action: null,
+    });
+    // Receipts repeat what Needs you already counts.
+    expect(result.needsYouCount).toBe(2);
+
+    const grouped = panel({
+      ...recoverySessions(["a", "b"], "two"),
+      receipts: [
+        receipt("held", "held", "conflict", {
+          projectId: "two",
+          resourceId: "a",
+          kind: "session",
+        }),
+      ],
+    });
+    expect(grouped.recent).toEqual([
+      {
+        key: "receipt:held",
+        heading: "Docs · a",
+        reason: "Needs your choice",
+        decidedAt,
+        label: "View",
+        accessibleLabel: "View a in Docs",
+        action: { kind: "open", projectId: "two", resourceId: "a" },
+      },
+    ]);
+  });
+
+  test("Recent joins the lists and opens first only when nothing else is there", () => {
+    const receipts = [receipt("kept", "kept")];
+    const idle = panel({ receipts });
+    expect(idle.tabs).toEqual(["needsYou", "upNext", "recent"]);
+    expect(idle.defaultTab).toBe("recent");
+    expect(idle.chip).toMatchObject({ label: "Up to date", count: 0 });
+    expect(panel({ receipts: [] }).tabs).toEqual([]);
+    const empty = panel({ ...conflicted, receipts: [] });
+    expect(empty.tabs).toEqual(["needsYou", "upNext", "recent"]);
+    expect(empty.recent).toEqual([]);
+    expect(panel({ ...conflicted, receipts }).defaultTab).toBe("needsYou");
+    expect(panel({ receipts }, [entry("two")]).defaultTab).toBe("upNext");
+    const off = panel({ receipts, daemon: { running: false } });
+    expect(off.tabs).toEqual(["needsYou", "recent"]);
+    expect(off.defaultTab).toBe("recent");
+    const signedOut = panel({ receipts, user: null });
+    expect(signedOut.recent).toBeNull();
+    expect(signedOut.tabs).toEqual([]);
+  });
+
+  test("a held Only me skill never chooses where the menu opens", () => {
+    const onlyMeHeld = [
+      { projectId: "one", id: "deploy-id", title: "deploy", installed: false },
+    ];
+    const receipts = [receipt("kept", "kept")];
+    expect(panel({ receipts, onlyMeHeld }).defaultTab).toBe("recent");
+    const quiet = panel({ onlyMeHeld });
+    expect(quiet.tabs).toEqual(["needsYou", "upNext"]);
+    expect(quiet.defaultTab).toBe("needsYou");
+    expect(panel({ receipts, onlyMeHeld }, [entry("two")]).defaultTab).toBe(
+      "upNext",
+    );
   });
 });
 

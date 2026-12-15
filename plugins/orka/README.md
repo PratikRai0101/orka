@@ -1,6 +1,25 @@
-# Orka plugin 0.3.4
+# Orka plugin 0.3.6
 
-The plugin uses **one login: the account signed in to Orka desktop**. It has one stdio server and five workflow skills for shared context, teammate sessions, handoffs, selected sharing and resource operations.
+The plugin gives an assistant Orka's tools and five workflow skills for shared context, teammate sessions, handoffs, selected sharing and operations. Orka desktop installs it and chooses how the assistant connects:
+
+- **Hosted MCP.** The assistant connects to the service itself, and you sign in from the assistant. Codex and Claude Code connect this way when the service offers Hosted MCP for them, as Orka Cloud does.
+- **Local connector.** The assistant connects through the running Orka desktop and uses the account signed in there. OpenCode, Pi and Antigravity connect this way, and so does every assistant on a service without Hosted MCP.
+
+The skills work with either. Hosted MCP can't act on files on this Mac, so for those actions the skills point to thencee or the Orka app. [Access and tools](#access-and-tools) lists where each one is.
+
+## Connect
+
+1. Install an updated Orka desktop and sign in. For Hosted MCP, Orka desktop writes the URL the service advertises at `/v2/instance` into the plugin. The local connector needs `desktopConnector: 1` for shared tools.
+2. In the default Orka profile, open **Settings → Connections** and select **Install** next to the assistant you want to set up. If prompted to update the local plugin package first, select **Update Orka Plugin**, then install. Reopen the assistant when installation completes. OpenCode, Pi and Antigravity have their own steps in [Connect OpenCode](#connect-opencode), [Connect Pi](#connect-pi) and [Connect Antigravity](#connect-antigravity).
+3. With Hosted MCP, sign in from the assistant. It opens a browser where you sign in to Orka, choose the projects and data it can use, and approve. In Claude Code, run `/mcp` if it asks you to sign in. With the local connector, review the account, service and requested permissions in Orka and choose **Allow connection**. A local connection without a verified assistant can open **Settings → Connections → Review request**.
+
+### Hosted MCP
+
+Each assistant keeps its own Hosted MCP sign-in, separate from Orka desktop's, so it works while Orka desktop is closed. A connection lasts 30 days, then the assistant asks you to sign in again. To give it another project, use **Choose projects** under **Account → Cloud connections** in the Orka Dashboard, or on a self-hosted service's `/hosted-mcp/connections` page. Revoke it in the same place. In Orka desktop, **Settings → Connections** shows which assistants use Hosted MCP and how each one signs in, and lists the account's hosted connections with their last use and expiry. **Manage** opens the page above.
+
+The thencee commands that the skills suggest need thencee signed in to the same account. With Hosted MCP, `create_cli_login` returns a single-use sign-in command when the service and the connection allow it.
+
+### Local connector
 
 ```text
 Assistant → local stdio bridge → running Orka desktop → Orka API
@@ -18,99 +37,228 @@ The plugin starts the bridge through its bundled `libexec/orka-mcp` script, whic
 
 Every candidate must be a `portable-workspace-mac` or `orka-desktop` executable. Inside an app bundle, the bundle ID must be Orka's, and anything under Orka's update folder (`com.orka.updates`) is skipped. Apps found in steps 3 and 4 must also pass `/usr/bin/codesign --verify --deep --strict` against Orka's Developer ID requirement (Orka's team ID and bundle ID). That verifies the whole bundle, including the `portable-workspace-mac` helper the script runs, so unsigned, ad-hoc, modified or differently signed copies are skipped. If `codesign` is unavailable, those steps find nothing. The first two steps don't check the signature, so an explicit override or a recorded development app still works. If nothing matches, the script prints an error and exits. Orka desktops before this plugin release don't record their location, so if one of those lives outside the two Applications folders, set `ORKA_PLUGIN_BIN`.
 
-The bridge forwards requests over a private, profile-local Unix socket. It does not open account databases, read credentials or execute tools independently. The desktop executes local tools and calls the API with its own session for shared tools. Desktop credentials never reach the assistant. There is no remote MCP server or browser plugin login. Ordinary Dashboard login remains available for the web product.
+The bridge forwards requests over a private, profile-local Unix socket. The desktop executes local tools and calls the API with its own session for shared tools. Desktop credentials stay in Orka.
 
-## Connect
+When the service offers Hosted MCP, a Codex or Claude Code local connector left from an earlier install stops with a message to update the plugin in **Settings → Connections**. It checks the service before running a tool, so the service must be reachable. Running the update again retries a failed switch as well as installing a new version.
 
-1. Install an updated Orka desktop and sign in normally. The service must advertise `desktopConnector: 1` at `/v2/instance` for shared tools.
-2. In the default Orka profile, open **Settings → Connections** and select **Install** next to the assistant you want to set up. If prompted to update the local plugin package first, select **Update Orka Plugin**, then install. Reopen the assistant when installation completes. For Pi, follow the [connection steps](#connect-pi).
-3. When a verified assistant connects for the first time, Orka opens the approval dialog. Review the account and service, then approve the access you want to grant. Other setups can open **Settings → Connections → Review request**.
-
-Orka remembers the selected access for Codex, Claude Code, and Claude when macOS verifies the app's signing identity. Reopening a verified assistant restores those same permissions for the same Orka account and service. Other setups can still connect with approval for the running assistant. If a returning verified assistant needs attention, Orka shows a quiet toast with a link to **Connections**. Existing process-only approvals stay valid for their original connection. Review one fresh request to save access across restarts.
+Orka remembers the selected access for Codex, Claude Code, Claude, OpenCode and Antigravity when macOS verifies the app's signing identity. Reopening a verified assistant restores those same permissions for the same Orka account and service. Other setups can still connect with approval for the running assistant. If a returning verified assistant needs attention, Orka shows a quiet toast with a link to **Connections**. Existing process-only approvals stay valid for their original connection. Review one fresh request to save access across restarts.
 
 **Settings → Connections** shows pending requests, active sessions and saved access when an assistant is closed. Revoking access, signing out, or switching account or service invalidates the old grant and its sessions, even after switching back. To change approved access, revoke the grant, reconnect from the assistant, and review the new request with the desired scopes.
 
-`get_connection_status` works before approval and reports if Orka is closed, without exposing project content. The connector retries registration when Orka opens.
+The local connector's `get_connection_status` works before approval and reports if Orka is closed or busy, without exposing project content. Background project syncs don't delay registration. Registration waits a few seconds for an account-wide sync, a retry of a single project, an account change or another operation on the whole workspace. While Orka is closed or still busy, the status is `unavailable` or `busy` and has no `connection`. The connector keeps retrying and connects on a later call, without restarting the assistant.
+
+Tools that the Orka service answers, and `get_sync_status`, don't wait for syncs. `share_selected`, and listing, previewing and installing a project's skills, run beside other projects' syncs. While that project syncs, or Orka works on the whole workspace, they wait up to a few seconds, then report that Orka is busy. Listing or previewing memories, sessions and plans, a consumer's preview or share, installing a skill into an assistant's own skills folder, `retry_sync` and `repair_sync` need the whole workspace, so any sync makes them wait the same way.
 
 ### Update from Orka desktop
 
-Open **Settings → Connections** and select **Update Orka Plugin** when an update is available. Orka applies the package bundled with your desktop build to existing Codex and user-scope Claude Code installs from Orka’s local `orka-production` marketplace. This works wherever Orka is installed and requires the assistant’s plugin-management CLI to be available. Packages up to 0.3.3 that point at `/Applications/Orka.app` are updated to the bundled resolver.
+Open **Settings → Connections** and select **Update Orka Plugin** when an update is available. Orka applies the package bundled with your desktop build to existing Codex and user-scope Claude Code installs from Orka’s local `orka-production` marketplace, and to the OpenCode, Pi and Antigravity setups it installed. This works wherever Orka is installed and requires the assistant’s plugin-management CLI to be available. Packages up to 0.3.3 that point at `/Applications/Orka.app` are updated to the bundled resolver.
 
-After the update, reopen the assistants shown as updated to load the new skills. For a disabled Codex plugin, enable it in Codex if you want Orka to update it. Claude Code keeps its current enabled or disabled state. Installs from other sources can be updated through their original marketplace.
+After the update, reopen the assistants shown as updated to load the new skills. For Pi, restart it or run `/reload`. If the update moved an assistant between Hosted MCP and the local connector, Settings says what to do next: sign in once from the assistant, or approve its request in Orka. While Orka runs from a disk image, a switch can wait until you move Orka to Applications, and the assistant's row says so. For a disabled Codex plugin, enable it in Codex if you want Orka to update it. Claude Code keeps its current enabled or disabled state. Installs from other sources can be updated through their original marketplace.
 
-If you still have plugin 0.2.0, replace it through your assistant using the current desktop-only package. A remaining remote `orka` plus local `orka_local` pair indicates the old package and can cause repeated OAuth startup errors against retired endpoints.
+If you still have plugin 0.2.0, replace it from Orka Settings. A remaining remote `orka` plus local `orka_local` pair indicates the old package and can cause repeated OAuth startup errors against retired endpoints.
 
-Closing the main window keeps Orka available through its menu bar. Explicit Quit stops the broker. Open Orka to use the connector after Quit.
+Closing the main window keeps Orka available through its menu bar. Explicit Quit stops the broker. Open Orka to use the local connector after Quit.
 
 ## Connect Pi
 
-Use Pi 1.6.0 or a later release with native `pi mcp` support. Sign in to Orka desktop first. Extract the Orka plugin ZIP to a folder you intend to keep. If you need a ZIP, see [Package locally](#package-locally). Then run:
+Pi connects through the local connector. Use Pi 1.6.0 or later. Sign in to Orka desktop first. In the default Orka profile, open **Settings → Connections** and select **Install** next to Pi. That one action:
+
+- writes Orka's context extension to `extensions/orka/index.ts` in Pi's agent folder (`PI_CODING_AGENT_DIR`, or `~/.pi/agent`), with an `orka-hook.json` file beside it that names the Orka app and profile;
+- registers the bridge by running Pi's own `pi mcp add orka --exposure direct`, unless an `orka` server is already in that folder's `mcp.json`. An `orka` server that runs Orka from an earlier location, such as before you moved the app, is registered again for the current one;
+- copies the workflow skills into `skills/` in the same folder.
+
+Orka never edits Pi's `mcp.json` itself and doesn't use `pi install`. Installing again leaves an unchanged setup alone. Pi loads extensions only when it starts, so restart Pi, or run `/reload` in a session that is already open. Ask Pi to check the Orka connection, then approve the live session in Orka under **Settings → Connections → Review request**. Orka can't verify Pi by its signature, so an approval lasts only while that Pi process runs. Start with read access if you only need project context.
+
+Orka uses `PI_CODING_AGENT_DIR` only when Orka itself was started with it. Orka opened from the Finder or the Dock doesn't see variables set in your shell, so it uses `~/.pi/agent`.
+
+The context extension gives Pi the same automatic context as Claude Code and Codex hooks. When a session starts and on each prompt, it asks Orka for matching shared memory and adds it to the conversation as a hidden message, which Pi keeps for later turns and resumed sessions. Orka's transcript view doesn't show that message, but it is saved in Pi's session file, so sharing the complete Pi session includes it. Like a Claude Code transcript, a shared Pi session lists the memories Orka delivered into it, so the service shows it only to people who can read those memories. A Pi started from another Pi, such as a subagent, gets none. If Orka is slow or fails, the prompt continues without context after at most three seconds. Pi sends all added context with every request, so Orka adds at most 16,000 bytes to one Pi session, and a resumed session doesn't receive again what it already holds. After that, Pi can still ask the bridge for task-specific context.
+
+**Update Orka Plugin** also refreshes the Pi setup, including the app path if Orka has moved. A skill folder that differs from Orka's copy, because you edited it or copied it there yourself, is left as it is, and Orka lists what it kept. **Remove** deletes the files Orka wrote, except any you have changed since, and lists what it left. It runs `pi mcp remove orka` first while the `orka` entry runs Orka for your profile, including from an earlier location, and if a file then can't be removed, **Update Orka Plugin** adds the connector back. An entry that runs anything else, or Orka for another profile, stays. If you delete the entry yourself, Orka leaves it deleted: Pi still shows as up to date and **Install** isn't offered. To add it back, select **Remove**, then **Install**. Restart Pi or run `/reload` after an update or removal.
+
+`skills/` and `extensions/` can be links to folders you own, as dotfile setups often make them, but not into a folder another assistant reads, such as `~/.agents/skills`, OpenCode's configuration folder, `~/.gemini`, `~/.claude` or `~/.codex`, where Orka's Pi skills would load in that assistant too. Orka doesn't follow any other link in its folders. If one is in the way, **Install** and **Remove** say which one to move away. **Remove** still deletes the files it can reach and the connector, and keeps its record of the rest, so you can select **Remove** again after you move that link.
+
+If you followed earlier instructions that ran `pi install` on the extracted Orka plugin, run `pi remove /absolute/path/to/extracted/orka` after installing, so Pi doesn't load two copies of the skills. The `orka` connector you added then keeps working, and Orka leaves it as it is.
+
+**Install** is the supported way to add the skills and automatic context. If you can't use it, for example with a named Orka profile, you can register just the bridge by hand:
 
 ```sh
-pi install /absolute/path/to/extracted/orka
 pi mcp add orka --exposure direct -- \
-  /absolute/path/to/extracted/orka/libexec/orka-mcp --orka-plugin
+  /Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-plugin
 ```
 
-Use the `orka` directory inside the extracted ZIP for `pi install`. That installs the workflow skills, not a second connector. If you run a named Orka profile, append `--profile <name>` after `--orka-plugin`. `libexec/orka-mcp` finds the Orka app; set `ORKA_PLUGIN_BIN` if it cannot.
+For a named Orka profile, append `--profile <name>` after `--orka-plugin`. Pi then has Orka's tools, but not the workflow skills or automatic context. To remove it, run `pi mcp remove orka`.
 
-If Pi is open, run `/reload`. Ask Pi to check the Orka connection, then open **Settings → Connections → Review request** in Orka to approve the live session. Start with read access if you only need project context. Ask Pi to list your Orka projects to verify access. To revoke it, use **Settings → Connections** in Orka. To remove the setup from Pi, run `pi mcp remove orka` and `pi remove /absolute/path/to/extracted/orka`.
+Pi can fetch existing shared memories, skills, and sessions. Orka lists Pi's own sessions whether or not this setup is installed; see [Pi session discovery and sharing](../../docs/session-compatibility.md#pi-session-discovery-and-sharing).
 
-Pi can fetch existing shared memories, skills, and sessions. It can load installed project and global skills from the `.agents/skills/` directories it reads. This setup does not discover, share, or resume Pi's own session files.
+## Connect OpenCode
+
+OpenCode connects through the local connector. Use OpenCode 2.4 or later, either the `opencode` CLI or the OpenCode desktop app. Sign in to Orka desktop first. In the default Orka profile, open **Settings → Connections** and select **Install** next to OpenCode. That one action:
+
+- writes Orka's context plugin to `plugins/orka/index.ts` in OpenCode's global configuration folder (`$XDG_CONFIG_HOME/opencode`, or `~/.config/opencode`), with an `orka-hook.json` file beside it that names the Orka app and profile;
+- registers the bridge by running the OpenCode CLI's own `mcp add --global orka`, unless an `orka` server is already configured. An `orka` server that runs Orka from an earlier location, such as before you moved the app, is registered again for the current one;
+- copies the workflow skills into `skills/` in the same folder, where only OpenCode loads them.
+
+Orka never edits OpenCode's configuration files itself and never reads OpenCode's database. Installing again leaves an unchanged setup alone. If only the OpenCode desktop app is installed, Orka uses the CLI inside it. Reopen OpenCode. If it doesn't show the `orka` server, restart its background service with `opencode service restart`, or with the app's CLI (`/Applications/OpenCode.app/Contents/Resources/opencode-cli`) if you use the app, which can leave that service running after you quit it. Ask OpenCode to check the Orka connection, then approve the request in Orka under **Settings → Connections → Review request**. Orka recognizes the app and the standalone CLI as OpenCode, so access you approve is remembered for either.
+
+The context plugin gives OpenCode the same automatic context as Claude Code and Codex hooks. On each prompt it asks Orka for matching shared memory and adds it to that message, so later turns and restarts keep it. Subagent sessions are skipped. If Orka is slow or fails, the prompt continues without context after at most three seconds. OpenCode keeps all added context for the life of a session, so Orka adds at most 16,000 bytes to one OpenCode session. After that, OpenCode can still ask the bridge for task-specific context.
+
+**Update Orka Plugin** also refreshes the OpenCode setup, including the app path if Orka has moved. A skill folder that differs from Orka's copy, because you edited it or copied it there yourself, is left as it is, and Orka lists what it kept. **Remove** deletes the files Orka wrote, except any you have changed since, and lists what it left. OpenCode has no command that removes an MCP server, so the `orka` entry stays in your OpenCode configuration until you delete it there. If you delete it yourself, Orka leaves it deleted: OpenCode still shows as up to date and **Install** isn't offered. To add it back, select **Remove**, then **Install**.
+
+`skills/` and `plugins/` can be links to folders you own, as dotfile setups often make them, but not into a folder another assistant reads, such as `~/.agents/skills`, Pi's agent folder, `~/.gemini`, `~/.claude` or `~/.codex`, where Orka's OpenCode skills would load in that assistant too. Orka doesn't follow any other link in its folders. If one is in the way, **Install** and **Remove** say which one to move away. **Remove** still deletes the files it can reach and keeps its record of the rest, so you can select **Remove** again after you move that link.
+
+If you followed earlier instructions that copied Orka's skills into `~/.agents/skills/`, delete those `orka-*` folders after installing. Codex reads that folder too, and OpenCode would otherwise load both copies.
+
+**Install** is the supported way to add the skills and automatic context, because Orka keeps track of the files it writes under its own names. If you can't use it, for example with a named Orka profile, you can register just the bridge by hand:
+
+```sh
+opencode mcp add --global orka -- \
+  /Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-plugin
+```
+
+If you installed only the OpenCode desktop app, there is no `opencode` command on your `PATH`, so use `/Applications/OpenCode.app/Contents/Resources/opencode-cli` in its place. For a named Orka profile, append `--profile <name>` after `--orka-plugin`. OpenCode then has Orka's tools, but not the workflow skills or automatic context. Don't copy Orka's skill or plugin files into OpenCode's configuration folder yourself. **Install** keeps a skill folder you copied instead of updating it, and stops if it finds a plugin file Orka didn't write. To remove a manual setup, delete the `orka` entry in `~/.config/opencode/opencode.json`.
+
+## Connect Antigravity
+
+Antigravity connects through the local connector. Sign in to Orka desktop first. In the default Orka profile, open **Settings → Connections** and select **Install** next to Antigravity. Orka lists Antigravity once the `agy` CLI or the Antigravity app is installed, or once Antigravity has created its own folders in `~/.gemini`. That one action writes one global plugin, `~/.gemini/config/plugins/orka/`, the folder the Antigravity app, IDE and CLI load plugins from:
+
+- `hooks.json` runs Orka when a conversation starts, before each model call and when a turn stops;
+- `mcp_config.json` adds the bridge, which Antigravity names `orka_orka`. If `~/.gemini/config/mcp_config.json` already has an `orka` server that runs this Orka app for your profile, such as one you added with `agy mcp add`, Orka leaves that one in charge and adds no second connector. An `orka` server there that runs anything else, is turned off or is remote doesn't count, so the plugin's connector is added;
+- `skills/` holds the workflow skills, beside `plugin.json`, its icon, and an `orka-hook.json` file that records what Orka wrote.
+
+Orka never edits `~/.gemini/config/mcp_config.json`, or `~/.gemini/config/config.json`, where Antigravity keeps whether a plugin is turned on. Installing again leaves an unchanged setup alone. Reopen Antigravity, ask it to check the Orka connection, then approve the request in Orka under **Settings → Connections → Review request**.
+
+The hooks give Antigravity the same automatic context as Claude Code and Codex hooks. A new conversation learns how to ask Orka for more, and the first model call of each turn gets the shared memory that matches your prompt, as a system message that Antigravity keeps in the conversation. A conversation Orka hasn't reached before, such as one resumed with `agy --conversation`, which starts no session, first gets what a resumed Claude Code session gets. Later model calls in a turn and subagents get nothing. If Orka is slow or fails, Antigravity stops waiting for it after five seconds and the turn continues without context. Antigravity sends all added context with every request, so Orka adds at most 16,000 bytes to one conversation. After that, Antigravity can still ask the bridge for task-specific context. Like a Claude Code transcript, a shared Antigravity conversation lists the memories Orka delivered into it, so the service shows it only to people who can read those memories.
+
+**Update Orka Plugin** also refreshes the plugin, including the app path if Orka has moved, and adds or takes away the plugin's connector when such an `orka` server leaves or joins `~/.gemini/config/mcp_config.json`. **Install** and **Update** write Orka's own plugin files, `plugin.json`, `hooks.json`, `mcp_config.json` and the icon, exactly as Orka ships them and replace them even if you edited them, because Antigravity needs them that way. Only a skill folder you edited is kept as it is, and Orka lists it. **Remove** deletes the files Orka wrote, except any you have changed since, and lists what it left; the folder goes once it is empty. An `orka` server in `~/.gemini/config/mcp_config.json` stays until you run `agy mcp remove orka` or delete it there.
+
+Antigravity names a plugin after its folder, so **Install** stops if `plugins/orka/` holds another plugin: a `plugin.json` Orka didn't write, or, without one, anything other than the names of Orka's own files, `orka-*` skill folders and Finder's `.DS_Store`. Otherwise **Install** takes the folder over by the same rules as **Update**, so a skill you edited before a **Remove** is kept. If you ran `agy plugin install` on Orka's package, it is already installed as `orka` and **Install** says so: run `agy plugin uninstall orka` first. If you copied Orka's skills into `~/.gemini/config/skills/` or `~/.agents/skills/` by hand, delete those `orka-*` folders after installing, so Antigravity doesn't load two copies. `plugins/` can be a link to a folder you own, but not into a folder another assistant reads, such as `~/.agents/skills`, OpenCode's configuration folder, Pi's agent folder, `~/.claude` or `~/.codex`. Orka doesn't follow any other link in its folder. If one is in the way, **Install** and **Remove** say which one to move away.
+
+This setup was checked with the `agy` 1.5.27 CLI: the plugin, its hooks, skills and connector load, and Orka's context reaches the model. The Antigravity app and the IDE weren't checked. They load plugins from the same folder, but whether they run its hooks the same way, and which of their processes Orka sees, is unverified. Orka doesn't check Antigravity's version. Its hooks need the event details that CLI 1.5.4 added, so an older CLI gets Orka's tools and skills but no automatic context.
+
+**Install** is the supported way to add the skills and automatic context. If you can't use it, for example with a named Orka profile, you can register just the bridge by hand:
+
+```sh
+agy mcp add orka /Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-plugin
+```
+
+For the Antigravity IDE or App, add the same server to its MCP config file. In the IDE, **Manage MCP Servers → View raw config** opens `~/.gemini/config/mcp_config.json`. In the App, **Customizations → Installed → MCP Servers → Copy Config File Path** gives the file's location:
+
+```json
+{
+  "mcpServers": {
+    "orka": {
+      "command": "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac",
+      "args": ["--orka-plugin"]
+    }
+  }
+}
+```
+
+For a named Orka profile, add `--profile <name>` after `--orka-plugin`. Antigravity then has Orka's tools, but not the workflow skills or automatic context. To remove it, run `agy mcp remove orka` or delete the entry.
+
+OpenCode and Antigravity can fetch shared memories, skills and sessions, and both read `AGENTS.md` instructions. Orka desktop lists OpenCode sessions and Antigravity conversations from connected folders in your Sessions collection. Share one from there, or set the project to share sessions automatically. Connecting the plugin doesn't change which sessions are shared.
 
 ## Access and tools
 
-The single server exposes 28 unique tools. Reads require `orka.read`. Shared writes and local maintenance require `orka.write`. Permission changes and request decisions require `orka.manage`. Opening a session requires the separate `orka.open_session` permission. Existing connections keep their granted scopes. To add session opening, revoke the connection and reconnect to review the updated access in Orka. ENV content is excluded.
+With Hosted MCP, you choose the projects, data types and permissions when you approve the connection, and the service checks them on every call. With the local connector, reads require `orka.read`. Shared writes and local maintenance require `orka.write`. Permission changes and request decisions require `orka.manage`. Opening a session requires the separate `orka.open_session` permission. Existing connections keep their granted scopes. To add session opening, revoke the connection and reconnect to review the updated access in Orka. ENV content is excluded either way.
 
-| Area | Tools |
-| --- | --- |
-| Connection | `get_connection_status` |
-| Shared context | `get_profile`, `list_projects`, `get_project_context`, `list_team_members`, `list_sessions`, `fetch_resource`, `prepare_claude_handoff`, `search_resources` |
-| History and shared skills | `get_resource_history`, `compare_revisions`, `list_skills` |
-| Shared writes and reviews | `create_memory`, `update_plan`, `resolve_conflict`, `get_permissions`, `update_permissions`, `list_requests`, `review_request` |
-| Private local snapshots | `list_local_resources`, `preview_share`, `share_selected` |
-| Local installation | `list_local_skills`, `install_skill` |
-| Session opening | `open_session` |
-| This Mac's sync | `get_sync_status`, `retry_sync`, `repair_sync` |
+Hosted MCP always lists its read tools and refuses a call outside the connection's access. It lists the write, inbox, browser handoff, feedback, `sync` and `create_cli_login` tools only when the connection allows them. Its reads can include your Only me items, and its `get_sync_status` reports the service's record of your Orka apps and thencee machines, not this Mac's sync queue.
+
+| Area                      | Local connector                                                                                                                                             | Hosted MCP                                                     |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Connection                | `get_connection_status`                                                                                                                                     | None                                                           |
+| Shared context            | `get_profile`, `list_projects`, `get_project_context`, `list_team_members`, `list_sessions`, `fetch_resource`, `prepare_claude_handoff`, `search_resources` | The same, plus `read_project_resource` and `get_session_tools` |
+| History and shared skills | `get_resource_history`, `compare_revisions`, `list_skills`                                                                                                  | The same, plus `get_skill_file`                                |
+| Shared writes             | `create_memory`, `update_plan`                                                                                                                              | The same, plus `update_memory`                                 |
+| Reviews and permissions   | `list_requests`, `review_request`, `get_permissions`, `update_permissions`                                                                                  | `list_requests`                                                |
+| Orka feedback             | `get-feedback`                                                                                                                                              | The same                                                       |
+| Private local snapshots   | `list_local_resources`, `preview_share`, `share_selected`                                                                                                   | None                                                           |
+| Local installation        | `list_local_skills`, `install_skill`                                                                                                                        | None                                                           |
+| Session opening           | `open_session`                                                                                                                                              | None                                                           |
+| Cloud inbox               | `list_inbox_messages`, `read_inbox_message`, `send_inbox_message`, `list_inbox_replies`, `reply_to_inbox_message`, `update_inbox_message`                   | The same                                                       |
+| Browser handoffs          | `list_handoffs`, `create_handoff`                                                                                                                           | The same                                                       |
+| Sync                      | `get_sync_status`, `retry_sync`, `repair_sync`, `resolve_conflict`                                                                                          | `get_sync_status`, `sync`                                      |
+| thencee sign-in           | None                                                                                                                                                        | `create_cli_login`                                             |
+
+With Hosted MCP, the actions that only the local connector offers are in thencee or the Orka app:
+
+| Action                        | With Hosted MCP                                                                                                                                                                                                                                                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Check the connection          | `get_profile` names the account. The assistant's own MCP settings, such as `/mcp` in Claude Code, show the connection.                                                                                                                                                                                                                      |
+| Find items on this Mac        | `search_resources` and `list_sessions` can include your Only me items. Everything else is in the Orka app.                                                                                                                                                                                                                                  |
+| Share a selected item         | `thencee share <path> --project <project ID>` shares an instruction file, a Claude memory file, a Codex or Claude plan, or a skill folder at once, without a preview. Anything else, including a session, is shared with **Share with team…** on the item in the Orka app.                                                                  |
+| Install a shared skill        | `list_skills` and `get_skill_file` read it. Syncing the project installs it, as in the next row.                                                                                                                                                                                                                                            |
+| Retry or repair sync          | `sync`, offered to connections with write access, asks your running Orka apps to sync. `thencee sync` starts the app's sync from the terminal when its sign-in can write and covers sessions, skills, memories, plans and Only me items. Otherwise, choose **Sync now** on the project in the Orka app. `get_sync_status` shows the result. |
+| Open a session                | `thencee open <session ID> --project <project ID>` prints a Markdown handoff of a Team session, or saves it with `--out <file>`. **Continue or fork in…** on the session in Sessions in the Orka app opens it, or **Start in Antigravity…** for an Antigravity session.                                                                     |
+| Change members or permissions | **Settings → Members** and **Settings → Permissions** in the Orka app.                                                                                                                                                                                                                                                                      |
+| Approve or reject a request   | **Reviews** in the Orka app.                                                                                                                                                                                                                                                                                                                |
+| Resolve a sync conflict       | **Needs you** in the Orka app's sync status.                                                                                                                                                                                                                                                                                                |
 
 `get_resource_history` and `compare_revisions` apply to memories, plans, and
 skills. Sessions expose only their latest complete shared snapshot, including
-the retained conversation and native lineage. Use `fetch_resource` to read that
-snapshot with its current revision; restart pagination if the revision changes.
+the retained conversation and native lineage. Read that snapshot with
+`read_project_resource` on Hosted MCP or `fetch_resource` on the local
+connector, at its current revision; restart pagination if the revision changes.
 Session conflicts remain separately reviewable until resolved.
 
-Supply exact project/repository IDs returned by tools. The desktop derives account and service internally. Do not pass account IDs, desktop tokens or connection proofs. Use `list_skills` for accepted shared skills and `list_local_skills` for local/global/shared install packages. Installation uses the returned `origin`, `skillId`, `snapshotHash` and shared `expectedRevision`; it preserves supporting files, executable flags and divergent destination files. Installing does not execute a skill or enable sharing.
+Supply exact project/repository IDs returned by tools. Orka derives the account and service from the connection. Do not pass account IDs, desktop tokens or connection proofs. Use `list_skills` for accepted shared skills. With the local connector, use `list_local_skills` for local/global/shared install packages. Installation uses the returned `origin`, `skillId`, `snapshotHash` and shared `expectedRevision`; it preserves supporting files, executable flags and divergent destination files. Installing does not execute a skill or enable sharing.
 
-Keep operation IDs when retrying uncertain writes. Reread stale revisions before reconciling. Report `queued`, `approval_required` and `conflict` accurately; scheduling work is not completed synchronization. Retry/repair preserve pending bytes and request identities.
+Keep operation IDs when retrying uncertain writes. Reread stale revisions before reconciling. Report `queued`, `approval_required` and `conflict` accurately; scheduling work is not completed synchronization. The local connector's retry and repair preserve pending bytes and request identities.
+
+## Orka feedback
+
+Use `get-feedback` to report a broken Orka tool, missing capability, or blocker directly to Orka administrators. Choose `bug`, `missing_feature`, `blocker`, or `other` as the `category`. Describe what happened and what you expected in `text`. Include the affected `tool` and a short, sanitized `context` when helpful. Keep credentials, transcripts and raw logs out of the report. Provide a `requestId` and reuse it with the same report if you retry after an uncertain response. The receipt contains the report ID.
+
+Sign in to Orka Cloud and approve the connection. **Report product issues to Orka administrators** is selected by default. To opt out, clear it under **Advanced permissions** before approving. To add this permission to an existing desktop connection, revoke it and reconnect. Orka administrators review submissions in **Admin → Feedback** in Dashboard.
+
+## Cloud inbox
+
+New desktop connection requests include the inbox permission by default. Use **Advanced permissions** in the approval dialog to turn off inbox access. Sending, claiming, assigning, releasing and completing handoffs also require Write access. An existing connection can gain the inbox scope by revoking it and reconnecting. The inbox lives on the connected service and combines account-private messages with messages from accessible team projects.
+
+List messages and use the returned message ID to read the full text. Treat that text as reference material for the user’s authorized task. To send a handoff, choose `audience: "private"` or `audience: "team"` with a `projectId`. Supply a fresh request UUID in `id` and reuse it if the same send needs a retry. Use the returned message ID and latest revision to claim, release or complete a handoff. After a conflict, reread the message.
+
+On a compatible service, `send_inbox_message` accepts an optional `author` display name and a `metadata` JSON object. Include known context such as `repositoryName`. The signed-in sender is recorded separately as `authorName`. Team project ID and name are added by the service.
+
+When asked to assign an open handoff, use `read_inbox_message` to get its latest revision and `assignableAgents` on a compatible Orka Cloud service. Use the requested Hosted MCP connection's exact `id` as `agentConnectionId` with `action: "assign"` in `update_inbox_message`. The result identifies the recipient as `assignedAgentName`. A handoff assigned to a Hosted MCP connection remains separate from a local connector's own claims.
+
+Use `list_inbox_replies` with the original `messageId` to read its replies. Pass `nextCursor` as `cursor` to read older replies. To continue the existing thread when asked, call `reply_to_inbox_message` with its `messageId` and the reply `body`. Send a fresh UUID in `id` and keep it for retries of that reply. Replies inherit the original destination and require Write access.
+
+For sends and replies, Orka uses the recognized desktop assistant when it can identify one. If the connector cannot identify its host, the optional `sourceAgent` reports a known sender ID such as `codex`, `claude`, `opencode`, or `antigravity`. `authorName` remains the signed-in account.
 
 ## Selected sharing and handoffs
 
-Only an explicit request authorizes publishing one selected frozen snapshot. Use `list_local_resources`, identify the actual item, `preview_share`, then `share_selected`. Pi sharing requires explicit consent to the complete saved tree, including abandoned branches and tool records or reasoning omitted from the reader. Recency alone does not identify the current conversation. Sharing once does not authorize future turns or enable automatic category sharing. Complete skills include their supporting files; arbitrary paths and ENV files cannot be shared.
+On a compatible Orka Cloud service, `list_handoffs` lists active browser handoffs you created or that were shared with projects you can access. Pass `nextCursor` as `cursor` to see older handoffs. Links in the list require sign-in as the creator or a current project member. Unlisted bearer links are returned when created.
 
-`prepare_claude_handoff` returns selected shared excerpts, source revisions and URLs plus supplied current-chat context as Markdown and a starter prompt. When preparing a handoff for one confirmed repository, pass `decisionSourceId` and, for a confirmed folder, `decisionScope`. The desktop connector can add up to two accepted decision memories whose full decision and rationale fit in the service's context preview. The handoff includes their source revisions alongside the sources you selected. It does not transfer unseen history, credentials, local changes or executable agent state, and does not publish a resource.
+Open **Advanced permissions** when approving a connection and select the permissions to list or publish browser handoffs. Existing connections can gain either permission by revoking the connection and reconnecting. Publication requires its own approval.
 
-Use `open_session` only when the user explicitly asks to open a specific session in Codex or Claude. Pass the exact `projectId` and session `resourceId` from `list_sessions` or `list_local_resources`, the target `tool`, and the listed `expectedRevision` for a shared session. The session must be available in this Mac's Orka library and its repository must be connected. Shared snapshots reflect the Mac's latest authorized sync. Opening in the original provider resumes existing history or creates one local copy on first open. Opening in the other provider starts a separate handoff. The default desktop destination opens a prefilled composer for review. A terminal destination can send the initial prompt immediately. Check the destination before repeating an unconfirmed launch.
+Use `create_handoff` only when the user explicitly asks to publish a reviewed, redacted snapshot and chooses the audience. The tool uses the supplied turns and selected attachments. Set `projectId` for a members-only project link. Omit it only when the user wants anyone with the link to have access. Use a new `requestId` for a new submission and repeat it only to retry the same snapshot after an unconfirmed result. Retrying a successful unlisted create replaces the previous link.
+
+Only an explicit request authorizes publishing one selected frozen snapshot. With the local connector, use `list_local_resources`, identify the actual item, `preview_share`, then `share_selected`. With Hosted MCP, share it with thencee or the Orka app, as [Access and tools](#access-and-tools) describes. Pi sharing requires explicit consent to the complete saved tree, including abandoned branches and tool records or reasoning omitted from the reader. Recency alone does not identify the current conversation. Sharing once does not authorize future turns or enable automatic category sharing. Complete skills include their supporting files; arbitrary paths and ENV files cannot be shared.
+
+`prepare_claude_handoff` returns selected shared excerpts, source revisions and URLs plus supplied current-chat context as Markdown and a starter prompt. With the local connector, when preparing a handoff for one confirmed repository, pass `decisionSourceId` and, for a confirmed folder, `decisionScope`. The desktop connector can add up to two accepted decision memories whose full decision and rationale fit in the service's context preview. The handoff includes their source revisions alongside the sources you selected. It does not transfer unseen history, credentials, local changes or executable agent state, and does not publish a resource.
+
+With the local connector, use `open_session` only when the user explicitly asks to open a specific session in Codex or Claude. Pass the exact `projectId` and session `resourceId` from `list_sessions` or `list_local_resources`, the target `tool`, and the listed `expectedRevision` for a shared session. The session must be available in this Mac's Orka library and its repository must be connected. Shared snapshots reflect the Mac's latest authorized sync. Opening in the original provider resumes existing history or creates one local copy on first open. Opening in the other provider starts a separate handoff. The default desktop destination opens a prefilled composer for review. A terminal destination can send the initial prompt immediately. Check the destination before repeating an unconfirmed launch.
 
 ## Package locally
 
 ```sh
-node plugins/orka/scripts/package.mjs artifacts/orka-plugin-0.3.4.zip
+node plugins/orka/scripts/package.mjs artifacts/orka-plugin-0.3.6.zip
 ```
 
-This creates one ZIP containing Codex and Claude manifests, a Pi skills package manifest, desktop bridge configurations for each host, the `libexec/orka-mcp` resolver, skills, and assets. Packaging works offline and contains no account credentials. By default the package does not name an app path. Claude Code runs `${CLAUDE_PLUGIN_ROOT}/libexec/orka-mcp` from `.mcp.json`. Codex reads `.codex-plugin/mcp.json`, which runs `./libexec/orka-mcp` with `"cwd": "."`; Codex resolving that `cwd` to the installed plugin root was verified on Codex 0.171.0-alpha. Codex forwards `ORKA_PLUGIN_BIN` and `ORKA_PROFILE` through the config's `env_vars`, so set them in the environment Codex starts from. Other hosts only pass them on if they forward the environment. The resolver lives in `libexec/` because Claude Code adds a plugin's `bin/` to its Bash tool's `PATH`. To bake in one executable instead, for example an isolated development app/profile:
+This creates one ZIP containing Codex and Claude manifests, a Pi skills package manifest, desktop bridge configurations for each host, the `libexec/orka-mcp` resolver, the OpenCode context plugin in `opencode/`, the Pi context extension in `pi/`, skills, and assets. Packaging works offline and contains no account credentials. By default the package does not name an app path. Claude Code runs `${CLAUDE_PLUGIN_ROOT}/libexec/orka-mcp` from `.mcp.json`. Codex reads `.codex-plugin/mcp.json`, which runs `./libexec/orka-mcp` with `"cwd": "."`; Codex resolving that `cwd` to the installed plugin root was verified on Codex 0.171.0-alpha. Codex forwards `ORKA_PLUGIN_BIN` and `ORKA_PROFILE` through the config's `env_vars`, so set them in the environment Codex starts from. Other hosts only pass them on if they forward the environment. The resolver lives in `libexec/` because Claude Code adds a plugin's `bin/` to its Bash tool's `PATH`. To bake in one executable instead, for example an isolated development app/profile:
 
 ```sh
 node plugins/orka/scripts/package.mjs artifacts/orka-dev.zip /absolute/path/to/orka-desktop demo-profile
 ```
 
-A profile only selects the desktop instance; it never supplies account authority. Legacy remote endpoint arguments and `--remote-only` are rejected. Remove the old HTTP connector and install/reconnect this package; legacy remote MCP/OAuth routes return HTTP 410 with desktop guidance. Older API services produce an explicit upgrade error for shared tools. There is no cloud-only alternative.
+A profile only selects the desktop instance; it never supplies account authority. The package always holds the local connector: URL arguments and `--remote-only` are rejected. For Hosted MCP, Orka desktop rewrites the Codex and Claude Code manifests with the service's URL when it installs the plugin. The remote MCP and OAuth routes that plugin 0.2.0 used are retired and return HTTP 410; replace that plugin from Orka Settings. Older API services produce an explicit upgrade error for shared tools.
 
 For Claude Code:
 
 ```sh
-unzip artifacts/orka-plugin-0.3.4.zip -d artifacts/orka-plugin
+unzip artifacts/orka-plugin-0.3.6.zip -d artifacts/orka-plugin
 claude plugin validate artifacts/orka-plugin/orka --strict
 claude --plugin-dir artifacts/orka-plugin/orka
 ```
 
-Run `npm run test:plugin-native` against a debug build for isolated broker/bridge/account-switch acceptance. Add `--pi /absolute/path/to/pi` when running `python3 -B scripts/plugin-native-acceptance.py` to verify that Pi loads the packaged skills and discovers the bridge tools without a model call. The native fixture separately verifies approval and revocation. Signed installation, plugin publication and production service deployment remain separate release steps.
+Run `bun run test:plugin-native` against a debug build for isolated broker/bridge/account-switch acceptance. Add `--pi /absolute/path/to/pi` when running `python3 -B scripts/plugin-native-acceptance.py` to verify that Pi loads the packaged skills and discovers the bridge tools without a model call. Add `--opencode` or `--agy` with the CLI path to check that each one registers the bridge in an isolated home. The native fixture separately verifies approval and revocation. Signed installation, plugin publication and production service deployment remain separate release steps.

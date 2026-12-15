@@ -387,6 +387,41 @@ fn skill_decision_resumes_only_the_exact_proposal_route_frozen_by_an_older_deskt
     assert_eq!(fs::read_to_string(claude).unwrap(), LOCAL);
 }
 
+#[tokio::test]
+async fn a_proposal_settled_from_the_cached_catalog_isn_t_counted_as_pushed() {
+    let (f, mut current, _, _) = setup(BASE, TEAM, LOCAL, "publish");
+    let project = f.project["id"].as_str().unwrap();
+    let owner = db::get(&f.db, "user").unwrap();
+    let owner = owner.as_str().unwrap();
+    assert!(sync::materialize(&f.db, &f.project, &current).is_err());
+    crate::skill_reconciliation::queue_verified(&f.db, &f.project).unwrap();
+    // An older desktop chose to suggest the edit, and the project's cached
+    // catalog already lists the proposal, so the pass settles it unsent.
+    f.db.execute(
+        "UPDATE outbox SET value=json_set(value,'$.reviewRequired',json('true'))",
+        [],
+    )
+    .unwrap();
+    let change = f.outbox().remove(0);
+    let proposal = json!({"id":change["id"],"type":"change","projectId":project,"resourceId":current["resourceId"],
+        "author":owner,"status":"pending","baseRevision":current["revision"],
+        "previewHash":db::digest(change["resource"].to_string().as_bytes())});
+    db::set(
+        &f.db,
+        &format!("governance:{project}"),
+        &json!({"requests":[proposal]}),
+    )
+    .unwrap();
+    current["access"]["mode"] = json!("suggest");
+    persist(&f, &current);
+    assert_eq!(sync::pushed_once(owner, &f.project).await.unwrap(), 0);
+    assert!(f.outbox().is_empty());
+    let draft = governance::latest_draft(&f.db, project, current["resourceId"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(draft["status"], "proposed");
+}
+
 #[test]
 fn skill_decision_recovers_the_exact_outbox_after_an_older_draft_refresh() {
     let (f, current, _, _) = setup(BASE, TEAM, LOCAL, "publish");
@@ -429,33 +464,35 @@ fn skill_decision_recovers_the_exact_outbox_after_an_older_draft_refresh() {
 
 #[test]
 fn skill_decision_retries_a_server_publish_denial_only_after_access_returns() {
-    let (f, mut current, _, _) = setup(BASE, TEAM, LOCAL, "publish");
-    let project = f.project["id"].as_str().unwrap();
-    assert!(sync::materialize(&f.db, &f.project, &current).is_err());
-    crate::skill_reconciliation::queue_verified(&f.db, &f.project).unwrap();
-    let original = f.outbox().remove(0);
-    f.db.execute("UPDATE outbox SET error=?", [sync::PUBLISH_DENIED])
-        .unwrap();
-    let error = || {
-        f.db.query_row("SELECT error FROM outbox", [], |row| {
-            row.get::<_, Option<String>>(0)
-        })
-        .unwrap()
-    };
-    current["access"]["mode"] = json!("suggest");
-    persist(&f, &current);
-    crate::context_sharing::reconcile_skill_requests(&f.db, project).unwrap();
-    assert_eq!(error().as_deref(), Some(sync::PUBLISH_DENIED));
-    current["access"]["mode"] = json!("publish");
-    persist(&f, &current);
-    crate::context_sharing::reconcile_skill_requests(&f.db, project).unwrap();
-    assert_eq!(error(), None);
-    assert_eq!(f.outbox(), vec![original.clone()]);
-    assert!(original["reviewRequired"].is_null());
-    f.db.execute("UPDATE outbox SET error='403: Receipt access denied'", [])
-        .unwrap();
-    crate::context_sharing::reconcile_skill_requests(&f.db, project).unwrap();
-    assert_eq!(error().as_deref(), Some("403: Receipt access denied"));
+    // A consumer's refusal carries the service's code and retries the same way.
+    for denied in [sync::PUBLISH_DENIED, sync::CONSUMER_PUBLISH_DENIED] {
+        let (f, mut current, _, _) = setup(BASE, TEAM, LOCAL, "publish");
+        let project = f.project["id"].as_str().unwrap();
+        assert!(sync::materialize(&f.db, &f.project, &current).is_err());
+        crate::skill_reconciliation::queue_verified(&f.db, &f.project).unwrap();
+        let original = f.outbox().remove(0);
+        f.db.execute("UPDATE outbox SET error=?", [denied]).unwrap();
+        let error = || {
+            f.db.query_row("SELECT error FROM outbox", [], |row| {
+                row.get::<_, Option<String>>(0)
+            })
+            .unwrap()
+        };
+        current["access"]["mode"] = json!("suggest");
+        persist(&f, &current);
+        crate::context_sharing::reconcile_skill_requests(&f.db, project).unwrap();
+        assert_eq!(error().as_deref(), Some(denied));
+        current["access"]["mode"] = json!("publish");
+        persist(&f, &current);
+        crate::context_sharing::reconcile_skill_requests(&f.db, project).unwrap();
+        assert_eq!(error(), None);
+        assert_eq!(f.outbox(), vec![original.clone()]);
+        assert!(original["reviewRequired"].is_null());
+        f.db.execute("UPDATE outbox SET error='403: Receipt access denied'", [])
+            .unwrap();
+        crate::context_sharing::reconcile_skill_requests(&f.db, project).unwrap();
+        assert_eq!(error().as_deref(), Some("403: Receipt access denied"));
+    }
 }
 
 #[test]

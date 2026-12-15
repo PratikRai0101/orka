@@ -13,9 +13,7 @@ checks. Every operation still authorizes the authenticated user on the server.
 ## Policies
 
 New governed projects let members edit and add instructions, memories, skills,
-plans and sessions by default. ENV sets retain view access with suggested
-additions; encrypted recipient and trusted-device checks still apply. Owners
-can choose more restrictive project defaults or member overrides. Existing saved
+plans and sessions by default. Owners can choose more restrictive project defaults or member overrides. Existing saved
 project policies are not migrated, and session originals remain creator-only.
 
 `hidden`, `read`, `suggest`, and `publish` are increasing access levels. Owners
@@ -26,10 +24,17 @@ Migration 005 clears historical delegation without broadening file access. Exist
 resource overrides remain enforced internally; current clients expose category
 controls only. Creation rights are represented as a Can add new items checkbox.
 
+A project that uses [knowledge roles](compatibility.md#knowledge-roles) replaces
+category defaults and member overrides with each seat's role: a contributor
+publishes and adds, and a consumer reads. A resource override can only lower that
+access. A consumer's refused write carries `code: "knowledge_role_consumer"`. Sync and
+sharing keep its message, which released desktops match, while Hosted MCP and
+the connector say the user is a consumer and whom to ask.
+
 Instructions are classified from validated `memory/shared/instructions/...`
 identities; curated knowledge uses `memory/shared/knowledge/<resourceId>.md`.
-Provider identity never determines privacy. New ordinary resource and ENV IDs
-cannot collide. Session originals retain creator-only mutation.
+Provider identity never determines privacy. Session originals retain creator-only
+mutation.
 
 Creating, copying, restoring and suggesting check category creation rights. File
 manifests require verified uploader-owned bytes or an authorized reference. Blob
@@ -44,10 +49,9 @@ Self-references, cycles and more than 100 normalized sources are rejected.
 
 `POST /v2/governance/action` provides catalog, activation, policy, resource access,
 change submission, access requests, request inspection/decisions, read receipts,
-member removal and ENV replacement. Mutations serialize on the project lock.
-Owners can remove member/resource exceptions with `inherit`. ENV listing and
-reads hold the shared project lock so access and signed headers describe one
-authorized state. Prepared proposal blobs use current proposal authorization;
+and member removal. Mutations serialize on the project lock. Owners can remove
+member/resource exceptions with `inherit`. Prepared proposal blobs use current
+proposal authorization;
 uploader ownership only permits downloads of genuinely unreferenced staging bytes.
 Requests hold an immutable prepared manifest and preview hash. Content reviewers
 need publication rights; access reviewers must be the project owner. Approval checks
@@ -66,23 +70,13 @@ to the last scanned event even when every event is hidden. Receipt, related-even
 presence and blob authorization use current access. Permissions cannot erase
 already downloaded copies or existing conversations.
 
-## Personal memory and ENV
+## Personal memory
 
 Personal native memory stays local. Only selected promotion sends content to the
 service. Curated entries carry topic, scope, provider and supersession references.
 Related lookup is deterministic and bounded; this release does not infer facts
 from all sessions or promise semantic conflict detection across files. Shared
 knowledge is reference material, not permission policy or executable instructions.
-
-ENV remains format 1, encrypted and manually applied. Server read/publish policy
-intersects signed grants/device approval. Owners do not automatically decrypt.
-New access can require a trusted device before it is ready. Read-only recipients
-request publishing access rather than submitting plaintext change proposals.
-Creator departure never changes signed history: an eligible remaining device
-creates a replacement set, and an owner disables the old set using replacement
-metadata. Disabled sets cannot publish; a set pending replacement remains readable
-to its existing authorized devices for recovery. A completed replacement blocks
-old-set reads. Local dotenv overrides remain outside shared publication policy.
 
 No new deployment secrets or inference services are required. Existing JEV settings
 and their retry/uncertainty behavior are unchanged. Back up database and blobs
@@ -96,7 +90,7 @@ projects exist.
 exercise the shared implementation. The governance HTTP test uses synthetic users,
 temporary PostgreSQL and blob storage, and covers proposals, exact approvals,
 stale previews, private attachments, guessed hashes, grants/revocations, derivative
-audiences, unsupported clients, delegated grants and disabled ENV publication.
+audiences, unsupported clients and delegated grants.
 Desktop/native/real-agent acceptance belongs to the coordinated client release.
 
 ## Management logs (0.4.2)

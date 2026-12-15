@@ -1,10 +1,11 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import {
   resourceLibraryFixture,
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
 import { skillFixture } from "./fixtures/skill-detail.js";
+import { settled } from "./fixtures/preview-card.js";
 import type { SessionLaunchOption } from "../../apps/mac/src/components/library/use-resource-actions.js";
 import type { AccessMode } from "@portable/protocol";
 import type { Snapshot, SyncProgress } from "../../apps/mac/src/types.js";
@@ -1066,13 +1067,14 @@ for (const [kind, label, kindName] of [
           (window as unknown as MenuWindow).library.calls
             .filter(({ command }) => command === "record_desktop_usage")
             .flatMap(({ args }) =>
-              (args.events as string[]).filter((event) =>
-                event.startsWith("feature:"),
+              (args.events as string[]).filter(
+                (event) =>
+                  event.endsWith("_shared") || event.startsWith("feature:"),
               ),
             ),
         ),
       )
-      .toEqual([`feature:${kind}_shared`]);
+      .toEqual([`${kind}_shared`]);
   });
 
 for (const viewport of [
@@ -1098,6 +1100,7 @@ for (const viewport of [
       await resourceMenu(page, "Private session notes", "Share with team…");
       const dialog = page.getByRole("dialog");
       await page.evaluate(() => document.fonts.ready);
+      await settled(dialog);
       const geometry = () =>
         dialog.evaluate((el) =>
           [
@@ -1757,6 +1760,108 @@ test("a changed shared resource invalidates an open deletion review", async ({
   expect(await resourceCalls(page, "delete")).toEqual([]);
 });
 
+const assistantPlans = [
+  ["Pi", "Pi release plan"],
+  ["OpenCode", "OpenCode migration plan"],
+  ["Antigravity", "Antigravity implementation plan"],
+] as const;
+
+const menuEntries = (page: Page) =>
+  page
+    .getByRole("menu")
+    .locator('[role="menuitem"], [role="separator"]')
+    .evaluateAll((entries) =>
+      entries.map((entry) =>
+        entry.getAttribute("role") === "separator" ? "---" : entry.textContent,
+      ),
+    );
+
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 900, height: 640 },
+])
+  test(`teammate plans from Pi, OpenCode and Antigravity read and delete like a Claude plan at ${viewport.width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await menuFixture(page, { emptyLocal: true, assistantPlans: true });
+    await collection(page, "Plans");
+    await resourceMenu(page, "Mira's plan");
+    const claudePlan = await menuEntries(page);
+    expect(claudePlan).toContain("Delete shared plan…");
+    await page.keyboard.press("Escape");
+    for (const [agent, title] of assistantPlans) {
+      await page
+        .getByRole("table")
+        .getByRole("button", { name: title, exact: true })
+        .click();
+      const detail = page.getByRole("region", {
+        name: "Plan details",
+        exact: true,
+      });
+      await expect(
+        detail.getByRole("heading", { name: "Private project notes" }),
+      ).toBeVisible();
+      await expect(detail.locator(".source-label").first()).toHaveText(agent);
+      await page
+        .getByRole("button", { name: "Back to Plans", exact: true })
+        .click();
+
+      await resourceMenu(page, title);
+      expect(await menuEntries(page)).toEqual(claudePlan);
+      await page
+        .getByRole("menuitem", { name: "Delete shared plan…", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", {
+        name: "Delete shared plan",
+        exact: true,
+      });
+      await expect(dialog).not.toContainText(/session|conversation|history/i);
+      await dialog
+        .getByRole("button", { name: "Confirm deletion", exact: true })
+        .click();
+      await expect(dialog).toHaveCount(0);
+      const toast = page.locator("[data-orka-toast]");
+      await expect(toast).toHaveCount(1);
+      await expect(toast).toContainText(
+        "Shared item deleted. Local copies follow sync and review rules",
+      );
+      await expect(toast).not.toContainText("Snapshot removed");
+      await toast.getByRole("button", { name: "Dismiss" }).click();
+      await expect(toast).toHaveCount(0);
+      await expect(resourceRow(page, title)).toHaveCount(0);
+    }
+  });
+
+test("a changed Antigravity plan invalidates an open deletion review", async ({
+  page,
+}) => {
+  await menuFixture(page, { emptyLocal: true, assistantPlans: true });
+  await collection(page, "Plans");
+  await resourceMenu(
+    page,
+    "Antigravity implementation plan",
+    "Delete shared plan…",
+  );
+  const dialog = page.getByRole("dialog", {
+    name: "Delete shared plan",
+    exact: true,
+  });
+  await expect(
+    dialog.getByRole("button", { name: "Confirm deletion", exact: true }),
+  ).toBeEnabled();
+  await page.evaluate(() => {
+    (window as unknown as MenuWindow).resourceMenu.resourceVersion += 1;
+  });
+  await expect(dialog.getByRole("alert")).toContainText(
+    "This item or account changed",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Confirm deletion", exact: true }),
+  ).toBeDisabled();
+  expect(await resourceCalls(page, "delete")).toEqual([]);
+});
+
 test("a late snapshot preview cannot be submitted after changing accounts", async ({
   page,
 }) => {
@@ -1861,4 +1966,99 @@ test("read-only shared skills retain copy and export but omit sharing and deleti
   await expect(
     menu.getByRole("menuitem", { name: "Export ZIP…", exact: true }),
   ).toBeVisible();
+});
+
+test("Antigravity launcher describes a new conversation when the CLI is missing", async ({
+  page,
+}) => {
+  await menuFixture(page, { antigravitySession: true });
+  await page.evaluate(() => {
+    const host = window as unknown as MenuWindow;
+    const invoke = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = (command, args) =>
+      command === "session_launch_options"
+        ? Promise.resolve([])
+        : invoke(command, args);
+  });
+  await collection(page, "Sessions");
+  await resourceMenu(page, "Fixture conversation", "Start in Antigravity…");
+  const dialog = page.getByRole("dialog", { name: "Start in Antigravity" });
+  await expect(
+    dialog.getByRole("button", { name: "Start in Antigravity", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    dialog.getByRole("button", { name: /fork|resume/i }),
+  ).toHaveCount(0);
+});
+
+test("Antigravity manual launch is a new conversation", async ({ page }) => {
+  await menuFixture(page, { antigravitySession: true });
+  await page.evaluate(() => {
+    const host = window as unknown as MenuWindow;
+    const invoke = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = async (command, args = {}) => {
+      if (command === "session_launch_options")
+        return [
+          {
+            tool: "antigravity",
+            destination: "warp",
+            label: "Warp",
+            available: true,
+            reason: null,
+            isDefault: true,
+            mode: "handoff",
+          } satisfies SessionLaunchOption,
+        ];
+      if (command === "resume_session") {
+        host.library.calls.push({ command, args });
+        return {
+          opened: false,
+          manualCommand: "agy --prompt-interactive 'Read the fixture'",
+          destinationLabel: "Warp",
+        };
+      }
+      return invoke(command, args);
+    };
+  });
+  await collection(page, "Sessions");
+  await resourceMenu(page, "Fixture conversation", "Start in Antigravity…");
+  const launcher = page.getByRole("dialog", { name: "Start in Antigravity" });
+  await launcher
+    .getByRole("button", { name: "Start in Antigravity", exact: true })
+    .click();
+  const manual = page.getByRole("dialog", {
+    name: "Start Antigravity in Warp",
+  });
+  await expect(
+    manual.getByRole("textbox", { name: "Start command" }),
+  ).toHaveValue("agy --prompt-interactive 'Read the fixture'");
+  await expect(manual).toContainText("start a new conversation");
+  const calls = await page.evaluate(() =>
+    (window as unknown as MenuWindow).library.calls.filter(
+      (call) => call.command === "resume_session",
+    ),
+  );
+  expect(calls.map((call) => call.args)).toEqual([
+    { id: "session-agy", tool: "antigravity", destination: "warp" },
+  ]);
+  await manual.getByRole("button", { name: "Close start command" }).click();
+  await expect(manual).toBeHidden();
+});
+
+test("shared Antigravity detail describes the current snapshot handoff", async ({
+  page,
+}) => {
+  await menuFixture(page, { antigravitySession: true });
+  await collection(page, "Sessions");
+  await page
+    .getByRole("button", { name: "Shared fixture conversation", exact: true })
+    .click();
+  await expect(
+    page.getByText(
+      "Starting in Antigravity uses the current snapshot as context for a new conversation.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Resuming saves your continuation as a copy."),
+  ).toHaveCount(0);
 });

@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import type { Resource } from "@portable/protocol";
 import type { LocalDraft } from "../../types.js";
+import { consumerNotice } from "../access/knowledge-roles.js";
 import { Button } from "../ui/button.js";
 import { FileReview } from "../reader/file-review.js";
 import { Modal } from "../ui/modal.js";
@@ -22,6 +23,7 @@ export interface SuggestionDetail {
 
 export function ProjectChangeReview({
   detail,
+  consumer,
   busy,
   error,
   onClose,
@@ -29,6 +31,7 @@ export function ProjectChangeReview({
   onSubmit,
 }: {
   detail: SuggestionDetail;
+  consumer: boolean;
   busy: boolean;
   error: string;
   onClose: () => void;
@@ -37,6 +40,12 @@ export function ProjectChangeReview({
 }) {
   const { draft } = detail;
   const resource = draft.resource;
+  const refusedAsConsumer = error === consumerNotice;
+  const readOnly = consumer || refusedAsConsumer;
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (refusedAsConsumer) close.current?.focus();
+  }, [refusedAsConsumer]);
   const sharedVersion = detail.baseRevision
     ? `Version ${detail.baseRevision}`
     : Object.keys(detail.before ?? {}).length > 0
@@ -57,35 +66,46 @@ export function ProjectChangeReview({
       closeLabel="Close review changes"
       closeDisabled={busy}
       footer={
-        <>
-          {["stale", "rejected"].includes(draft.status) && (
-            <Button size="sm" disabled={busy} onClick={() => void onRefresh()}>
-              Review latest and retry
+        readOnly ? (
+          <Button ref={close} size="sm" disabled={busy} onClick={onClose}>
+            Close
+          </Button>
+        ) : (
+          <>
+            {["stale", "rejected"].includes(draft.status) && (
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => void onRefresh()}
+              >
+                Review latest and retry
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="tertiary"
+              disabled={busy}
+              onClick={onClose}
+            >
+              Cancel
             </Button>
-          )}
-          <Button
-            size="sm"
-            variant="tertiary"
-            disabled={busy}
-            onClick={onClose}
-          >
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={
-              busy || draft.status !== "local" || detail.sourceUnavailable
-            }
-            aria-busy={busy}
-            onClick={() => void onSubmit()}
-          >
-            {detail.canPublish ? "Publish update" : "Send for approval"}
-          </Button>
-        </>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={
+                busy || draft.status !== "local" || detail.sourceUnavailable
+              }
+              aria-busy={busy}
+              onClick={() => void onSubmit()}
+            >
+              {detail.canPublish ? "Publish update" : "Send for approval"}
+            </Button>
+          </>
+        )
       }
     >
       <div className="changes-review-body">
+        {consumer && <p>{consumerNotice}</p>}
         <div className="review-versions" aria-label="Compared versions">
           <span className="version-pill">{sharedVersion}</span>
           <span aria-hidden="true">to</span>

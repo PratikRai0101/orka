@@ -1,8 +1,13 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import {
   skillsIndexFixture,
   type SkillsScene,
 } from "./fixtures/skills-index.js";
+import {
+  expectPreviewOf,
+  hoverInView,
+  previewCard as peek,
+} from "./fixtures/preview-card.js";
 
 const regular = { width: 1160, height: 800 };
 const compact = { width: 900, height: 640 };
@@ -87,11 +92,11 @@ for (const viewport of [regular, compact]) {
         longTruncated:
           Array.from(
             table.querySelectorAll<HTMLElement>(".index-table-open"),
-          ).find((element) => element.textContent!.includes("followup"))!
+          ).find((element) => element.textContent.includes("followup"))!
             .scrollWidth >
           Array.from(
             table.querySelectorAll<HTMLElement>(".index-table-open"),
-          ).find((element) => element.textContent!.includes("followup"))!
+          ).find((element) => element.textContent.includes("followup"))!
             .clientWidth,
         toolbarRight: Math.max(...toolbar.map((element) => box(element).right)),
       };
@@ -116,14 +121,14 @@ for (const viewport of [regular, compact]) {
       ).toBe(true);
     expect(layout.tableRight).toBeLessThanOrEqual(viewport.width);
     expect(layout.toolbarRight).toBeLessThanOrEqual(viewport.width);
-    await long.hover();
-    const peek = page.locator(".index-table").getByRole("tooltip");
-    await expect(peek).toContainText("Act on an issue-investigate report");
-    const peekBox = (await peek.boundingBox())!;
-    expect(peekBox.x).toBeGreaterThanOrEqual(0);
-    expect(peekBox.x + peekBox.width).toBeLessThanOrEqual(viewport.width);
+    await hoverInView(long);
+    const card = await expectPreviewOf(page, long);
+    await expect(card).toContainText("Act on an issue-investigate report");
+    const cardBox = (await card.boundingBox())!;
+    expect(cardBox.x).toBeGreaterThanOrEqual(0);
+    expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(viewport.width);
     await page.mouse.move(0, 0);
-    await expect(peek).toHaveCount(0);
+    await expect(card).toHaveCount(0);
   });
 }
 
@@ -132,16 +137,15 @@ test("a skill with an empty or unreadable description says so in the peek", asyn
 }) => {
   await skillsIndexFixture(page, { extremes: true });
   for (const title of ["pr-polish", "issue-investigate"]) {
-    const row = rows(page).filter({
-      has: page.getByRole("button", { name: title, exact: true }),
-    });
-    await row.hover();
-    await expect(row.getByRole("tooltip")).toHaveText("No description");
+    const name = page.getByRole("button", { name: title, exact: true });
+    const row = rows(page).filter({ has: name });
+    await hoverInView(row);
+    await expect(await expectPreviewOf(page, name)).toHaveText(
+      "No description",
+    );
     await page.mouse.move(0, 0);
   }
-  await expect(page.locator(".index-table").getByRole("tooltip")).toHaveCount(
-    0,
-  );
+  await expect(peek(page)).toHaveCount(0);
 });
 
 test("only one description peek is open, and scrolling closes it", async ({
@@ -149,15 +153,15 @@ test("only one description peek is open, and scrolling closes it", async ({
 }) => {
   await skillsIndexFixture(page, { count: 60 });
   await rows(page).nth(1).hover();
-  const peek = page.locator(".index-table").getByRole("tooltip");
-  await expect(peek).toHaveCount(1);
+  const card = peek(page);
+  await expect(card).toHaveCount(1);
   await rows(page).nth(4).hover();
-  await expect(peek).toHaveCount(1);
-  await expect(rows(page).nth(4).getByRole("tooltip")).toBeVisible();
+  await expect(card).toHaveCount(1);
+  await expectPreviewOf(page, rows(page).nth(4).locator(".index-table-open"));
   await page.locator(".resource-index-body").evaluate((element) => {
     element.scrollTop = 200;
   });
-  await expect(peek).toHaveCount(0);
+  await expect(card).toHaveCount(0);
 });
 
 test("filters narrow the list, show as chips, and clear one at a time or all at once", async ({
@@ -331,9 +335,7 @@ test("a row menu is one flat list, and after dismissing it Enter still opens the
   const actions = row.getByRole("button", { name: `Actions for ${title}` });
   await actions.click();
   await expect(page.getByRole("menu")).toBeVisible();
-  await expect(page.locator(".index-table").getByRole("tooltip")).toHaveCount(
-    0,
-  );
+  await expect(peek(page)).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(actions).toBeFocused();
   await name.focus();
@@ -477,10 +479,10 @@ test("the Add skills popover and its details fit the minimum window", async ({
   });
   const submitBox = (await submit.boundingBox())!;
   expect(submitBox.y + submitBox.height).toBeLessThanOrEqual(compact.height);
-  await popover.locator(".add-skills-row").nth(2).hover();
-  const peek = popover.getByRole("tooltip");
-  await expect(peek).toBeVisible();
-  const peekBox = (await peek.boundingBox())!;
+  const hovered = popover.locator(".add-skills-row").nth(2);
+  await hovered.hover();
+  const card = await expectPreviewOf(page, hovered.getByRole("checkbox"), null);
+  const peekBox = (await card.boundingBox())!;
   expect(peekBox.x).toBeGreaterThanOrEqual(0);
   expect(peekBox.y).toBeGreaterThanOrEqual(0);
   expect(peekBox.y + peekBox.height).toBeLessThanOrEqual(compact.height);
@@ -538,14 +540,9 @@ test("a description near the bottom of the window opens upward and names its row
   }, view.y + view.height);
   const row = rows(page).nth(index);
   await row.hover();
-  const peek = row.getByRole("tooltip");
-  await expect(peek).toBeVisible();
-  const box = (await peek.boundingBox())!;
+  const card = await expectPreviewOf(page, row.locator(".index-table-open"));
+  const box = (await card.boundingBox())!;
   expect(box.y + box.height).toBeLessThanOrEqual(view.y + view.height);
-  await expect(row.locator(".index-table-open")).toHaveAttribute(
-    "aria-describedby",
-    (await peek.getAttribute("id"))!,
-  );
 });
 
 test("clearing Skills search and filters preserves the Plans repository", async ({

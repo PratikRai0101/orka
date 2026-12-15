@@ -2,6 +2,13 @@ use crate::{db, sync};
 use serde_json::{json, Value};
 use tauri::Manager;
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod system_tray;
+#[cfg(any(target_os = "windows", test))]
+mod tray_position;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) use system_tray::install;
+
 pub const LABEL: &str = "menu-bar";
 const WIDTH: f64 = 360.0;
 
@@ -68,7 +75,11 @@ pub fn menu_bar_resize(window: tauri::WebviewWindow, height: f64) -> db::Result<
             })
             .map_err(|error| error.to_string())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        system_tray::resize(&window, height).map_err(|error| error.to_string())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     window
         .set_size(tauri::LogicalSize::new(WIDTH, height))
         .map_err(|error| error.to_string())
@@ -93,15 +104,22 @@ pub(crate) fn snapshot(db: &rusqlite::Connection, running: bool) -> db::Result<V
 }
 
 pub fn open_main(app: &tauri::AppHandle) -> tauri::Result<()> {
+    // On Wayland the active tray panel must stay mapped until the main window takes focus.
+    #[cfg(not(target_os = "linux"))]
     if let Some(panel) = app.get_webview_window(LABEL) {
         panel.hide()?;
     }
     #[cfg(target_os = "macos")]
     app.show()?;
     if let Some(window) = app.get_webview_window("main") {
-        window.unminimize()?;
-        window.show()?;
-        window.set_focus()?;
+        #[cfg(target_os = "linux")]
+        system_tray::present(&window)?;
+        #[cfg(not(target_os = "linux"))]
+        {
+            window.unminimize()?;
+            window.show()?;
+            window.set_focus()?;
+        }
         if let Ok(scope) = db::CacheScope::current() {
             scope.record_usage("desktop_workspace_opened");
         }
@@ -138,44 +156,30 @@ pub fn menu_bar_action(app: tauri::AppHandle, action: String) -> db::Result<()> 
     }
 }
 
-#[cfg(target_os = "macos")]
-pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
-    use objc2_app_kit::{
-        NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSWindow,
-    };
-    use tauri::{
-        tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-        window::{Effect, EffectState, EffectsBuilder},
-        WebviewUrl, WebviewWindowBuilder,
-    };
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn panel_builder<'a>(
+    app: &'a tauri::AppHandle,
+    title: &str,
+    location: &str,
+) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle> {
+    tauri::WebviewWindowBuilder::new(app, LABEL, tauri::WebviewUrl::App(location.into()))
+        .title(title)
+        .inner_size(WIDTH, 260.0)
+        .visible(false)
+        .focused(false)
+        .decorations(false)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .incognito(crate::profiles::current() != "default")
+}
 
-    let panel =
-        WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html?menu-bar=1".into()))
-            .title("Orka menu bar")
-            .inner_size(WIDTH, 260.0)
-            .visible(false)
-            .focused(false)
-            .decorations(false)
-            .resizable(false)
-            .maximizable(false)
-            .minimizable(false)
-            .skip_taskbar(true)
-            .always_on_top(true)
-            .visible_on_all_workspaces(true)
-            .transparent(true)
-            .effects(
-                EffectsBuilder::new()
-                    .effect(Effect::HudWindow)
-                    .state(EffectState::Active)
-                    .radius(18.0)
-                    .build(),
-            )
-            .incognito(crate::profiles::current() != "default")
-            .build()?;
-    let appearance = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua });
-    let pointer = panel.ns_window()?;
-    let native = unsafe { &*(pointer as *const NSWindow) };
-    native.setAppearance(appearance.as_deref());
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn hide_on_blur(
+    panel: &tauri::WebviewWindow,
+) -> std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>> {
     let dismissed = std::sync::Arc::new(std::sync::Mutex::new(None::<std::time::Instant>));
     let last_dismissed = dismissed.clone();
     let target = panel.clone();
@@ -187,10 +191,32 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
             let _ = target.hide();
         }
     });
+    dismissed
+}
+
+#[cfg(target_os = "macos")]
+pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::{
+        tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+        window::{Effect, EffectState, EffectsBuilder},
+    };
+
+    let panel = panel_builder(app, "Thencee menu bar", "index.html?menu-bar=1")
+        .visible_on_all_workspaces(true)
+        .transparent(true)
+        .effects(
+            EffectsBuilder::new()
+                .effect(Effect::HudWindow)
+                .state(EffectState::Active)
+                .radius(18.0)
+                .build(),
+        )
+        .build()?;
+    let dismissed = hide_on_blur(&panel);
     TrayIconBuilder::with_id("orka-menu-bar")
         .icon(tauri::include_image!("icons/menu-bar.png"))
-        .icon_as_template(false)
-        .tooltip("Orka · Sync and activity")
+        .icon_as_template(true)
+        .tooltip("Thencee · Sync and activity")
         .show_menu_on_left_click(false)
         .on_tray_icon_event(move |tray, event| {
             if let TrayIconEvent::Click {

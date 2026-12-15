@@ -1,6 +1,8 @@
 use crate::{
     db::{self, Result},
-    governance, indexer, packages, projects, sources, sync,
+    governance,
+    host::Progress,
+    indexer, packages, projects, sources, sync,
     sync_queue::{Priority, SyncQueue},
 };
 use rusqlite::Connection;
@@ -8,9 +10,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
-use tauri::ipc::{Channel, JavaScriptChannelId};
 use uuid::Uuid;
 
 pub(crate) fn context(db: &Connection, input: &Value) -> Result<Value> {
@@ -63,6 +63,9 @@ pub(crate) fn canonical_path(base: &Path, path: &Path) -> Result<PathBuf> {
         .strip_prefix(base)
         .map_err(|_| "Item path is outside its source")?;
     if !relative.as_os_str().is_empty() {
+        #[cfg(windows)]
+        packages::portable_relative(relative)?;
+        #[cfg(not(windows))]
         packages::safe_relative(&relative.to_string_lossy())?;
     }
     if fs::symlink_metadata(base)
@@ -111,6 +114,10 @@ fn checked_paths(resource: &Value, source: &Value, binding: &Value) -> Result<Ve
                     crate::native::codex_home()?
                 } else if resource["source"] == "pi" {
                     crate::pi_sessions::directory()?
+                } else if resource["source"] == "opencode" {
+                    crate::opencode_sessions::directory()?
+                } else if resource["source"] == "antigravity" {
+                    crate::antigravity_sessions::directory()?
                 } else {
                     crate::native::claude_home()?
                 }
@@ -250,8 +257,9 @@ fn require_delete(db: &Connection, project: &Value, resource: &Value) -> Result<
 fn deletion_state(db: &Connection, project: &Value, resource: &Value) -> Result<Value> {
     require_delete(db, project, resource)?;
     let reading = reading_resource(db, project, &json!({"resourceId":resource["resourceId"]}))?;
-    let pi_snapshot = resource["kind"] == "session" && resource["source"] == "pi";
-    if !pi_snapshot && (reading["local"] == true || reading["localChanges"] == true) {
+    let agent_snapshot = resource["kind"] == "session"
+        && crate::agent_sessions::snapshot_source(&resource["source"]);
+    if !agent_snapshot && (reading["local"] == true || reading["localChanges"] == true) {
         return Err(
             "This item has local changes. Review them before deleting the shared version.".into(),
         );
@@ -259,7 +267,7 @@ fn deletion_state(db: &Connection, project: &Value, resource: &Value) -> Result<
     let source = source(project, resource)?;
     let id = resource["resourceId"].as_str().ok_or("Missing item")?;
     let mut binding = indexer::binding(db, id)?;
-    if resource["kind"] == "session" && !pi_snapshot && reading["nativeId"].is_string() {
+    if resource["kind"] == "session" && !agent_snapshot && reading["nativeId"].is_string() {
         if let Some(native) = crate::local_resources::native_binding(db, &reading)? {
             binding = native;
         }
@@ -272,7 +280,7 @@ fn deletion_state(db: &Connection, project: &Value, resource: &Value) -> Result<
     {
         return Err("Review this item's pending changes or conflicts before deleting it.".into());
     }
-    let paths = if pi_snapshot {
+    let paths = if agent_snapshot {
         Vec::new()
     } else {
         checked_paths(resource, &source, &binding)?
@@ -290,7 +298,7 @@ fn deletion_state(db: &Connection, project: &Value, resource: &Value) -> Result<
             return Err("Refresh this memory's shared installation before deleting it. Personal memory is kept.".into());
         }
     }
-    if resource["kind"] == "session" && !pi_snapshot {
+    if resource["kind"] == "session" && !agent_snapshot {
         if let Some(native_id) = binding["nativeId"].as_str() {
             if crate::native::active(
                 db,
@@ -313,7 +321,10 @@ fn deletion_state(db: &Connection, project: &Value, resource: &Value) -> Result<
             resource["kind"].as_str().ok_or("Missing category")?,
             root,
         )?;
-        let base = indexer::manifest_hash(&binding["base"]["files"]);
+        let base = indexer::local_manifest_hash(
+            resource["kind"].as_str().unwrap_or_default(),
+            &binding["base"]["files"],
+        );
         if guards.iter().enumerate().any(|(i, hash)| {
             hash != &base
                 && Some(hash.as_str())
@@ -341,6 +352,8 @@ pub(crate) fn preview_delete(db: &Connection, project: &Value, input: &Value) ->
         Some("skill") => "Removes this skill from shared project context and installed project skill folders on Macs that sync skills. The original global skill is kept. Local edits need review before removal.",
         Some("plan") => "Removes this plan from shared project context and materialized plan files on Macs that sync plans. An extracted plan's original session remains intact.",
         Some("session") if resource["source"] == "pi" => "Removes this snapshot from shared history. The original Pi session stays on its Mac.",
+        Some("session") if resource["source"] == "opencode" => "Removes this snapshot from shared history. The original OpenCode session stays on its Mac.",
+        Some("session") if resource["source"] == "antigravity" => "Removes this snapshot from shared history. The original Antigravity conversation stays on its Mac.",
         Some("session") => "Removes this session from shared history. Synced native copies may be archived in Codex or removed from Claude history. Active or locally changed sessions are preserved until reviewed.",
         _ => unreachable!(),
     };
@@ -446,9 +459,9 @@ pub(crate) fn complete_delete(
     Ok(result)
 }
 
-fn report_progress(progress: Option<&Channel<Value>>, value: Value) {
+fn report_progress(progress: Option<&dyn Progress>, value: Value) {
     if let Some(progress) = progress {
-        let _ = progress.send(value);
+        progress.report(value);
     }
 }
 
@@ -509,7 +522,7 @@ async fn artifact_link(action: &str, input: &Value) -> Result<Value> {
     Ok(result)
 }
 
-async fn run(action: &str, input: &Value, progress: Option<&Channel<Value>>) -> Result<Value> {
+async fn run(action: &str, input: &Value, progress: Option<&dyn Progress>) -> Result<Value> {
     if matches!(action, "preview-private-cloud" | "save-private-cloud") {
         return crate::private_cloud::run(action, input).await;
     }
@@ -562,14 +575,7 @@ async fn run(action: &str, input: &Value, progress: Option<&Channel<Value>>) -> 
         "paths" | "reveal" => {
             let paths = paths(&db, &project, input)?;
             if action == "reveal" {
-                let status = Command::new("/usr/bin/open")
-                    .arg("-R")
-                    .args(&paths)
-                    .status()
-                    .map_err(|_| "Couldn't show the item in Finder")?;
-                if !status.success() {
-                    return Err("Couldn't show the item in Finder".into());
-                }
+                crate::native::reveal_paths(&paths)?;
             }
             Ok(json!({"paths":paths}))
         }
@@ -658,20 +664,10 @@ async fn run(action: &str, input: &Value, progress: Option<&Channel<Value>>) -> 
     }
 }
 
-#[tauri::command]
-pub async fn resource_command(
-    action: String,
-    input: Value,
-    on_progress: Option<JavaScriptChannelId>,
-    webview: tauri::Webview,
-) -> Result<Value> {
-    run_command(action, input, on_progress.map(|id| id.channel_on(webview))).await
-}
-
 pub(crate) async fn run_command(
     action: String,
     input: Value,
-    on_progress: Option<Channel<Value>>,
+    on_progress: Option<Box<dyn Progress>>,
 ) -> Result<Value> {
     let label = match action.as_str() {
         "preview-share" => Some("Preparing snapshot review"),
@@ -683,11 +679,35 @@ pub(crate) async fn run_command(
         _ => None,
     };
     if let Some(label) = label {
-        report_progress(on_progress.as_ref(), json!({"label":label}));
+        report_progress(on_progress.as_deref(), json!({"label":label}));
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        tauri::async_runtime::block_on(run(&action, &input, on_progress.as_ref()))
+    tokio::task::spawn_blocking(move || {
+        tokio::runtime::Handle::current().block_on(run(&action, &input, on_progress.as_deref()))
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_plan_and_resource_paths_use_native_separators() {
+        let directory = tempfile::tempdir().unwrap();
+        let base = directory.path();
+        let nested = base.join("Project Notes");
+        fs::create_dir(&nested).unwrap();
+        let path = nested.join("Résumé.md");
+        fs::write(&path, "# Plan\n").unwrap();
+
+        assert!(crate::plans::check_path(base, &path).is_ok());
+        assert_eq!(
+            canonical_path(base, &path).unwrap(),
+            path.canonicalize().unwrap()
+        );
+        let traversal = nested.join("..").join("Project Notes").join("Résumé.md");
+        assert!(crate::plans::check_path(base, &traversal).is_err());
+        assert!(canonical_path(base, &traversal).is_err());
+    }
 }

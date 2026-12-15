@@ -14,4 +14,6 @@ export interface CatalogEntry {
   outputSchema?: unknown;
 }
 
+export const desktopHandoffTools: ReadonlySet<string>;
+
 export function catalogEntry(tool: ProtocolTool): CatalogEntry;

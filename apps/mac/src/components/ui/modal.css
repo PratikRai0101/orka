@@ -34,14 +34,12 @@
 }
 
 .modal.ui-modal .ui-modal-header > h2 {
-  overflow: hidden;
+  @apply truncate;
   margin: 0;
   color: var(--text-primary);
   font-size: var(--body-md-font-size);
   font-weight: var(--font-weight-medium);
   line-height: var(--body-md-line-height);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .ui-modal-body {
