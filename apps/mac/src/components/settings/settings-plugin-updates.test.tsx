@@ -542,20 +542,39 @@ describe("usage events", () => {
     expect(events()).toEqual([`plugin_install_finished:pi:remove:${outcome}`]);
   });
 
-  // An install, and an update that moves the assistant between connectors or
-  // waits for Orka to leave the disk image, as for the other assistants.
+  // An install, an update that moves the assistant between connectors or
+  // waits for Orka to leave the disk image, and a removal, as for the other
+  // assistants.
   test.each([
     ["pi", "Pi", "install", "installed", "done", "0.5.1"],
     ["pi", "Pi", "update", "updated", "done", "0.5.2"],
     ["pi", "Pi", "update", "app_location_required", "blocked", "0.5.3"],
+    ["antigravity", "Antigravity", "install", "installed", "done", "0.5.4"],
+    ["antigravity", "Antigravity", "update", "updated", "done", "0.5.5"],
+    [
+      "antigravity",
+      "Antigravity",
+      "update",
+      "app_location_required",
+      "blocked",
+      "0.5.6",
+    ],
+    ["antigravity", "Antigravity", "remove", "not_installed", "done", "0.5.7"],
   ] as const)(
     "records %s's %s that ends %s",
     async (host, name, action, status, outcome, version) => {
       const before = report(version, {
         host,
-        status: action === "install" ? "not_installed" : "update_available",
+        status: (
+          {
+            install: "not_installed",
+            update: "update_available",
+            remove: "up_to_date",
+          } as const
+        )[action],
         installedVersion: action === "install" ? null : "0.4.0",
         transport: "local",
+        removable: action === "remove",
       });
       const after = {
         host,
@@ -571,6 +590,8 @@ describe("usage events", () => {
         if (command === "install_orka_plugin") return after;
         if (command === "update_orka_plugins")
           return { ...before, hosts: [after] };
+        if (command === "remove_orka_plugin")
+          return { host, status, installedVersion: null };
       });
       render(
         <DesktopUsageProvider state={alice}>
@@ -580,10 +601,11 @@ describe("usage events", () => {
       await settle();
       fireEvent.click(
         screen.getByRole("button", {
-          name:
-            action === "install"
-              ? `Install Thencee plugin for ${name}`
-              : "Update plugin",
+          name: {
+            install: `Install Thencee plugin for ${name}`,
+            update: "Update plugin",
+            remove: `Remove Thencee plugin from ${name}`,
+          }[action],
         }),
       );
       await settle();

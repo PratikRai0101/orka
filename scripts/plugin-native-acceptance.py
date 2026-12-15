@@ -21,11 +21,13 @@ parser.add_argument(
 )
 parser.add_argument(
     "--agy", type=pathlib.Path,
-    help="Also check that an installed Antigravity CLI registers the bridge in an isolated home.",
+    help="Also check an installed Antigravity CLI against the synthetic service.",
 )
 options = parser.parse_args()
 if options.pi and options.service_fixture:
     parser.error("--pi requires the synthetic service; omit --service-fixture.")
+if options.agy and options.service_fixture:
+    parser.error("--agy requires the synthetic service; omit --service-fixture.")
 BINARY = pathlib.Path(
     os.environ.get("ORKA_CONNECTOR_NATIVE_BINARY", options.binary)
 ).resolve()
@@ -889,16 +891,76 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             hosted_assistants = None
             print("Orka moved OpenCode between Hosted MCP and the native bridge with its CLI")
         if options.agy:
-            result = subprocess.run(
-                [str(options.agy.absolute()), "mcp", "add", "orka", *bridge],
-                cwd=project, text=True, capture_output=True, timeout=60,
-                env=cli_env,
-            )
-            assert result.returncode == 0, (result.stdout, result.stderr)
-            registered = json.loads((home / ".gemini/config/mcp_config.json").read_text())
+            def agy(*args):
+                result = subprocess.run(
+                    [str(options.agy.absolute()), *args],
+                    cwd=project, text=True, capture_output=True, timeout=60, env=cli_env,
+                )
+                assert result.returncode == 0, (args, result.stdout, result.stderr)
+                return result.stdout
+
+            agy("mcp", "add", "orka", *bridge)
+            global_config = home / ".gemini/config/mcp_config.json"
+            registered = json.loads(global_config.read_text())
             entry = registered["mcpServers"]["orka"]
             assert [entry["command"], *entry["args"]] == bridge, registered
             print("Antigravity registered the native bridge")
+
+            # Orka's own install, update and removal, as Settings runs them,
+            # with this CLI, which Orka finds first in the test home.
+            launcher = home / ".local/bin/agy"
+            launcher.parent.mkdir(parents=True, exist_ok=True)
+            launcher.write_text(f"#!/bin/sh\nexec {shlex.quote(str(options.agy.absolute()))} \"$@\"\n")
+            launcher.chmod(0o755)
+
+            def antigravity_setup(operation):
+                return native({"action": "antigravity-plugin", "operation": operation})["value"]
+
+            def plugin_servers():
+                return json.loads((plugin / "mcp_config.json").read_text())["mcpServers"]
+
+            plugin = home / ".gemini/config/plugins/orka"
+            sidecar = plugin / "orka-hook.json"
+            hosted = origin + "/mcp/hosted"
+            # The service offers Hosted MCP for Antigravity: Install gives the
+            # plugin the remote server, and `agy mcp remove` takes away the
+            # global bridge above, which runs this Orka.
+            hosted_assistants = ["antigravity"]
+            status = antigravity_setup("install")
+            assert (status["status"], status.get("transport")) == ("installed", "hosted"), status
+            assert plugin_servers() == {"orka": {"serverUrl": hosted}}, plugin_servers()
+            assert json.loads(global_config.read_text())["mcpServers"] == {}
+            assert json.loads(sidecar.read_text())["url"] == hosted
+            assert antigravity_setup("status")["status"] == "up_to_date"
+            # So Antigravity loads one Orka server, the plugin's.
+            [listed] = json.loads(agy("plugin", "list", "--json"))
+            assert (listed["name"], listed["enabled"], listed["mcpServers"]) == ("orka", True, ["orka"]), listed
+            # Another server at the same URL, then the service stops offering
+            # it: the plugin runs this Orka again.
+            agy("mcp", "add", "thencee", hosted)
+            hosted_assistants = ["codex"]
+            status = antigravity_setup("update")
+            moved = (status["status"], status.get("transport"), status.get("transportChanged"))
+            assert moved == ("updated", "local", True), status
+            local = plugin_servers()["orka"]
+            assert [local["command"], *local["args"]] == bridge, local
+            assert "url" not in json.loads(sidecar.read_text())
+            # It offers it again, but `thencee` already reaches it.
+            hosted_assistants = ["antigravity"]
+            status = antigravity_setup("update")
+            assert status["status"] == "error" and "“thencee”" in status["message"], status
+            assert plugin_servers() == {"orka": local}, plugin_servers()
+            # Without `thencee`, Orka moves it, and Remove takes the plugin away.
+            agy("mcp", "remove", "thencee")
+            status = antigravity_setup("update")
+            moved = (status["status"], status.get("transport"), status.get("transportChanged"))
+            assert moved == ("updated", "hosted", True), status
+            assert plugin_servers() == {"orka": {"serverUrl": hosted}}, plugin_servers()
+            status = antigravity_setup("remove")
+            assert status["status"] == "not_installed" and status["connectorRemoved"], status
+            assert not plugin.exists()
+            hosted_assistants = None
+            print("Orka moved Antigravity between Hosted MCP and the native bridge with its CLI")
 
         def ipc(value=None, raw=None):
             with socket.socket(socket.AF_UNIX) as channel:

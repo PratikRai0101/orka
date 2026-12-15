@@ -795,6 +795,7 @@ mod tests {
                 "session_forked:claude:iterm2",
                 "conflict_resolved:memory:override",
                 "plugin_install_finished:pi:remove:done",
+                "plugin_install_finished:antigravity:update:done",
                 "sync_background_failed:server:2_3",
                 "perf_sync_cycle:background:5_15s",
                 "project_home_viewed"
@@ -808,6 +809,7 @@ mod tests {
                 "session_forked:claude:iterm2",
                 "conflict_resolved:memory:override",
                 "plugin_install_finished:pi:remove:done",
+                "plugin_install_finished:antigravity:update:done",
                 "sync_background_failed:server:2_3",
                 "perf_sync_cycle:background:5_15s",
                 "project_home_viewed"
