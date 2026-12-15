@@ -127,7 +127,11 @@ for (const size of [
   { width: 1440, height: 900 },
 ])
   test.describe(`${size.width}×${size.height}`, () => {
-    test.use({ viewport: size });
+    // These tests measure where the toast ends up. A page counts
+    // performance.now() from when the fixed clock was set, so Motion can
+    // start a dialog's entry scale late, and a toast inside the dialog then
+    // measures small. With reduced motion, dialogs open at full size.
+    test.use({ viewport: size, reducedMotion: "reduce" });
 
     for (const failure of failures)
       test(`${failure.name}: a toast with a warning icon at the bottom left that covers no button, and no red text elsewhere`, async ({

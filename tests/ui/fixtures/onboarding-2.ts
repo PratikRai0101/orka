@@ -5,7 +5,11 @@ export interface SignedOutOptions {
   /** The browser refuses to open the Terms and Privacy Policy links. */
   legal?: "fail";
   /** null keeps sign-in options loading. */
-  methods?: { github?: boolean; emailCode?: boolean; password?: boolean } | null;
+  methods?: {
+    github?: boolean;
+    emailCode?: boolean;
+    password?: boolean;
+  } | null;
   selfHosted?: boolean;
   /** Each lists the problem the next call fails with; "" succeeds. */
   begin?: string;

@@ -1601,7 +1601,6 @@ function WorkspaceApp({
                         openProjectSettings(selectedProject.id, section),
                       repository: () => setRepositorySetup(selectedProject.id),
                       sessions: () => {
-
                         setTab("session");
                         setResource("");
                       },
@@ -1622,7 +1621,6 @@ function WorkspaceApp({
                         checklist={checklist}
                         overlay={toast}
                         onNavigate={(kind) => {
-
                           setTab(kind);
                           setResource("");
                         }}

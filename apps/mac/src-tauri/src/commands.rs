@@ -1,7 +1,7 @@
 use crate::{
     auth, bundles,
     db::{self, Result},
-    host::Progress,
+    host::{Background, Progress},
     indexer, native, packages, projects, sync,
     sync_queue::{Priority, SyncQueue, WORKSPACE},
     transcript::{self, SessionSnapshotSelection},
@@ -1363,14 +1363,6 @@ pub async fn retry_uploads(project_id: Option<String>) -> Result<()> {
     } else {
         SyncQueue::request_all(&db::open()?, Priority::User, "retry")
     }
-}
-/// What turning background sync on or off came to. macOS can refuse to start the
-/// agent until the person allows it under Login Items.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Background {
-    Set,
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    NeedsLoginItem,
 }
 #[tauri::command]
 pub fn background_agent(enabled: bool) -> Result<()> {

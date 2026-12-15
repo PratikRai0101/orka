@@ -638,8 +638,11 @@ export function useOnboarding(
         reviewed: true,
         sharing: current.current.sharing,
       });
+      let recorded = false;
       const connected = new Channel<boolean>((confirmed) => {
-        if (confirmed) recordConnected("source_connected");
+        if (!confirmed || recorded) return;
+        recorded = true;
+        recordConnected("source_connected");
       });
       void command<OnboardingDraft>("batch-sync", { retry: false }, connected)
         .then(async (next) => {

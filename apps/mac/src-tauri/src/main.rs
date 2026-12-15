@@ -159,6 +159,9 @@ impl host::Host for DesktopHost {
     fn record_outcome(&self, account: &str, origin: &str, name: &'static str) {
         desktop_usage::governance_event(account, origin, name);
     }
+    fn turn_on_background_sync(&self) -> db::Result<host::Background> {
+        commands::set_background(true)
+    }
 }
 
 /// The host for tests, which have no entry point to register one.

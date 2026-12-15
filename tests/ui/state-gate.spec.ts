@@ -1876,9 +1876,16 @@ for (const [name, openReference, state] of referencedStates)
         await tab.setViewportSize(viewport);
       }
 
-      await openReference(reference);
+      // Both tabs open at once. The fixed clock is the context's, and a page
+      // opened later counts performance.now() from when the clock was set.
+      // Motion starts animations from performance.now(), so a page opened
+      // after the reference's audit would start its entry animations late,
+      // and its audit would measure a dialog still growing in.
+      const [, surface] = await Promise.all([
+        openReference(reference),
+        state.open(page),
+      ]);
       const referenceAudit = await settledAudit(reference);
-      const surface = await state.open(page);
       const audit = await settledAudit(page);
       for (const [category, values] of Object.entries(audit)) {
         expect(

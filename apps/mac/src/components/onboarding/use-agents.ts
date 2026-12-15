@@ -236,7 +236,10 @@ export function useAgentActivity(
     const started = Date.now();
     setState("waiting");
     const read = () =>
-      void Promise.all([agentStatus(context, kind, projectId), localAgents()]).then(
+      void Promise.all([
+        agentStatus(context, kind, projectId),
+        localAgents(),
+      ]).then(
         ([status, local]) => {
           if (!live) return;
           const seen = status?.activity;
@@ -258,9 +261,11 @@ export function useAgentActivity(
         () => {},
       );
     const timer = setInterval(read, AGENT_POLL_MS);
-    void beginAgentSetup(context, kind, projectId).finally(() => {
-      if (live) read();
-    }).catch(() => {});
+    void beginAgentSetup(context, kind, projectId)
+      .finally(() => {
+        if (live) read();
+      })
+      .catch(() => {});
     return () => {
       live = false;
       clearInterval(timer);

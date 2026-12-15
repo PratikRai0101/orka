@@ -415,6 +415,12 @@ jobs:
         id: rust
         with:
           components: rustfmt, clippy
+      # The packaging build targets the app's minimum macOS, and C build
+      # scripts rerun whenever that target changes. With one target for every
+      # Cargo command, the native checks and packaging share one build of
+      # those crates instead of rebuilding them, and the seeded cache matches.
+      - name: Build for the app's minimum macOS version
+        run: echo "MACOSX_DEPLOYMENT_TARGET=$(jq -r .bundle.macOS.minimumSystemVersion apps/mac/src-tauri/tauri.conf.json)" >> "$GITHUB_ENV"
       # Build scripts record absolute paths under the checkout, so outputs
       # from another checkout path, such as before a repository rename, fail
       # the build. The workspace path keeps those caches apart.

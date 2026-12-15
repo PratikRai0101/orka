@@ -115,7 +115,7 @@ test("sharing toggles do not flash buttons and unsaved choices cannot start sync
     skill: { on: true, to: "team" },
     memory: { on: false, to: "team" },
   });
-  expect(saved?.sharing).toMatchObject({ env: false });
+  expect(saved?.sharing).not.toHaveProperty("env");
 });
 
 test("pending memories keep owner review available after setup without claiming publication", async ({
@@ -200,7 +200,9 @@ test("onboarding records one confirmed folder attachment after leaving onboardin
   await finish(page);
   const features = async () =>
     (await onboardingCalls(page, "record_desktop_usage")).flatMap((args) =>
-      (args.events as string[]).filter((event) => event.startsWith("feature:")),
+      (args.events as string[]).filter(
+        (event) => event === "source_connected" || event.startsWith("feature:"),
+      ),
     );
   expect(await features()).toEqual([]);
   await expect
@@ -210,7 +212,7 @@ test("onboarding records one confirmed folder attachment after leaving onboardin
     .toBeGreaterThan(0);
   await confirmConnection(page);
   await confirmConnection(page);
-  await expect.poll(features).toEqual(["feature:source_connected"]);
+  await expect.poll(features).toEqual(["source_connected"]);
 });
 
 test("profile, projects, sync, agents and the invite step reach the workspace", async ({
@@ -250,7 +252,7 @@ test("profile, projects, sync, agents and the invite step reach the workspace", 
   );
   expect(consent?.reviewed).toBe(true);
   expect(consent?.share).toMatchObject({ session: { on: false } });
-  expect(consent?.sharing).toMatchObject({ env: false });
+  expect(consent?.sharing).not.toHaveProperty("env");
   await release(page);
   await expect(syncPill(page)).toHaveText("Synced");
   await page.getByRole("button", { name: "Skip", exact: true }).click();

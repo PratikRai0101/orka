@@ -186,10 +186,16 @@ function HomeSetupBody({
   const chosen = readableSelection(home);
   const set = promptSet(home);
   const kind = promptActivity(set);
-  const promptProject = set === "c"
-    ? chosen.find((candidate) => candidate.status !== "skipped")
-    : undefined;
-  const { agents, invited } = useSignals(scope, project.id, kind, promptProject?.projectId);
+  const promptProject =
+    set === "c"
+      ? chosen.find((candidate) => candidate.status !== "skipped")
+      : undefined;
+  const { agents, invited } = useSignals(
+    scope,
+    project.id,
+    kind,
+    promptProject?.projectId,
+  );
   const github = useGitHub(state);
   const [copied, setCopied] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -227,10 +233,13 @@ function HomeSetupBody({
   const copyPrompt = () => {
     onboardingEvents.control("home", "prompt_copy", "first");
     void beginAgentSetup(scope, kind, promptProject?.projectId).catch(() => {});
-    void navigator.clipboard.writeText(promptText(promptSets[set][0], promptProject?.name)).then(
-      () => flash("prompt"),
-      () => toast.show({ kind: "other", message: "Couldn’t copy the prompt." }),
-    );
+    void navigator.clipboard
+      .writeText(promptText(promptSets[set][0], promptProject?.name))
+      .then(
+        () => flash("prompt"),
+        () =>
+          toast.show({ kind: "other", message: "Couldn’t copy the prompt." }),
+      );
   };
   const copyLink = async () => {
     onboardingEvents.control("home", "invite_copy_link");

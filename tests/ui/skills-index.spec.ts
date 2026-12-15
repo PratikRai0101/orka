@@ -5,6 +5,7 @@ import {
 } from "./fixtures/skills-index.js";
 import {
   expectPreviewOf,
+  hoverInView,
   previewCard as peek,
 } from "./fixtures/preview-card.js";
 
@@ -120,7 +121,7 @@ for (const viewport of [regular, compact]) {
       ).toBe(true);
     expect(layout.tableRight).toBeLessThanOrEqual(viewport.width);
     expect(layout.toolbarRight).toBeLessThanOrEqual(viewport.width);
-    await long.hover();
+    await hoverInView(long);
     const card = await expectPreviewOf(page, long);
     await expect(card).toContainText("Act on an issue-investigate report");
     const cardBox = (await card.boundingBox())!;
@@ -138,7 +139,7 @@ test("a skill with an empty or unreadable description says so in the peek", asyn
   for (const title of ["pr-polish", "issue-investigate"]) {
     const name = page.getByRole("button", { name: title, exact: true });
     const row = rows(page).filter({ has: name });
-    await row.hover();
+    await hoverInView(row);
     await expect(await expectPreviewOf(page, name)).toHaveText(
       "No description",
     );

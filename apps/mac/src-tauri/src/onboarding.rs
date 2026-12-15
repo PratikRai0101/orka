@@ -1,11 +1,9 @@
-#[cfg(feature = "desktop")]
-use crate::commands;
 pub(crate) mod discovery;
 mod install;
 mod invites;
 use crate::{
     db::{self, Result},
-    host::Completion,
+    host::{Background, Completion},
     projects, sync,
 };
 use fs2::FileExt;
@@ -159,11 +157,10 @@ async fn pending_invites() -> Result<Value> {
         .unwrap_or_default();
     Ok(json!({"supported":true,"invites":invites}))
 }
-#[cfg(feature = "desktop")]
-fn background_result(outcome: commands::Background) -> Value {
+fn background_result(outcome: Background) -> Value {
     match outcome {
-        commands::Background::Set => json!({"on":true}),
-        commands::Background::NeedsLoginItem => json!({"on":false,"problem":"login-item"}),
+        Background::Set => json!({"on":true}),
+        Background::NeedsLoginItem => json!({"on":false,"problem":"login-item"}),
     }
 }
 fn checkpoint(mut input: Value) -> Result<Value> {
@@ -1535,8 +1532,9 @@ pub(crate) async fn run_onboarding_command(
                 runtime.block_on(crate::account_profile::load())
             }
             "open-settings" => install::open_settings(input["kind"].as_str().unwrap_or("privacy")),
-            #[cfg(feature = "desktop")]
-            "background" => commands::set_background(true).map(background_result),
+            "background" => crate::host::get()
+                .turn_on_background_sync()
+                .map(background_result),
             "app-location" => install::location(),
             "complete" => {
                 let _state_lock = state_lock()?;
@@ -1664,15 +1662,11 @@ mod tests {
         assert_eq!(calls, 1);
     }
 
-    #[cfg(feature = "desktop")]
     #[test]
     fn turning_on_background_sync_names_the_login_items_refusal() {
+        assert_eq!(background_result(Background::Set), json!({"on":true}));
         assert_eq!(
-            background_result(commands::Background::Set),
-            json!({"on":true})
-        );
-        assert_eq!(
-            background_result(commands::Background::NeedsLoginItem),
+            background_result(Background::NeedsLoginItem),
             json!({"on":false,"problem":"login-item"})
         );
     }

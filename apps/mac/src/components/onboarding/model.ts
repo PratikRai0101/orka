@@ -223,9 +223,12 @@ export function sharingPaths(draft: OnboardingDraft, path: string): string[] {
   };
   const project = destination(path);
   if (!project) return [path];
-  return [path, ...draft.selected.filter((folder) =>
-    folder !== path && destination(folder) === project
-  )];
+  return [
+    path,
+    ...draft.selected.filter(
+      (folder) => folder !== path && destination(folder) === project,
+    ),
+  ];
 }
 
 export function shareFor(draft: OnboardingDraft, path?: string): ShareChoice {
@@ -292,7 +295,9 @@ export function promptSet(draft: OnboardingDraft): PromptSet {
 }
 export type AgentActivity = { call: boolean; read: boolean; write: boolean };
 export function promptText(text: string, projectName?: string) {
-  return projectName ? `${text} Save it in the "${projectName}" project.` : text;
+  return projectName
+    ? `${text} Save it in the "${projectName}" project.`
+    : text;
 }
 
 export function promptActivity(set: PromptSet): keyof AgentActivity {

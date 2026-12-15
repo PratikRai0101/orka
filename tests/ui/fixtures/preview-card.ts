@@ -10,6 +10,23 @@ export const tab = (page: Page, browserName: string) =>
 /** The scrolling list body that every list row's preview card stays inside. */
 export const listBody = (page: Page) => page.locator(".resource-index-body");
 
+/**
+ * Hovers `control` once it is in view. Scrolling closes previews and cancels one about to open,
+ * and the browser sends the scroll event in the frame after the scroll. A plain hover that has to
+ * scroll its target moves the pointer first, so that late event cancels the hover's own preview.
+ */
+export async function hoverInView(control: Locator) {
+  await control.evaluate(async (element) => {
+    const top = element.getBoundingClientRect().top;
+    const scrolled = new Promise((done) =>
+      addEventListener("scroll", done, { capture: true, once: true }),
+    );
+    element.scrollIntoView({ block: "center", behavior: "instant" });
+    if (element.getBoundingClientRect().top !== top) await scrolled;
+  });
+  await control.hover();
+}
+
 /** Waits for the element's own running motion, entry or exit, so its box and presence are final. */
 export const settled = (element: Locator) =>
   element.evaluate((node) =>

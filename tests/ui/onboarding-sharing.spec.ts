@@ -174,7 +174,9 @@ const returning = {
   },
 };
 
-test("folders sharing one project use one effective sharing choice", async ({ page }) => {
+test("folders sharing one project use one effective sharing choice", async ({
+  page,
+}) => {
   await open(page, {
     draft: {
       selected: [web.path, api.path],

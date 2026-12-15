@@ -79,6 +79,19 @@ pub(crate) trait Host: Sync {
     /// until the action ends, so that a process that runs one action for an
     /// agent can send it before exiting.
     fn record_outcome(&self, account: &str, origin: &str, name: &'static str);
+    /// Turns on background sync. Only the app runs a background agent.
+    fn turn_on_background_sync(&self) -> Result<Background> {
+        Err("Only the app can turn on background sync.".into())
+    }
+}
+
+/// What turning background sync on or off came to. macOS can refuse to start the
+/// agent until the person allows it under Login Items.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Background {
+    Set,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    NeedsLoginItem,
 }
 
 static HOST: OnceLock<&'static dyn Host> = OnceLock::new();
