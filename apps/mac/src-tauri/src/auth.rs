@@ -230,10 +230,6 @@ fn refresh_rejection(status: u16, response: &Value, message: &str) -> String {
     format!("Session refresh failed: {message}")
 }
 
-pub(crate) fn is_managed_origin(origin: &str) -> bool {
-    matches!(origin, "https://api.thencee.com" | "https://api.tryorka.ai")
-}
-
 pub async fn sign_in(email: String, password: String) -> Result<Value> {
     let _lock = crate::projects::lock()?;
     *UNSAVED.lock().map_err(|_| "Sign-in recovery unavailable")? = None;

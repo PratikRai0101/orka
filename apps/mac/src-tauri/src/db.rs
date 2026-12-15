@@ -701,3 +701,7 @@ pub fn validate_url(raw: &str) -> Result<reqwest::Url> {
     }
     Ok(u)
 }
+
+pub(crate) fn is_managed_origin(origin: &str) -> bool {
+    matches!(origin, "https://api.thencee.com" | "https://api.tryorka.ai")
+}

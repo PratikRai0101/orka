@@ -1213,9 +1213,7 @@ fn validate_invite_service(expected: &Value, current: &Value) -> Result<()> {
     let current = db::validate_url(current.as_str().ok_or("Configure the service")?)?;
     let expected = expected.as_str().trim_end_matches('/');
     let current = current.as_str().trim_end_matches('/');
-    if expected != current
-        && !(crate::auth::is_managed_origin(expected) && crate::auth::is_managed_origin(current))
-    {
+    if expected != current && !(db::is_managed_origin(expected) && db::is_managed_origin(current)) {
         return Err(
             "Switch to the invite's service and sign in before joining this project".into(),
         );

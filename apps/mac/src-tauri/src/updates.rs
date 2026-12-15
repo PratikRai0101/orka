@@ -12,7 +12,7 @@ async fn rollout_token(owner: Option<String>) -> Option<String> {
     let owner = owner?;
     let config = crate::db::get(&crate::db::open().ok()?, "config").ok()?;
     let origin = config["apiUrl"].as_str()?;
-    if !crate::auth::is_managed_origin(origin) || config["mode"] == "self-hosted" {
+    if !crate::db::is_managed_origin(origin) || config["mode"] == "self-hosted" {
         return None;
     }
     crate::host::get()

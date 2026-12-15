@@ -27,10 +27,13 @@ await test("project invites accept browser, desktop and legacy token formats", (
       { token, serviceUrl },
     );
   }
-  assert.deepEqual(parseProjectInvite(`https://app.thencee.com/join/${token}`), {
-    token,
-    serviceUrl: "https://api.thencee.com",
-  });
+  assert.deepEqual(
+    parseProjectInvite(`https://app.thencee.com/join/${token}`),
+    {
+      token,
+      serviceUrl: "https://api.thencee.com",
+    },
+  );
   assert.deepEqual(
     parseProjectInvite(`https://TEAM.example:443/join/${token}`),
     { token, serviceUrl: "https://team.example" },
