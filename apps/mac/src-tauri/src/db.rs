@@ -287,6 +287,61 @@ pub fn profile_path(id: &str, origin: &str) -> Result<PathBuf> {
         .join(digest(origin.as_bytes()))
         .join(id))
 }
+/// Hook commands name the profile but do not identify its account or service.
+pub(crate) fn has_other_connected_cache(db: &Connection) -> Result<bool> {
+    let root = root()?.canonicalize().map_err(|error| error.to_string())?;
+    let current = fs::canonicalize(db.path().ok_or("Missing active cache path")?)
+        .map_err(|error| error.to_string())?;
+    let services = root.join("services");
+    let account_dir = |name: &str| name == "guest" || Uuid::parse_str(name).is_ok();
+    let entries = walkdir::WalkDir::new(&root)
+        .max_depth(4)
+        .into_iter()
+        .filter_entry(|entry| {
+            let name = entry.file_name().to_str().unwrap_or_default();
+            match entry.depth() {
+                0 => true,
+                1 => name == "services" || account_dir(name),
+                2 if entry.path().parent() == Some(services.as_path()) => {
+                    name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+                }
+                3 if entry.path().starts_with(&services) => account_dir(name),
+                2 | 4 => name == "sync.sqlite",
+                _ => false,
+            }
+        });
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if entry.path_is_symlink() {
+            return Ok(true);
+        }
+        if entry.file_name() != "sync.sqlite" || entry.path() == current {
+            continue;
+        }
+        let other =
+            Connection::open_with_flags(entry.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|error| error.to_string())?;
+        // A connection in another cache makes ownership uncertain. Disconnected
+        // projects and the empty guest cache created before sign-in have no hooks to keep.
+        let has_connections = other
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM projects
+                    WHERE json_type(value, '$.path') = 'text'
+                       OR EXISTS(SELECT 1 FROM json_each(projects.value, '$.sources') AS source
+                                 WHERE json_type(source.value, '$.path') = 'text')
+                )",
+                [],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if has_connections {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn open_at(root: &Path) -> Result<Connection> {
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     crate::compat::set_permissions_owner_rwx(root)?;
