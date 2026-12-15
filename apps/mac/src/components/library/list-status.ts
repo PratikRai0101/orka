@@ -3,6 +3,7 @@ import {
   ClockIcon,
   CloudAlertIcon,
   EyeIcon,
+  FileTextIcon,
   FileWarningIcon,
   PencilIcon,
   TriangleAlertIcon,
@@ -65,9 +66,9 @@ const rules: {
   {
     status: {
       key: "oversized-session",
-      label: "Over 128 MB",
-      tone: "amber",
-      icon: FileWarningIcon,
+      label: "Local transcript",
+      tone: "neutral",
+      icon: FileTextIcon,
     },
     holds: ({ resource }) =>
       resource.kind === "session" && Boolean(resource.oversizedLocalSession),

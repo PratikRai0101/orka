@@ -390,6 +390,21 @@ export function ResourceIndex({
     target?.focus();
     onFocusHandled?.();
   }, [focusResource, onFocusHandled]);
+  const discoveryDetails = (
+    <details className="resource-load-details">
+      <summary>
+        <ChevronRightIcon
+          className="resource-load-details-chevron"
+          size={14}
+          aria-hidden="true"
+        />
+        Details
+      </summary>
+      {discoveryErrors.map((error) => (
+        <p key={error}>{error}</p>
+      ))}
+    </details>
+  );
   return (
     <section
       className={`resource-index${floatingAction && !toolbarAction ? (inlineAction ? " resource-index--inline-action" : " resource-index--floating-action") : ""}`}
@@ -422,19 +437,18 @@ export function ResourceIndex({
                   ? `Checking local ${noun}…`
                   : refreshFailed
                     ? `Couldn’t refresh local ${noun}`
-                    : `Some local ${noun} couldn’t be checked`}
+                    : `Some local ${noun} couldn’t be read`}
               </p>
-              <p className="resource-discovery-message">
-                Previously discovered items are still available.
-              </p>
-              {!refreshing &&
-                discoveryErrors.map((error, index) => (
-                  <p className="resource-discovery-message" key={index}>
+              {refreshFailed &&
+                !refreshing &&
+                discoveryErrors.map((error) => (
+                  <p className="resource-discovery-message" key={error}>
                     {error}
                   </p>
                 ))}
             </div>
-            {onRefreshLocal && (
+            {!refreshFailed && discoveryDetails}
+            {refreshFailed && onRefreshLocal && (
               <Button
                 size="sm"
                 variant="tertiary"
@@ -444,11 +458,7 @@ export function ResourceIndex({
                 <span className={refreshing ? "sync-activity-icon" : ""}>
                   <Icon icon={RefreshCwIcon} size="sm" />
                 </span>
-                {refreshing
-                  ? "Checking…"
-                  : refreshFailed
-                    ? "Try again"
-                    : "Check again"}
+                {refreshing ? "Checking…" : "Try again"}
               </Button>
             )}
           </div>
@@ -481,21 +491,7 @@ export function ResourceIndex({
             title={`Couldn’t load ${noun}`}
             description={`Orka couldn’t check this Mac for ${noun}.`}
             announce
-            details={
-              <details className="resource-load-details">
-                <summary>
-                  <ChevronRightIcon
-                    className="resource-load-details-chevron"
-                    size={14}
-                    aria-hidden="true"
-                  />
-                  Details
-                </summary>
-                {discoveryErrors.map((error, index) => (
-                  <p key={index}>{error}</p>
-                ))}
-              </details>
-            }
+            details={discoveryDetails}
             actions={
               onRefreshLocal && (
                 <Button

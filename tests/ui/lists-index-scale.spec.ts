@@ -382,7 +382,7 @@ test("scrolled rows stay hidden above the toolbar after a discovery warning", as
 }) => {
   await open(page, "Sessions", { sessions: 200, discovery: "failed" });
   await expect(
-    page.getByText("Some local sessions couldn’t be checked"),
+    page.getByText("Some local sessions couldn’t be read"),
   ).toBeVisible();
   await expectHeadingsUnderToolbar(page);
 });

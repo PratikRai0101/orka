@@ -72,9 +72,6 @@
     }
   },
   "apps/mac/src/components/library/resource-index.tsx": {
-    "react/no-array-index-key": {
-      "count": 2
-    },
     "react/no-unstable-nested-components": {
       "count": 2
     }

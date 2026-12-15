@@ -83,6 +83,48 @@ impl OriginalTranscript {
         crate::db::digest(identity.to_string().as_bytes())
     }
 
+    pub(super) fn handoff_turns(mut self) -> Result<Vec<crate::handoffs::Turn>> {
+        use crate::{handoffs, session_presentation};
+
+        self.validate()?;
+        while !self.eof {
+            self.scan(&|| Ok(()))?;
+        }
+        if self
+            .messages
+            .iter()
+            .any(|(_, location)| location.source_length == 0)
+        {
+            return Err("A record is too large to check for conversation text. Open the original session in its assistant.".into());
+        }
+        let mut turns = Vec::new();
+        let mut bytes = 0;
+        for index in 0..self.messages.len() {
+            let (_, location) = self.messages[index];
+            let record = self.read_record_at(location.source_offset, location.source_length)?;
+            let Some((role, text)) = session_translation::message(&record)
+                .and_then(|(message, _)| session_presentation::readable(message))
+            else {
+                continue;
+            };
+            let turn = handoffs::Turn {
+                role,
+                text,
+                tools: Vec::new(),
+            };
+            bytes += serde_json::to_vec(&turn)
+                .map_err(|error| error.to_string())?
+                .len()
+                + 1;
+            if bytes > handoffs::PAYLOAD_LIMIT {
+                return Err("This conversation is too large for a browser handoff.".into());
+            }
+            turns.push(turn);
+        }
+        self.validate()?;
+        Ok(turns)
+    }
+
     fn validate(&self) -> Result<()> {
         let observed = self
             .input
