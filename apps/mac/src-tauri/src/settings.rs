@@ -5,6 +5,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) const SESSION_FILES_NOTICE: &str = "automaticSessionFilesNotice";
 /// The most changes the service reverts in one request.
@@ -17,7 +18,15 @@ pub(crate) const DEVICE_OPT_OUT: &str = "preAuthAnalyticsOptOut";
 const PREFERENCES: &str = "/v2/account/preferences";
 
 /// Keeps the account's analytics choice and a device copy for signed-out events.
+/// Counts choices made in Settings, so a pull that started before one never overwrites it.
+static CHOICES: AtomicU64 = AtomicU64::new(0);
+
 pub(crate) fn remember_opt_out(db: &rusqlite::Connection, opted_out: bool) -> db::Result<()> {
+    CHOICES.fetch_add(1, Ordering::SeqCst);
+    mirror_opt_out(db, opted_out)
+}
+
+fn mirror_opt_out(db: &rusqlite::Connection, opted_out: bool) -> db::Result<()> {
     db::set(db, OPT_OUT, &json!(opted_out))?;
     db::set(db, DEVICE_OPT_OUT, &json!(opted_out))
 }
@@ -42,6 +51,33 @@ pub(crate) async fn preference(
         .as_bool()
         .ok_or("Orka could not read the analytics setting.")?;
     Ok(json!({ OPT_OUT: opted_out }))
+}
+
+/// Mirrors the signed-in account's choice. An API without account preferences, or one that cannot be
+/// reached, leaves the mirror as it was.
+pub(crate) async fn pull_opt_out() {
+    let choices = CHOICES.load(Ordering::SeqCst);
+    let Ok(db) = db::open() else {
+        return;
+    };
+    let (Ok(Value::String(account)), Ok(config)) = (db::get(&db, "user"), db::get(&db, "config"))
+    else {
+        return;
+    };
+    let Some(origin) = config["apiUrl"].as_str().map(str::to_owned) else {
+        return;
+    };
+    drop(db);
+    let Ok(value) = preference("analytics-preference", &account, &origin, None).await else {
+        return;
+    };
+    if CHOICES.load(Ordering::SeqCst) == choices
+        && db::matches_cloud_account(&account, &origin).unwrap_or(false)
+    {
+        if let Ok(db) = db::open() {
+            let _ = mirror_opt_out(&db, value[OPT_OUT] == true);
+        }
+    }
 }
 
 pub(crate) fn automatic_session_files(db: &rusqlite::Connection, supported: bool) -> Result<bool> {

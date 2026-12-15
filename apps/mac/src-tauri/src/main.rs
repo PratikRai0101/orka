@@ -512,6 +512,7 @@ fn desktop(mut args: Vec<String>) {
             }
             #[cfg(unix)]
             _app.manage(plugin_broker::start().map_err(std::io::Error::other)?);
+            tauri::async_runtime::spawn(settings::pull_opt_out());
             onboarding::resume_sync();
             sync::start_foreground();
             profiles::watch_focus_requests(_app.handle().clone());

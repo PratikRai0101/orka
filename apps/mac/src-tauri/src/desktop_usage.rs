@@ -982,6 +982,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn desktop_usage_pull_never_overwrites_a_newer_settings_choice() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let account = uuid::Uuid::new_v4().to_string();
+        db::profile(&account).unwrap();
+        db::set(
+            &db::open().unwrap(),
+            "config",
+            &json!({"apiUrl": origin, "mode": "cloud"}),
+        )
+        .unwrap();
+        crate::test_support::install_memory_keychain();
+        crate::auth::test_session(
+            &json!({"user":{"id":account},"access_token":"fixture-token",
+            "refresh_token":"fixture-refresh","expires_at":i64::MAX}),
+        )
+        .unwrap();
+        let answer = |release: tokio::sync::oneshot::Receiver<()>| {
+            let listener = &listener;
+            async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = vec![0; 4096];
+                let read = stream.read(&mut request).await.unwrap();
+                assert!(String::from_utf8_lossy(&request[..read])
+                    .starts_with("GET /v2/account/preferences "));
+                release.await.unwrap();
+                let body = r#"{"analyticsOptOut":true}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        };
+
+        let (release, held) = tokio::sync::oneshot::channel();
+        let pull = tokio::spawn(crate::settings::pull_opt_out());
+        let server = answer(held);
+        let choose = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            crate::settings::remember_opt_out(&db::open().unwrap(), false).unwrap();
+            release.send(()).unwrap();
+        };
+        tokio::join!(server, choose);
+        pull.await.unwrap();
+        assert_eq!(
+            db::get(&db::open().unwrap(), OPT_OUT).unwrap(),
+            json!(false)
+        );
+
+        let (release, held) = tokio::sync::oneshot::channel();
+        release.send(()).unwrap();
+        tokio::join!(answer(held), crate::settings::pull_opt_out());
+        assert_eq!(db::get(&db::open().unwrap(), OPT_OUT).unwrap(), json!(true));
+        assert!(opted_out(true));
+    }
+
+    #[tokio::test]
     async fn desktop_usage_pre_auth_opt_out_stops_lifecycle_events() {
         let home = tempfile::tempdir().unwrap();
         std::env::set_var("ORKA_TEST_HOME", home.path());
