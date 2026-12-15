@@ -38,7 +38,7 @@ export function SettingsAccount({
           <p>
             {state.config?.mode === "self-hosted"
               ? "Self-hosted"
-              : "Orka Cloud"}
+              : "Thencee Cloud"}
           </p>
           {state.config?.mode === "self-hosted" && (
             <p className="settings-path">{state.config?.apiUrl}</p>
@@ -101,7 +101,7 @@ export function SettingsAccount({
                 <p>
                   Connect to{" "}
                   <strong>
-                    {account.mode === "cloud" ? "Orka Cloud" : "Self-hosted"}
+                    {account.mode === "cloud" ? "Thencee Cloud" : "Self-hosted"}
                   </strong>
                 </p>
                 <p className="settings-path">{account.url.trim()}</p>

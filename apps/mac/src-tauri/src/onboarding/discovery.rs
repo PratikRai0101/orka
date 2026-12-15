@@ -1049,8 +1049,9 @@ pub fn discover(path: Option<&str>) -> Result<Value> {
     let mut budget = Budget::new();
     let connected_folders = connected_folders(&db)?;
     if let Some(path) = path {
-        let root = fs::canonicalize(path)
-            .map_err(|_| "Orka couldn’t read this folder. Choose it again to give Orka access.")?;
+        let root = fs::canonicalize(path).map_err(|_| {
+            "Thencee couldn’t read this folder. Choose it again to give Thencee access."
+        })?;
         if !root.is_dir() {
             return Err("Choose a project folder".into());
         }
@@ -1072,7 +1073,7 @@ pub fn discover(path: Option<&str>) -> Result<Value> {
         fold_worktrees(&mut found, &home, &connected_folders);
     }
     if found.is_empty() && budget.denied {
-        return Err("Orka couldn’t read your coding history. Check Privacy & Security in System Settings, or choose a folder instead.".into());
+        return Err("Thencee couldn’t read your coding history. Check Privacy & Security in System Settings, or choose a folder instead.".into());
     }
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)

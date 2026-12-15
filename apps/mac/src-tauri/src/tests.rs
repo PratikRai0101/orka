@@ -297,11 +297,11 @@ mod doctor_tests {
             (Trust::FolderUntrusted, "it's marked untrusted in Codex"),
             (
                 Trust::HooksNotApproved,
-                "Orka's hooks haven't been approved",
+                "Thencee's hooks haven't been approved",
             ),
             (
                 Trust::HooksChanged,
-                "Orka's hooks changed since they were approved",
+                "Thencee's hooks changed since they were approved",
             ),
             (Trust::HooksDisabled, "Codex hooks are turned off"),
         ] {

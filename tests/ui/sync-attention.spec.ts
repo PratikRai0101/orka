@@ -169,7 +169,7 @@ test("a held Only me skill says why in its Up next row", async ({ page }) => {
   const held = dialog.locator(".sync-next-row").filter({ hasText: "deploy" });
   await expect(
     held.getByText(
-      "This Only me skill has scripts, so Orka doesn’t install it on this Mac.",
+      "This Only me skill has scripts, so Thencee doesn’t install it on this Mac.",
     ),
   ).toBeVisible();
   await expect(held.locator(".sync-pill")).toHaveText("Not installed");

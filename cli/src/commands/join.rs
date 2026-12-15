@@ -33,7 +33,7 @@ const DASHBOARD_ORIGINS: [&str; 3] = [
 
 /// The app's `parseProjectInvite` message, with "Pass" where the app's
 /// text field says "Paste".
-const INVALID: &str = "Pass a valid Orka invite link or token.";
+const INVALID: &str = "Pass a valid Thencee invite link or token.";
 
 const LINK_STEP: &str = "In the project's Git checkout, run `thencee link --project <id>` with the project ID shown after you join.";
 

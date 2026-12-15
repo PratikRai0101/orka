@@ -262,8 +262,8 @@ export function SettingsHandoffs({ state }: { state: Snapshot }) {
         emptyMessage={
           scoped && !scoped.supported ? (
             <p>
-              This Orka service doesn’t support browser handoffs yet. Update the
-              service to create and manage handoff links.
+              This Thencee service doesn’t support browser handoffs yet. Update
+              the service to create and manage handoff links.
             </p>
           ) : (
             <p>

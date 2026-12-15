@@ -206,7 +206,7 @@ export function MembersPage({
             !catalog && error ? (
               <p>
                 If this service does not support member permissions, update the
-                Orka service and try again.
+                Thencee service and try again.
               </p>
             ) : undefined
           }

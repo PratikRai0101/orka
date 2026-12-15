@@ -366,7 +366,7 @@ mod tests {
                 db::set_base_root(std::env::temp_dir().join("orka-base"));
                 assert_eq!(
                     db::root().unwrap_err(),
-                    "Set the profile's data folder before reading Orka data"
+                    "Set the profile's data folder before reading Thencee data"
                 );
             }
             _ => panic!("Unknown case: {case}"),

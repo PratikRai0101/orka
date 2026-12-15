@@ -6,7 +6,7 @@ import { onboardingArt } from "../ui/onboarding/shell.js";
 export type BackgroundModalState = "ask" | "turning" | "settings";
 
 const projects = [
-  ["Orka Public", "Just now"],
+  ["Thencee Public", "Just now"],
   ["acme-web", "2m ago"],
   ["acme-api", "5m ago"],
   ["design-system", "9m ago"],

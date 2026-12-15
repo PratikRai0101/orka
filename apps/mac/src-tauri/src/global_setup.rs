@@ -203,29 +203,29 @@ impl Problem {
         let parent = |path: &Path| shown(path.parent().unwrap_or(path));
         match self {
             Self::NotFolder(path) => format!(
-                "Orka won’t {into} {}, because it’s a link or a file, not a folder. Move it away, then try again.",
+                "Thencee won’t {into} {}, because it’s a link or a file, not a folder. Move it away, then try again.",
                 shown(path)
             ),
             Self::ForeignLink(link) => format!(
-                "Orka won’t {into} {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
+                "Thencee won’t {into} {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
                 shown(link)
             ),
             Self::SharedLink(link, folder) if removing => format!(
-                "Orka won’t {into} {}, because it links into {}, which another assistant also reads. Move it away, then try again.",
+                "Thencee won’t {into} {}, because it links into {}, which another assistant also reads. Move it away, then try again.",
                 shown(link),
                 shown(folder)
             ),
             Self::SharedLink(link, folder) => format!(
-                "Orka won’t {into} {}, because it links into {}, which another assistant also reads. Link it to a different folder, then try again.",
+                "Thencee won’t {into} {}, because it links into {}, which another assistant also reads. Link it to a different folder, then try again.",
                 shown(link),
                 shown(folder)
             ),
             Self::NotFile(path) => format!(
-                "{} isn’t a regular file, so Orka won’t replace it. Move it away, then try again.",
+                "{} isn’t a regular file, so Thencee won’t replace it. Move it away, then try again.",
                 shown(path)
             ),
             Self::OtherPlugin(path) => format!(
-                "{name} already has {plugin} at {} that Orka didn’t install. Move it away, then try again.",
+                "{name} already has {plugin} at {} that Thencee didn’t install. Move it away, then try again.",
                 shown(path)
             ),
             Self::CreateFolder(folder) => format!(
@@ -254,23 +254,23 @@ impl Problem {
                 parent(file)
             ),
             Self::Register => format!(
-                "{name} couldn’t add Orka’s connector. Check that {name} opens, then try again."
+                "{name} couldn’t add Thencee’s connector. Check that {name} opens, then try again."
             ),
             Self::Unregistered => {
-                format!("{name} didn’t add Orka’s connector to its configuration. Try again.")
+                format!("{name} didn’t add Thencee’s connector to its configuration. Try again.")
             }
             Self::Duplicate(server) => format!(
-                "{name} already connects to this Orka service through “{server}”, so Orka changed nothing. Remove “{server}” from {name}’s configuration, then try again."
+                "{name} already connects to this Thencee service through “{server}”, so Thencee changed nothing. Remove “{server}” from {name}’s configuration, then try again."
             ),
             Self::OtherServer => format!(
-                "{name} already has a remote “orka” server that Orka has no record of adding, so Orka changed nothing. Remove “orka” from {name}’s configuration, then try again."
+                "{name} already has a remote “orka” server that Thencee has no record of adding, so Thencee changed nothing. Remove “orka” from {name}’s configuration, then try again."
             ),
             Self::Unregister => format!(
-                "{name} couldn’t remove Orka’s connector. Check that {name} opens, then try again."
+                "{name} couldn’t remove Thencee’s connector. Check that {name} opens, then try again."
             ),
             Self::Unsupported => format!("{minimum} or later isn’t installed."),
             Self::Package => {
-                "The Orka plugin package is unavailable. Reinstall Orka and try again.".into()
+                "The Thencee plugin package is unavailable. Reinstall Thencee and try again.".into()
             }
             Self::Other(error) => error.clone(),
         }

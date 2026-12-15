@@ -19,9 +19,9 @@ export function SettingsUpdates({ updates }: { updates: DesktopUpdates }) {
       : unsupported
         ? "Updates are unavailable for this build"
         : status?.update
-          ? `Orka ${status.update.version} is available`
+          ? `Thencee ${status.update.version} is available`
           : checkedAt
-            ? "Orka is up to date"
+            ? "Thencee is up to date"
             : "Check for the latest version";
   const StatusIcon = status?.update
     ? DownloadIcon
@@ -32,7 +32,7 @@ export function SettingsUpdates({ updates }: { updates: DesktopUpdates }) {
     <>
       <SettingsHeading
         title="Updates"
-        description="Keep Orka up to date on this Mac."
+        description="Keep Thencee up to date on this Mac."
       />
       <section
         className="settings-update-card settings-group"
@@ -44,7 +44,7 @@ export function SettingsUpdates({ updates }: { updates: DesktopUpdates }) {
             <StatusIcon size={24} />
           </div>
           <div>
-            <h3>Orka</h3>
+            <h3>Thencee</h3>
             <p>
               {status?.installedVersion
                 ? `Version ${status.installedVersion}`
@@ -63,11 +63,13 @@ export function SettingsUpdates({ updates }: { updates: DesktopUpdates }) {
           ) : status?.update ? (
             <p>
               {status.updateAudience === "early"
-                ? "Early access update. Orka will restart to finish updating."
-                : "Ready when you are. Orka will restart to finish updating."}
+                ? "Early access update. Thencee will restart to finish updating."
+                : "Ready when you are. Thencee will restart to finish updating."}
             </p>
           ) : (
-            <p>Orka checks when it opens and every four hours while running.</p>
+            <p>
+              Thencee checks when it opens and every four hours while running.
+            </p>
           )}
           {checkedAt && (
             <p className="settings-update-checked">

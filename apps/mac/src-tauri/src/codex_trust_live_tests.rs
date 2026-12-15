@@ -16,8 +16,8 @@ fn codex_trust_refuses_unsupported_or_unversioned_writes_and_retries_conflicts_o
         ("old-list", "Codex version", 0),
         ("old-write", "Codex version", 1),
         ("no-version", "Codex version", 0),
-        ("conflict", "changed while Orka was saving", 2),
-        ("changed-snapshot", "changed while Orka was saving", 0),
+        ("conflict", "changed while Thencee was saving", 2),
+        ("changed-snapshot", "changed while Thencee was saving", 0),
     ] {
         let f = Fixture::new();
         native::Hooks::install(&f.root).unwrap();

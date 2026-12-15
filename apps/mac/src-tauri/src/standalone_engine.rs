@@ -389,7 +389,9 @@ fn reject_installed_desktop(home: &Path) -> db::Result<()> {
         db::default_base_root()
     };
     let installed = if cfg!(target_os = "macos") {
-        system.join("Applications/Orka.app").exists() || home.join("Applications/Orka.app").exists()
+        ["Applications/Thencee.app", "Applications/Orka.app"]
+            .iter()
+            .any(|app| system.join(app).exists() || home.join(app).exists())
     } else if cfg!(target_os = "windows") {
         let local = if test {
             Some(home.join("data"))
@@ -401,7 +403,7 @@ fn reject_installed_desktop(home: &Path) -> db::Result<()> {
         system.join("usr/bin/orka").exists()
     };
     if installed || data.is_some_and(|path| path.exists()) {
-        return Err("Orka desktop manages sync on this machine.".into());
+        return Err("Thencee desktop manages sync on this machine.".into());
     }
     Ok(())
 }

@@ -1531,7 +1531,7 @@ for (const [outcome, title, kind, reason] of [
   ["conflict", "Someone changed it first", "warning"],
   ["queued", "Queued to share", "queued"],
   ["queued", "Queued until project restore", "warning", "project_inactive"],
-  ["queued", "Waiting for Orka update", "warning", "unsupported"],
+  ["queued", "Waiting for Thencee update", "warning", "unsupported"],
   ["failure", "Couldn’t share", "error"],
 ] as const) {
   test(`closing while sending reports ${reason ?? outcome} with toast kind ${kind}`, async ({

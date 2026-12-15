@@ -179,7 +179,7 @@ pub(crate) fn check_delete_capability(
     capabilities: &Value,
 ) -> Result<()> {
     if requires_delete_capability(project, resource) && capabilities["resourceDeletion"] != 1 {
-        return Err("Update your Orka service before deleting this shared item. This service cannot safely check the reviewed version yet.".into());
+        return Err("Update your Thencee service before deleting this shared item. This service cannot safely check the reviewed version yet.".into());
     }
     Ok(())
 }
@@ -199,7 +199,7 @@ async fn require_delete_service(db: &Connection, project: &Value, input: &Value)
         .await
         .map_err(|error| {
             if error == "Cloud unavailable; local work stays queued" {
-                "Connect to your Orka service to review this deletion. Nothing has been queued."
+                "Connect to your Thencee service to review this deletion. Nothing has been queued."
                     .into()
             } else {
                 error

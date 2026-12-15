@@ -1472,7 +1472,7 @@ test("sends an author and JSON metadata while keeping the signed-in sender visib
   await send.click();
   await expect(
     dialog.getByText(
-      "Orka fills in the project ID and name for team messages.",
+      "Thencee fills in the project ID and name for team messages.",
     ),
   ).toBeVisible();
 

@@ -695,7 +695,7 @@ fn only_an_installing_update_exits_5() {
     assert_eq!(output["error"]["code"], "launch_refused");
     assert_eq!(
         output["error"]["message"],
-        "Open Orka to update or recover it."
+        "Open Thencee to update or recover it."
     );
 
     updates.installing.store(true, Ordering::Relaxed);
@@ -1921,7 +1921,7 @@ fn session_storage_maintenance_keeps_a_sync_busy() {
     assert_eq!(output["error"]["code"], "busy");
     assert_eq!(
         output["error"]["message"],
-        "Orka session storage maintenance is running. Try again shortly."
+        "Thencee session storage maintenance is running. Try again shortly."
     );
 }
 
@@ -2727,7 +2727,7 @@ fn each_failure_prints_one_json_line_on_stdout_and_exits_with_its_code() {
     assert!(out.is_empty());
     assert_eq!(
         String::from_utf8(err).unwrap(),
-        "Orka sync: Orka isn't signed in on this computer. Open Orka and sign in.\n"
+        "Thencee sync: Thencee isn't signed in on this computer. Open Thencee and sign in.\n"
     );
 
     let synced = json!({"ok": true, "projects": []});

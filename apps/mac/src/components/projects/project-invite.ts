@@ -115,6 +115,6 @@ export function parseProjectInvite(value: string): {
       : normalizeServiceUrl(url.origin);
     return { token, serviceUrl };
   } catch {
-    throw new Error("Paste a valid Orka invite link or token.");
+    throw new Error("Paste a valid Thencee invite link or token.");
   }
 }

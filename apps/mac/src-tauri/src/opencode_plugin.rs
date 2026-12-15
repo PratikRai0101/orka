@@ -121,9 +121,9 @@ impl OpenCode {
     /// OpenCode's setup with the connector `transport` asks for.
     pub(super) fn current(transport: Transport) -> Result<Self> {
         let executable = crate::updates::executable()
-            .map_err(|_| "Orka couldn’t find its own app. Reopen Orka and try again.")?;
+            .map_err(|_| "Thencee couldn’t find its own app. Reopen Thencee and try again.")?;
         let command = executable.to_str().ok_or(
-            "OpenCode can’t run Orka from its current folder. Move Orka to Applications and reopen it.",
+            "OpenCode can’t run Thencee from its current folder. Move Thencee to Applications and reopen it.",
         )?;
         Self::new(
             opencode_sessions::binary(),

@@ -76,7 +76,7 @@ export interface PluginUpdateStatus {
   hosts: PluginHostUpdate[];
 }
 
-const moveOrka = "Move Orka to Applications and reopen it";
+const moveOrka = "Move Thencee to Applications and reopen it";
 
 const statusLabels: Record<PluginHostUpdate["status"], string> = {
   not_installed: "Not installed",
@@ -90,12 +90,12 @@ const statusLabels: Record<PluginHostUpdate["status"], string> = {
   error: "Couldn’t update",
   installed: "Installed",
   install_error: "Couldn’t install",
-  marketplace_conflict: "The local Orka marketplace name is already in use",
+  marketplace_conflict: "The local Thencee marketplace name is already in use",
   app_location_required: `${moveOrka} to install`,
-  default_profile_required: "Open the default Orka profile to install",
+  default_profile_required: "Open the default Thencee profile to install",
   host_update_required: "Update the command-line tools to install",
   package_update_required: "Update the local plugin package to install",
-  newer_package: "Update Orka to use the newer local plugin package",
+  newer_package: "Update Thencee to use the newer local plugin package",
 };
 
 const currentPluginStatuses = new Set<PluginHostUpdate["status"]>([
@@ -201,7 +201,7 @@ const listFormat = new Intl.ListFormat("en", { type: "conjunction" });
 
 function keptPaths(paths: readonly string[]) {
   const one = paths.length === 1;
-  return `${listFormat.format(paths)}, which ${one ? "differs" : "differ"} from Orka’s ${one ? "copy" : "copies"}`;
+  return `${listFormat.format(paths)}, which ${one ? "differs" : "differ"} from Thencee’s ${one ? "copy" : "copies"}`;
 }
 
 function PathText({ text }: { text: string }) {
@@ -226,9 +226,9 @@ function removedNote({
 }: PluginHostUpdate) {
   const except = kept.length ? `, except ${keptPaths(kept)}` : "";
   if (host === "opencode")
-    return `Removed Orka’s plugin and skills from OpenCode${except}. The orka connector stays in OpenCode’s configuration until you delete it there.`;
+    return `Removed Thencee’s plugin and skills from OpenCode${except}. The orka connector stays in OpenCode’s configuration until you delete it there.`;
   const plugin = host === "pi" ? "extension" : "plugin";
-  return `Removed Orka’s ${connectorRemoved ? `${plugin}, skills and connector` : `${plugin} and skills`} from ${hostNames[host]}${except}.${message ? ` ${message}` : ""}`;
+  return `Removed Thencee’s ${connectorRemoved ? `${plugin}, skills and connector` : `${plugin} and skills`} from ${hostNames[host]}${except}.${message ? ` ${message}` : ""}`;
 }
 
 function switchNotice(hosts: readonly PluginHost[], transport: Transport) {
@@ -236,8 +236,8 @@ function switchNotice(hosts: readonly PluginHost[], transport: Transport) {
   const one = hosts.length === 1;
   const connects = `${names} now ${one ? "connects" : "connect"}`;
   return transport === "hosted"
-    ? `${connects} to Orka directly. Sign in once from ${one ? names : "each"}. Choose the projects ${one ? "it" : "they"} can use. Actions that only work on this Mac stay in the Orka app.`
-    : `${connects} through the Orka app on this Mac. Approve ${one ? "its request" : "each request"} here when ${one ? "it connects" : "they connect"}.`;
+    ? `${connects} to Thencee directly. Sign in once from ${one ? names : "each"}. Choose the projects ${one ? "it" : "they"} can use. Actions that only work on this Mac stay in the Thencee app.`
+    : `${connects} through the Thencee app on this Mac. Approve ${one ? "its request" : "each request"} here when ${one ? "it connects" : "they connect"}.`;
 }
 
 async function run(action: "check" | "update", service?: string) {
@@ -412,7 +412,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
     ({ message, status }) =>
       message && (status === "install_error" || status === "error"),
   );
-  let buttonText = "Update Orka Plugin";
+  let buttonText = "Update plugin";
   if (pending === "update") buttonText = "Updating…";
   else if (failed === "check") buttonText = "Retry check";
   else if (failed === "update" || hasFailure)
@@ -425,7 +425,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
     >
       <div className="connector-card-section connector-plugin-update-header">
         <div>
-          <h3 id="connector-updates-title">Orka plugin</h3>
+          <h3 id="connector-updates-title">Thencee plugin</h3>
           <p
             role={failed === "check" ? "alert" : undefined}
             aria-live={failed === "check" ? undefined : "polite"}
@@ -433,7 +433,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
             {failed === "check"
               ? "Couldn’t check installed plugins."
               : report
-                ? `Version ${report.bundledVersion} included with Orka`
+                ? `Bundled version ${report.bundledVersion}`
                 : "Checking installed plugins…"}
           </p>
         </div>
@@ -486,7 +486,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
                       switchHeld: entry.switchHeld,
                     })}
                     {status === "not_found" && entry.removable
-                      ? " · Orka plugin files remain"
+                      ? " · Thencee plugin files remain"
                       : ""}
                     {modesKnown &&
                       entry.transport &&
@@ -507,8 +507,8 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
                       disabled={pending !== null || failed === "check"}
                       aria-label={
                         pending === "remove" && removal === host
-                          ? `Removing Orka plugin from ${hostNames[host]}`
-                          : `Remove Orka plugin from ${hostNames[host]}`
+                          ? `Removing Thencee plugin from ${hostNames[host]}`
+                          : `Remove Thencee plugin from ${hostNames[host]}`
                       }
                       onClick={() => void remove(host)}
                     >
@@ -528,10 +528,10 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
                       disabled={pending !== null || failed === "check"}
                       aria-label={
                         pending === host
-                          ? `Installing Orka plugin for ${hostNames[host]}`
+                          ? `Installing Thencee plugin for ${hostNames[host]}`
                           : status === "install_error"
                             ? `Retry install for ${hostNames[host]}`
-                            : `Install Orka plugin for ${hostNames[host]}`
+                            : `Install Thencee plugin for ${hostNames[host]}`
                       }
                       onClick={() => void install(host)}
                     >
@@ -605,7 +605,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
             <PathText
               text={
                 reason ??
-                `Couldn’t remove the Orka plugin from ${hostNames[removal]}.`
+                `Couldn’t remove the Thencee plugin from ${hostNames[removal]}.`
               }
             />
           </p>
@@ -613,7 +613,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
       )}
       {failed === "update" && (
         <div className="connector-card-section">
-          <p role="alert">Couldn’t finish updating the Orka plugin.</p>
+          <p role="alert">Couldn’t finish updating the Thencee plugin.</p>
         </div>
       )}
     </section>

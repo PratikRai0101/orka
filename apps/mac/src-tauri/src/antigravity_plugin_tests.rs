@@ -345,7 +345,7 @@ fn only_another_plugin_in_orkas_folder_stops_the_install() {
     assert_eq!(
         result.message.unwrap(),
         format!(
-            "Antigravity already has a plugin at {} that Orka didn’t install. Move it away, then try again.",
+            "Antigravity already has a plugin at {} that Thencee didn’t install. Move it away, then try again.",
             folder.display()
         )
     );
@@ -610,7 +610,7 @@ fn a_linked_plugins_folder_never_leads_into_another_assistants_folder() {
         assert_eq!(
             result.message.unwrap(),
             format!(
-                "Orka won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
+                "Thencee won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
                 link.display()
             )
         );

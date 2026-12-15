@@ -88,7 +88,7 @@ struct LaunchPreflight {
         guard arguments.count == 3, let pid = pid_t(arguments[0]), pid > 1, pid == parentPID,
               arguments[1] == "headless" || (arguments[1].count == 36 && UUID(uuidString: arguments[1]) != nil),
               ["0", "1"].contains(arguments[2]) else {
-            throw UpdateError("Invalid Orka launch preflight.")
+            throw UpdateError("Invalid Thencee launch preflight.")
         }
         self.pid = pid
         session = arguments[1] == "headless" ? nil : arguments[1]
@@ -131,7 +131,7 @@ struct UpdateStatus: Encodable {
 
 func status(for installation: Installation, bypassCache: Bool = false, token: String? = nil) async -> UpdateStatus {
     guard let current = try? InstalledBuild(at: installation.app) else {
-        return UpdateStatus(installedVersion: "Unknown", message: "Orka Recovery couldn’t read the installed version.")
+        return UpdateStatus(installedVersion: "Unknown", message: "Thencee Recovery couldn’t read the installed version.")
     }
     guard installation.feed != nil else {
         return UpdateStatus(installedVersion: current.version, message: "Updates are unavailable for this build.", supported: false)
@@ -166,14 +166,14 @@ final class RecoveryWindow: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.activate(ignoringOtherApps: true)
-        showProgress("Checking for Orka updates…")
+        showProgress("Checking for Thencee updates…")
         Task { await review() }
     }
 
     private func showProgress(_ title: String) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 135), styleMask: [.titled],
                               backing: .buffered, defer: false)
-        window.title = "Update Orka"
+        window.title = "Update Thencee"
         let label = NSTextField(labelWithString: title)
         let indicator = NSProgressIndicator()
         indicator.isIndeterminate = true
@@ -204,12 +204,12 @@ final class RecoveryWindow: NSObject, NSApplicationDelegate {
             let current = try InstalledBuild(at: installation.app)
             let previous = installation.restoreCandidate(current: current)
             let alert = NSAlert()
-            alert.messageText = "Orka couldn’t keep running"
+            alert.messageText = "Thencee couldn’t keep running"
             var detail = "Installed version: \(current.version)."
             if let release = update.update {
                 detail += "\n\nOrka \(release.version) is available."
             }
-            if let previous { detail += "\n\nYou can restore Orka \(previous.version) from this Mac." }
+            if let previous { detail += "\n\nYou can restore Thencee \(previous.version) from this Mac." }
             if let message = update.message { detail += "\n\n\(message)" }
             else if update.update == nil { detail += "\n\nNo compatible update is available." }
             alert.informativeText = detail
@@ -217,7 +217,7 @@ final class RecoveryWindow: NSObject, NSApplicationDelegate {
             if let release = update.update {
                 alert.addButton(withTitle: "Install fix \(release.version)")
                 choices.append {
-                    self.showProgress("Installing Orka \(release.version)…")
+                    self.showProgress("Installing Thencee \(release.version)…")
                     try await self.installation.install(release, replacing: current)
                     self.openOrka()
                 }
@@ -225,12 +225,12 @@ final class RecoveryWindow: NSObject, NSApplicationDelegate {
             if let previous {
                 alert.addButton(withTitle: "Restore \(previous.version)")
                 choices.append {
-                    self.showProgress("Restoring Orka \(previous.version)…")
+                    self.showProgress("Restoring Thencee \(previous.version)…")
                     try await self.installation.restore(previous, replacing: current)
                     self.openOrka()
                 }
             }
-            alert.addButton(withTitle: "Try Opening Orka")
+            alert.addButton(withTitle: "Try Opening Thencee")
             choices.append { self.openOrka(bypass: true) }
             let cancel = alert.addButton(withTitle: "Later")
             cancel.keyEquivalent = "\u{1b}"
@@ -238,7 +238,7 @@ final class RecoveryWindow: NSObject, NSApplicationDelegate {
             if choices.indices.contains(choice) { try await choices[choice]() }
         } catch {
             progress?.orderOut(nil)
-            message("Couldn’t update Orka", error.localizedDescription)
+            message("Couldn’t update Thencee", error.localizedDescription)
         }
         exit(0)
     }

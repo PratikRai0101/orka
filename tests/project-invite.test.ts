@@ -59,7 +59,7 @@ await test("invite parsing rejects ambiguous links, unsafe services and malforme
     `orka://join/${token}?server=${encodeURIComponent("javascript:alert(1)")}`,
     `orka://join/${token}?server=${encodeURIComponent("https://user:secret@team.example")}`,
   ])
-    assert.throws(() => parseProjectInvite(input), /valid Orka invite/);
+    assert.throws(() => parseProjectInvite(input), /valid Thencee invite/);
 });
 
 await test("service comparisons normalize origins while retaining service boundaries", () => {

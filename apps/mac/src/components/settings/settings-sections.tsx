@@ -374,7 +374,7 @@ export function SettingsFolder({
                         {source.path && source.gitRepository === false && (
                           <span
                             className="settings-folder-hint"
-                            title="Orka matches folders across Macs by their Git repository. Check this is the project's folder."
+                            title="Thencee matches folders across Macs by their Git repository. Check this is the project's folder."
                           >
                             Not a Git repository
                           </span>

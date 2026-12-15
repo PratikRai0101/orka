@@ -8,7 +8,7 @@ use std::{
 
 const ORKA: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
 const HOSTED: &str = "https://orka.example.test/mcp/hosted";
-const ELSEWHERE: &str = "OpenCode already has a remote “orka” server that Orka has no record of adding, so Orka changed nothing. Remove “orka” from OpenCode’s configuration, then try again.";
+const ELSEWHERE: &str = "OpenCode already has a remote “orka” server that Thencee has no record of adding, so Thencee changed nothing. Remove “orka” from OpenCode’s configuration, then try again.";
 const SKILLS: [&str; 5] = [
     "orka-claude-handoff",
     "orka-operate",
@@ -379,7 +379,7 @@ fn install_explains_what_stops_it_and_writes_nothing() {
     assert_eq!(
         message(&s),
         format!(
-            "OpenCode already has a plugin at {} that Orka didn’t install. Move it away, then try again.",
+            "OpenCode already has a plugin at {} that Thencee didn’t install. Move it away, then try again.",
             plugin.display()
         )
     );
@@ -398,7 +398,7 @@ fn install_explains_what_stops_it_and_writes_nothing() {
     assert_eq!(
         message(&s),
         format!(
-            "Orka won’t write into {}, because it’s a link or a file, not a folder. Move it away, then try again.",
+            "Thencee won’t write into {}, because it’s a link or a file, not a folder. Move it away, then try again.",
             s.config.join("plugins/orka").display()
         )
     );
@@ -465,7 +465,7 @@ fn linked_skills_and_plugins_folders_are_followed_only_to_the_persons_folders() 
         assert_eq!(
             result.message.unwrap(),
             format!(
-                "Orka won’t write into {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
+                "Thencee won’t write into {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
                 s.config.join("skills").display()
             )
         );
@@ -596,7 +596,7 @@ fn remove_fails_with_its_reason_when_the_plugin_folder_became_a_link() {
     assert_eq!(
         opencode.remove().err().unwrap(),
         format!(
-            "Orka won’t delete files in {}, because it’s a link or a file, not a folder. Move it away, then try again.",
+            "Thencee won’t delete files in {}, because it’s a link or a file, not a folder. Move it away, then try again.",
             s.config.join("plugins/orka").display()
         )
     );
@@ -629,7 +629,7 @@ fn remove_keeps_its_record_while_a_linked_skills_folder_is_refused() {
     assert_eq!(
         opencode.remove().err().unwrap(),
         format!(
-            "Orka won’t delete files in {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
+            "Thencee won’t delete files in {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
             s.config.join("skills").display()
         )
     );
@@ -780,7 +780,7 @@ fn a_linked_folder_never_leads_into_another_assistants_folder() {
         assert_eq!(
             result.message.unwrap(),
             format!(
-                "Orka won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
+                "Thencee won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
                 link.display()
             )
         );
@@ -827,7 +827,7 @@ fn a_linked_skills_folder_never_leads_into_pis_but_may_be_opencodes_own() {
     assert_eq!(
         into_pi.message.unwrap(),
         format!(
-            "Orka won’t write into {}, because it links into ~/.pi/agent/skills, which another assistant also reads. Link it to a different folder, then try again.",
+            "Thencee won’t write into {}, because it links into ~/.pi/agent/skills, which another assistant also reads. Link it to a different folder, then try again.",
             s.config.join("skills").display()
         )
     );
@@ -1170,7 +1170,7 @@ fn install_takes_a_remote_server_at_the_service_url_as_orkas() {
 
 #[test]
 fn another_server_at_the_hosted_url_stops_the_install_with_nothing_written() {
-    let thencee = "OpenCode already connects to this Orka service through “thencee”, so Orka changed nothing. Remove “thencee” from OpenCode’s configuration, then try again.";
+    let thencee = "OpenCode already connects to this Thencee service through “thencee”, so Thencee changed nothing. Remove “thencee” from OpenCode’s configuration, then try again.";
     for (file, config) in [
         (
             "opencode.json",
@@ -1268,7 +1268,7 @@ exit 0
         assert_eq!(result.status, Status::InstallError, "{written:?}");
         assert_eq!(
             result.message.as_deref(),
-            Some("OpenCode didn’t add Orka’s connector to its configuration. Try again.")
+            Some("OpenCode didn’t add Thencee’s connector to its configuration. Try again.")
         );
         // Orka records the files it wrote, but neither this version nor a
         // remote server of its own.
@@ -1290,7 +1290,9 @@ fn a_remote_server_the_cli_wrote_before_failing_is_still_orkas() {
     assert_eq!(result.status, Status::Error);
     assert_eq!(
         result.message.as_deref(),
-        Some("OpenCode couldn’t add Orka’s connector. Check that OpenCode opens, then try again.")
+        Some(
+            "OpenCode couldn’t add Thencee’s connector. Check that OpenCode opens, then try again."
+        )
     );
     assert_eq!(
         s.servers()["orka"],

@@ -489,7 +489,7 @@ export function ResourceIndex({
           <EmptyState
             illustration={kind}
             title={`Couldn’t load ${noun}`}
-            description={`Orka couldn’t check this Mac for ${noun}.`}
+            description={`Thencee couldn’t check this Mac for ${noun}.`}
             announce
             details={discoveryDetails}
             actions={
@@ -618,7 +618,7 @@ export function ResourceIndex({
 
 const emptyDescriptions: Record<Resource["kind"], string> = {
   session: "Start a chat in your coding tool from a connected folder.",
-  memory: "Project instructions and memories found by Orka appear here.",
+  memory: "Project instructions and memories found by Thencee appear here.",
   plan: "Plans saved by your coding tools for this project appear here.",
   skill: "Add a skill from your coding tools.",
 };
