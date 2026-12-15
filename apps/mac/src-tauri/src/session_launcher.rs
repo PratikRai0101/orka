@@ -744,17 +744,146 @@ impl Host for MacHost {
     }
 }
 
+#[cfg(unix)]
+fn drain_terminal(master: &mut std::fs::File, bytes: &mut Vec<u8>) -> Result<bool> {
+    use std::io::{ErrorKind, Read};
+    let mut closed = false;
+    let mut buffer = [0; 8192];
+    for _ in 0..16 {
+        if closed {
+            break;
+        }
+        match master.read(&mut buffer) {
+            Ok(0) => closed = true,
+            Ok(size) => {
+                let keep = size.min(128_000usize.saturating_sub(bytes.len()));
+                bytes.extend_from_slice(&buffer[..keep]);
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) if error.raw_os_error() == Some(libc::EIO) => closed = true,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(closed)
+}
+
+/// Run a command with a pseudo-terminal on its standard streams, keeping it
+/// a direct child so a timeout can stop it without leaving an orphan.
+#[cfg(unix)]
+pub(crate) fn output_in_terminal(command: &mut Command, timeout: Duration) -> Result<Output> {
+    use std::{
+        fs::File,
+        os::fd::{AsRawFd, FromRawFd},
+    };
+    let mut master = -1;
+    let mut slave = -1;
+    if unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    } != 0
+    {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let mut master = unsafe { File::from_raw_fd(master) };
+    let slave = unsafe { File::from_raw_fd(slave) };
+    let set_cloexec = |file: &File| -> Result<()> {
+        let fd = file.as_raw_fd();
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(())
+    };
+    set_cloexec(&master)?;
+    set_cloexec(&slave)?;
+    let clone = |file: &File| file.try_clone().map_err(|error| error.to_string());
+    command
+        .stdin(Stdio::from(clone(&slave)?))
+        .stdout(Stdio::from(clone(&slave)?))
+        .stderr(Stdio::from(clone(&slave)?));
+    let spawned = command.spawn();
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    drop(slave);
+    let mut child = spawned.map_err(|error| error.to_string())?;
+    let fd = master.as_raw_fd();
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        let error = std::io::Error::last_os_error().to_string();
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error);
+    }
+    let deadline = Instant::now() + timeout;
+    let mut bytes = Vec::new();
+    let mut closed = false;
+    loop {
+        if !closed {
+            closed = match drain_terminal(&mut master, &mut bytes) {
+                Ok(closed) => closed,
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(error);
+                }
+            };
+        }
+        let status = match child.try_wait() {
+            Ok(status) => status,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error.to_string());
+            }
+        };
+        if let Some(status) = status {
+            if !closed {
+                let _ = drain_terminal(&mut master, &mut bytes);
+            }
+            return Ok(Output {
+                status,
+                stdout: bytes,
+                stderr: Vec::new(),
+            });
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(
+                "The app did not respond in time. Check the destination before trying again."
+                    .into(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn claude_desktop_output(binary: &Path, id: &str, root: &Path) -> Result<Output> {
+    let mut command = Command::new(binary);
+    command.args(["--desktop", "--resume", id]);
+    native_home(&mut command, Tool::Claude)?
+        .current_dir(root)
+        .env("PATH", native::cli_path(binary));
+    #[cfg(unix)]
+    {
+        output_in_terminal(&mut command, Duration::from_secs(15))
+    }
+    #[cfg(not(unix))]
+    {
+        output(&mut command, Duration::from_secs(15))
+    }
+}
+
 pub(crate) fn open_claude_desktop(binary: &Path, id: &str, root: &Path) -> Result<()> {
-    let result = output(
-        native_home(
-            Command::new(binary)
-                .current_dir(root)
-                .env("PATH", native::cli_path(binary)),
-            Tool::Claude,
-        )?
-        .args(["--desktop", "--resume", id]),
-        Duration::from_secs(15),
-    )?;
+    let result = claude_desktop_output(binary, id, root)?;
     let confirmation = format!("Opening session {id} in Claude Desktop");
     if !result.status.success() || !String::from_utf8_lossy(&result.stdout).contains(&confirmation)
     {

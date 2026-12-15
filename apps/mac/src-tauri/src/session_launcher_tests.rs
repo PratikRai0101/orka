@@ -2675,6 +2675,51 @@ fn claude_desktop_requires_confirmation_of_the_exact_session_even_on_zero_exit()
 }
 
 #[test]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn claude_desktop_resume_runs_with_terminal_output() {
+    let f = Fixture::new();
+    let binary = f.root.join("fake claude");
+    fs::write(
+        &binary,
+        "#!/bin/sh\nif [ ! -t 0 ] || [ ! -t 1 ] || [ ! -t 2 ]; then\n  printf '%s\\n' '--desktop opens the Claude Desktop app and cannot run non-interactively (redirected output).' >&2\n  exit 1\nfi\n[ \"$#\" = 3 ] && [ \"$1\" = --desktop ] && [ \"$2\" = --resume ] && [ \"$3\" = exact-native-id ] || exit 2\nprintf 'Opening session %s in Claude Desktop\\n' \"$3\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(session_launcher::open_claude_desktop(&binary, "exact-native-id", &f.root).is_ok());
+}
+
+#[test]
+#[cfg(unix)]
+fn claude_desktop_resume_does_not_wait_for_detached_children() {
+    let f = Fixture::new();
+    let binary = f.root.join("fake claude");
+    fs::write(
+        &binary,
+        "#!/bin/sh\n( sleep 5 & )\nprintf 'Opening session %s in Claude Desktop\\n' \"$3\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    let started = std::time::Instant::now();
+    assert!(session_launcher::open_claude_desktop(&binary, "exact-native-id", &f.root).is_ok());
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+#[cfg(unix)]
+fn terminal_output_timeout_stops_a_hanging_child() {
+    let f = Fixture::new();
+    let binary = f.root.join("hanging claude");
+    fs::write(&binary, "#!/bin/sh\nsleep 5\n").unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut command = Command::new(&binary);
+    let started = std::time::Instant::now();
+    let error =
+        session_launcher::output_in_terminal(&mut command, Duration::from_millis(200)).unwrap_err();
+    assert!(error.contains("did not respond in time"));
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
 fn missing_apps_and_clis_are_hidden_and_defaults_prefer_native_continuation() {
     let f = Fixture::new();
     let resource = session(&f, "codex", false);
