@@ -1568,8 +1568,11 @@ fn launch_checked(
         authorize(&session.resource)
     };
     let compact = crate::team_compact_session::compact(&session.resource);
+    if compact && tool == Tool::Pi && session.tool != Tool::Pi {
+        return Err("Copy the conversation to start a new Pi session with this context.".into());
+    }
     let source_only = !compact && session.tool.terminal_only() && session.tool != Tool::Pi;
-    let target_only = tool.terminal_only() && (tool != Tool::Pi || compact);
+    let target_only = tool.terminal_only() && tool != Tool::Pi;
     if (tool.terminal_only() && destination == Destination::Desktop)
         || (session.tool != tool && (source_only || target_only))
     {
