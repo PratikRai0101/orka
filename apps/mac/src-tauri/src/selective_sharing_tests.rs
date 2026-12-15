@@ -2293,7 +2293,7 @@ fn antigravity_snapshot_preview_keeps_governed_handoff_sources() {
         });
         let handoff = f.root.join(format!("{conversation}-handoff.md"));
         fs::write(&handoff, "Project decision").unwrap();
-        native::record_handoff(
+        let context_sources = native::record_handoff(
             &f.db,
             &f.project,
             &parent,
@@ -2301,7 +2301,15 @@ fn antigravity_snapshot_preview_keeps_governed_handoff_sources() {
             std::slice::from_ref(&decision),
         )
         .unwrap();
-        crate::session_forks::handoff(&f.db, &parent, "antigravity", "terminal", &handoff).unwrap();
+        crate::session_forks::handoff(
+            &f.db,
+            &parent,
+            "antigravity",
+            "terminal",
+            &handoff,
+            &context_sources,
+        )
+        .unwrap();
         antigravity_steps(
             home,
             "antigravity-cli",
