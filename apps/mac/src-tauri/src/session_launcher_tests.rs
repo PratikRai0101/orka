@@ -359,9 +359,7 @@ fn open_in_pi_retains_a_private_copy_and_reuses_its_exact_path() {
         );
     }
     fs::remove_file(&path).unwrap();
-    let error =
-        session_launcher::resume_with(id, Tool::Pi, Destination::Terminal, &host).unwrap_err();
-    assert!(error.contains("Copy the conversation"));
+    assert!(session_launcher::resume_with(id, Tool::Pi, Destination::Terminal, &host).is_err());
     assert_eq!(host.forks.borrow().len(), 1);
     let next =
         session_launcher::launch_with(id, Tool::Pi, Destination::Terminal, true, &host).unwrap();
@@ -3353,7 +3351,9 @@ fn compact_shared_claude_sessions_only_offer_supported_continuations() {
     assert!(options.iter().any(|option| option["tool"] == "codex"
         && option["mode"] == "handoff"
         && option["available"] == true));
-    assert!(session_launcher::resume_with(id, Tool::Pi, Destination::Terminal, &host).is_err());
+    let error =
+        session_launcher::resume_with(id, Tool::Pi, Destination::Terminal, &host).unwrap_err();
+    assert!(error.contains("Copy the conversation"));
 }
 
 #[test]
