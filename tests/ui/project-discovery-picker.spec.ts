@@ -307,7 +307,10 @@ test("recent projects leave the sharing controls visible in a compact window", a
 }, info) => {
   await page.setViewportSize({ width: 900, height: 640 });
   await setupDiscoveryApp(page);
-  await page.getByRole("button", { name: "Add project", exact: true }).click();
+  await page
+    .getByRole("region", { name: "Project setup" })
+    .getByRole("button", { name: "Add project", exact: true })
+    .click();
   const dialog = page.getByRole("dialog", { name: "Create project" });
   await expect(dialog.getByText("client-notes", { exact: true })).toBeVisible();
   for (const label of ["Memories", "Sessions", "Plans", "Skills"]) {
