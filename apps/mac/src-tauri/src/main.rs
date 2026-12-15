@@ -40,6 +40,7 @@ mod indexer;
 mod intake_receipts;
 #[cfg(target_os = "linux")]
 mod linux_platform;
+mod local_edit_watch;
 mod local_resources;
 #[cfg(feature = "desktop")]
 mod main_window;

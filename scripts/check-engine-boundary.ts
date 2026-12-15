@@ -39,6 +39,7 @@ const engine = [
   "indexer",
   "intake_receipts",
   "linux_platform",
+  "local_edit_watch",
   "local_resources",
   "memory_context",
   "memory_upload",
