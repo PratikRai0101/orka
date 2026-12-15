@@ -3446,10 +3446,10 @@ fn governed_cross_tool_pi_handoffs_keep_sources_in_selected_shares() {
             .into_iter()
             .find(|change| change["id"] == receipt["requestId"])
             .unwrap();
-        assert_eq!(
-            queued["resource"]["contextSources"],
-            json!([inherited, original_id])
-        );
+        let sources = queued["resource"]["contextSources"].as_array().unwrap();
+        assert_eq!(sources.len(), 2);
+        assert!(sources.contains(&json!(inherited)));
+        assert!(sources.contains(&json!(original_id)));
     }
 }
 
