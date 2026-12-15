@@ -779,9 +779,18 @@ export function SyncMenu({
                     {panel.upNext.map((row) => (
                       <li key={row.key} className="sync-next-row">
                         <Icon icon={FolderIcon} size="md" />
-                        <span className="sync-next-name" title={row.name}>
-                          {row.name}
-                        </span>
+                        {row.note ? (
+                          <span className="sync-next-copy">
+                            <span className="sync-next-name" title={row.name}>
+                              {row.name}
+                            </span>
+                            <span className="sync-next-note">{row.note}</span>
+                          </span>
+                        ) : (
+                          <span className="sync-next-name" title={row.name}>
+                            {row.name}
+                          </span>
+                        )}
                         <span
                           className="sync-pill"
                           data-tone={row.tone}

@@ -61,6 +61,16 @@ const skillConflictMessages = new Set([
 export const isSkillConflictMessage = (message: string) =>
   skillConflictMessages.has(message);
 
+export const isOnlyMeSkillIssue = (projectId: string, source: string) =>
+  source.startsWith(`${projectId}:only-me-skill:`);
+
+const onlyMeSkillName = (projectId: string, source: string) =>
+  source
+    .slice(`${projectId}:only-me-skill:`.length)
+    .split(":")
+    .slice(1)
+    .join(":") || "Only me skill";
+
 export const accountIssues = (state: Snapshot) =>
   state.errors.filter((error) =>
     error.source.startsWith("history:unattributed:"),
@@ -355,7 +365,9 @@ export function projectAttention(
         ? undefined
         : error.source === projectId
           ? "Project sync"
-          : error.source.slice(projectId.length + 1),
+          : isOnlyMeSkillIssue(projectId, error.source)
+            ? onlyMeSkillName(projectId, error.source)
+            : error.source.slice(projectId.length + 1),
     );
     entry.errors.push(error);
     entry.messages.push(error.error);

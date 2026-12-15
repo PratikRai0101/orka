@@ -762,7 +762,7 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
     }
     Ok(json!({"id":id,"newlyConnected":newly_connected}))
 }
-fn project_sync_status(
+pub(crate) fn project_sync_status(
     db: &rusqlite::Connection,
     id: &str,
     sync_error: Option<&str>,
@@ -775,6 +775,14 @@ fn project_sync_status(
          ORDER BY errors.source",
         &[&id, &id, &id, &id],
     )?;
+    for issue in &mut issues {
+        if let Some(skill) = issue["item"]
+            .as_str()
+            .and_then(crate::private_cloud::delivery::failed_skill)
+        {
+            issue["item"] = json!(skill);
+        }
+    }
     let pending = db::rows(
         db,
         "SELECT json_object('error',error,'item',coalesce(json_extract(value,'$.resource.title'),json_extract(value,'$.resource.logicalPath'))) FROM outbox WHERE project=?",

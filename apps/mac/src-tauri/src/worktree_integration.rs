@@ -319,6 +319,11 @@ fn skills(root: &Path) -> Result<BTreeMap<PathBuf, SkillFile>> {
         for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
             if !entry.file_type().map_err(|e| e.to_string())?.is_dir()
+                // A skill delivered from Only me items stays in the checkout it
+                // went to. Copies here would outlive its withdrawal, which only
+                // that checkout's record of delivered copies covers. A record
+                // that can't be read counts every skill it covers.
+                || crate::private_cloud::delivery::delivered_folder(&entry.path()).unwrap_or(true)
                 || entry.file_name().to_string_lossy().starts_with('.')
                 || !fs::symlink_metadata(entry.path().join("SKILL.md")).is_ok_and(|m| m.is_file())
             {

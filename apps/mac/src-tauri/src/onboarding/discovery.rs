@@ -365,6 +365,20 @@ pub(crate) fn has_worktree_metadata(path: &Path) -> bool {
     })
 }
 
+/// The Git directory of the working tree at `path`, and the common directory
+/// of its repository, as Git finds them: from `.git`, a directory or a file
+/// naming one, and that directory's `commondir`. Unlike `registered_worktree`,
+/// this finds a linked worktree's own after it moved without Git. `None`
+/// unless Git would use them.
+pub(crate) fn git_directories(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let (directory, common) = git_dirs(path)?;
+    (directory.join("HEAD").is_file()
+        && common.join("objects").is_dir()
+        && common.join("refs").is_dir()
+        && (directory != common || !is_bare_git_directory(&common)))
+    .then_some((directory, common))
+}
+
 pub(crate) fn primary_common_dir(path: &Path) -> Option<PathBuf> {
     let (directory, common) = git_dirs(path)?;
     (directory == common && common.is_dir() && !is_bare_git_directory(&common)).then_some(common)

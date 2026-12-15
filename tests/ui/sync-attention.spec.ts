@@ -144,6 +144,42 @@ test("Needs you covers every project with one row per resource and one action ea
   await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
 });
 
+test("a held Only me skill says why in its Up next row", async ({ page }) => {
+  await page.evaluate(() => {
+    const f = window.attentionFixture;
+    f.state = {
+      ...f.state,
+      errors: [],
+      conflicts: [],
+      drafts: [],
+      outbox: [],
+      reviewRequests: [],
+      onlyMeHeld: [
+        {
+          projectId: "one",
+          id: "deploy-id",
+          title: "deploy",
+          installed: false,
+        },
+      ],
+    };
+  });
+  const dialog = await openPanel(page);
+  await dialog.getByRole("tab", { name: /Up next/ }).click();
+  const held = dialog.locator(".sync-next-row").filter({ hasText: "deploy" });
+  await expect(
+    held.getByText(
+      "This Only me skill has scripts, so Orka doesn’t install it on this Mac.",
+    ),
+  ).toBeVisible();
+  await expect(held.locator(".sync-pill")).toHaveText("Not installed");
+  await expect(held.locator("[title]:not(.sync-next-name)")).toHaveCount(0);
+  const accessibility = await new AxeBuilder({ page })
+    .include(".sync-menu")
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+});
+
 test("a project with a missing folder opens all five prioritized notifications together", async ({
   page,
   browserName,

@@ -1001,11 +1001,13 @@ fn collect_with_session(
     }
     // An item its author keeps as Only me reaches the team only when they share
     // it. A teammate's item at its path gives the file that item's ID, so the
-    // ID the file's own path gives counts too.
+    // ID the file's own path gives counts too. A skill delivered here stays
+    // Only me under either ID.
     if b["base"]["revision"].as_u64().unwrap_or(0) == 0 {
+        let folders: &[PathBuf] = if kind == "skill" { &paths } else { &[] };
         let own = crate::sources::resource_id(project, kind, logical)?;
         for item in std::iter::once(id.as_str()).chain((own != id).then_some(own.as_str())) {
-            if crate::private_cloud::kept_only_me(db, item)?
+            if crate::private_cloud::kept_only_me(db, item, folders)?
                 && !crate::private_cloud::team_has(
                     db,
                     project,
@@ -1262,7 +1264,7 @@ pub(crate) fn may_share_automatically(
         .into_iter()
         .next()
         .unwrap_or(Value::Null);
-    if crate::private_cloud::kept_only_me(db, id)?
+    if crate::private_cloud::kept_only_me(db, id, &[])?
         && !crate::private_cloud::team_has(
             db,
             project,

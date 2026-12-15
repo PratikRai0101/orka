@@ -169,7 +169,7 @@ fn capture_file(path: &Path, name: &str, skill_package: bool) -> Result<Value> {
     Ok(json!({"path":name,"hash":hash,"size":bytes.len(),"executable":executable}))
 }
 
-fn env_file_error() -> String {
+pub(crate) fn env_file_error() -> String {
     "Secret files cannot be included in shared content. Local files are preserved.".into()
 }
 pub fn directory(path: &Path) -> Result<Vec<Value>> {

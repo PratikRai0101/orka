@@ -40,6 +40,7 @@ fn memory_retrieval_filters_tasks_and_collapses_summary_lineage() {
         &f.root,
         Some("Check signing notarization"),
         false,
+        false,
     )
     .unwrap();
     assert_eq!(entries.len(), 1);
@@ -59,11 +60,12 @@ fn memory_retrieval_filters_tasks_and_collapses_summary_lineage() {
         &f.root,
         Some("Fix a Rust compilation error"),
         false,
+        false
     )
     .unwrap()
     .is_empty());
     assert!(
-        memory_context::select(&f.db, &f.project, &f.root, Some(""), false)
+        memory_context::select(&f.db, &f.project, &f.root, Some(""), false, false)
             .unwrap()
             .is_empty()
     );
@@ -102,7 +104,8 @@ fn merged_history_is_available_conditioned_on_the_original_memory_access() {
         )
         .unwrap();
     }
-    let entries = memory_context::select(&f.db, &project, &f.root, Some("Signing"), false).unwrap();
+    let entries =
+        memory_context::select(&f.db, &project, &f.root, Some("Signing"), false, false).unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].resource["resourceId"], visible["resourceId"]);
     assert_eq!(entries[0].resource["sourceId"], "legacy");
@@ -934,6 +937,7 @@ fn context_selection_reserves_at_least_two_slots_for_non_decision_memories() {
         &f.root,
         Some("crawler concurrency"),
         false,
+        false,
     )
     .unwrap();
     assert_eq!(selected.len(), 4);
@@ -978,6 +982,7 @@ fn context_selection_counts_multiline_decision_with_blank_line_toward_slot_limit
         &f.project,
         &f.root,
         Some("crawler concurrency"),
+        false,
         false,
     )
     .unwrap();

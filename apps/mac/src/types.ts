@@ -122,6 +122,12 @@ export interface SyncQueueEntry {
   notBefore: string | null;
   cancelRequested?: boolean;
 }
+export interface HeldOnlyMeSkill {
+  projectId: string;
+  id: string;
+  title: string;
+  installed: boolean;
+}
 export interface SyncReceipt {
   id: string;
   projectId: string;
@@ -139,6 +145,7 @@ export interface Snapshot {
     import("./components/onboarding/model.js").AccountProfile | null;
   localSkills?: ProjectResource[];
   privateItems?: string[];
+  onlyMeHeld?: HeldOnlyMeSkill[];
   drafts?: LocalDraft[];
   reviewRequests?: ReviewRequest[];
   governance?: {

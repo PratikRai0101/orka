@@ -9,6 +9,7 @@ import { projectLabel } from "../workspace/project-navigation.js";
 import { homeRelativePath } from "../projects/project-sources.js";
 import { recoveryEpisodes, type RecoveryEpisode } from "./session-recovery.js";
 import {
+  isOnlyMeSkillIssue,
   isSkillConflictMessage,
   scanTarget,
   workspaceAttention,
@@ -262,6 +263,7 @@ interface Subjects {
   unsupported: { projectId: string; item: AttentionItem };
   linkedFile: { projectId: string; item: AttentionItem };
   issue: { projectId: string; item: AttentionItem; error: string };
+  onlyMeSkill: { heading: string; error: string };
   projectIssue: { projectId: string; heading: string; error: string };
   unindexedFile: { heading: string; reason: string; path?: string };
   setupError: { name: string; error: string };
@@ -380,6 +382,11 @@ const rowKinds: {
     copy: ({ item, error }) => [item.title, error],
     action: open,
   },
+  onlyMeSkill: {
+    label: "",
+    copy: ({ heading, error }) => [heading, error],
+    action: () => null,
+  },
   projectIssue: {
     label: "Retry",
     copy: ({ heading, error }) => [heading, error],
@@ -466,6 +473,7 @@ export interface UpNextRow {
   pill: string;
   tone: "amber" | "blue" | "neutral";
   title?: string;
+  note?: string;
   cancel?: string;
 }
 
@@ -595,6 +603,16 @@ function itemRow(
         (!sourceId || action.sourceId === sourceId),
     );
   });
+  const [onlyMe] = issues;
+  if (
+    !item.resourceId &&
+    onlyMe &&
+    isOnlyMeSkillIssue(projectId, onlyMe.source)
+  )
+    return row(key, "onlyMeSkill", {
+      heading: item.title,
+      error: onlyMe.error,
+    });
   for (const issue of issues) {
     const reason = localOnlyReason(issue.error);
     if (!reason) continue;
@@ -1048,6 +1066,25 @@ export function resolveSyncPanel(
     nowState.kind === "stopping" ||
     nowState.kind === "transfer" ||
     nowState.kind === "checking";
+  const held: UpNextRow[] = (state.onlyMeHeld ?? []).flatMap((skill) => {
+    const project = projects.get(skill.projectId);
+    return project
+      ? [
+          {
+            key: `only-me:${project.id}:${skill.id}`,
+            name:
+              project.id === input.projectId
+                ? skill.title
+                : `${projectLabel(project)} · ${skill.title}`,
+            pill: skill.installed ? "Earlier version" : "Not installed",
+            tone: "neutral" as const,
+            note: skill.installed
+              ? "The new version of this Only me skill has scripts, so Orka keeps the earlier version on this Mac."
+              : "This Only me skill has scripts, so Orka doesn’t install it on this Mac.",
+          },
+        ]
+      : [];
+  });
   const upNext: UpNextRow[] = hideQueue
     ? []
     : [
@@ -1083,6 +1120,7 @@ export function resolveSyncPanel(
             tone: "neutral" as const,
           })),
         ),
+        ...held,
       ];
 
   const receipts = signedOut ? null : state.receipts;
@@ -1106,7 +1144,7 @@ export function resolveSyncPanel(
     tabs,
     defaultTab: needsYouCount
       ? "needsYou"
-      : upNext.length
+      : upNext.length > held.length
         ? "upNext"
         : recent?.length
           ? "recent"

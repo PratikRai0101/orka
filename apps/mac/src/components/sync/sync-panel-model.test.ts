@@ -1139,6 +1139,28 @@ describe("Needs you", () => {
     });
   });
 
+  test("an Only me skill that didn't arrive says why without offering a retry", () => {
+    const failed = "Orka couldn’t install this Only me skill on this Mac.";
+    const result = panel({
+      projects: [base.projects[0]],
+      errors: [
+        { source: "one:only-me-skill:tools-id:team:tools", error: failed },
+        { source: "one:only-me-skill:notes-id:", error: failed },
+      ],
+    });
+    expect(
+      rows(result).map((row) => [
+        row.kind,
+        row.heading,
+        row.reason,
+        row.action,
+      ]),
+    ).toEqual([
+      ["onlyMeSkill", "team:tools", failed, null],
+      ["onlyMeSkill", "Only me skill", failed, null],
+    ]);
+  });
+
   test("scan recovery works before the item has a resource ID", () => {
     const errors = [
       {
@@ -1302,6 +1324,43 @@ describe("Up next", () => {
       ["Docs · Team guide", "Waiting on team", "neutral", undefined],
     ]);
     expect(result.defaultTab).toBe("upNext");
+  });
+
+  test("an Only me skill held for its scripts is a note, not something that needs you", () => {
+    const result = panel({
+      onlyMeHeld: [
+        {
+          projectId: "one",
+          id: "deploy-id",
+          title: "deploy",
+          installed: false,
+        },
+        { projectId: "two", id: "notes-id", title: "notes", installed: true },
+        { projectId: "gone", id: "old-id", title: "old", installed: false },
+      ],
+    });
+    expect(result.needsYouCount).toBe(0);
+    expect(result.chip.count).toBe(0);
+    expect(
+      result.upNext.map((row) => [row.name, row.pill, row.tone, row.note]),
+    ).toEqual([
+      [
+        "deploy",
+        "Not installed",
+        "neutral",
+        "This Only me skill has scripts, so Orka doesn’t install it on this Mac.",
+      ],
+      [
+        "Docs · notes",
+        "Earlier version",
+        "neutral",
+        "The new version of this Only me skill has scripts, so Orka keeps the earlier version on this Mac.",
+      ],
+    ]);
+    expect(result.upNext.map((row) => row.title)).toEqual([
+      undefined,
+      undefined,
+    ]);
   });
 
   test("a stopping project shown outside the Now block cannot be cancelled again", () => {
@@ -1564,6 +1623,37 @@ describe("Recent", () => {
     ]);
   });
 
+  test("an Only me skill lends Recent no row and no button", () => {
+    const failed = "Orka couldn’t install this Only me skill on this Mac.";
+    const result = panel({
+      onlyMeHeld: [
+        { projectId: "one", id: "deploy-id", title: "deploy", installed: true },
+      ],
+      errors: [{ source: "one:only-me-skill:tools-id:tools", error: failed }],
+      receipts: [
+        receipt("refused", "rejected", "skill_merge_conflict", {
+          resourceId: "deploy-id",
+          kind: "skill",
+        }),
+        receipt("held", "held", "conflict", {
+          resourceId: "tools-id",
+          kind: "skill",
+        }),
+      ],
+    });
+    expect(result.needsYouCount).toBe(1);
+    expect(rows(result).map((row) => [row.kind, row.action])).toEqual([
+      ["onlyMeSkill", null],
+    ]);
+    expect(result.upNext.map((row) => row.key)).toEqual([
+      "only-me:one:deploy-id",
+    ]);
+    expect(result.recent?.map((row) => [row.key, row.action])).toEqual([
+      ["receipt:refused", null],
+      ["receipt:held", null],
+    ]);
+  });
+
   test("a choice opens the skill's local review or the session's conflict", () => {
     const result = panel({
       ...conflicted,
@@ -1665,6 +1755,20 @@ describe("Recent", () => {
     const signedOut = panel({ receipts, user: null });
     expect(signedOut.recent).toBeNull();
     expect(signedOut.tabs).toEqual([]);
+  });
+
+  test("a held Only me skill never chooses where the menu opens", () => {
+    const onlyMeHeld = [
+      { projectId: "one", id: "deploy-id", title: "deploy", installed: false },
+    ];
+    const receipts = [receipt("kept", "kept")];
+    expect(panel({ receipts, onlyMeHeld }).defaultTab).toBe("recent");
+    const quiet = panel({ onlyMeHeld });
+    expect(quiet.tabs).toEqual(["needsYou", "upNext"]);
+    expect(quiet.defaultTab).toBe("needsYou");
+    expect(panel({ receipts, onlyMeHeld }, [entry("two")]).defaultTab).toBe(
+      "upNext",
+    );
   });
 });
 

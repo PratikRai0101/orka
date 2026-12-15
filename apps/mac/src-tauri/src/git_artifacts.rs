@@ -69,6 +69,19 @@ fn git(checkout: &Path, args: &[&str], path: &Path) -> Result<Output> {
         .map_err(|e| e.to_string())
 }
 
+/// Whether Git ignores `path`, as the repository enclosing `directory` sees it.
+pub(crate) fn ignored(directory: &Path, path: &Path) -> Result<bool> {
+    let output = git(directory, &["check-ignore", "--quiet"], path)?;
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(format!(
+            "Cannot verify Git ignore rules for {}",
+            path.display()
+        )),
+    }
+}
+
 pub(crate) fn untracked(
     checkout: &Path,
     relative: &Path,
@@ -265,6 +278,11 @@ impl Excludes {
                 .to_owned()
                 .into())
         }
+    }
+
+    /// Whether the block has the rule for `relative`.
+    pub(crate) fn has(&self, relative: &Path) -> Result<bool> {
+        Ok(self.rules.contains_key(&rule(relative)?))
     }
 
     pub(crate) fn release(&mut self, relative: &Path) -> Result<()> {

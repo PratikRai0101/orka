@@ -15,6 +15,15 @@ Mac holds the item, and the project Owner can turn Only me saves off under
 and an item already waiting to be shared can't be saved as Only me. Inbox messages read **Only me** or
 **Team** with the project name.
 
+Your Only me memories and skills now follow you to your other Macs. A memory
+joins the context that hooks add to prompts in its project, marked **Only me**.
+A skill installs into the repository you saved it from. Orka can't approve
+scripts in Only me skills yet, so one with scripts that Mac hasn't run before
+isn't installed there; the Sync panel notes it under **Up next**. The team's
+items win over yours. Pausing **Allow read-only access via MCP** takes your
+delivered items off your Macs, and signing out or switching accounts takes them
+off that Mac. See [Only me items](usage.md#only-me-items).
+
 ### Project sharing
 
 Memories and Skills default to automatic sharing when you create or join a

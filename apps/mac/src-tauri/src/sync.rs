@@ -1869,6 +1869,8 @@ fn materialize_install(
                 root.join(".agents/skills").join(&name),
                 root.join(".claude/skills").join(&name),
             ];
+            // A Team skill takes the place of an Only me copy delivered there.
+            crate::private_cloud::delivery::yield_to_team(db, &paths)?;
             guard_unbound_destinations(&b, resource, &root, &paths)?;
             packages::install_mirrors(db, project, id, &paths, files)?;
             paths
@@ -1962,7 +1964,7 @@ fn materialize_install(
     Ok(())
 }
 
-fn shared_script_approval(
+pub(crate) fn shared_script_approval(
     db: &rusqlite::Connection,
     project: &str,
     resource: &str,
@@ -3263,7 +3265,9 @@ impl<'a> SyncPass<'a> {
         }
         crate::projects::merge_catalog(db, &projects)?;
         let origin = origin.as_str();
-        // Only me items are listed for the Library. A failure leaves the last list.
+        // Only me items are listed for the Library and delivered to this
+        // machine. A failure leaves the last list, and what was delivered
+        // unless the account can no longer read the items.
         let _ = crate::private_cloud::reconcile(db, &capabilities, owner, origin).await;
         if !standalone {
             crate::sources::backfill_remote_pins(db, &capabilities, |body| async move {

@@ -1290,6 +1290,29 @@ const states: Record<string, State> = {
     open: async (page) => {
       await syncAttentionFixture(page);
       await page.goto("/");
+      await page.evaluate(() => {
+        const fixture = window.attentionFixture;
+        fixture.state = {
+          ...fixture.state,
+          errors: [
+            ...fixture.state.errors,
+            {
+              source:
+                "one:only-me-skill:6f1c2b9e-8d4a-5e3f-9b7c-2a1d0e4f5c6b:deploy-notarized-release-builds-and-publish-the-changelog",
+              error: "Orka couldn’t install this Only me skill on this Mac.",
+            },
+          ],
+          onlyMeHeld: [
+            {
+              projectId: "one",
+              id: "0b8e7c3a-5d2f-5a41-8c6e-9f3b1d7a2e4c",
+              title:
+                "staple-notarization-tickets-before-uploading-release-builds",
+              installed: false,
+            },
+          ],
+        };
+      });
       await syncStatus(page).click();
       return page.getByRole("dialog", {
         name: "Sync status and notifications",

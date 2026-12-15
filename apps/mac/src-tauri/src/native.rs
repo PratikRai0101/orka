@@ -1611,8 +1611,9 @@ fn deliver_hook_context(
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let event = input["hook_event_name"].as_str().unwrap_or("SessionStart");
     let delivery_key = format!("contextDelivery:{project_id}:{tool}:{id}");
+    // Team and Only me entries each carry their own label.
     let header =
-        "Shared Orka project memory. Source labels are preserved; consult linked files for details.\n";
+        "Orka project memory. Source labels are preserved; consult linked files for details.\n";
     let trailer = format!("\nNative provider: {tool}; sessionId: {id}.\n");
     for _ in 0..2 {
         let delivered = db::get(db, &delivery_key)?;
@@ -1628,8 +1629,10 @@ fn deliver_hook_context(
             equivalent_cwd,
             Some(input["prompt"].as_str().unwrap_or("")),
             (id != "unknown").then_some(&delivered),
-            event == "SessionStart" && input["source"] == "resume",
-            limit,
+            Some(crate::governance::Prompt {
+                resume: event == "SessionStart" && input["source"] == "resume",
+                limit,
+            }),
         )?;
         if limit.is_some() && !text.is_empty() {
             fingerprints[HOOK_CONTEXT_USED] =

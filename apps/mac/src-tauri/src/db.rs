@@ -109,23 +109,40 @@ pub fn profile(id: &str) -> Result<()> {
     Uuid::parse_str(id).map_err(|e| e.to_string())?;
     let r = root()?;
     fs::create_dir_all(&r).map_err(|e| e.to_string())?;
-    let changed = fs::read_to_string(r.join("account")).ok().as_deref() != Some(id);
-    if changed {
-        crate::host::get().account_changing("The Orka account changed. Reconnect the plugin.")?;
+    let account = r.join("account");
+    if fs::read_to_string(&account).ok().as_deref() == Some(id) {
+        return atomic(&account, id.as_bytes());
     }
-    atomic(&r.join("account"), id.as_bytes())?;
-    if changed {
-        crate::host::get().account_changed();
-    }
-    Ok(())
+    crate::host::get().account_changing("The Orka account changed. Reconnect the plugin.")?;
+    change_account(|| atomic(&account, id.as_bytes()))
 }
 pub fn guest() -> Result<()> {
     crate::host::get()
         .account_changing("You signed out of Orka. Sign in and reconnect the plugin.")?;
-    let p = root()?.join("account");
-    if p.exists() {
-        fs::remove_file(p).map_err(|e| e.to_string())?;
+    let account = root()?.join("account");
+    change_account(|| {
+        if account.exists() {
+            fs::remove_file(&account).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+}
+/// Makes an account change with `change`, after taking the Only me items
+/// delivered here off this machine while the account leaving is still signed
+/// in. Delivery waits until the change is made, so nothing arrives for that
+/// account after. Switching or signing out goes ahead if withdrawing fails:
+/// the next account's first sync removes what is left.
+fn change_account(change: impl FnOnce() -> Result<()>) -> Result<()> {
+    let delivery = crate::private_cloud::delivery::hold();
+    let withdrawn = delivery
+        .as_ref()
+        .map_err(String::clone)
+        .and_then(crate::private_cloud::delivery::withdraw_everything);
+    if let Err(error) = withdrawn {
+        eprintln!("Orka Only me delivery: {error}");
     }
+    change()?;
+    drop(delivery);
     crate::host::get().account_changed();
     Ok(())
 }

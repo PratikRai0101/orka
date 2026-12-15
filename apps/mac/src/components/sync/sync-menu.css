@@ -424,6 +424,20 @@
   letter-spacing: var(--body-sm-letter-spacing);
 }
 
+.sync-next-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sync-next-note {
+  color: var(--text-secondary);
+  font-size: var(--body-caption-font-size);
+  line-height: var(--body-caption-line-height);
+}
+
 .sync-pill {
   flex-shrink: 0;
   padding: 2px 8px;

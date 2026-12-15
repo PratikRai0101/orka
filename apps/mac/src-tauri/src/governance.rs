@@ -18,6 +18,8 @@ pub fn context(db: &Connection, project: &Value, cwd: &Path) -> Result<(String, 
     let (text, sources, _) = context_with_query(db, project, cwd, None, None)?;
     Ok((text, sources))
 }
+/// The context command's answer, which an assistant's tool call keeps in its
+/// session, so it holds no Only me memory.
 pub fn context_with_query(
     db: &Connection,
     project: &Value,
@@ -25,21 +27,29 @@ pub fn context_with_query(
     query: Option<&str>,
     delivered: Option<&Value>,
 ) -> Result<(String, Vec<Value>, Value)> {
-    let result = prepare_context(db, project, cwd, query, delivered, false, None)?;
+    let result = prepare_context(db, project, cwd, query, delivered, None)?;
     record_context_sources(db, project, &result.1)?;
     Ok(result)
 }
 
-/// `limit` caps the new text in bytes. An excerpt or note that doesn't fit
-/// is left out, isn't counted as seen and can arrive in a later delivery.
+/// A hook's prompt context. Only a prompt holds the account's Only me
+/// memories: shares, snapshots and handoffs strip a hook's context from a
+/// session, but keep a tool call's output.
+pub(crate) struct Prompt {
+    /// Whether the prompt resumes a native session.
+    pub(crate) resume: bool,
+    /// Caps the new text in bytes. An excerpt or note that doesn't fit is
+    /// left out, isn't counted as seen and can arrive in a later delivery.
+    pub(crate) limit: Option<usize>,
+}
+
 pub(crate) fn prepare_context(
     db: &Connection,
     project: &Value,
     cwd: &Path,
     query: Option<&str>,
     delivered: Option<&Value>,
-    native_resume: bool,
-    limit: Option<usize>,
+    prompt: Option<Prompt>,
 ) -> Result<(String, Vec<Value>, Value)> {
     crate::sources::validate(project)?;
     let root = Path::new(project["path"].as_str().ok_or("Connect a folder")?);
@@ -50,32 +60,44 @@ pub(crate) fn prepare_context(
         .cloned()
         .filter(Value::is_object)
         .unwrap_or(json!({}));
-    for entry in memory_context::select(db, project, cwd, query, native_resume)? {
+    let (resume, limit) = prompt
+        .as_ref()
+        .map_or((false, None), |prompt| (prompt.resume, prompt.limit));
+    for entry in memory_context::select(db, project, cwd, query, resume, prompt.is_some())? {
         let r = entry.resource;
         let resource_id = r["resourceId"].as_str().ok_or("Missing resource")?;
+        // An Only me memory has no file here, and as it isn't the team's, no
+        // shared session or handoff names it as a source.
+        let only_me = r["onlyMe"] == true;
         if fingerprints[resource_id].as_str() != Some(&entry.fingerprint) {
-            let path = if governed(project) {
-                root.join(".orka/memory/resources")
-                    .join(resource_id)
-                    .join("content.md")
+            let reference = if only_me {
+                crate::private_cloud::delivery::LABEL.to_owned()
             } else {
-                root.join(".orka/memory").join(packages::safe_relative(
-                    r["logicalPath"].as_str().ok_or("Missing memory path")?,
-                )?)
+                let path = if governed(project) {
+                    root.join(".orka/memory/resources")
+                        .join(resource_id)
+                        .join("content.md")
+                } else {
+                    root.join(".orka/memory").join(packages::safe_relative(
+                        r["logicalPath"].as_str().ok_or("Missing memory path")?,
+                    )?)
+                };
+                format!("Reference: {}", path.display())
             };
-            let block = format!(
-                "\n{}\nReference: {}\n{}\n",
+            let block = crate::session_redaction::quote_trailers(&format!(
+                "\n{}\n{reference}\n{}\n",
                 r["title"].as_str().unwrap_or("Knowledge"),
-                path.display(),
                 entry.text
-            );
+            ));
             if limit.is_some_and(|limit| text.len() + block.len() > limit) {
                 continue;
             }
             fingerprints[resource_id] = json!(entry.fingerprint);
             text.push_str(&block);
         }
-        sources.push(json!(resource_id));
+        if !only_me {
+            sources.push(json!(resource_id));
+        }
     }
     for r in db::rows(db, "SELECT value FROM resources WHERE project=?", &[&id])? {
         if !crate::sources::matches(project, &r) {
