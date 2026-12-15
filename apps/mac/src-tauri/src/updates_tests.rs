@@ -9,6 +9,13 @@ fn native_test_harness_aliases_both_use_headless_preflight() {
 }
 
 #[test]
+fn internal_update_commands_are_blocked_on_direct_desktop_cli() {
+    assert!(updates::is_internal_update_command("--orka-install-update"));
+    assert!(updates::is_internal_update_command("--orka-prepare-update"));
+    assert!(!updates::is_internal_update_command("--orka-update-status"));
+}
+
+#[test]
 fn native_launch_stops_during_maintenance_and_keeps_installation_locked_until_exit() {
     let directory = tempfile::tempdir().unwrap();
     let (maintenance, running) = updates::launch_locks(directory.path()).unwrap().unwrap();

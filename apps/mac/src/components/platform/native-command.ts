@@ -83,5 +83,6 @@ export type NativeCommand =
   | "background_agent"
   | "update_ready"
   | "update_status"
+  | "update_prepare"
   | "update_install"
   | "open_update_changelog";

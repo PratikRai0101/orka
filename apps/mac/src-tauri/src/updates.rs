@@ -136,6 +136,10 @@ pub(crate) fn uses_headless_preflight(argument: &str) -> bool {
     )
 }
 
+pub(crate) fn is_internal_update_command(argument: &str) -> bool {
+    matches!(argument, "--orka-install-update" | "--orka-prepare-update")
+}
+
 pub fn initialize(args: &mut Vec<String>) -> Result<Option<LaunchGuard>> {
     if bundled_app().is_none() {
         return Ok(Some(LaunchGuard { _running: None }));
@@ -143,7 +147,7 @@ pub fn initialize(args: &mut Vec<String>) -> Result<Option<LaunchGuard>> {
     let launcher = executable().map_err(|error| error.to_string())?;
     if args
         .get(1)
-        .is_some_and(|argument| argument == "--orka-install-update")
+        .is_some_and(|argument| is_internal_update_command(argument))
     {
         return Err("Approve this update from the Orka sidebar.".into());
     }
@@ -298,6 +302,63 @@ pub async fn update_status(
     .map_err(|error| error.to_string())?
 }
 
+async fn run_update_action(
+    app: tauri::AppHandle,
+    args: Vec<String>,
+    token: Option<String>,
+    progress_event: &'static str,
+    fallback_error: &'static str,
+) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut command = Command::new(executable().map_err(|error| error.to_string())?);
+        command.args(&args);
+        let mut child = start_update_command(&mut command, token)?;
+        if let Some(stdout) = child.stdout.take() {
+            for line in BufReader::new(stdout).lines() {
+                let line = line.map_err(|error| error.to_string())?;
+                if let Ok(progress) = serde_json::from_str::<Value>(&line) {
+                    let _ = app.emit_to("main", progress_event, progress);
+                }
+            }
+        }
+        let result = child
+            .wait_with_output()
+            .map_err(|error| error.to_string())?;
+        if result.status.success() {
+            Ok(())
+        } else {
+            let message = String::from_utf8_lossy(&result.stderr);
+            let message = message.trim();
+            Err(if message.is_empty() {
+                fallback_error.into()
+            } else {
+                message.into()
+            })
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn update_prepare(
+    app: tauri::AppHandle,
+    version: String,
+    sha256: String,
+    owner: Option<String>,
+) -> Result<()> {
+    bundled_app().ok_or("Updates are unavailable for this build.")?;
+    let token = rollout_token(owner).await;
+    run_update_action(
+        app,
+        vec!["--orka-prepare-update".into(), version, sha256],
+        token,
+        "desktop-update-prepare-progress",
+        "Couldn’t download the update. Try again.",
+    )
+    .await
+}
+
 #[tauri::command]
 pub async fn update_install(
     app: tauri::AppHandle,
@@ -313,40 +374,19 @@ pub async fn update_install(
             .and_then(|scope| scope.account_scope_digest());
         update_usage_binding(&dir, scope.as_deref());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut command = Command::new(executable().map_err(|error| error.to_string())?);
-        command.args([
-            "--orka-install-update",
-            &version,
-            &sha256,
-            crate::profiles::current(),
-        ]);
-        let mut child = start_update_command(&mut command, token)?;
-        if let Some(stdout) = child.stdout.take() {
-            for line in BufReader::new(stdout).lines() {
-                let line = line.map_err(|error| error.to_string())?;
-                if let Ok(progress) = serde_json::from_str::<Value>(&line) {
-                    let _ = app.emit_to("main", "desktop-update-progress", progress);
-                }
-            }
-        }
-        let result = child
-            .wait_with_output()
-            .map_err(|error| error.to_string())?;
-        if result.status.success() {
-            Ok(())
-        } else {
-            let message = String::from_utf8_lossy(&result.stderr);
-            let message = message.trim();
-            Err(if message.is_empty() {
-                "Couldn’t install the update. Try again.".into()
-            } else {
-                message.into()
-            })
-        }
-    })
+    run_update_action(
+        app,
+        vec![
+            "--orka-install-update".into(),
+            version,
+            sha256,
+            crate::profiles::current().into(),
+        ],
+        token,
+        "desktop-update-progress",
+        "Couldn’t install the update. Try again.",
+    )
     .await
-    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
