@@ -201,6 +201,8 @@ pub struct Link {
     /// background worker can start writing into them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkout_binding: Option<CheckoutBinding>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote_mismatch: bool,
     pub linked_at: String,
 }
 

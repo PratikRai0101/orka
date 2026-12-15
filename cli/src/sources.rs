@@ -62,6 +62,57 @@ pub fn matches_checkout(
         })
 }
 
+pub struct SourceMatch<'a> {
+    pub source: Option<&'a Value>,
+    pub remote_mismatch: bool,
+}
+
+/// Like `matching_source`, but when the checkout's Git remote doesn't match
+/// the team's repository it falls back to a uniquely named or single active
+/// source with `remote_mismatch: true` so linking warns instead of blocking.
+pub fn matching_source_or_mismatch<'a>(
+    project: &'a Value,
+    root: &Path,
+    remotes: &Result<Vec<String>>,
+) -> Result<SourceMatch<'a>> {
+    match matching_source(project, root, remotes) {
+        Ok(source) => Ok(SourceMatch {
+            source,
+            remote_mismatch: false,
+        }),
+        Err(error) => {
+            let Some(sources) = project["sources"].as_array() else {
+                return Err(error);
+            };
+            let active: Vec<&Value> = sources.iter().filter(|source| is_active(source)).collect();
+            let name = root
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let mut named = active
+                .iter()
+                .filter(|source| source["name"] == name.as_str() && source["path"].is_null());
+            if let (Some(source), None) = (named.next(), named.next()) {
+                if has_repository(source) {
+                    return Ok(SourceMatch {
+                        source: Some(source),
+                        remote_mismatch: true,
+                    });
+                }
+            }
+            if let [only] = active.as_slice() {
+                if has_repository(only) {
+                    return Ok(SourceMatch {
+                        source: Some(only),
+                        remote_mismatch: true,
+                    });
+                }
+            }
+            Err(error)
+        }
+    }
+}
+
 /// The project source a checkout belongs to, as `onboarding::matching_source`
 /// picks it. `None` means the project has no repository sources at all.
 pub fn matching_source<'a>(

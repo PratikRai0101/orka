@@ -545,7 +545,12 @@ pub(super) fn checkout_matches(link: &Link, root: &Path, project: &Value) -> boo
     if remotes.keys.is_err() || remotes.primary != bound.primary_remote {
         return false;
     }
-    match sources::matching_source(project, root, &remotes.keys) {
+    let matched = if link.remote_mismatch {
+        sources::matching_source_or_mismatch(project, root, &remotes.keys).map(|m| m.source)
+    } else {
+        sources::matching_source(project, root, &remotes.keys)
+    };
+    match matched {
         Ok(Some(source)) => source["id"]
             .as_str()
             .is_some_and(|id| Some(id) == link.source_id.as_deref()),
@@ -583,6 +588,7 @@ mod tests {
             source_id: None,
             source_name: None,
             checkout_binding: None,
+            remote_mismatch: false,
             linked_at: String::new(),
         };
         let grant = json!({"projectIds":["team"]});

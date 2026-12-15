@@ -256,3 +256,49 @@ fn needs_a_sign_in() {
     assert_eq!(run.code, 3);
     assert_eq!(run.json()["error"]["code"], "sign_in_required");
 }
+
+#[test]
+fn warns_instead_of_blocking_when_git_remote_mismatches() {
+    let server = service(json!([
+        {
+            "id": PROJECT,
+            "name": "Team",
+            "sources": [
+                {"id": SOURCE, "name": "app", "remoteKey": remote_key("github.com/org/app")},
+                {"id": "api-source", "name": "api", "remoteKey": remote_key("github.com/org/api")}
+            ]
+        },
+        {
+            "id": "solo-project",
+            "name": "Solo",
+            "sources": [
+                {"id": "solo-source", "name": "backend", "remoteKey": remote_key("github.com/org/backend")}
+            ]
+        }
+    ]));
+    let home = signed_in(&server);
+
+    // Folder matching a named source with a different remote warns and links.
+    let named_fork = Checkout::new("app", Some("https://github.com/member/fork.git"));
+    let run = home.run(&named_fork.root, &["link", "--project", PROJECT]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stdout
+            .contains("Warning: this checkout's Git remote doesn't match"),
+        "{}",
+        run.stdout
+    );
+    assert!(run.stdout.contains("Linked "), "{}", run.stdout);
+
+    // Single-source project with a differently named folder and mismatched remote warns and links.
+    let solo_fork = Checkout::new("my-fork", Some("https://github.com/member/other.git"));
+    let run = home.run(
+        &solo_fork.root,
+        &["link", "--project", "solo-project", "--json"],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let body = run.json();
+    assert_eq!(body["remoteMismatch"], true);
+    assert_eq!(body["link"]["remoteMismatch"], true);
+    assert_eq!(body["link"]["sourceId"], "solo-source");
+}
