@@ -1211,7 +1211,11 @@ pub(crate) fn project_endpoint(action: &str) -> Result<&'static str> {
 fn validate_invite_service(expected: &Value, current: &Value) -> Result<()> {
     let expected = db::validate_url(expected.as_str().ok_or("Invalid invite service")?)?;
     let current = db::validate_url(current.as_str().ok_or("Configure the service")?)?;
-    if expected.as_str().trim_end_matches('/') != current.as_str().trim_end_matches('/') {
+    let expected = expected.as_str().trim_end_matches('/');
+    let current = current.as_str().trim_end_matches('/');
+    if expected != current
+        && !(crate::auth::is_managed_origin(expected) && crate::auth::is_managed_origin(current))
+    {
         return Err(
             "Switch to the invite's service and sign in before joining this project".into(),
         );
@@ -1233,6 +1237,11 @@ mod invite_tests {
         assert!(validate_invite_service(
             &json!("http://127.0.0.1:8080"),
             &json!("http://127.0.0.1:8080/")
+        )
+        .is_ok());
+        assert!(validate_invite_service(
+            &json!("https://api.thencee.com"),
+            &json!("https://api.tryorka.ai")
         )
         .is_ok());
         for service in [

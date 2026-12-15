@@ -15,9 +15,21 @@ export function normalizeServiceUrl(value: string): string {
   return url.href.replace(/\/$/, "");
 }
 
+const managedApiOrigins = ["https://api.thencee.com", "https://api.tryorka.ai"];
+const managedDashboardOrigins = [
+  "https://app.thencee.com",
+  "https://app.tryorka.ai",
+  "https://dashboard.tryorka.ai",
+];
+
 export function sameServiceUrl(left: string, right: string): boolean {
   try {
-    return normalizeServiceUrl(left) === normalizeServiceUrl(right);
+    const first = normalizeServiceUrl(left);
+    const second = normalizeServiceUrl(right);
+    return (
+      first === second ||
+      (managedApiOrigins.includes(first) && managedApiOrigins.includes(second))
+    );
   } catch {
     return false;
   }
@@ -98,7 +110,10 @@ export function parseProjectInvite(value: string): {
     }
     const token = url.pathname.match(/^\/join\/([a-f0-9]{48})$/)?.[1];
     if (!token || url.search) throw new Error();
-    return { token, serviceUrl: normalizeServiceUrl(url.origin) };
+    const serviceUrl = managedDashboardOrigins.includes(url.origin)
+      ? managedApiOrigins[0]
+      : normalizeServiceUrl(url.origin);
+    return { token, serviceUrl };
   } catch {
     throw new Error("Paste a valid Orka invite link or token.");
   }

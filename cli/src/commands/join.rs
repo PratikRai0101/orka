@@ -25,7 +25,11 @@ use std::{
 };
 
 /// Orka Cloud's Dashboard, whose join links are for Orka Cloud's service.
-const DASHBOARD: &str = "https://dashboard.tryorka.ai";
+const DASHBOARD_ORIGINS: [&str; 3] = [
+    "https://app.thencee.com",
+    "https://app.tryorka.ai",
+    "https://dashboard.tryorka.ai",
+];
 
 /// The app's `parseProjectInvite` message, with "Pass" where the app's
 /// text field says "Paste".
@@ -152,7 +156,7 @@ fn invite(input: &str) -> Result<(String, Option<String>)> {
     .to_owned();
     if url.scheme() != "orka" {
         let origin = link_server(&url).ok_or_else(invalid)?;
-        let server = if origin == DASHBOARD {
+        let server = if DASHBOARD_ORIGINS.contains(&origin.as_str()) {
             DEFAULT_SERVER.to_owned()
         } else {
             origin
@@ -494,17 +498,19 @@ mod tests {
         );
         assert_eq!(
             parsed(&format!("https://api.tryorka.ai/join/{TOKEN}")),
-            Some((token(), Some(DEFAULT_SERVER.into())))
+            Some((token(), Some("https://api.tryorka.ai".into())))
         );
         assert_eq!(
             parsed(&format!("http://localhost:8080/join/{TOKEN}")),
             Some((token(), Some("http://localhost:8080".into())))
         );
-        // The Dashboard's join page is for Orka Cloud's service.
-        assert_eq!(
-            parsed(&format!("https://dashboard.tryorka.ai/join/{TOKEN}")),
-            Some((token(), Some(DEFAULT_SERVER.into())))
-        );
+        // Each managed Dashboard hostname links to the managed service.
+        for dashboard in DASHBOARD_ORIGINS {
+            assert_eq!(
+                parsed(&format!("{dashboard}/join/{TOKEN}")),
+                Some((token(), Some(DEFAULT_SERVER.into())))
+            );
+        }
         // The app's link, with or without its server.
         assert_eq!(
             parsed(&format!(

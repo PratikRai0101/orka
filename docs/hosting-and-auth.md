@@ -1,6 +1,6 @@
 # Hosting and authentication
 
-One desktop supports Orka Cloud and self-hosted services. Choose the service at sign-in and change it later in Settings. The managed origin is `https://api.tryorka.ai`; self-hosted services use the operator's HTTPS origin. Loopback HTTP is supported for development.
+One desktop supports Orka Cloud and self-hosted services. Choose the service at sign-in and change it later in Settings. The managed origin is `https://api.thencee.com`; self-hosted services use the operator's HTTPS origin. Loopback HTTP is supported for development.
 
 The selected service advertises its available authentication providers. GitHub and email sign-in appear when enabled; existing password access remains available when supported by the service. Magic-link requests are bound to the initiating native profile and its PKCE verifier. Session tokens and verifiers stay in native Keychain storage.
 

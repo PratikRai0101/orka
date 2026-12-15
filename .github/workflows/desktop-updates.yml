@@ -54,6 +54,8 @@ jobs:
     if: github.event_name != 'release' && github.ref == 'refs/heads/main'
     runs-on: macos-15
     environment: macos-update-publishing
+    env:
+      ORKA_ROLLOUT_API: ${{ vars.ORKA_CLOUD_URL == 'https://api.thencee.com' && 'https://api.thencee.com' || 'https://api.tryorka.ai' }}
     permissions:
       contents: write
       id-token: write
@@ -140,7 +142,7 @@ jobs:
           trap 'rm -rf "$work"' EXIT
           if [[ "$ORKA_OPERATION" == promote ]]; then
             curl --fail --silent --show-error --max-time 15 --max-filesize 24576 \
-              'https://api.tryorka.ai/v2/desktop-updates?approved=1' --output "$work/approval.json"
+              "$ORKA_ROLLOUT_API/v2/desktop-updates?approved=1" --output "$work/approval.json"
           fi
           branch_exists=true
           if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --silent; then
@@ -203,7 +205,7 @@ jobs:
             --header "Authorization: Bearer $token" \
             --header 'Content-Type: application/json' \
             --data-binary "@$RUNNER_TEMP/desktop-release/Orka-update-manifest.json" \
-            'https://api.tryorka.ai/v2/desktop-updates/automation/stage'); then
+            "$ORKA_ROLLOUT_API/v2/desktop-updates/automation/stage"); then
             echo '::error::The managed release API could not be reached. The signed manifest is available in this run. Re-run staging when the API is reachable.'
             exit 1
           fi

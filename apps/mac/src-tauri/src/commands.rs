@@ -395,8 +395,8 @@ pub fn switch_service(config: Value) -> Result<()> {
 }
 fn legal_link_url(document: &str) -> Option<&'static str> {
     match document {
-        "terms" => Some("https://tryorka.ai/docs/terms"),
-        "privacy" => Some("https://tryorka.ai/docs/privacy"),
+        "terms" => Some("https://www.thencee.com/docs/terms"),
+        "privacy" => Some("https://www.thencee.com/docs/privacy"),
         _ => None,
     }
 }
@@ -1493,11 +1493,11 @@ mod legal_link_tests {
     fn legal_links_open_only_the_published_docs() {
         assert_eq!(
             legal_link_url("terms"),
-            Some("https://tryorka.ai/docs/terms")
+            Some("https://www.thencee.com/docs/terms")
         );
         assert_eq!(
             legal_link_url("privacy"),
-            Some("https://tryorka.ai/docs/privacy")
+            Some("https://www.thencee.com/docs/privacy")
         );
         assert_eq!(legal_link_url("https://example.com"), None);
         assert_eq!(legal_link_url(""), None);

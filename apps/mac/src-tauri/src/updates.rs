@@ -8,17 +8,16 @@ use std::{
 };
 use tauri::Emitter;
 
-const ROLLOUT_ORIGIN: &str = "https://api.tryorka.ai";
-
 async fn rollout_token(owner: Option<String>) -> Option<String> {
     let owner = owner?;
     let config = crate::db::get(&crate::db::open().ok()?, "config").ok()?;
-    if config["apiUrl"] != ROLLOUT_ORIGIN || config["mode"] == "self-hosted" {
+    let origin = config["apiUrl"].as_str()?;
+    if !crate::auth::is_managed_origin(origin) || config["mode"] == "self-hosted" {
         return None;
     }
     crate::host::get()
         .tokens()
-        .token(&owner, ROLLOUT_ORIGIN)
+        .token(&owner, origin)
         .await
         .ok()
         .filter(|token| !token.is_empty() && token.len() <= 8192)

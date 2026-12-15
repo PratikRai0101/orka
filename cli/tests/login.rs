@@ -1180,7 +1180,7 @@ fn a_token_without_its_server_says_it_goes_to_orka_cloud() {
     let token = ("THENCEE_TOKEN", OTHER_CREDENTIAL);
     let found = run(&[token]);
     assert_eq!(found.stderr.matches(note).count(), 1, "{}", found.stderr);
-    assert_eq!(found.json()["server"], "https://api.tryorka.ai");
+    assert_eq!(found.json()["server"], "https://api.thencee.com");
     let server = service(ACCOUNT, CREDENTIAL);
     let found = run(&[token, ("THENCEE_SERVER", &server.origin)]);
     assert!(!found.stderr.contains(note), "{}", found.stderr);

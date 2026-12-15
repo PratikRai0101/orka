@@ -34,7 +34,7 @@ The background comes from **Orka Brand and Marketing → Landing Page 2 → Mac 
 Rollout-capable desktops can discover the approved release with a fresh signed policy after approval. Clients that read only the public feed discover updates after protected promotion, including the first build they install with account-based eligibility. The managed API provides a read-only check at `GET /v2/desktop-updates`. Pass `installedVersion` to compare with the current Mac version.
 
 ```sh
-curl --fail --silent --show-error 'https://api.tryorka.ai/v2/desktop-updates?installedVersion=0.3.15'
+curl --fail --silent --show-error 'https://api.thencee.com/v2/desktop-updates?installedVersion=0.3.15'
 ```
 
 The response includes the approved version and signed candidate for the current audience, or a null manifest. Eligibility, architecture, data epoch and the latest signed withdrawal policy all affect which candidate a Mac can install.

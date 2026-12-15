@@ -27,6 +27,10 @@ await test("project invites accept browser, desktop and legacy token formats", (
       { token, serviceUrl },
     );
   }
+  assert.deepEqual(parseProjectInvite(`https://app.thencee.com/join/${token}`), {
+    token,
+    serviceUrl: "https://api.thencee.com",
+  });
   assert.deepEqual(
     parseProjectInvite(`https://TEAM.example:443/join/${token}`),
     { token, serviceUrl: "https://team.example" },
@@ -59,6 +63,14 @@ await test("service comparisons normalize origins while retaining service bounda
   assert.equal(
     sameServiceUrl("https://TEAM.example:443/", "https://team.example"),
     true,
+  );
+  assert.equal(
+    sameServiceUrl("https://api.tryorka.ai", "https://api.thencee.com"),
+    true,
+  );
+  assert.equal(
+    sameServiceUrl("https://api.tryorka.ai/other", "https://api.thencee.com"),
+    false,
   );
   for (const service of [
     "https://other.example",

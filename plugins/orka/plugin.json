@@ -5,9 +5,9 @@
   "description": "Search Orka context, manage project knowledge and reviews, install complete skills, and check synchronization.",
   "author": {
     "name": "Orka",
-    "url": "https://tryorka.ai"
+    "url": "https://www.thencee.com"
   },
-  "homepage": "https://tryorka.ai",
+  "homepage": "https://www.thencee.com",
   "license": "GPL-3.0-only",
   "keywords": ["project-context", "memory", "team-sessions", "claude-code"],
   "extensions": {
@@ -17,7 +17,7 @@
         "shortDescription": "Project context across agents",
         "longDescription": "Search shared Orka context and history, save memories and plans, and work with reviews, inbox handoffs, skills and sync within your access. With Hosted MCP, you sign in to Orka from Codex. With the local connector, the plugin uses the Orka account signed in on this Mac, and you approve it in Orka. Changing accounts or services requires a new connection. ENV content is excluded.",
         "developerName": "Orka",
-        "websiteURL": "https://tryorka.ai",
+        "websiteURL": "https://www.thencee.com",
         "category": "Developer Tools",
         "capabilities": [],
         "logo": "./assets/icon.png",

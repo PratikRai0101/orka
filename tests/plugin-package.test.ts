@@ -72,8 +72,8 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
       assert.equal(host.version, manifest.version);
       assert.equal(host.description, manifest.description);
       assert.equal(host.author.name, "Orka");
-      assert.equal(host.author.url, "https://tryorka.ai");
-      assert.equal(host.homepage, "https://tryorka.ai");
+      assert.equal(host.author.url, "https://www.thencee.com");
+      assert.equal(host.homepage, "https://www.thencee.com");
     }
     assert.deepEqual(pi, {
       ...claude,
@@ -86,7 +86,7 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
       codex.interface,
       manifest.extensions["com.openai"].interface,
     );
-    assert.equal(codex.interface.websiteURL, "https://tryorka.ai");
+    assert.equal(codex.interface.websiteURL, "https://www.thencee.com");
     const inventory = (await run("unzip", ["-Z1", output])).stdout;
     assert.equal(inventory.match(/\/SKILL\.md$/gm)?.length, 5);
     assert.ok(!inventory.split("\n").includes("orka/plugin.json"));

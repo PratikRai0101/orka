@@ -14,15 +14,15 @@
 </p>
 
 <p align="center">
-  <a href="https://tryorka.ai/download"><strong>Download for macOS</strong></a> ·
-  <a href="https://tryorka.ai/">Website</a> ·
-  <a href="https://tryorka.ai/docs">Documentation</a>
+  <a href="https://www.thencee.com/download"><strong>Download for macOS</strong></a> ·
+  <a href="https://www.thencee.com/">Website</a> ·
+  <a href="https://www.thencee.com/docs">Documentation</a>
 </p>
 
 Orka is an open-source macOS app that keeps project memories, skills, plans, and coding sessions in sync across your Macs and your team. Use Orka Cloud or your own Docker Compose server. Repository code stays in Git.
 
 <p align="center">
-  <a href="https://tryorka.ai/"><img src="docs/assets/orka-overview@2x.webp" width="860" alt="Animated demo of Claude Code creating a skill, Orka syncing it, and Codex using it"></a>
+  <a href="https://www.thencee.com/"><img src="docs/assets/orka-overview@2x.webp" width="860" alt="Animated demo of Claude Code creating a skill, Orka syncing it, and Codex using it"></a>
 </p>
 
 ## What you can do
@@ -38,7 +38,7 @@ Orka is an open-source macOS app that keeps project memories, skills, plans, and
 
 ## Get started
 
-1. [Download the universal DMG](https://tryorka.ai/download), open it, and drag Orka into **Applications**. Supports Apple Silicon and Intel Macs.
+1. [Download the universal DMG](https://www.thencee.com/download), open it, and drag Orka into **Applications**. Supports Apple Silicon and Intel Macs.
 2. Open Orka and choose **Orka Cloud** or **Connect to your server**.
 3. Create or join a project, connect a local folder, and choose what to share.
 

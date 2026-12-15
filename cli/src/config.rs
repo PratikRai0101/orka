@@ -11,7 +11,7 @@ use std::{
 };
 
 /// The managed service, as the desktop app's account settings use it.
-pub const DEFAULT_SERVER: &str = "https://api.tryorka.ai";
+pub const DEFAULT_SERVER: &str = "https://api.thencee.com";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -271,7 +271,7 @@ mod tests {
         const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
         assert_eq!(
             server("api.tryorka.ai").unwrap_err().message,
-            "api.tryorka.ai isn't a valid server address. Use an https:// address, such as https://api.tryorka.ai."
+            "api.tryorka.ai isn't a valid server address. Use an https:// address, such as https://api.thencee.com."
         );
         for bad in [
             "https://user:secret@example.com".to_owned(),
@@ -282,7 +282,7 @@ mod tests {
             let message = server(&bad).unwrap_err().message;
             assert_eq!(
                 message,
-                "That isn't a valid server address. Use an https:// address, such as https://api.tryorka.ai.",
+                "That isn't a valid server address. Use an https:// address, such as https://api.thencee.com.",
                 "{bad}"
             );
         }

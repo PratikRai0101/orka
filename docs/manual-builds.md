@@ -18,7 +18,7 @@ gh run list --repo quaylabshq/thencee --workflow release.yml --limit 5
 gh run download RUN_ID --repo quaylabshq/thencee
 ```
 
-The workflow runs only from `main`, allows one active build, caches dependencies, and has a 60-minute timeout. Development builds use the `macos-development` environment. `ORKA_CLOUD_URL` defaults to `https://api.tryorka.ai` and must be an HTTPS URL without credentials, query, or fragment.
+The workflow runs only from `main`, allows one active build, caches dependencies, and has a 60-minute timeout. Development builds use the `macos-development` environment. `ORKA_CLOUD_URL` defaults to `https://api.thencee.com` and must be an HTTPS URL without credentials, query, or fragment.
 
 ## Notarized builds
 

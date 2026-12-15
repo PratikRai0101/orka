@@ -41,7 +41,7 @@ jobs:
       BUILD_TARGET: ${{ inputs.target }}
       SIGNING_MODE: ${{ inputs.signing }}
       BUNDLE_DIR: apps/mac/src-tauri/target/${{ inputs.target }}/release/bundle
-      VITE_ORKA_CLOUD_URL: ${{ vars.ORKA_CLOUD_URL || 'https://api.tryorka.ai' }}
+      VITE_ORKA_CLOUD_URL: ${{ vars.ORKA_CLOUD_URL || 'https://api.thencee.com' }}
     steps:
       - name: Validate build options and signing configuration
         env:

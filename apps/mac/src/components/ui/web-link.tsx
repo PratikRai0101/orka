@@ -37,8 +37,8 @@ export function WebLink({
 }
 
 const legal = {
-  terms: "https://tryorka.ai/docs/terms",
-  privacy: "https://tryorka.ai/docs/privacy",
+  terms: "https://www.thencee.com/docs/terms",
+  privacy: "https://www.thencee.com/docs/privacy",
 } as const;
 
 export function LegalLink({

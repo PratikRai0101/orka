@@ -16,7 +16,7 @@ export interface AuthCapabilities {
   };
 }
 const buildCloudUrl =
-  import.meta.env.VITE_ORKA_CLOUD_URL?.trim() || "https://api.tryorka.ai";
+  import.meta.env.VITE_ORKA_CLOUD_URL?.trim() || "https://api.thencee.com";
 
 export function useAccount(
   config: Snapshot["config"],
