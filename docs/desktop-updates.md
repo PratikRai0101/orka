@@ -57,6 +57,8 @@ Orka 0.3.19 uses data epoch 4. For a connected subfolder or worktree, Orka can b
 
 The session storage update uses data epoch 5. The desktop reads private session metadata from the existing catalog and uses the native transcript as the source for new catalog rows. Epoch 4 builds expect stored transcript bytes for those rows. Forward upgrades preserve existing catalog snapshots and pending work. The updater requires an epoch 5 build when offering a local restore. To use an older app again, restore a complete epoch 4 app-data backup taken before upgrading.
 
+Orka 0.3.37 uses data epoch 6. It delivers Only me skills into connected folders as Git-ignored copies, and keeps those copies out of Team sharing through its record of the copies it installed. 0.3.36 and earlier don't read that record, so they can share a delivered copy with the team as a new local skill, for example under another account or after the item is deleted. Forward updates keep existing local data. The updater offers a local restore only to another epoch 6 build. To use an older app again, first sign out of each Orka profile in 0.3.37, which removes the delivered copies nobody changed. Then delete any delivered copies still there: a checkout's `.git/info/orka-only-me.json`, or `.orka/only-me/copies.json` in a folder outside Git, lists them. Then restore a complete epoch 5 app-data backup taken before upgrading.
+
 ### Reclaiming old session snapshots
 
 After upgrading, refresh the session catalog for projects you still use so their private sessions can use the originals. The cleanup command reports estimates for one profile at a time. It defaults to a read-only inspection. Use `--profile NAME` to select another profile.
