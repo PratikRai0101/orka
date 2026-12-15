@@ -4285,6 +4285,25 @@ pub(crate) fn signed_out(error: &str) -> bool {
         )
 }
 
+/// A fixed word for a failed sync that is safe to report without its message.
+pub(crate) fn error_kind(error: &str) -> &'static str {
+    if offline_error(error) {
+        return "network";
+    }
+    if signed_out(error) {
+        return "auth";
+    }
+    match SyncError(error).status() {
+        Some(408) => "network",
+        Some(403) => "access",
+        Some(409 | 412) => "conflict",
+        Some(429) => "rate_limited",
+        Some(500..=599) => "server",
+        _ if SyncError(error).access().is_some() => "access",
+        _ => "other",
+    }
+}
+
 fn failed_status(previous: &Value, error: &str) -> Value {
     let reason = if offline_error(error) {
         "offline"

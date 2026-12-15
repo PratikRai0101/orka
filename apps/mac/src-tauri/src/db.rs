@@ -197,8 +197,17 @@ impl CacheScope {
     }
 
     pub(crate) fn record_usage(&self, name: &'static str) {
+        self.record_usages(&[name], None);
+    }
+
+    /// Records `names` and a limited signal in one batch.
+    pub(crate) fn record_usages(
+        &self,
+        names: &[&str],
+        limited: Option<crate::host::LimitedSignal>,
+    ) {
         if self.account != "guest" && !self.origin.is_empty() {
-            crate::host::get().record_usage(&self.account, &self.origin, &[name], None);
+            crate::host::get().record_usage(&self.account, &self.origin, names, limited);
         }
     }
 

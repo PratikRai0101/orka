@@ -129,6 +129,8 @@ desktop sync_manual_completed
 desktop sync_manual_failed
 desktop sync_issue_viewed
 desktop sync_retry_requested
+desktop sync_background_failed error_kind=network,auth,access,conflict,rate_limited,server,other retry_bucket=1,2_3,4_plus
+desktop perf_sync_cycle trigger=manual,background duration_bucket=lt_1s,1_5s,5_15s,15_60s,60s_plus
 connector sync_repair_completed
 connector sync_repair_failed
 api sync_registration_seen
