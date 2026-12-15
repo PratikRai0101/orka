@@ -198,7 +198,7 @@ Debug builds and unit tests also read `THENCEE_TEST_CREATE_ERROR` to fail every 
 
 ## Releasing
 
-The release workflow builds eight targets for the standard `thencee` package and six for the full `@thencee/full` package. It publishes platform packages before their launcher and includes provenance. Choose the package in the workflow inputs, then use `build_only` to produce tarballs for review. The version must match `cli/Cargo.toml`. [thencee CLI release workflow](../.github/workflows/cli-release.yml)
+The release workflow builds eight targets for the standard `thencee` package and six for the full `@thencee/full` package. It publishes platform packages before their launcher and includes provenance. Choose the package in the workflow inputs, then use `build_only` to produce tarballs for review or manual publication. On `main`, also select `sign_macos` to use Developer ID signing in a build-only run. The version must match `cli/Cargo.toml`. [thencee CLI release workflow](../.github/workflows/cli-release.yml)
 
 Before the first release, the repository owner sets up:
 

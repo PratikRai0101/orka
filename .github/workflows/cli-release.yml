@@ -18,6 +18,10 @@ on:
         description: Build and assemble npm tarballs without publishing
         type: boolean
         default: false
+      sign_macos:
+        description: Sign macOS binaries in a build-only run from main
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -36,7 +40,12 @@ jobs:
       - name: Match cli/Cargo.toml
         env:
           VERSION: ${{ inputs.version }}
+          SIGN_MACOS: ${{ inputs.sign_macos }}
         run: |
+          if [[ "$SIGN_MACOS" == true && "$GITHUB_REF" != 'refs/heads/main' ]]; then
+            echo '::error::Sign build-only macOS artifacts from main.'
+            exit 1
+          fi
           crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' cli/Cargo.toml | head -n 1)
           if [ "$crate" != "$VERSION" ]; then
             echo "::error::cli/Cargo.toml is at $crate. Use the version recorded on the selected ref."
@@ -47,7 +56,7 @@ jobs:
     needs: version
     runs-on: ${{ matrix.runner }}
     # The macOS builds read the Mac app's Developer ID secrets.
-    environment: ${{ !inputs.build_only && endsWith(matrix.target, '-apple-darwin') && 'macos-signing' || '' }}
+    environment: ${{ (!inputs.build_only || inputs.sign_macos) && endsWith(matrix.target, '-apple-darwin') && 'macos-signing' || '' }}
     timeout-minutes: ${{ inputs.package == 'full' && 90 || 45 }}
     strategy:
       fail-fast: ${{ !inputs.build_only }}
@@ -112,9 +121,10 @@ jobs:
       # The keychain gives the stored credential without asking only to a
       # binary with the same Developer ID as the one that stored it.
       - name: Sign the macOS binary with the Developer ID
-        if: runner.os == 'macOS' && !inputs.build_only
+        if: runner.os == 'macOS' && (!inputs.build_only || inputs.sign_macos)
         env:
           TARGET: ${{ matrix.target }}
+          REQUIRE_SIGNATURE: ${{ inputs.sign_macos }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -122,6 +132,10 @@ jobs:
           set -euo pipefail
           folder="target/$TARGET/release"
           if [ -z "$APPLE_CERTIFICATE" ] || [ -z "$APPLE_CERTIFICATE_PASSWORD" ] || [ -z "$APPLE_SIGNING_IDENTITY" ]; then
+            if [[ "$REQUIRE_SIGNATURE" == true ]]; then
+              echo '::error::Developer ID signing secrets are required for signed build-only artifacts.'
+              exit 1
+            fi
             echo "::warning::The macos-signing environment has no Developer ID secrets, so the macOS binaries stay ad-hoc signed and macOS asks before each update reads the stored credential."
             exit 0
           fi

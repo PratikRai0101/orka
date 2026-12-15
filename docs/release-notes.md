@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.3.38
+## 0.3.39
 
 New Thencee Cloud connections use `api.thencee.com`. Installed profiles keep
 their current service address and sign-in. Managed project invites work with
