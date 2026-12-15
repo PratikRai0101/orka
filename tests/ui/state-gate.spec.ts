@@ -1629,7 +1629,39 @@ const recentUploads = async (page: Page, receipts: "recent" | "empty") => {
   return dialog;
 };
 
+const sessionLauncher = (page: Page) =>
+  page.getByRole("button", { name: "Choose how to open session" });
+async function openSessionLauncher(page: Page, failed = false) {
+  await detailGalleryFixture(page, {
+    kind: "session",
+    launch: failed ? "error" : undefined,
+  });
+  await sessionLauncher(page).click();
+  const menu = page.getByRole("menu", { name: "Open session" });
+  await expect(menu.locator(".session-launcher-skeleton")).toHaveCount(0);
+  return menu;
+}
+
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
+  [
+    "session launcher: app discovery failed",
+    (page) => openSessionLauncher(page),
+    {
+      kind: "menu",
+      opener: sessionLauncher,
+      open: async (page) => {
+        const menu = await openSessionLauncher(page, true);
+        await expect(menu.getByRole("alert")).toHaveText(
+          "Couldn’t check compatible apps.",
+        );
+        await page.keyboard.press("Home");
+        await expect(
+          menu.getByRole("menuitem", { name: "Retry checking apps" }),
+        ).toBeFocused();
+        return menu;
+      },
+    },
+  ],
   [
     "sessions: partial discovery",
     async (page) => {
