@@ -457,10 +457,15 @@ jobs:
             ~/.cargo/git/db/
             apps/mac/src-tauri/target/
       # Recovery builds in a temporary directory and the license check reads
-      # dependency metadata. Native Rust fixtures still run serially, on one
-      # core. Beside them, on one more core at a lower priority, Clippy checks
-      # thencee's engine companion, which the CLI release builds without the
-      # desktop feature, in its own target directory.
+      # dependency metadata. Native Rust fixtures share process-wide
+      # environment variables, so each test process runs them one at a time.
+      # Many of the slowest wait out timeouts, so two processes split the
+      # tests, each on one core: one runs the modules in `slow`, about half
+      # the time, and the other skips them. `slow` must name at least one
+      # module, or both processes run every test. Meanwhile, on one more core
+      # at a lower priority, Clippy checks thencee's engine companion, which
+      # the CLI release builds without the desktop feature, in its own target
+      # directory.
       - name: Run macOS Rust, recovery, and license checks
         id: native-checks
         shell: bash
@@ -471,9 +476,21 @@ jobs:
             CARGO_TARGET_DIR=target/engine nice cargo clippy --locked --no-default-features -j 1 -- -D warnings \
               > "$RUNNER_TEMP/engine-clippy.log" 2>&1 &
             engine_pid=$!
+            slow=(tests::agent_session_sharing_tests:: tests::selective_sharing_tests:: headless_sync:: tests::handoff_tests:: sync_heartbeat::)
+            skip=()
+            for module in "${slow[@]}"; do skip+=(--skip "$module"); done
             status=0
-            cargo test --workspace --locked -- --test-threads=1 &&
-              cargo clippy --workspace --locked --all-targets -- -D warnings || status=1
+            if cargo test --workspace --locked --no-run; then
+              cargo test --workspace --locked -- --test-threads=1 "${slow[@]}" \
+                > "$RUNNER_TEMP/slow-tests.log" 2>&1 &
+              slow_pid=$!
+              cargo test --workspace --locked -- --test-threads=1 "${skip[@]}" || status=1
+              wait "$slow_pid" || status=1
+              cat "$RUNNER_TEMP/slow-tests.log"
+            else
+              status=1
+            fi
+            [ "$status" = 0 ] && cargo clippy --workspace --locked --all-targets -- -D warnings || status=1
             wait "$engine_pid" || status=1
             cat "$RUNNER_TEMP/engine-clippy.log"
             exit "$status"
