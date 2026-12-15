@@ -23,6 +23,12 @@ struct InstalledBuild: Equatable {
     }
 }
 
+struct StagedRelease: Codable, Equatable {
+    let version: String
+    let sha256: String
+    let dataEpoch: Int
+}
+
 struct Installation {
     let app: URL
     let state: URL
@@ -57,6 +63,20 @@ struct Installation {
     var runningLock: URL { state.appendingPathComponent("running.lock") }
     var maintenanceLock: URL { state.appendingPathComponent("maintenance.lock") }
     var previous: URL { state.appendingPathComponent("Previous/Orka.app") }
+    var stagedDirectory: URL { state.appendingPathComponent("Staged", isDirectory: true) }
+    var staged: URL { stagedDirectory.appendingPathComponent("Orka.app") }
+    var stagedMetadata: URL { stagedDirectory.appendingPathComponent("release.json") }
+
+    func stagedCandidate(for release: Release) -> URL? {
+        guard (try? stagedDirectory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+              let data = try? Data(contentsOf: stagedMetadata),
+              let metadata = try? JSONDecoder().decode(StagedRelease.self, from: data),
+              metadata == StagedRelease(version: release.version, sha256: release.sha256, dataEpoch: release.dataEpoch),
+              (try? staged.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+              (try? InstalledBuild(at: staged)) == InstalledBuild(version: release.version, dataEpoch: release.dataEpoch),
+              (try? verify(staged)) != nil else { return nil }
+        return staged
+    }
 
     func signingRequirement(id: String) throws -> SecRequirement {
         let rule = "anchor apple generic and identifier \"\(id)\" and certificate leaf[subject.OU] = \"\(team)\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
@@ -100,31 +120,37 @@ struct Installation {
         return (policy, feed.candidate(policy, current: current).map { UpdateOffer(release: $0) })
     }
 
+    func prepare(_ release: Release, replacing current: InstalledBuild, token: String? = nil,
+                 progress: @escaping (UpdateProgress) -> Void = { _ in }) async throws {
+        guard feed != nil else { throw UpdateError("Updates are unavailable for this build.") }
+        let transaction = try FileLock(state.appendingPathComponent("installer.lock"), operation: LOCK_EX | LOCK_NB)
+        defer { withExtendedLifetime(transaction) {} }
+        if stagedCandidate(for: release) != nil { return }
+        let fresh = try stateStagingDirectory(prefix: ".staged-")
+        defer { try? files.removeItem(at: fresh) }
+        _ = try await downloadAndExtract(release, into: fresh, progress: progress)
+        let (_, offer) = try await refreshOffer(current: current, bypassCache: true, token: token)
+        guard offer?.release == release else {
+            throw UpdateError("This update changed or is no longer available. Check for updates again.")
+        }
+        let metadata = StagedRelease(version: release.version, sha256: release.sha256, dataEpoch: release.dataEpoch)
+        try JSONEncoder().encode(metadata).write(to: fresh.appendingPathComponent("release.json"), options: .atomic)
+        try publishDirectory(fresh, to: stagedDirectory, errorMessage: "Orka couldn’t save the downloaded update.")
+    }
+
     func install(_ release: Release, replacing current: InstalledBuild, token: String? = nil,
                  progress: @escaping (UpdateProgress) -> Void = { _ in }) async throws {
         guard let feed else { throw UpdateError("Updates are unavailable for this build.") }
         let transaction = try FileLock(state.appendingPathComponent("installer.lock"), operation: LOCK_EX | LOCK_NB)
         defer { withExtendedLifetime(transaction) {} }
-        let session = makeSession()
-        defer { session.finishTasksAndInvalidate() }
-        progress(UpdateProgress(phase: "downloading", downloadedBytes: 0, totalBytes: release.size))
-        let download = UpdateDownload(size: release.size, progress: progress)
-        let (archive, response) = try await download.download(from: release.url, using: session)
-        defer { try? files.removeItem(at: archive) }
-        try checkResponse(response)
-        progress(UpdateProgress(phase: "verifying"))
-        let size = try archive.resourceValues(forKeys: [.fileSizeKey]).fileSize
-        guard size == release.size, digest(try Data(contentsOf: archive, options: .mappedIfSafe)) == release.sha256 else {
-            throw UpdateError("The downloaded update failed verification.")
-        }
         let staging = try stagingDirectory()
         defer { try? files.removeItem(at: staging) }
-        try run("/usr/bin/ditto", ["-x", "-k", archive.path, staging.path])
-        let next = staging.appendingPathComponent("Orka.app")
-        try verify(next)
-        try run("/usr/sbin/spctl", ["--assess", "--type", "execute", next.path])
-        guard try InstalledBuild(at: next) == InstalledBuild(version: release.version, dataEpoch: release.dataEpoch) else {
-            throw UpdateError("The downloaded app does not match the approved release.")
+        let next: URL
+        if let ready = stagedCandidate(for: release),
+           let copied = try? stagePrepared(ready, into: staging, matching: release, progress: progress) {
+            next = copied
+        } else {
+            next = try await downloadAndExtract(release, into: staging, progress: progress)
         }
         let scope = productScope
         progress(UpdateProgress(phase: "restarting"))
@@ -141,7 +167,50 @@ struct Installation {
                 throw UpdateError("This update is no longer available. Check for updates again.")
             }
         }
+        try? files.removeItem(at: stagedDirectory)
         recordOutcome("desktop_update_installed", version: release.version, scope: scope)
+    }
+
+    private func stagePrepared(_ ready: URL, into staging: URL, matching release: Release,
+                               progress: @escaping (UpdateProgress) -> Void) throws -> URL {
+        progress(UpdateProgress(phase: "verifying"))
+        let next = staging.appendingPathComponent("Orka.app")
+        do {
+            try run("/usr/bin/ditto", [ready.path, next.path])
+            try verify(next)
+            try run("/usr/sbin/spctl", ["--assess", "--type", "execute", next.path])
+            guard try InstalledBuild(at: next) == InstalledBuild(version: release.version, dataEpoch: release.dataEpoch) else {
+                throw UpdateError("The downloaded app does not match the approved release.")
+            }
+            return next
+        } catch {
+            try? files.removeItem(at: next)
+            throw error
+        }
+    }
+
+    private func downloadAndExtract(_ release: Release, into staging: URL,
+                                    progress: @escaping (UpdateProgress) -> Void) async throws -> URL {
+        let session = makeSession()
+        defer { session.finishTasksAndInvalidate() }
+        progress(UpdateProgress(phase: "downloading", downloadedBytes: 0, totalBytes: release.size))
+        let download = UpdateDownload(size: release.size, progress: progress)
+        let (archive, response) = try await download.download(from: release.url, using: session)
+        defer { try? files.removeItem(at: archive) }
+        try checkResponse(response)
+        progress(UpdateProgress(phase: "verifying"))
+        let size = try archive.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        guard size == release.size, digest(try Data(contentsOf: archive, options: .mappedIfSafe)) == release.sha256 else {
+            throw UpdateError("The downloaded update failed verification.")
+        }
+        try run("/usr/bin/ditto", ["-x", "-k", archive.path, staging.path])
+        let next = staging.appendingPathComponent("Orka.app")
+        try verify(next)
+        try run("/usr/sbin/spctl", ["--assess", "--type", "execute", next.path])
+        guard try InstalledBuild(at: next) == InstalledBuild(version: release.version, dataEpoch: release.dataEpoch) else {
+            throw UpdateError("The downloaded app does not match the approved release.")
+        }
+        return next
     }
 
     private func recordOutcome(_ event: String, version: String, scope: String?) {
@@ -256,15 +325,31 @@ struct Installation {
         }
     }
 
-    private func publishPrevious(_ fresh: URL) throws {
-        let old = previous.deletingLastPathComponent()
-        if files.fileExists(atPath: old.path) {
-            guard renamex_np(fresh.path, old.path, UInt32(RENAME_SWAP)) == 0 else {
-                throw UpdateError("Orka couldn’t save a copy of the previous version.")
+    private func stateStagingDirectory(prefix: String) throws -> URL {
+        for entry in (try? files.contentsOfDirectory(at: state, includingPropertiesForKeys: nil)) ?? [] {
+            let name = entry.lastPathComponent
+            if name.hasPrefix(prefix), UUID(uuidString: String(name.dropFirst(prefix.count))) != nil {
+                try? files.removeItem(at: entry)
+            }
+        }
+        let fresh = state.appendingPathComponent("\(prefix)\(UUID().uuidString)")
+        try files.createDirectory(at: fresh, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        return fresh
+    }
+
+    private func publishDirectory(_ fresh: URL, to destination: URL, errorMessage: String) throws {
+        if files.fileExists(atPath: destination.path) || (try? files.destinationOfSymbolicLink(atPath: destination.path)) != nil {
+            guard renamex_np(fresh.path, destination.path, UInt32(RENAME_SWAP)) == 0 else {
+                throw UpdateError(errorMessage)
             }
         } else {
-            try files.moveItem(at: fresh, to: old)
+            try files.moveItem(at: fresh, to: destination)
         }
+    }
+
+    private func publishPrevious(_ fresh: URL) throws {
+        try publishDirectory(fresh, to: previous.deletingLastPathComponent(),
+                             errorMessage: "Orka couldn’t save a copy of the previous version.")
     }
 }
 

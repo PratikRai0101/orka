@@ -84,6 +84,37 @@ extension Installation {
 }
 
 @MainActor
+func prepareApprovedUpdate(_ installation: Installation, version: String, sha256: String,
+                           useRolloutSession: Bool) throws -> Never {
+    let caller = getppid()
+    try installation.verifyDesktopCaller(caller)
+    let token = useRolloutSession ? readRolloutToken() : nil
+    signal(SIGPIPE, SIG_IGN)
+    let application = NSApplication.shared
+    application.setActivationPolicy(.prohibited)
+    Task {
+        do {
+            let current = try InstalledBuild(at: installation.app)
+            let (_, offer) = try await installation.refreshOffer(current: current, bypassCache: true, token: token)
+            guard let release = offer?.release, release.version == version, release.sha256 == sha256 else {
+                throw UpdateError("This update changed or is no longer available. Check for updates again.")
+            }
+            try await installation.prepare(release, replacing: current, token: token, progress: { progress in
+                if let data = try? JSONEncoder().encode(progress) {
+                    try? FileHandle.standardOutput.write(contentsOf: data + Data("\n".utf8))
+                }
+            })
+            exit(0)
+        } catch {
+            FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+            exit(1)
+        }
+    }
+    application.run()
+    exit(1)
+}
+
+@MainActor
 func installApprovedUpdate(_ installation: Installation, version: String, sha256: String, profile: String,
                            useRolloutSession: Bool) throws -> Never {
     let caller = getppid()

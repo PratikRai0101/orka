@@ -13,7 +13,7 @@ struct Launcher {
         do {
             let app: URL
             if helper {
-                guard arguments.count >= 2, ["--orka-recover", "--orka-update-watch", "--orka-install-update"].contains(arguments[0]),
+                guard arguments.count >= 2, ["--orka-recover", "--orka-update-watch", "--orka-install-update", "--orka-prepare-update"].contains(arguments[0]),
                       arguments[1].hasPrefix("/") else { exit(1) }
                 app = URL(fileURLWithPath: arguments.remove(at: 1), isDirectory: true)
             } else {
@@ -33,6 +33,14 @@ struct Launcher {
                     exit(0)
                 }
                 dispatchMain()
+            case "--orka-prepare-update" where arguments.count == 3 ||
+                (arguments.count == 4 && arguments.last == "--rollout-session"):
+                if !helper {
+                    try installation.provisionUpdater()
+                    try replaceProcess(with: installation.updaterExecutable, arguments: [arguments[0], app.path] + arguments.dropFirst())
+                }
+                try prepareApprovedUpdate(installation, version: arguments[1], sha256: arguments[2],
+                                          useRolloutSession: arguments.count == 4)
             case "--orka-install-update" where arguments.count == 4 ||
                 (arguments.count == 5 && arguments.last == "--rollout-session"):
                 if !helper {
@@ -124,6 +132,7 @@ struct UpdateStatus: Encodable {
     let installedVersion: String
     var update: Release?
     var updateAudience: RolloutAudience?
+    var stagedVersion: String?
     var release: Release?
     var message: String?
     var supported: Bool?
@@ -141,7 +150,9 @@ func status(for installation: Installation, bypassCache: Bool = false, token: St
         let release = policy.release.flatMap { release in
             release.version == current.version && policy.allows(release.version) ? release : nil
         }
-        return UpdateStatus(installedVersion: current.version, update: offer?.release, updateAudience: offer?.audience, release: release)
+        let stagedVersion = offer.flatMap { installation.stagedCandidate(for: $0.release) != nil ? $0.release.version : nil }
+        return UpdateStatus(installedVersion: current.version, update: offer?.release, updateAudience: offer?.audience,
+                            stagedVersion: stagedVersion, release: release)
     } catch {
         return UpdateStatus(installedVersion: current.version, message: "Couldn’t verify the update feed. Try again when you’re online.")
     }

@@ -15,6 +15,7 @@ struct RecoveryTests {
         try lockTests(scratch)
         try updaterBuildTests(scratch)
         try launchTests(scratch)
+        try await stagingTests(scratch)
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--plugin-app" {
             try await pluginMaintenanceTests(URL(fileURLWithPath: CommandLine.arguments[2]), scratch: scratch)
         } else if CommandLine.arguments.count == 2 {
@@ -153,6 +154,72 @@ struct RecoveryTests {
         try require(!FileManager.default.fileExists(atPath: installation.state.appendingPathComponent("crashes-0.3.0.json").path),
                     "preflight does not record a crash for a blocked headless launch")
         print("desktop preflight validation, crash suppression, offline policy, and explicit repair launch passed")
+    }
+
+    static func stagingTests(_ scratch: URL) async throws {
+        let files = FileManager.default
+        let app = scratch.appendingPathComponent("staging/Orka.app")
+        let contents = app.appendingPathComponent("Contents")
+        try files.createDirectory(at: contents, withIntermediateDirectories: true)
+        try (["CFBundleIdentifier": desktopID, "CFBundleShortVersionString": "0.3.0",
+              "OrkaUpdateDataEpoch": 1] as NSDictionary).write(to: contents.appendingPathComponent("Info.plist"))
+        let key = Curve25519.Signing.PrivateKey()
+        let info: [String: Any] = ["OrkaUpdateTeam": "ABCDEFGHIJ", "OrkaUpdateFeed": "https://example.invalid/macos.json",
+                                  "OrkaUpdatePublicKey": key.publicKey.rawRepresentation.base64EncodedString()]
+        let archiveURL = URL(string: "https://example.invalid/Orka-0.3.1.zip")!
+        let archiveBody = Data("not-a-real-signed-archive".utf8)
+        let release = Release(version: "0.3.1", notes: "Auto stage", url: archiveURL,
+                              sha256: String(repeating: "b", count: 64), size: archiveBody.count,
+                              architectures: [hostArchitecture()], minimumMacOS: "12.0.0", dataEpoch: 1)
+        let installation = try Installation(app: app, info: info, supportDirectory: scratch) {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [PolicyProtocol.self]
+            return URLSession(configuration: configuration)
+        }
+        try require(installation.stagedCandidate(for: release) == nil, "unstaged installation has no staged candidate")
+        try files.createDirectory(at: installation.staged.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        try (["CFBundleIdentifier": desktopID, "CFBundleShortVersionString": "0.3.1",
+              "OrkaUpdateDataEpoch": 1] as NSDictionary).write(to: installation.staged.appendingPathComponent("Contents/Info.plist"))
+        let metadata = StagedRelease(version: release.version, sha256: release.sha256, dataEpoch: release.dataEpoch)
+        try JSONEncoder().encode(metadata).write(to: installation.stagedMetadata)
+        try require(installation.stagedCandidate(for: release) == nil, "unsigned staged bundle is rejected")
+        try files.removeItem(at: installation.staged)
+        try files.createSymbolicLink(at: installation.staged, withDestinationURL: app)
+        try require(installation.stagedCandidate(for: release) == nil, "symlinked staged bundle is rejected")
+        try files.removeItem(at: installation.stagedDirectory)
+
+        let expires = Int64(Date().timeIntervalSince1970) + 60
+        let policy = Policy(schema: 1, sequence: 1, expires: expires, release: release, withdrawn: [], minimumVersion: "0.0.0")
+        PolicyProtocol.response = try signed(policy, key)
+        defer { PolicyProtocol.requests = []; PolicyProtocol.response = Data() }
+        let offered = await status(for: installation)
+        try require(offered.update == release && offered.stagedVersion == nil,
+                    "status reports stagedVersion as nil when no verified staged bundle exists")
+
+        let current = try InstalledBuild(at: app)
+        let running = try FileLock(installation.runningLock, operation: LOCK_SH | LOCK_NB)
+        defer { withExtendedLifetime(running) {} }
+        do {
+            let held = try FileLock(installation.state.appendingPathComponent("installer.lock"), operation: LOCK_EX | LOCK_NB)
+            defer { withExtendedLifetime(held) {} }
+            do {
+                try await installation.prepare(release, replacing: current)
+                throw TestFailure("prepare must fail when installer.lock is held")
+            } catch let failure as TestFailure { throw failure } catch {}
+        }
+
+        let progress = ProgressLog()
+        do {
+            try await installation.prepare(release, replacing: current, progress: progress.record)
+            throw TestFailure("prepare must reject an archive with a mismatched digest")
+        } catch let failure as TestFailure { throw failure } catch {}
+        try require(progress.events.contains { $0.phase == "downloading" } &&
+                    progress.events.contains { $0.phase == "verifying" } &&
+                    !progress.events.contains { $0.phase == "restarting" },
+                    "prepare streams download and verification without entering restart")
+        try require(!files.fileExists(atPath: installation.stagedDirectory.path),
+                    "failed prepare does not leave a staged directory behind")
+        print("staged bundle validation, lock handling, and prepare failure behavior passed")
     }
 
     static func statusTests(_ scratch: URL) async throws {
@@ -296,19 +363,24 @@ struct RecoveryTests {
         try run("/usr/bin/ditto", [source.path, app.path])
         let installation = try Installation(app: app, info: Bundle(url: app)!.infoDictionary!)
         defer { try? FileManager.default.removeItem(at: installation.state) }
-        let unapproved = Process()
-        unapproved.executableURL = installation.desktopExecutable
-        unapproved.arguments = ["--orka-install-update", "0.0.0", String(repeating: "0", count: 64), "default"]
-        let approvalError = Pipe()
-        unapproved.standardInput = FileHandle.nullDevice
-        unapproved.standardOutput = FileHandle.nullDevice
-        unapproved.standardError = approvalError
-        try unapproved.run()
-        let message = String(decoding: approvalError.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        unapproved.waitUntilExit()
-        try require(unapproved.terminationStatus == 1 && message == "Approve this update from the Orka sidebar.",
-                    "an external native invocation cannot become a trusted updater parent")
+        for command in [
+            ["--orka-install-update", "0.0.0", String(repeating: "0", count: 64), "default"],
+            ["--orka-prepare-update", "0.0.0", String(repeating: "0", count: 64)],
+        ] {
+            let unapproved = Process()
+            unapproved.executableURL = installation.desktopExecutable
+            unapproved.arguments = command
+            let approvalError = Pipe()
+            unapproved.standardInput = FileHandle.nullDevice
+            unapproved.standardOutput = FileHandle.nullDevice
+            unapproved.standardError = approvalError
+            try unapproved.run()
+            let message = String(decoding: approvalError.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            unapproved.waitUntilExit()
+            try require(unapproved.terminationStatus == 1 && message == "Approve this update from the Orka sidebar.",
+                        "an external native invocation cannot become a trusted updater parent")
+        }
         let plugin = Process()
         plugin.executableURL = app.appendingPathComponent("Contents/MacOS/\(launcherName)")
         plugin.arguments = ["--orka-plugin"]
@@ -391,14 +463,23 @@ struct RecoveryTests {
         try files.removeItem(at: manifest)
         try files.moveItem(at: hotfix, to: manifest)
         let approved = try await feed.refresh().release!
+        let prepareProgress = ProgressLog()
+        try await installation.prepare(approved, replacing: current, progress: prepareProgress.record)
+        let prepareEvents = prepareProgress.events
+        try require(prepareEvents.first?.phase == "downloading", "prepare begins with download before verification")
+        try require(prepareEvents.contains { $0.phase == "downloading" && ($0.downloadedBytes ?? 0) > 0 },
+                    "real HTTPS prepare download emits byte progress")
+        try require(prepareEvents.last?.phase == "verifying", "prepare ends after verification without restarting")
+        let stagedStatus = await status(for: installation)
+        try require(stagedStatus.stagedVersion == approved.version, "status reports stagedVersion for a verified staged update")
         let progress = ProgressLog()
         try await installation.install(approved, replacing: current, progress: progress.record)
         let events = progress.events
-        try require(events.first?.phase == "downloading", "download begins before verification")
-        try require(events.contains { $0.phase == "downloading" && ($0.downloadedBytes ?? 0) > 0 },
-                    "real HTTPS download emits byte progress")
+        try require(!events.contains { $0.phase == "downloading" }, "install reuses the verified staged bundle without re-downloading")
         try require(events.contains { $0.phase == "verifying" } && events.last?.phase == "restarting",
-                    "verification and restart progress follow the download")
+                    "verification and restart progress run when installing a staged update")
+        try require(!files.fileExists(atPath: installation.stagedDirectory.path),
+                    "staged update directory is removed after installation")
         let installed = try InstalledBuild(at: app)
         try require(installed.version == approved.version, "hotfix replaced Orka at the same path")
         try installation.provisionUpdater()
