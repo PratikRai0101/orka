@@ -1,5 +1,6 @@
 import { expect, type Page } from "../support/test.js";
 import type { PluginAccount } from "../../../apps/mac/src/components/connectors/plugin-authorization.js";
+import type { HostedConnection } from "../../../apps/mac/src/components/settings/settings-hosted-connections.js";
 import type { PluginUpdateStatus } from "../../../apps/mac/src/components/settings/settings-plugin-updates.js";
 import type { Project, ProjectSharing } from "../../../apps/mac/src/types.js";
 
@@ -117,6 +118,16 @@ export async function settingsFixture(
       removeMessage?: string;
       removeConnector?: boolean;
       afterRemoveError?: PluginUpdateStatus["hosts"][number];
+    };
+    /** The service offers Hosted MCP and lists the account's connections. */
+    hostedConnections?: {
+      connections?: HostedConnection[];
+      projectsWithHostedMcpOff?: string[];
+      manageUrl?: string | null;
+      /** The first read fails with this error. */
+      error?: string;
+      /** Reads wait for `settingsControls.finishHostedConnections()`. */
+      defer?: boolean;
     };
     role?: "owner" | "admin" | "member";
     queued?: boolean;
@@ -502,6 +513,12 @@ export async function settingsFixture(
           finishPluginInstall = resolve;
         })
       : undefined;
+    let finishHostedConnections = () => {};
+    const pendingHostedConnections = options.hostedConnections?.defer
+      ? new Promise<void>((resolve) => {
+          finishHostedConnections = resolve;
+        })
+      : undefined;
     type PluginCheck = "connection" | "plugins";
     const pluginChecks = new Map<PluginCheck, Promise<void>>();
     const finishPluginChecks = new Map<PluginCheck, () => void>();
@@ -563,6 +580,8 @@ export async function settingsFixture(
       pluginUpdateResults: options.pluginUpdates?.results ?? [],
       pluginInstallError: options.pluginUpdates?.installError ?? false,
       pluginRemoveError: options.pluginUpdates?.removeError ?? false,
+      hostedConnectionsError: options.hostedConnections?.error ?? "",
+      finishHostedConnections: () => finishHostedConnections(),
       finishPluginInstall,
       deferPluginCheck,
       finishPluginCheck: (check: PluginCheck) => {
@@ -1063,6 +1082,10 @@ export async function settingsFixture(
               throw new Error("This service is unavailable. Try again.");
             return {
               auth: { password: true, github: true, magicLink: true },
+              ...(options.hostedConnections && {
+                hostedMcp: 1,
+                hostedMcpServer: { url: "https://mcp.test.orka/mcp" },
+              }),
               ...(options.privateCloudBulk && { privateCloudBulk: 1 }),
               ...((window as any).connectionReverts && {
                 connectionReverts: 1,
@@ -1071,6 +1094,31 @@ export async function settingsFixture(
             };
           }
           if (command === "settings_command") {
+            if (args.action === "hosted-connections") {
+              if (
+                args.context?.user !== state.user ||
+                args.context?.service !== state.config.apiUrl
+              )
+                throw "Account or service changed. Reopen Settings.";
+              await pendingHostedConnections;
+              if (controls.hostedConnectionsError) {
+                const error = controls.hostedConnectionsError;
+                controls.hostedConnectionsError = "";
+                throw error;
+              }
+              const hosted = options.hostedConnections!;
+              return {
+                hostedMcp: true,
+                manageUrl:
+                  hosted.manageUrl === undefined
+                    ? "https://dashboard.test.orka/connections"
+                    : hosted.manageUrl,
+                connections: clone(hosted.connections ?? []),
+                projectsWithHostedMcpOff: clone(
+                  hosted.projectsWithHostedMcpOff ?? [],
+                ),
+              };
+            }
             if (args.action === "connection-revert") {
               if (
                 args.context?.user !== state.user ||

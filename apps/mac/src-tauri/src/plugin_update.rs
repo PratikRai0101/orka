@@ -247,6 +247,15 @@ pub struct HostStatus {
     /// How Orka connects this assistant on the current service, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     transport: Option<Transport>,
+    /// This update moved the assistant between Hosted MCP and the local
+    /// connector, so it signs in, or asks for approval on this Mac, before it
+    /// can use Orka again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    transport_changed: bool,
+    /// Moving the assistant between Hosted MCP and the local connector waits
+    /// until Orka runs from Applications.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    switch_held: bool,
     #[serde(skip)]
     enabled_for_update: bool,
     /// Why an install or update couldn't finish, written for people.
@@ -272,6 +281,8 @@ impl HostStatus {
             // Orka sets up only the local connector for these assistants.
             transport: matches!(host, Tool::Pi | Tool::OpenCode | Tool::Antigravity)
                 .then_some(Transport::Local),
+            transport_changed: false,
+            switch_held: false,
             enabled_for_update: true,
             message: None,
             kept: Vec::new(),
@@ -327,17 +338,34 @@ impl Assistant {
         })
     }
 
-    fn transport_matches(&self, root: &Path, transports: &Transports) -> bool {
-        let transport = transports.of(self.tool);
+    /// The recorded transport's key. An install from before transports were
+    /// recorded has the local connector. `None` means the record can't be read.
+    fn recorded_key(&self, root: &Path) -> Option<String> {
         let path = self.transport_record(root);
         match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_file() => {
-                fs::read_to_string(path).is_ok_and(|installed| installed == transport.key())
-            }
+            Ok(metadata) if metadata.is_file() => fs::read_to_string(path).ok(),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                *transport == Transport::Local
+                Some(Transport::Local.key())
             }
-            _ => false,
+            _ => None,
+        }
+    }
+
+    fn transport_matches(&self, root: &Path, transports: &Transports) -> bool {
+        self.recorded_key(root)
+            .is_some_and(|installed| installed == transports.of(self.tool).key())
+    }
+
+    /// Whether reaching `transports` moves the assistant between Hosted MCP
+    /// and the local connector. A new Hosted MCP address isn't a move: people
+    /// sign in the same way. A switch that didn't finish counts as one.
+    fn switches(&self, root: &Path, transports: &Transports) -> bool {
+        let local = matches!(transports.of(self.tool), Transport::Local);
+        match self.recorded_key(root) {
+            Some(installed) if installed != "pending" => {
+                (installed == Transport::Local.key()) != local
+            }
+            _ => true,
         }
     }
 
@@ -552,6 +580,7 @@ impl Assistant {
         };
         let record = self.transport_record(root);
         let transport_changed = !self.transport_matches(root, transports);
+        let switched = transport_changed && self.switches(root, transports);
         // The marketplace package may already contain the new URL even when
         // the host keeps its old copy. Leave a retryable marker across both
         // failures and process exits. A matching version cannot clear it.
@@ -580,6 +609,7 @@ impl Assistant {
             (PluginAction::Update, Status::UpToDate) => Status::Updated,
             (PluginAction::Update, _) => Status::Error,
         };
+        status.transport_changed = switched && status.status == Status::Updated;
         status
     }
 }
@@ -1124,13 +1154,13 @@ fn check_or_update(
         None | Some(Status::PackageUpdateRequired | Status::AppLocationRequired)
     ) {
         let held = reason == Some(Status::AppLocationRequired);
-        let mut switch_held = false;
+        let mut package_held = false;
         for (assistant, host) in assistants.iter().zip(&mut hosts) {
             let current = host.status == Status::UpToDate && host.has_version(&version);
             let outdated =
                 held && matches!(host.status, Status::UpdateAvailable | Status::Disabled);
             if (current || outdated) && !assistant.transport_matches(root, transports) {
-                switch_held |= held;
+                package_held |= held;
                 host.status = if !host.enabled_for_update {
                     Status::Disabled
                 } else if held {
@@ -1140,11 +1170,13 @@ fn check_or_update(
                 } else {
                     Status::UpdateAvailable
                 };
+                host.switch_held = host.status == Status::AppLocationRequired
+                    && assistant.switches(root, transports);
             }
         }
         // Both hosts read one package, so updating either would also switch
         // the held one.
-        if switch_held {
+        if package_held {
             for host in &mut hosts {
                 if host.status == Status::UpdateAvailable {
                     host.status = Status::AppLocationRequired;

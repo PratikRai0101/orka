@@ -3,6 +3,7 @@ use crate::{
     db::{self, Result},
     sync,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -200,15 +201,18 @@ pub async fn settings_command(
             Some(&body),
         )
         .await
-        // Sync's wording describes queued uploads. A revert queues nothing,
-        // and the request may still have reached the service.
-        .map_err(|error| {
-            if error == "Cloud unavailable; local work stays queued" {
-                "The service didn’t answer".into()
-            } else {
-                error
-            }
-        });
+        .map_err(unanswered);
+        unchanged(&owner, &service)?;
+        return result;
+    }
+    if action == "hosted-connections" {
+        drop(db);
+        let result = hosted_connections(
+            owner.as_str().ok_or("Sign in first")?,
+            service.as_str().ok_or("Choose a service")?,
+        )
+        .await
+        .map_err(unanswered);
         unchanged(&owner, &service)?;
         return result;
     }
@@ -268,6 +272,90 @@ fn unchanged(owner: &Value, service: &Value) -> Result<rusqlite::Connection> {
         return Err("Account or service changed. Reopen Settings.".into());
     }
     Ok(current)
+}
+
+/// Sync's wording describes queued uploads. Settings queues nothing, and a
+/// request may still have reached the service.
+fn unanswered(error: String) -> String {
+    if error == "Cloud unavailable; local work stays queued" {
+        "The service didn’t answer".into()
+    } else {
+        error
+    }
+}
+
+/// `GET /v2/hosted-mcp/connections`, reduced to the fields Settings shows.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostedConnectionList {
+    items: Vec<HostedConnection>,
+    #[serde(default)]
+    owned_projects: Vec<OwnedProject>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HostedConnection {
+    id: String,
+    client_name: String,
+    expires_at: String,
+    last_used_at: Option<String>,
+    /// The connection's own access ended. A thencee sign-in that lasts keeps
+    /// it listed.
+    #[serde(rename(serialize = "expired"))]
+    mcp_expired: bool,
+}
+
+#[derive(Deserialize)]
+struct OwnedProject {
+    name: String,
+    /// Whether members can give their Hosted MCP connections this project.
+    enabled: bool,
+}
+
+/// The signed-in account's Hosted MCP connections, which Settings lists
+/// read-only, and the page that manages them. A service without Hosted MCP
+/// for desktops, which includes an API from before desktops could read the
+/// list, has none to list.
+async fn hosted_connections(owner: &str, origin: &str) -> Result<Value> {
+    let instance = crate::host::get().capabilities(origin.into()).await?;
+    if !instance["hostedMcpServer"].is_object() {
+        return Ok(json!({"hostedMcp": false}));
+    }
+    let listed = match sync::api_at(owner, origin, "GET", "/v2/hosted-mcp/connections", None).await
+    {
+        Err(error) if error.starts_with("404:") => return Ok(json!({"hostedMcp": false})),
+        listed => listed?,
+    };
+    let listed: HostedConnectionList = serde_json::from_value(listed)
+        .map_err(|_| "The Orka service returned an unreadable connection list.")?;
+    let off: Vec<String> = listed
+        .owned_projects
+        .into_iter()
+        .filter(|project| !project.enabled)
+        .map(|project| project.name)
+        .collect();
+    Ok(json!({
+        "hostedMcp": true,
+        "manageUrl": manage_url(&instance, origin),
+        "connections": listed.items,
+        "projectsWithHostedMcpOff": off,
+    }))
+}
+
+/// Orka Cloud manages connections in its Dashboard. Other services, and Orka
+/// Cloud without a Dashboard, serve their own page.
+fn manage_url(instance: &Value, origin: &str) -> Option<String> {
+    if instance["mode"] != "cloud" || instance["auth"]["browserOrigin"].is_null() {
+        return Some(format!(
+            "{}/hosted-mcp/connections",
+            origin.trim_end_matches('/')
+        ));
+    }
+    crate::handoffs::browser_origin(instance)
+        .ok()
+        .and_then(|dashboard| dashboard.join("connections").ok())
+        .map(String::from)
 }
 
 /// Builds a request for `POST /v2/connections/revert` from only the fields

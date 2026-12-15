@@ -22,6 +22,17 @@ fn instance(mode: &str, local_assistants: Option<Value>) -> Value {
     instance
 }
 
+/// Whether Settings hears that an update changed how the assistant connects.
+fn switched(host: &HostStatus) -> bool {
+    serde_json::to_value(host).unwrap()["transportChanged"] == true
+}
+
+/// Whether Settings hears that the assistant waits for the app to move before
+/// it changes how it connects.
+fn waits_to_switch(host: &HostStatus) -> bool {
+    serde_json::to_value(host).unwrap()["switchHeld"] == true
+}
+
 /// The assistants Orka sets up with the service's Hosted MCP.
 fn hosted_assistants(instance: &Value) -> Vec<Tool> {
     [
@@ -223,15 +234,18 @@ fn a_self_hosted_service_moves_a_hosted_install_back_to_the_local_connector() {
                 Status::AppLocationRequired,
                 "{installed}"
             );
+            assert!(waits_to_switch(&held.hosts[0]), "{installed}");
         }
         assert!(package_matches_bundle(&root, &mut archive, &earlier));
     }
 
     let found = check_or_update(&root, &assistants, false, None, &now).unwrap();
     assert_eq!(found.hosts[0].status, Status::UpdateAvailable);
+    assert!(!waits_to_switch(&found.hosts[0]));
     let updated = check_or_update(&root, &assistants, true, None, &now).unwrap();
     assert_eq!(updated.hosts[0].status, Status::Updated);
     assert_eq!(updated.hosts[0].transport, Some(Transport::Local));
+    assert!(switched(&updated.hosts[0]));
     assert!(package_matches_bundle(&root, &mut archive, &LOCAL));
     assert_eq!(
         fs::read_to_string(assistants[0].transport_record(&root)).unwrap(),
@@ -239,6 +253,7 @@ fn a_self_hosted_service_moves_a_hosted_install_back_to_the_local_connector() {
     );
     let settled = check_or_update(&root, &assistants, false, None, &now).unwrap();
     assert_eq!(settled.hosts[0].status, Status::UpToDate);
+    assert!(!switched(&settled.hosts[0]));
 }
 
 #[test]
@@ -250,20 +265,29 @@ fn a_held_switch_holds_the_package_both_hosts_read() {
     };
     // One host keeps Hosted MCP and only needs the newer plugin. The other
     // moves to the local connector, which can't find this copy of the app,
-    // even when it is a disabled Codex plugin.
-    for (listed, codex_enabled, codex_installed, expected) in [
-        ("codex", true, "old", [Status::AppLocationRequired; 2]),
+    // even when it is a disabled Codex plugin. Only a moving host that Orka
+    // can update waits to switch.
+    for (listed, codex_enabled, codex_installed, expected, waiting) in [
+        (
+            "codex",
+            true,
+            "old",
+            [Status::AppLocationRequired; 2],
+            [false, true],
+        ),
         (
             "claude_code",
             false,
             "old",
             [Status::Disabled, Status::AppLocationRequired],
+            [false, false],
         ),
         (
             "claude_code",
             false,
             "new",
             [Status::Disabled, Status::AppLocationRequired],
+            [false, false],
         ),
     ] {
         let temp = tempfile::tempdir().unwrap();
@@ -287,6 +311,8 @@ fn a_held_switch_holds_the_package_both_hosts_read() {
         let held = check_or_update(&root, &assistants, true, blocked, &now).unwrap();
         let case = format!("{listed} {codex_installed}");
         assert_eq!(statuses(&held.hosts), expected, "{case}");
+        let held_switches: Vec<bool> = held.hosts.iter().map(waits_to_switch).collect();
+        assert_eq!(held_switches, waiting, "{case}");
         assert!(
             package_matches_bundle(&root, &mut archive, &earlier),
             "{case}"
@@ -489,6 +515,7 @@ fn an_endpoint_change_retries_when_the_same_version_remains_installed() {
 
     let first = check_or_update(&root, &assistants, true, None, &transport).unwrap();
     assert_eq!(first.hosts[0].status, Status::Error);
+    assert!(!switched(&first.hosts[0]));
     assert!(package_matches_bundle(&root, &mut archive, &transport));
     let retry_needed = check_or_update(&root, &assistants, false, None, &transport).unwrap();
     assert_eq!(retry_needed.hosts[0].status, Status::UpdateAvailable);
@@ -496,6 +523,7 @@ fn an_endpoint_change_retries_when_the_same_version_remains_installed() {
     fs::remove_file(codex.join("fail")).unwrap();
     let retry = check_or_update(&root, &assistants, true, None, &transport).unwrap();
     assert_eq!(retry.hosts[0].status, Status::Updated);
+    assert!(switched(&retry.hosts[0]));
     assert_eq!(
         fs::read_to_string(codex.join("calls"))
             .unwrap()
@@ -517,6 +545,90 @@ fn an_endpoint_change_retries_when_the_same_version_remains_installed() {
     let ignored = check_or_update(&root, &assistants, true, None, &other).unwrap();
     assert_eq!(ignored.hosts[0].status, Status::Disabled);
     assert!(package_matches_bundle(&root, &mut archive, &transport));
+}
+
+#[test]
+fn only_a_move_between_transports_is_reported_as_a_switch() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, version) = bundle().unwrap();
+    // Codex without the Orka plugin, in a home of its own.
+    let without_plugin = |home: &str| {
+        let root = temp.path().join(home).join("marketplace");
+        let codex = temp.path().join(home).join("codex");
+        let assistants = [
+            cli(&codex, &root, Tool::Codex, true, &version),
+            Assistant {
+                tool: Tool::Claude,
+                binary: None,
+            },
+        ];
+        put(&codex.join("marketplace"), json!({"marketplaces": []}));
+        put(&codex.join("installed"), json!({"installed": []}));
+        (root, assistants)
+    };
+    let cloud = Transports::advertised(&instance("cloud", None));
+
+    // A first install has nothing to switch from.
+    let (root, assistants) = without_plugin("first");
+    let installed = install_plugin(&root, &assistants[0], None, &cloud).unwrap();
+    assert_eq!(installed.status, Status::Installed);
+    assert!(!switched(&installed));
+
+    // An install from before Orka recorded transports has the local connector.
+    // A new address needs a new sign-in, made the same way.
+    let (root, assistants) = without_plugin("earlier");
+    let installed = install_plugin(&root, &assistants[0], None, &LOCAL).unwrap();
+    assert_eq!(installed.status, Status::Installed);
+    assert!(!assistants[0].transport_record(&root).exists());
+    let moved = Transports {
+        codex: hosted("https://standalone.example.test/mcp"),
+        claude: hosted("https://standalone.example.test/mcp"),
+    };
+    for (transports, moves) in [(&cloud, true), (&moved, false), (&LOCAL, true)] {
+        let updated = check_or_update(&root, &assistants, true, None, transports).unwrap();
+        assert_eq!(updated.hosts[0].status, Status::Updated);
+        assert_eq!(
+            fs::read_to_string(assistants[0].transport_record(&root)).unwrap(),
+            transports.codex.key()
+        );
+        assert_eq!(switched(&updated.hosts[0]), moves, "{:?}", transports.codex);
+    }
+}
+
+#[test]
+fn a_new_address_that_waits_for_the_app_isnt_a_switch() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("marketplace");
+    let (codex, claude) = (temp.path().join("codex"), temp.path().join("claude"));
+    let (mut archive, version) = bundle().unwrap();
+    let earlier = Transports {
+        codex: hosted("https://other.example.test/mcp"),
+        claude: Transport::Local,
+    };
+    create_marketplace(&root, &mut archive, &earlier).unwrap();
+    let assistants = [
+        cli(&codex, &root, Tool::Codex, true, &version),
+        cli(&claude, &root, Tool::Claude, true, &version),
+    ];
+    for (assistant, home) in assistants.iter().zip([&codex, &claude]) {
+        fs::copy(home.join("new"), home.join("installed")).unwrap();
+        db::atomic(
+            &assistant.transport_record(&root),
+            earlier.of(assistant.tool).key().as_bytes(),
+        )
+        .unwrap();
+    }
+    // Codex keeps Hosted MCP at a new address. Claude Code keeps the local
+    // connector, which can't find this copy of the app, so the package waits.
+    let now = Transports::advertised(&instance("self-hosted", Some(json!(["codex"]))));
+    let blocked = now.install_blocked(Some(Status::AppLocationRequired));
+    let held = check_or_update(&root, &assistants, true, blocked, &now).unwrap();
+    assert_eq!(
+        statuses(&held.hosts),
+        [Status::AppLocationRequired, Status::UpToDate]
+    );
+    assert!(!waits_to_switch(&held.hosts[0]));
+    assert!(package_matches_bundle(&root, &mut archive, &earlier));
 }
 
 #[test]
@@ -771,6 +883,8 @@ fn applies_complete_package_and_retries_only_the_failed_host() {
 
     let result = check_or_update(&root, &assistants, true, None, &LOCAL).unwrap();
     assert_eq!(statuses(&result.hosts), [Status::Updated, Status::Error]);
+    // A newer plugin alone doesn't change how Codex connects.
+    assert!(!switched(&result.hosts[0]));
     let source = root.join(PLUGIN_PATH);
     for manifest in [CODEX_MANIFEST, CLAUDE_MANIFEST] {
         assert_eq!(

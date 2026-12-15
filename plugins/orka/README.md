@@ -15,7 +15,7 @@ The skills work with either. Hosted MCP can't act on files on this Mac, so for t
 
 ### Hosted MCP
 
-Each assistant keeps its own Hosted MCP sign-in, separate from Orka desktop's, so it works while Orka desktop is closed. A connection lasts 30 days, then the assistant asks you to sign in again. To give it another project, use **Choose projects** under **Account → Cloud connections** in the Orka Dashboard, or on a self-hosted service's `/hosted-mcp/connections` page. Revoke it in the same place.
+Each assistant keeps its own Hosted MCP sign-in, separate from Orka desktop's, so it works while Orka desktop is closed. A connection lasts 30 days, then the assistant asks you to sign in again. To give it another project, use **Choose projects** under **Account → Cloud connections** in the Orka Dashboard, or on a self-hosted service's `/hosted-mcp/connections` page. Revoke it in the same place. In Orka desktop, **Settings → Connections** shows which assistants use Hosted MCP and how each one signs in, and lists the account's hosted connections with their last use and expiry. **Manage** opens the page above.
 
 The thencee commands that the skills suggest need thencee signed in to the same account. With Hosted MCP, `create_cli_login` returns a single-use sign-in command when the service and the connection allow it.
 
@@ -53,7 +53,7 @@ Tools that the Orka service answers, and `get_sync_status`, don't wait for syncs
 
 Open **Settings → Connections** and select **Update Orka Plugin** when an update is available. Orka applies the package bundled with your desktop build to existing Codex and user-scope Claude Code installs from Orka’s local `orka-production` marketplace, and to the OpenCode, Pi and Antigravity setups it installed. This works wherever Orka is installed and requires the assistant’s plugin-management CLI to be available. Packages up to 0.3.3 that point at `/Applications/Orka.app` are updated to the bundled resolver.
 
-After the update, reopen the assistants shown as updated to load the new skills. For Pi, restart it or run `/reload`. For a disabled Codex plugin, enable it in Codex if you want Orka to update it. Claude Code keeps its current enabled or disabled state. Installs from other sources can be updated through their original marketplace.
+After the update, reopen the assistants shown as updated to load the new skills. For Pi, restart it or run `/reload`. If the update moved an assistant between Hosted MCP and the local connector, Settings says what to do next: sign in once from the assistant, or approve its request in Orka. While Orka runs from a disk image, a switch can wait until you move Orka to Applications, and the assistant's row says so. For a disabled Codex plugin, enable it in Codex if you want Orka to update it. Claude Code keeps its current enabled or disabled state. Installs from other sources can be updated through their original marketplace.
 
 If you still have plugin 0.2.0, replace it from Orka Settings. A remaining remote `orka` plus local `orka_local` pair indicates the old package and can cause repeated OAuth startup errors against retired endpoints.
 

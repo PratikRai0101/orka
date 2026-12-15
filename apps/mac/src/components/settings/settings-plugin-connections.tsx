@@ -11,6 +11,7 @@ import {
 import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
 import { settingsSections } from "./settings-navigation.js";
+import { SettingsHostedConnections } from "./settings-hosted-connections.js";
 import { SettingsPluginUpdates } from "./settings-plugin-updates.js";
 import { SettingsHeading, settingsScope } from "./settings-shared.js";
 
@@ -320,7 +321,8 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
           )}
         </section>
       )}
-      <SettingsPluginUpdates />
+      <SettingsPluginUpdates service={state.config?.apiUrl} />
+      <SettingsHostedConnections key={scope} state={state} />
       <section
         className="settings-group connector-setup"
         aria-labelledby="connector-setup-title"
@@ -328,16 +330,14 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
         <div>
           <h3 id="connector-setup-title">Connect or reconnect</h3>
           <ol>
+            <li>Install the Orka plugin in each assistant you use.</li>
             <li>
-              Install the desktop Orka plugin in your assistant and connect.
+              Sign in once from each assistant that connects through Hosted MCP.
+              Approve requests from the local connector here.
             </li>
             <li>
-              Codex and Claude Code open browser sign-in when your service
-              offers Hosted MCP. Review requests from local connectors here.
-            </li>
-            <li>
-              After a service change, update the plugin and reconnect in your
-              assistant.
+              After a service change, update the plugin, then sign in again or
+              approve the new request.
             </li>
           </ol>
         </div>
