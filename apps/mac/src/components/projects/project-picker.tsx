@@ -13,6 +13,7 @@ import { Icon } from "../ui/icon.js";
 import { TextField } from "../ui/text-field.js";
 import type { DiscoveredProject } from "./project-discovery-types.js";
 import {
+  folderDisplayName,
   formatRelativeActivity,
   partitionDiscoveredProjects,
 } from "./use-project-discovery.js";
@@ -35,6 +36,7 @@ export function ProjectPicker({
   scanCount,
   onConnectGitHub,
   disableConnected = false,
+  allowConnectedPath,
   searchPlaceholder = "Search by project name or folder",
   emptyMessage = "No recent projects found. Browse folders to choose any folder on this Mac.",
 }: {
@@ -52,6 +54,7 @@ export function ProjectPicker({
   scanCount?: number;
   onConnectGitHub?: () => void;
   disableConnected?: boolean;
+  allowConnectedPath?: string;
   searchPlaceholder?: string;
   emptyMessage?: string;
 }) {
@@ -59,14 +62,31 @@ export function ProjectPicker({
   const [showAll, setShowAll] = useState(false);
   const [now] = useState(() => Date.now());
 
-  const { visible, totalCount, hiddenCount, searching } = useMemo(
-    () => partitionDiscoveredProjects(projects, search, showAll, now),
-    [projects, search, showAll, now],
-  );
+  const { visible, totalCount, hiddenCount, searching } = useMemo(() => {
+    const listed = new Set(projects.map((project) => project.path));
+    const missing: DiscoveredProject[] = selected
+      .filter((path) => !listed.has(path))
+      .map((path) => ({
+        path,
+        displayPath: path,
+        name: folderDisplayName(path),
+        sources: [],
+        folderPick: true,
+      }));
+    return partitionDiscoveredProjects(
+      [...missing, ...projects],
+      search,
+      showAll,
+      now,
+    );
+  }, [projects, selected, search, showAll, now]);
 
   const isSelectable = (project: DiscoveredProject) =>
-    project.readable !== false &&
-    (!disableConnected || !project.alreadyConnected);
+    selected.includes(project.path) ||
+    (project.readable !== false &&
+      (!disableConnected ||
+        !project.alreadyConnected ||
+        project.path === allowConnectedPath));
   const sectionLabel = searching
     ? `Matches (${visible.length})`
     : showAll
@@ -139,7 +159,7 @@ export function ProjectPicker({
         </div>
       </div>
 
-      {loading && projects.length === 0 ? (
+      {loading && projects.length === 0 && selected.length === 0 ? (
         <div className="project-picker__loading" role="status">
           <ActivityIndicator />
           <span>Scanning recent projects…</span>
@@ -175,7 +195,7 @@ export function ProjectPicker({
                         ? "project-picker-choice"
                         : undefined
                     }
-                    checked={!isDisabled && isSelected}
+                    checked={isSelected}
                     disabled={isDisabled}
                     onChange={() => onToggle(project.path, project)}
                   />

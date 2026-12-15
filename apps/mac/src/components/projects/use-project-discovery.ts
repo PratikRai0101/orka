@@ -110,13 +110,16 @@ export function useProjectDiscovery({
   projectId,
   sourceId,
   folderCandidates = [],
+  allowConnectedPath,
 }: {
   enabled?: boolean;
   projectId?: string;
   sourceId?: string;
   folderCandidates?: readonly FolderCandidate[];
+  allowConnectedPath?: string;
 } = {}) {
   const [projects, setProjects] = useState<DiscoveredProject[]>([]);
+  const latestProjects = useRef<DiscoveredProject[]>([]);
   const [manualPicks, setManualPicks] = useState<DiscoveredProject[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -135,7 +138,8 @@ export function useProjectDiscovery({
           sourceId: sourceId ?? null,
         });
         if (request.current !== id) return;
-        setProjects(result?.projects ?? []);
+        latestProjects.current = result?.projects ?? [];
+        setProjects(latestProjects.current);
         setIncomplete(Boolean(result?.incomplete || result?.truncated));
       } catch (caught) {
         if (request.current === id) {
@@ -166,9 +170,19 @@ export function useProjectDiscovery({
       });
       const paths = typeof picked === "string" ? [picked] : (picked ?? []);
       if (!paths.length) return [];
+      const available = paths.filter(
+        (path) =>
+          path === allowConnectedPath ||
+          !latestProjects.current.some(
+            (project) => project.path === path && project.alreadyConnected,
+          ),
+      );
+      if (!available.length) {
+        throw new Error("Choose a folder that is not already connected.");
+      }
       setManualPicks((previous) => {
         const next = new Map(previous.map((item) => [item.path, item]));
-        for (const path of paths) {
+        for (const path of available) {
           if (!next.has(path)) {
             next.set(path, {
               path,
@@ -182,9 +196,9 @@ export function useProjectDiscovery({
         }
         return [...next.values()];
       });
-      return paths;
+      return available;
     },
-    [],
+    [allowConnectedPath],
   );
 
   const merged = (() => {

@@ -26,15 +26,23 @@ export function ConnectFolderDialog({
   onConnectGitHub?: () => void;
 }) {
   const relinking = Boolean(sourceId);
+  const allowConnectedPath = relinking ? defaultPath : undefined;
   const startProductAction = useProductAction();
   const discovery = useProjectDiscovery({
     enabled: true,
     projectId,
     sourceId,
+    allowConnectedPath,
   });
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const duplicateFolder = discovery.projects.some(
+    (project) =>
+      project.alreadyConnected &&
+      project.path !== allowConnectedPath &&
+      selected.includes(project.path),
+  );
 
   const toggle = (path: string) => {
     setError("");
@@ -96,7 +104,10 @@ export function ConnectFolderDialog({
       size="wide"
       onClose={busy ? () => {} : onClose}
       closeDisabled={busy}
-      error={error}
+      error={
+        error ||
+        (duplicateFolder ? "Remove folders that are already connected." : "")
+      }
       footer={
         <div className="connect-folder-modal__footer-actions">
           <Button
@@ -110,7 +121,7 @@ export function ConnectFolderDialog({
           <Button
             size="sm"
             variant="primary"
-            disabled={busy || selected.length === 0}
+            disabled={busy || duplicateFolder || selected.length === 0}
             onClick={() => void submit()}
           >
             {busy
@@ -140,6 +151,7 @@ export function ConnectFolderDialog({
         onBrowseFolders={() => void browse()}
         onConnectGitHub={relinking ? undefined : onConnectGitHub}
         disableConnected
+        allowConnectedPath={allowConnectedPath}
       />
     </Modal>
   );

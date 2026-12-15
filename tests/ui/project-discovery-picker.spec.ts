@@ -10,10 +10,17 @@ async function setupDiscoveryApp(
     incomplete?: boolean;
     discoveryFails?: boolean;
     browseFails?: boolean;
+    browseDuplicates?: boolean;
   } = {},
 ) {
   await page.addInitScript(
-    ({ hasExistingProject, incomplete, discoveryFails, browseFails }) => {
+    ({
+      hasExistingProject,
+      incomplete,
+      discoveryFails,
+      browseFails,
+      browseDuplicates,
+    }) => {
       const calls: Call[] = [];
       const now = Date.now();
       const day = 86_400_000;
@@ -67,6 +74,21 @@ async function setupDiscoveryApp(
           isGit: false,
         },
       ];
+      const duplicate = "/Users/dev/Work/connected-folder";
+      if (browseDuplicates) {
+        discovered.push({
+          name: "connected-folder",
+          path: duplicate,
+          displayPath: "~/Work/connected-folder",
+          sources: ["codex"],
+          lastActiveAt: now - day,
+          sessions: 1,
+          readable: true,
+          alreadyConnected: true,
+          isGit: true,
+        });
+      }
+      let duplicateOnly = browseDuplicates;
       let created: { id: string; name: string; paths: string[] } | null = null;
       let connectedPaths: string[] = [];
       let failDiscovery = discoveryFails;
@@ -163,7 +185,12 @@ async function setupDiscoveryApp(
                 failBrowse = false;
                 throw new Error("Unable to open folder picker");
               }
-              return ["/Users/dev/Work/brand-new-plain-folder"];
+              if (duplicateOnly) {
+                duplicateOnly = false;
+                return [duplicate];
+              }
+              const fresh = "/Users/dev/Work/brand-new-plain-folder";
+              return browseDuplicates ? [duplicate, fresh] : [fresh];
             }
             if (command.startsWith("plugin:")) return null;
             return {};
@@ -320,3 +347,57 @@ test("recent projects leave the sharing controls visible in a compact window", a
   }
   await page.screenshot({ path: info.outputPath("add-project-compact.png") });
 });
+
+for (const mode of ["create", "connect"]) {
+  test(`duplicate folder picks are recoverable when users ${mode} a project`, async ({
+    page,
+  }) => {
+    const creating = mode === "create";
+    await setupDiscoveryApp(page, {
+      hasExistingProject: !creating,
+      browseDuplicates: true,
+    });
+    const entry = creating
+      ? page.getByRole("region", { name: "Project setup" })
+      : page;
+    await entry
+      .getByRole("button", {
+        name: creating ? "Add project" : "Connect folder",
+        exact: true,
+      })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: creating ? "Create project" : "Connect folder to Orka",
+    });
+    const duplicate = dialog.getByRole("checkbox", {
+      name: /connected-folder/,
+    });
+    await expect(duplicate).toBeDisabled();
+    const browse = dialog.getByRole("button", { name: "Browse folders" });
+    await browse.click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Choose a folder that is not already connected.",
+    );
+    await expect(duplicate).not.toBeChecked();
+    await browse.click();
+    await expect(
+      dialog.getByRole("checkbox", { name: /brand-new-plain-folder/ }),
+    ).toBeChecked();
+    await expect(duplicate).not.toBeChecked();
+    await dialog
+      .getByRole("button", {
+        name: creating ? "Create project" : "Connect folder",
+        exact: true,
+      })
+      .click();
+    await expect(dialog).toBeHidden();
+    const calls = await page.evaluate(
+      () => (window as unknown as { discoveryCalls: Call[] }).discoveryCalls,
+    );
+    expect(
+      calls.find(({ command }) => command === "connect_project_sources")?.args,
+    ).toMatchObject({
+      paths: ["/Users/dev/Work/brand-new-plain-folder"],
+    });
+  });
+}

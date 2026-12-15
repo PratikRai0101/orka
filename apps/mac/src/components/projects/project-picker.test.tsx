@@ -137,3 +137,42 @@ test("ProjectPicker renders Recent Projects, All discovered, Browse folders, Con
   expect(onBrowse).toHaveBeenCalledTimes(1);
   expect(onGitHub).toHaveBeenCalledTimes(1);
 });
+
+test("a selected folder can be removed when discovery finds it is connected", () => {
+  const project = makeProject({
+    path: "/Users/dev/Work/connected",
+    name: "connected",
+    alreadyConnected: true,
+  });
+  const onToggle = vi.fn();
+  render(
+    <ProjectPicker
+      projects={[project]}
+      selected={[project.path]}
+      onToggle={onToggle}
+      disableConnected
+    />,
+  );
+  const choice = screen.getByRole<HTMLInputElement>("checkbox", {
+    name: /connected/,
+  });
+  expect(choice.checked).toBe(true);
+  expect(choice.disabled).toBe(false);
+  fireEvent.click(choice);
+  expect(onToggle).toHaveBeenCalledWith(project.path, project);
+});
+
+test("a selected folder remains removable when rescan omits it", () => {
+  const path = "/Users/dev/Work/selected-folder";
+  const onToggle = vi.fn();
+  render(<ProjectPicker projects={[]} selected={[path]} onToggle={onToggle} />);
+  const choice = screen.getByRole<HTMLInputElement>("checkbox", {
+    name: /selected-folder/,
+  });
+  expect(choice.checked).toBe(true);
+  fireEvent.click(choice);
+  expect(onToggle).toHaveBeenCalledWith(
+    path,
+    expect.objectContaining({ path }),
+  );
+});

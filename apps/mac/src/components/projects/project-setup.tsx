@@ -87,7 +87,16 @@ export function ProjectSetupDialog({
     : creating
       ? action
       : (invite?.title ?? action);
-  const problem = error || invite?.error || "";
+  const duplicateFolder =
+    showLocalPicker &&
+    discovery.projects.some(
+      (project) =>
+        project.alreadyConnected && selection.folders.includes(project.path),
+    );
+  const problem =
+    error ||
+    invite?.error ||
+    (duplicateFolder ? "Remove folders that are already connected." : "");
   const formId = useId();
   const fields = useRef<HTMLDivElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -151,6 +160,7 @@ export function ProjectSetupDialog({
             variant="primary"
             disabled={
               busy ||
+              duplicateFolder ||
               (connectingFolders
                 ? selection.folders.length === 0
                 : !value.trim() || serviceMismatch || invite?.unavailable)

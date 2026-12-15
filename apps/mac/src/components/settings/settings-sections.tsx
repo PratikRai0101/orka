@@ -130,8 +130,8 @@ export function SettingsFolder({
   const connectProject = useConnectProject();
   const [relinkSource, setRelinkSource] = useState<{
     scope: string;
-    sourceId: string;
-    sourceName: string;
+    sourceId?: string;
+    sourceName?: string;
     defaultPath?: string;
   } | null>(null);
   const sourceOptions = useRef(new Map<string, HTMLButtonElement>());
@@ -212,7 +212,10 @@ export function SettingsFolder({
                           sourceName: source.name,
                           defaultPath: source.path ?? undefined,
                         })
-                      : onConnect();
+                      : setRelinkSource({
+                          scope,
+                          defaultPath: source.path ?? undefined,
+                        });
                 const actions: ItemMenuAction[] = [];
                 const conflict = folderState === "repository-conflict";
                 const canLocate =
