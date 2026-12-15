@@ -64,6 +64,9 @@ export function ProjectPicker({
     [projects, search, showAll, now],
   );
 
+  const isSelectable = (project: DiscoveredProject) =>
+    project.readable !== false &&
+    (!disableConnected || !project.alreadyConnected);
   const sectionLabel = searching
     ? `Matches (${visible.length})`
     : showAll
@@ -142,7 +145,11 @@ export function ProjectPicker({
           <span>Scanning recent projects…</span>
         </div>
       ) : (
-        <div className="project-picker__list">
+        <div
+          className="project-picker__list"
+          data-scrollable={busy || visible.some(isSelectable) || undefined}
+          inert={busy || undefined}
+        >
           {visible.length === 0 ? (
             <p className="project-picker__empty">
               {searching ? "No projects match this search." : emptyMessage}
@@ -150,10 +157,7 @@ export function ProjectPicker({
           ) : (
             visible.map((project) => {
               const isSelected = selected.includes(project.path);
-              const isDisabled =
-                busy ||
-                project.readable === false ||
-                (disableConnected && Boolean(project.alreadyConnected));
+              const isDisabled = busy || !isSelectable(project);
               const primaryLabel = project.repository ?? project.name;
               const activity = formatRelativeActivity(
                 project.lastActiveAt,
