@@ -722,10 +722,14 @@ pub(crate) fn inherit_handoff_sources(
                         db::digest(path.as_bytes())
                     ),
                 )?;
-                tracked["sources"]
+                let mut sources = tracked["sources"]
                     .as_array()
                     .cloned()
-                    .unwrap_or_else(|| vec![json!(parent)])
+                    .unwrap_or_else(|| vec![json!(parent)]);
+                if crate::native::unpublished_native_session(&tracked["resource"]) {
+                    sources.retain(|source| source != parent);
+                }
+                sources
             }
         };
         for source in inherited {

@@ -3388,15 +3388,44 @@ fn governed_cross_tool_pi_handoffs_keep_sources_in_selected_shares() {
     let project_id = f.project["id"].as_str().unwrap();
     db::upsert(&f.db, "projects", project_id, "", &f.project).unwrap();
 
-    for (source, target) in [("claude", Tool::Pi), ("pi", Tool::Claude)] {
-        let mut original = session(&f, source, true);
-        original["sourceId"] = json!(source_id);
+    for (source, target, shared) in [
+        ("claude", Tool::Pi, true),
+        ("pi", Tool::Claude, true),
+        ("pi", Tool::Claude, false),
+    ] {
         let inherited = uuid::Uuid::new_v4().to_string();
-        original["contextSources"] = json!([inherited]);
-        let original_id = original["resourceId"].as_str().unwrap();
-        db::upsert(&f.db, "resources", original_id, project_id, &original).unwrap();
+        let original_id = if shared {
+            let mut original = session(&f, source, true);
+            original["sourceId"] = json!(source_id);
+            original["contextSources"] = json!([inherited]);
+            let id = original["resourceId"].as_str().unwrap();
+            db::upsert(&f.db, "resources", id, project_id, &original).unwrap();
+            id.to_owned()
+        } else {
+            let id = uuid::Uuid::new_v4().to_string();
+            let directory = crate::pi_sessions::directory().unwrap();
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(
+                directory.join(format!("{id}.jsonl")),
+                native::encode(&[
+                    json!({"type":"session","version":3,"id":id,"cwd":f.root}),
+                    json!({"type":"message","id":"request","parentId":null,"message":{"role":"user","content":"Continue the fixture task"}}),
+                ]),
+            )
+            .unwrap();
+            let mut item = indexer::discover(&f.db, &f.project, "session")
+                .unwrap()
+                .into_iter()
+                .find(|item| item["nativeId"] == id)
+                .unwrap();
+            let id = item["resource"]["resourceId"].as_str().unwrap().to_owned();
+            item["resource"]["contextSources"] = json!([inherited]);
+            db::upsert(&f.db, "local_resources", &id, project_id, &item).unwrap();
+            assert!(crate::governance::resource(&f.db, &id).is_err());
+            id
+        };
         let launch = session_launcher::resume_with(
-            original_id,
+            &original_id,
             target,
             Destination::Terminal,
             &FakeHost::default(),
@@ -3449,9 +3478,9 @@ fn governed_cross_tool_pi_handoffs_keep_sources_in_selected_shares() {
             .find(|change| change["id"] == receipt["requestId"])
             .unwrap();
         let sources = queued["resource"]["contextSources"].as_array().unwrap();
-        assert_eq!(sources.len(), 2);
+        assert_eq!(sources.len(), if shared { 2 } else { 1 });
         assert!(sources.contains(&json!(inherited)));
-        assert!(sources.contains(&json!(original_id)));
+        assert_eq!(sources.contains(&json!(original_id)), shared);
     }
 }
 

@@ -327,6 +327,10 @@ pub(crate) fn handoff_session_memories(
     Ok(memories)
 }
 
+pub(crate) fn unpublished_native_session(resource: &Value) -> bool {
+    resource["nativeSession"] == true && resource["revision"].as_u64().unwrap_or(0) == 0
+}
+
 pub fn record_handoff(
     db: &rusqlite::Connection,
     project: &Value,
@@ -343,12 +347,9 @@ pub fn record_handoff(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    // A private Antigravity original has no server resource for a recipient to
-    // access. Its inherited and decision sources still constrain the handoff.
-    let private_antigravity = resource["source"] == "antigravity"
-        && resource["nativeSession"] == true
-        && resource["revision"].as_u64().unwrap_or(0) == 0;
-    let parent = (!private_antigravity).then_some(&resource["resourceId"]);
+    // An unpublished original has a local identity. Its inherited and
+    // decision sources still constrain any continuation shared with the team.
+    let parent = (!unpublished_native_session(resource)).then_some(&resource["resourceId"]);
     for source in parent.into_iter().chain(decision_sources) {
         if !sources.contains(source) {
             sources.push(source.clone());
