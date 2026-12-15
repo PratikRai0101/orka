@@ -56,6 +56,9 @@ export async function settingsFixture(
     refusePrivateSaving?: boolean;
     /** Why Save all as Only me skipped some sessions on this service. */
     privateCloudServiceUpdate?: string;
+    accountPreferences?: boolean;
+    analyticsOptOut?: boolean;
+    failAnalyticsSave?: boolean;
     disabledProjects?: Project[];
     openSettings?: boolean;
     websiteRole?: "owner" | "admin" | "member";
@@ -484,6 +487,7 @@ export async function settingsFixture(
         : null,
       captureKinds: ["session", "skill", "memory"],
     };
+    let analyticsOptOut = options.analyticsOptOut ?? false;
     const calls: { command: string; args: any }[] = [];
     const operations = new Map<string, unknown>();
     let failedSharing = false,
@@ -1063,6 +1067,7 @@ export async function settingsFixture(
               ...((window as any).connectionReverts && {
                 connectionReverts: 1,
               }),
+              ...(options.accountPreferences && { accountPreferences: 1 }),
             };
           }
           if (command === "settings_command") {
@@ -1083,6 +1088,14 @@ export async function settingsFixture(
                 throw new Error("Couldn’t save the notice");
               state.sessionFilesNoticePending = false;
               return null;
+            }
+            if (args.action === "analytics-preference")
+              return { analyticsOptOut };
+            if (args.action === "set-analytics-preference") {
+              if (options.failAnalyticsSave)
+                throw new Error("Couldn’t save the analytics setting.");
+              analyticsOptOut = args.input.analyticsOptOut;
+              return { analyticsOptOut };
             }
             if (args.action === "private-cloud-settings")
               return { allowMcpRead };
