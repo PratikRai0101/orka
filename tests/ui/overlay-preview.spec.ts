@@ -17,6 +17,7 @@ import {
   settled,
   tab,
 } from "./fixtures/preview-card.js";
+import { pauseClockAhead } from "./fixtures/clock.js";
 
 /**
  * Records, in the page, how long each preview card took to appear for a control after the last
@@ -420,7 +421,7 @@ test.describe("one preview card per list", () => {
   }) => {
     await page.clock.install();
     await sessions(page);
-    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+    await pauseClockAhead(page);
     await title(page, first).hover();
     await page.clock.runFor(openDelay - 1);
     await expect(previewCard(page)).toHaveCount(0);
