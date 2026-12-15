@@ -7,6 +7,24 @@ their current service address and sign-in. Managed project invites work with
 either API hostname. The app opens the Thencee website for terms and privacy,
 and release checks reach the new endpoint.
 
+Only me skills on your other Macs stay out of Git and team sharing in more
+cases:
+
+- When Orka takes a delivered skill off a Mac and the repository tracks only
+  some of its files, Orka now removes the files it delivered, or keeps the whole
+  copy out of Git and team sharing if you changed it. Before, those files stayed
+  behind, where Git and team sharing could pick them up.
+- A folder that becomes a repository after a skill arrives gets its Git ignore
+  rule at Orka's next full sync, even if Orka can't reach the service. Before,
+  that took up to 15 minutes, and some skills with accented names never got
+  one.
+- In a checkout whose Git folder is gone, such as a linked worktree whose
+  repository moved, Orka holds back its skills only if it delivered Only me
+  skills there. 0.3.37 held back every skill in such a checkout and listed them
+  under **Needs you**.
+
+See [Only me items](usage.md#only-me-items).
+
 ## 0.3.37
 
 ### New onboarding

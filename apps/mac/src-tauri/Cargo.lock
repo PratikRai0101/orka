@@ -3124,6 +3124,7 @@ dependencies = [
  "flate2",
  "fs2",
  "gtk",
+ "icu_normalizer",
  "ignore",
  "keyring",
  "libc",

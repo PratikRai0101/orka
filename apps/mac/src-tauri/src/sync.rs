@@ -3238,6 +3238,8 @@ impl<'a> SyncPass<'a> {
         if crate::projects::foreground_waiting()? {
             return Ok(Break(()));
         }
+        // Before the service, which may be out of reach, and before any scan.
+        crate::private_cloud::delivery::protect_copies();
         progress(db, "Connecting to sync service", None, 0, None)?;
         let origin = db::get(db, "config")?["apiUrl"]
             .as_str()

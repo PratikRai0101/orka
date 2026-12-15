@@ -61,6 +61,9 @@ flate2 = { version = "1", features = ["zlib-rs"] }
 zeroize = "1"
 zstd = { version = "0.14.3", default-features = false }
 ignore = "0.4"
+# Already built for URLs. Git exclude rules need names composed as Git on macOS
+# reads them.
+icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 notify = "8.2"
 orka-core = { path = "crates/orka-core" }
 orka-sync = { path = "crates/orka-sync" }

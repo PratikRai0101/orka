@@ -314,6 +314,11 @@ fn git_dirs(path: &Path) -> Option<(PathBuf, PathBuf)> {
     };
     Some((directory, common))
 }
+/// The Git folder of the checkout at `path`, as its `.git` names it, whether
+/// or not Git can use it.
+pub(crate) fn named_git_directory(path: &Path) -> Option<PathBuf> {
+    git_dirs(path).map(|(directory, _)| directory)
+}
 fn resolved(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }

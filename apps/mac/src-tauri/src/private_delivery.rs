@@ -781,7 +781,7 @@ fn excludes(root: &Path) -> Result<Option<(PathBuf, Excludes)>> {
 /// Gives each copy the ledger keeps the exclude rule it lacks, as when its
 /// folder became a repository after the copy arrived. A copy Git tracks, or
 /// can't leave out, stays as it is. A folder where that fails is noted, and
-/// tried again at the next listing.
+/// tried again at the next sync.
 fn exclude_copies(ledger: &Map<String, Value>) {
     for entry in ledger.values() {
         let Some(root) = entry["root"].as_str().map(Path::new) else {
@@ -800,6 +800,30 @@ fn exclude_copies(ledger: &Map<String, Value>) {
         if let Err(error) = exclude(root, &copies) {
             eprintln!("Orka Only me delivery: {}: {error}", root.display());
         }
+    }
+}
+
+/// Gives the copies the ledger keeps the record and exclude rules their
+/// folders lack, as after a folder became a repository, was made one again,
+/// or moved into or out of another since the copies arrived. Each full sync
+/// does this first, whether or not it reaches the service, so from then on Git
+/// and every profile on this machine leave the copies out. A profile that
+/// delivered nothing takes no lock.
+pub(crate) fn protect_copies() {
+    if known_copies().is_empty() {
+        return;
+    }
+    let protected = crate::host::get().check_checkout().and_then(|()| {
+        let _held = hold()?;
+        let ledger = read_ledger()?;
+        for (root, error) in write_records(&ledger, &ledger)? {
+            eprintln!("Orka Only me delivery: {}: {error}", root.display());
+        }
+        exclude_copies(&ledger);
+        Ok(())
+    });
+    if let Err(error) = protected {
+        eprintln!("Orka Only me delivery: {error}");
     }
 }
 
@@ -1373,17 +1397,35 @@ pub(crate) fn delivered_copy(id: &str, folders: &[PathBuf]) -> Result<bool> {
     delivered
 }
 
-/// Whether `folder` holds a skill copy delivery placed on this machine, as
-/// this profile's ledger or the folder's record says. A record that can't be
-/// read fails with `unreadable`'s error for every skill folder it covers.
-pub(crate) fn delivered_folder(folder: &Path) -> Result<bool> {
-    if known_copies().values().any(|entry| {
+/// Whether this profile's ledger names a copy in a folder that passes `test`.
+fn ledger_names(test: impl Fn(&Path) -> bool) -> bool {
+    known_copies().values().any(|entry| {
         entry["paths"].as_array().is_some_and(|paths| {
             paths
                 .iter()
-                .any(|path| path.as_str().is_some_and(|path| Path::new(path) == folder))
+                .any(|path| path.as_str().is_some_and(|path| test(Path::new(path))))
         })
-    }) {
+    })
+}
+
+/// Whether copies went to `checkout`, which holds `root` and whose Git folder
+/// can't be found, as this profile's ledger says, or a record still there
+/// does: in the Git folder its `.git` names, or from when it was outside Git.
+/// A ledger that can't be read could name them, so they count as there.
+fn copies_went_to(checkout: &Path, root: &Path) -> bool {
+    ledger_file().is_err()
+        || ledger_names(|path| path.starts_with(checkout))
+        || fs::symlink_metadata(outside(root).file).is_ok()
+        || discovery::named_git_directory(checkout)
+            .is_some_and(|directory| fs::symlink_metadata(directory.join(GIT_RECORD)).is_ok())
+}
+
+/// Whether `folder` holds a skill copy delivery placed on this machine, as
+/// this profile's ledger or the folder's record says. A record that can't be
+/// read fails with `unreadable`'s error for every skill folder it covers, and
+/// so does a checkout whose Git folder can't be found, where copies went.
+pub(crate) fn delivered_folder(folder: &Path) -> Result<bool> {
+    if ledger_names(|path| path == folder) {
         return Ok(true);
     }
     let Some(root) = folder
@@ -1393,8 +1435,21 @@ pub(crate) fn delivered_folder(folder: &Path) -> Result<bool> {
     else {
         return Ok(false);
     };
-    let place =
-        place(root).map_err(|_| unreadable(&git_checkout(root).unwrap_or(root).join(".git")))?;
+    let place = match place(root) {
+        Ok(place) => place,
+        // A checkout whose Git folder can't be found, as a linked worktree
+        // whose repository has gone, keeps its record out of reach. Its
+        // skills stay held back only where copies went: elsewhere they are
+        // its own, as they were before delivery.
+        Err(_) => {
+            let checkout = git_checkout(root).unwrap_or(root);
+            return if copies_went_to(checkout, root) {
+                Err(unreadable(&checkout.join(".git")))
+            } else {
+                Ok(false)
+            };
+        }
+    };
     let Some(key) = record_key(&place, root, folder) else {
         return Ok(false);
     };
@@ -1459,12 +1514,36 @@ fn tracked(root: &Path, path: &Path) -> Result<bool> {
     }
 }
 
+/// The files Git doesn't track in the copy at `path`, in `root`, leaving out
+/// operating-system metadata, which is no part of a skill. `None` when Git
+/// tracks nothing there. Fails when Git spells the copy's folder another way,
+/// as it can a name with an accent, so which files those are can't be told.
+fn left_out(root: &Path, path: &Path) -> Result<Option<Vec<PathBuf>>> {
+    if !tracked(root, path)? {
+        return Ok(None);
+    }
+    let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
+    let mut files = Vec::new();
+    for file in git_artifacts::untracked_files(root, relative)? {
+        let inside = file
+            .strip_prefix(relative)
+            .map_err(|_| "Git names the skill copy's folder another way")?;
+        if !orka_core::paths::is_os_metadata_path(inside) {
+            files.push(path.join(inside));
+        }
+    }
+    Ok(Some(files))
+}
+
 /// Removes an item's delivered copies that still hold what delivery installed,
 /// and returns the folders that stay: copies changed on this machine. A folder
-/// a Team skill now uses is the team's, and one Git tracks is the
-/// repository's, as when a pull brought the same skill: both stay, and
-/// delivery lets go of them. Everything the removal needs is found before any
-/// copy goes, so one that fails leaves all of the item's copies.
+/// a Team skill now uses is the team's: it stays, and delivery lets go of it.
+/// So does a folder Git tracks, as when a pull brought the same skill, once
+/// the files Git leaves out of it are gone, apart from operating-system
+/// metadata: they are delivery's, and go while the folder holds what delivery
+/// installed. Otherwise the folder stays held back, as a changed copy does.
+/// Everything the removal needs is found before any copy goes, so one that
+/// fails leaves all of the item's copies.
 fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
     let root = PathBuf::from(entry["root"].as_str().ok_or("Missing skill folder")?);
     let known: Vec<&str> = [entry["hash"].as_str(), entry["pending"].as_str()]
@@ -1484,21 +1563,49 @@ fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
     };
     let mut remaining = Vec::new();
     let mut removed = Vec::new();
+    let mut files = Vec::new();
     let mut released = Vec::new();
     for path in paths {
-        if !team_bound(db, &path)? && fs::symlink_metadata(&path).is_ok() && !tracked(&root, &path)?
-        {
-            if !unchanged(&path, &root, &known) {
-                remaining.push(json!(path));
-                continue;
+        if !team_bound(db, &path)? && fs::symlink_metadata(&path).is_ok() {
+            let others = left_out(&root, &path)?;
+            if others.as_ref().is_none_or(|others| !others.is_empty()) {
+                if !unchanged(&path, &root, &known) {
+                    remaining.push(json!(path));
+                    continue;
+                }
+                match others {
+                    None => {
+                        let parent = path.parent().ok_or("Missing parent")?;
+                        packages::check_existing_directory(&root, parent)?;
+                        removed.push(path.clone());
+                    }
+                    Some(others) => {
+                        for file in others {
+                            let parent = file.parent().ok_or("Missing parent")?;
+                            packages::check_existing_directory(&root, parent)?;
+                            files.push((path.clone(), file));
+                        }
+                    }
+                }
             }
-            packages::check_existing_directory(&root, path.parent().ok_or("Missing parent")?)?;
-            removed.push(path.clone());
         }
         released.push(path);
     }
     for path in &removed {
         fs::remove_dir_all(path).map_err(|error| error.to_string())?;
+    }
+    for (path, file) in &files {
+        fs::remove_file(file).map_err(|error| error.to_string())?;
+        // A folder in the copy that held only such files goes too.
+        for folder in file
+            .ancestors()
+            .skip(1)
+            .take_while(|folder| *folder != path.as_path())
+        {
+            if fs::remove_dir(folder).is_err() {
+                break;
+            }
+        }
     }
     // A rule another working tree's copy needs stays, as they share it.
     if let Some((checkout, excludes)) = &mut git {
