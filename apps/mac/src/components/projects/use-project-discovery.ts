@@ -12,7 +12,7 @@ const RECENT_WINDOW_DAYS = 30;
 const RECENT_LIMIT = 8;
 
 export function folderDisplayName(path: string) {
-  return path.split("/").findLast(Boolean) ?? path;
+  return path.split("/").reverse().find(Boolean) ?? path;
 }
 
 export function isRecentCandidate(project: DiscoveredProject, now: number) {

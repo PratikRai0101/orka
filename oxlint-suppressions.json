@@ -139,11 +139,6 @@
       "count": 2
     }
   },
-  "apps/mac/src/components/projects/source-folders.tsx": {
-    "unicorn/prefer-array-find": {
-      "count": 1
-    }
-  },
   "apps/mac/src/components/reader/file-diff.tsx": {
     "react/no-array-index-key": {
       "count": 3
