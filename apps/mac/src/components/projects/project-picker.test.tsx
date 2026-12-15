@@ -125,7 +125,7 @@ test("ProjectPicker renders Recent Projects, All discovered, Browse folders, Con
 
   // Connected folder checkbox is disabled when disableConnected is set.
   const checkboxes = screen.getAllByRole("checkbox");
-  expect((checkboxes[1] as HTMLInputElement).disabled).toBe(true);
+  expect(checkboxes[1]?.getAttribute("aria-disabled")).toBe("true");
 
   fireEvent.click(screen.getByRole("button", { name: "All discovered (3)" }));
   expect(screen.getByText("old-workspace")).toBeTruthy();

@@ -11,6 +11,7 @@ async function setupDiscoveryApp(
     discoveryFails?: boolean;
     browseFails?: boolean;
     browseDuplicates?: boolean;
+    compactResults?: "recent" | "connected";
   } = {},
 ) {
   await page.addInitScript(
@@ -20,6 +21,7 @@ async function setupDiscoveryApp(
       discoveryFails,
       browseFails,
       browseDuplicates,
+      compactResults,
     }) => {
       const calls: Call[] = [];
       const now = Date.now();
@@ -74,6 +76,23 @@ async function setupDiscoveryApp(
           isGit: false,
         },
       ];
+      if (compactResults) {
+        discovered.splice(
+          0,
+          discovered.length,
+          ...Array.from({ length: 8 }, (_, index) => ({
+            name: `workspace-${index}`,
+            path: `/Users/dev/Work/workspace-${index}`,
+            displayPath: `~/Work/workspace-${index}`,
+            sources: ["codex"],
+            lastActiveAt: now - day,
+            sessions: 1,
+            readable: true,
+            alreadyConnected: compactResults === "connected",
+            isGit: true,
+          })),
+        );
+      }
       const duplicate = "/Users/dev/Work/connected-folder";
       if (browseDuplicates) {
         discovered.push({
@@ -329,24 +348,45 @@ test("failed discovery and folder browsing can be retried", async ({
   ).toBeChecked();
 });
 
-test("recent projects leave the sharing controls visible in a compact window", async ({
-  page,
-}, info) => {
-  await page.setViewportSize({ width: 900, height: 640 });
-  await setupDiscoveryApp(page);
-  await page
-    .getByRole("region", { name: "Project setup" })
-    .getByRole("button", { name: "Add project", exact: true })
-    .click();
-  const dialog = page.getByRole("dialog", { name: "Create project" });
-  await expect(dialog.getByText("client-notes", { exact: true })).toBeVisible();
-  for (const label of ["Memories", "Sessions", "Plans", "Skills"]) {
+for (const state of ["recent", "incomplete", "connected"] as const) {
+  test(`${state} projects leave the sharing controls visible in a compact window`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 900, height: 640 });
+    await setupDiscoveryApp(page, {
+      compactResults: state === "connected" ? "connected" : "recent",
+      incomplete: state === "incomplete",
+    });
+    await page
+      .getByRole("region", { name: "Project setup" })
+      .getByRole("button", { name: "Add project", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Create project" });
     await expect(
-      dialog.getByRole("combobox", { name: `${label} sharing`, exact: true }),
-    ).toBeInViewport({ ratio: 1 });
-  }
-  await page.screenshot({ path: info.outputPath("add-project-compact.png") });
-});
+      dialog.getByText("workspace-0", { exact: true }),
+    ).toBeVisible();
+    if (state === "connected") {
+      const connected = dialog.getByRole("checkbox", { name: /workspace-0/ });
+      await expect(connected).toBeDisabled();
+      await connected.focus();
+      await expect(connected).toBeFocused();
+      await page.keyboard.press("Space");
+      await expect(connected).not.toBeChecked();
+      expect(
+        (await new AxeBuilder({ page }).include('[role="dialog"]').analyze())
+          .violations,
+      ).toEqual([]);
+    }
+    for (const label of ["Memories", "Sessions", "Plans", "Skills"]) {
+      await expect(
+        dialog.getByRole("combobox", { name: `${label} sharing`, exact: true }),
+      ).toBeInViewport({ ratio: 1 });
+    }
+    await page.screenshot({
+      path: info.outputPath(`add-project-${state}-compact.png`),
+    });
+  });
+}
 
 for (const mode of ["create", "connect"]) {
   test(`duplicate folder picks are recoverable when users ${mode} a project`, async ({

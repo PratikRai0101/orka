@@ -165,11 +165,7 @@ export function ProjectPicker({
           <span>Scanning recent projects…</span>
         </div>
       ) : (
-        <div
-          className="project-picker__list"
-          data-scrollable={busy || visible.some(isSelectable) || undefined}
-          aria-hidden={busy || undefined}
-        >
+        <div className="project-picker__list" aria-hidden={busy || undefined}>
           {visible.length === 0 ? (
             <p className="project-picker__empty">
               {searching ? "No projects match this search." : emptyMessage}
@@ -177,7 +173,8 @@ export function ProjectPicker({
           ) : (
             visible.map((project) => {
               const isSelected = selected.includes(project.path);
-              const isDisabled = busy || !isSelectable(project);
+              const unavailable = !isSelectable(project);
+              const isDisabled = busy || unavailable;
               const primaryLabel = project.repository ?? project.name;
               const activity = formatRelativeActivity(
                 project.lastActiveAt,
@@ -196,8 +193,14 @@ export function ProjectPicker({
                         : undefined
                     }
                     checked={isSelected}
-                    disabled={isDisabled}
-                    onChange={() => onToggle(project.path, project)}
+                    disabled={busy}
+                    aria-disabled={unavailable || undefined}
+                    onClick={(event) => {
+                      if (unavailable) event.preventDefault();
+                    }}
+                    onChange={() => {
+                      if (!unavailable) onToggle(project.path, project);
+                    }}
                   />
                   <span className="project-picker__details">
                     <span className="project-picker__title-row">
