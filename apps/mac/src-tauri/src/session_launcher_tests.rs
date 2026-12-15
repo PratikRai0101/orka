@@ -2675,6 +2675,74 @@ fn claude_desktop_requires_confirmation_of_the_exact_session_even_on_zero_exit()
 }
 
 #[test]
+fn bundled_codex_cli_prefers_the_current_app_layout_and_keeps_the_old_fallback() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("ChatGPT.app");
+    let current = app.join("Contents/Resources/codex-cli/bin/codex");
+    let legacy = app.join("Contents/Resources/codex");
+    for path in [&current, &legacy] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "#!/bin/sh\n").unwrap();
+    }
+    assert_eq!(
+        session_launcher::codex_app_cli_candidates(&app),
+        [current, legacy]
+    );
+}
+
+#[test]
+fn installed_codex_finds_executables_in_both_app_bundles() {
+    let _lock = crate::tests::SERIAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let write_cli = |path: &Path, executable: bool| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(
+            path,
+            fs::Permissions::from_mode(if executable { 0o755 } else { 0o644 }),
+        )
+        .unwrap();
+    };
+    let codex_app_legacy = home
+        .path()
+        .join("Applications/Codex.app/Contents/Resources/codex");
+    let codex_app_current_nonexec = home
+        .path()
+        .join("Applications/Codex.app/Contents/Resources/codex-cli/bin/codex");
+    let chatgpt_app_current = home
+        .path()
+        .join("Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex");
+    let chatgpt_app_legacy = home
+        .path()
+        .join("Applications/ChatGPT.app/Contents/Resources/codex");
+    write_cli(&codex_app_legacy, true);
+    write_cli(&chatgpt_app_current, true);
+    write_cli(&chatgpt_app_legacy, true);
+    write_cli(&codex_app_current_nonexec, false);
+
+    let saved = (std::env::var_os("ORKA_TEST_HOME"), std::env::var_os("PATH"));
+    std::env::set_var("ORKA_TEST_HOME", home.path());
+    std::env::set_var("PATH", "/nonexistent");
+    let found = crate::native::installed("codex").unwrap();
+    for (key, value) in [("ORKA_TEST_HOME", saved.0), ("PATH", saved.1)] {
+        match value {
+            Some(value) => std::env::set_var(key, value),
+            None => std::env::remove_var(key),
+        }
+    }
+    let found: Vec<_> = found
+        .into_iter()
+        .filter(|path| path.starts_with(home.path()))
+        .collect();
+    assert_eq!(
+        found,
+        [codex_app_legacy, chatgpt_app_current, chatgpt_app_legacy]
+    );
+}
+
+#[test]
 fn missing_apps_and_clis_are_hidden_and_defaults_prefer_native_continuation() {
     let f = Fixture::new();
     let resource = session(&f, "codex", false);

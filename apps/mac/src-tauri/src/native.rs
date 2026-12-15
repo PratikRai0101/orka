@@ -156,8 +156,11 @@ fn unix_binaries(tool: &str, executable: &str, home: &Path) -> Vec<PathBuf> {
     if tool == "codex" {
         candidates.extend(crate::session_launcher::bundled_cli());
         for applications in application_folders(home) {
-            candidates.push(applications.join("Codex.app/Contents/Resources/codex"));
-            candidates.push(applications.join("ChatGPT.app/Contents/Resources/codex"));
+            for app in ["Codex.app", "ChatGPT.app"] {
+                candidates.extend(crate::session_launcher::codex_app_cli_candidates(
+                    &applications.join(app),
+                ));
+            }
         }
     }
     if tool == "opencode" {

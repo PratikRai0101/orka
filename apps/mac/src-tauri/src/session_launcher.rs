@@ -390,18 +390,31 @@ fn app_installed(destination: Destination, tool: Tool) -> bool {
     }
 }
 
-pub(crate) fn bundled_cli() -> Option<PathBuf> {
+/// The Codex executables inside an installed ChatGPT/Codex app bundle, newest
+/// layout first and the older direct resource path second.
+#[cfg(unix)]
+pub(crate) fn codex_app_cli_candidates(app: &Path) -> Vec<PathBuf> {
+    vec![
+        app.join("Contents/Resources/codex-cli/bin/codex"),
+        app.join("Contents/Resources/codex"),
+    ]
+}
+
+#[cfg(unix)]
+pub(crate) fn bundled_cli() -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         use objc2_app_kit::NSWorkspace;
         use objc2_foundation::NSString;
-        let url = NSWorkspace::sharedWorkspace()
-            .URLForApplicationWithBundleIdentifier(&NSString::from_str("com.openai.codex"))?;
-        Some(PathBuf::from(url.path()?.to_string()).join("Contents/Resources/codex"))
+        let app = NSWorkspace::sharedWorkspace()
+            .URLForApplicationWithBundleIdentifier(&NSString::from_str("com.openai.codex"))
+            .and_then(|url| url.path())
+            .map(|path| PathBuf::from(path.to_string()));
+        app.map_or_else(Vec::new, |app| codex_app_cli_candidates(&app))
     }
     #[cfg(not(target_os = "macos"))]
     {
-        None
+        Vec::new()
     }
 }
 
