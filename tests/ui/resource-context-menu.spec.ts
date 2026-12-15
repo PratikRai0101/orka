@@ -2047,6 +2047,46 @@ test("a Codex session can continue in Antigravity from the launcher menu", async
   ]);
 });
 
+test("a compact Pi fallback names the tool it will continue in", async ({
+  page,
+}) => {
+  await menuFixture(page, { piSession: true });
+  await page.evaluate(() => {
+    const host = window as unknown as MenuWindow;
+    const original = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = async (command, args = {}) => {
+      if (command === "session_launch_options" && args.id === "session-pi")
+        return [
+          {
+            tool: "antigravity",
+            destination: "terminal",
+            label: "Terminal",
+            available: true,
+            reason: null,
+            isDefault: true,
+            mode: "handoff",
+          },
+        ] satisfies SessionLaunchOption[];
+      if (command === "resume_session") {
+        host.library.calls.push({ command, args });
+        return { opened: false, launchRequested: true };
+      }
+      return original(command, args);
+    };
+  });
+  await collection(page, "Sessions");
+  await resourceMenu(page, "Private Pi session", "Continue or fork in…");
+  const launcher = page.getByRole("dialog", {
+    name: "Continue or fork session",
+  });
+  await expect(
+    launcher.getByRole("button", { name: "Start in Antigravity", exact: true }),
+  ).toBeVisible();
+  await expect(
+    launcher.getByRole("button", { name: "Open in Pi", exact: true }),
+  ).toHaveCount(0);
+});
+
 test("Antigravity is the primary action for a session when it is the only option", async ({
   page,
 }) => {
