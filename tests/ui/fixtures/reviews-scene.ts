@@ -12,6 +12,7 @@ export type Scene = {
   requests?: Record<string, unknown>[];
   drafts?: Record<string, unknown>[];
   bindings?: "update" | "modified" | "review" | "none";
+  instructionUpdate?: "pending" | "failed";
   outbox?: Record<string, unknown>[];
   errors?: { source: string; error: string }[];
   holdCatalog?: boolean;
@@ -187,14 +188,30 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
         resourceCount: 1,
         requests,
       };
-      const state = scene.bindings ?? "none";
+      const update = scene.instructionUpdate
+        ? {
+            ...resource,
+            resourceId: "instructions",
+            kind: "memory",
+            logicalPath: "instructions/AGENTS.md",
+            title: "AGENTS.md",
+            files: [{ ...resource.files[0], path: "AGENTS.md" }],
+          }
+        : resource;
+      const state = scene.instructionUpdate
+        ? "update"
+        : (scene.bindings ?? "none");
       const bindings =
         state === "none"
           ? []
           : [
               {
-                base: { ...resource, revision: 1 },
-                paths: ["/synthetic/orka/.claude/skills/release-checklist"],
+                base: { ...update, revision: 1 },
+                paths: [
+                  scene.instructionUpdate
+                    ? "/synthetic/orka/AGENTS.md"
+                    : "/synthetic/orka/.claude/skills/release-checklist",
+                ],
                 installationState:
                   state === "update"
                     ? "update_available"
@@ -234,7 +251,7 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
                 user: me,
                 config: { apiUrl: "https://fixture.invalid", syncMinutes: 15 },
                 projects: [project],
-                resources: [resource, ...(scene.resources ?? [])],
+                resources: [update, ...(scene.resources ?? [])],
                 governance: [
                   {
                     projectId: "project",
@@ -586,6 +603,10 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
                     rules: [],
                   };
                 case "preview-install":
+                  if (scene.instructionUpdate === "pending")
+                    return new Promise(() => {});
+                  if (scene.instructionUpdate === "failed")
+                    throw new Error("Could not prepare the comparison");
                   return {
                     token: "local-preview",
                     revision: 2,

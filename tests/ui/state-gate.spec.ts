@@ -15,6 +15,7 @@ import {
 } from "./fixtures/metadata-loading.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
+import { open as reviewsScene } from "./fixtures/reviews-scene.js";
 import {
   coveringSource,
   duplicateSourceRows,
@@ -79,6 +80,14 @@ const consumerNotice =
 
 const reviewLocalEdits = (page: Page) =>
   page.getByRole("button", { name: "Review local edits", exact: true });
+const instructionUpdate = (page: Page) =>
+  page.getByRole("button", { name: "AGENTS.md", exact: true });
+async function openInstructionUpdate(page: Page, state: "pending" | "failed") {
+  await reviewsScene(page, { instructionUpdate: state });
+  await page.getByRole("button", { name: "Reviews", exact: true }).click();
+  await instructionUpdate(page).click();
+  return page.getByRole("dialog", { name: "Review local update" });
+}
 const skillReview = async (page: Page, options: SkillFixtureOptions) => {
   await skillFixture(page, {
     role: "member",
@@ -1688,6 +1697,36 @@ async function openSessionLauncher(page: Page, failed = false) {
 }
 
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
+  [
+    "instruction update: preparing the review",
+    async (page) => {
+      const dialog = await openInstructionUpdate(page, "failed");
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Could not prepare the comparison",
+      );
+      return dialog;
+    },
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: instructionUpdate,
+      open: async (page) => {
+        const dialog = await openInstructionUpdate(page, "pending");
+        await expect(dialog.getByRole("status")).toHaveText("Loading update…");
+        const loading = dialog.locator(".loading-region");
+        await expect(loading).toHaveAttribute("aria-busy", "true");
+        const bar = loading.locator("[skullet-rect]").first();
+        await expect(bar).toBeVisible();
+        expect(
+          await bar.evaluate((element) => element.getAnimations()),
+        ).toEqual([]);
+        await expect(
+          dialog.getByRole("button", { name: "Cancel" }),
+        ).toBeEnabled();
+        return dialog;
+      },
+    },
+  ],
   [
     "session launcher: app discovery failed",
     (page) => openSessionLauncher(page),
