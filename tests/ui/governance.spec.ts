@@ -1543,11 +1543,21 @@ test("instruction previews load directly, recover from failures, and require a f
     name: "Review local update",
     exact: true,
   });
-  await expect(dialog.getByRole("status")).toHaveText("Loading update…");
+  const status = dialog.getByRole("status");
+  await expect(status).toHaveText("Loading update…");
+  await expect(status).toHaveClass("sr-only");
+  const loading = dialog.locator(".loading-region");
+  const bar = loading.locator("[skullet-rect]").first();
+  await expect(bar).toBeVisible();
+  await expect
+    .poll(() => bar.evaluate((element) => element.getAnimations().length))
+    .toBeGreaterThan(0);
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeEnabled();
   await page.evaluate(() => (window as any).finishInstallPreview());
   await expect(dialog.getByRole("alert")).toContainText(
     "Could not prepare the comparison",
   );
+  await expect(loading).toHaveCount(0);
   await page.evaluate(() => {
     (window as any).holdInstallPreview = false;
     (window as any).installPreviewFailure = false;
