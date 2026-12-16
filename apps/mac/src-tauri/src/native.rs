@@ -327,15 +327,19 @@ pub(crate) fn handoff_session_memories(
     Ok(memories)
 }
 
+pub(crate) fn unpublished_native_session(resource: &Value) -> bool {
+    resource["nativeSession"] == true && resource["revision"].as_u64().unwrap_or(0) == 0
+}
+
 pub fn record_handoff(
     db: &rusqlite::Connection,
     project: &Value,
     resource: &Value,
     path: &Path,
     decision_sources: &[Value],
-) -> Result<()> {
+) -> Result<Vec<Value>> {
     if project["governed"] != true {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let id = resource["resourceId"].as_str().ok_or("Missing source")?;
@@ -343,12 +347,9 @@ pub fn record_handoff(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    // A private Antigravity original has no server resource for a recipient to
-    // access. Its inherited and decision sources still constrain the handoff.
-    let private_antigravity = resource["source"] == "antigravity"
-        && resource["nativeSession"] == true
-        && resource["revision"].as_u64().unwrap_or(0) == 0;
-    let parent = (!private_antigravity).then_some(&resource["resourceId"]);
+    // An unpublished original has a local identity. Its inherited and
+    // decision sources still constrain any continuation shared with the team.
+    let parent = (!unpublished_native_session(resource)).then_some(&resource["resourceId"]);
     for source in parent.into_iter().chain(decision_sources) {
         if !sources.contains(source) {
             sources.push(source.clone());
@@ -366,16 +367,17 @@ pub fn record_handoff(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    for id in sources {
-        if !pending.contains(&id) {
-            pending.push(id);
+    for id in &sources {
+        if !pending.contains(id) {
+            pending.push(id.clone());
         }
     }
     db::set(
         db,
         &format!("pendingHandoffSources:{project_id}"),
         &json!(pending),
-    )
+    )?;
+    Ok(sources)
 }
 pub fn bind_handoff(
     db: &rusqlite::Connection,

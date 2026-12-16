@@ -164,6 +164,7 @@ pub(crate) fn preview_from_local_with_progress(
         .ok_or("Connect this resource's repository on this Mac")?;
     sources::validate(&scoped)?;
     let is_pi = resource["source"] == "pi";
+    let governed_session = scoped["governed"] == true && resource["kind"] == "session";
     let compact = resource["kind"] == "session" && input["compactSession"] == true;
     let include_tools = compact && input["includeToolCalls"] == true;
     let file_source = (compact && input["sessionFiles"] == true).then_some((db, &scoped));
@@ -188,17 +189,33 @@ pub(crate) fn preview_from_local_with_progress(
             .as_object_mut()
             .ok_or("Invalid resource")?
             .remove("nativeSession");
+        if governed_session {
+            crate::session_forks::inherit_handoff_sources(
+                db,
+                &scoped,
+                &mut resource,
+                &snapshot.redacted_records,
+            )?;
+        }
         (is_pi && !compact)
             .then(|| pi_preview_scope(&snapshot.redacted_records))
             .transpose()?
-    } else if compact {
+    } else if compact || is_pi || governed_session {
         let records = crate::history::resource_records(&resource)?;
-        crate::team_compact_session::prepare(&mut resource, &records, include_tools, file_source)?;
-        None
-    } else if is_pi {
-        Some(pi_preview_scope(&crate::history::resource_records(
-            &resource,
-        )?)?)
+        if governed_session {
+            crate::session_forks::inherit_handoff_sources(db, &scoped, &mut resource, &records)?;
+        }
+        if compact {
+            crate::team_compact_session::prepare(
+                &mut resource,
+                &records,
+                include_tools,
+                file_source,
+            )?;
+            None
+        } else {
+            is_pi.then(|| pi_preview_scope(&records)).transpose()?
+        }
     } else {
         None
     };

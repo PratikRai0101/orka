@@ -2726,6 +2726,43 @@ test("a pending launch disables both controls and prevents repeated activation",
   await expect(page.getByRole("status")).toHaveText("Session opened");
 });
 
+test("cross-provider continuation shows the pending route", async ({
+  page,
+}, info) => {
+  await detailFixture(page);
+  await page.evaluate(() => {
+    const w = window as any;
+    const original = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (name: string, args: unknown) => {
+      const result = await original(name, args);
+      if (name === "resume_session")
+        await new Promise<void>((resolve) => {
+          w.finishResume = resolve;
+        });
+      return result;
+    };
+  });
+  await openSession(page);
+  await page
+    .getByRole("button", { name: "Choose how to open session" })
+    .click();
+  await page
+    .getByRole("menuitem", { name: /^Continue in Claude Desktop/ })
+    .click();
+  const pending = page
+    .getByRole("status")
+    .filter({ hasText: "Context handoff pending" });
+  await expect(pending).toContainText("Codex → Claude");
+  for (const width of [1160, 900]) {
+    await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
+    await page.screenshot({
+      path: info.outputPath(`pending-handoff-${width}.png`),
+    });
+  }
+  await page.evaluate(() => (window as any).finishResume());
+  await expect(pending).toHaveCount(0);
+});
+
 test("download confirms success only after the ZIP write finishes", async ({
   page,
 }) => {
