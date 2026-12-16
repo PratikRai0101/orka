@@ -12,6 +12,7 @@ interface InviteStatus {
 export function useInvites(scope: Scope, projects: InviteProject[]) {
   const { user, service } = scope;
   const ids = projects.map(({ id }) => id).join("\n");
+  const singleProject = projects.length === 1;
   const active = useRef(true);
   const first = projects.length > 1 ? projects[0].id : null;
   const choice = useRef<string | null>(null);
@@ -19,23 +20,37 @@ export function useInvites(scope: Scope, projects: InviteProject[]) {
   const [all, setAll] = useState(true);
   const [emailAvailable, setEmailAvailable] = useState(true);
   const [invited, setInvited] = useState<Invited[]>([]);
-  const [link, setLink] = useState<string | null>(null);
+  const [link, setLink] = useState<{ url: string; target: string } | null>(
+    null,
+  );
+  const linkRequest = useRef(0);
   const targets = useCallback(
     (projectId: string | null) =>
-      projectId ? [projectId] : ids ? ids.split("\n") : [],
-    [ids],
+      projectId && !singleProject ? [projectId] : ids ? ids.split("\n") : [],
+    [ids, singleProject],
+  );
+  const targetKey = useCallback(
+    (projectId: string | null) =>
+      JSON.stringify([user, service, targets(projectId)]),
+    [service, targets, user],
   );
   const makeLink = useCallback(
     async (projectId: string | null) => {
+      const request = ++linkRequest.current;
       const made = await onboardingCommand<{ url: string }>(
         "invite-link",
         { projectIds: targets(projectId) },
         { user, service },
       );
-      if (active.current && choice.current === projectId) setLink(made.url);
+      if (
+        active.current &&
+        linkRequest.current === request &&
+        (singleProject || choice.current === projectId)
+      )
+        setLink({ url: made.url, target: targetKey(projectId) });
       return made.url;
     },
-    [targets, user, service],
+    [singleProject, targetKey, targets, user, service],
   );
   useEffect(() => {
     active.current = true;
@@ -64,13 +79,16 @@ export function useInvites(scope: Scope, projects: InviteProject[]) {
   useEffect(() => {
     if (!emailAvailable) void makeLink(choice.current).catch(() => {});
   }, [emailAvailable, makeLink]);
+  const destination = targetKey(chosen);
   return {
-    choice: chosen,
+    choice: singleProject ? null : chosen,
+    destination,
     all,
     emailAvailable,
     invited,
-    link,
+    link: link?.target === destination ? link.url : null,
     choose: (projectId: string | null) => {
+      linkRequest.current++;
       choice.current = projectId;
       setChosen(projectId);
       setLink(null);
