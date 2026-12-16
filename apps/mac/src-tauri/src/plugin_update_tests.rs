@@ -497,7 +497,13 @@ fn cli(directory: &Path, root: &Path, tool: Tool, enabled: bool, bundled: &Versi
     let script = format!(
         r#"#!/bin/sh
 cd "$(/usr/bin/dirname "$0")" || exit 1
+printf '%s\n' "$*" >> runs
 case "$*" in
+  "mcp logout orka"|"mcp logout plugin:orka:orka")
+    printf '%s\n' "$*" >> sign-outs
+    if [ -f fail-sign-out ]; then exit 1; fi
+    printf 'Signed out\n'
+    ;;
   "plugin list --json")
     if [ -f fail-unfiltered ]; then exit 2; fi
     /bin/cat installed
@@ -1174,4 +1180,577 @@ fn records_only_packaged_app_bridges() {
     ] {
         assert!(!recordable_bridge(Path::new(path)), "{path}");
     }
+}
+
+/// The sign-outs a fake CLI made by `cli` ran.
+fn sign_outs(directory: &Path) -> Vec<String> {
+    fs::read_to_string(directory.join("sign-outs"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_change_of_account_signs_each_plugin_out_with_its_assistants_command() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("marketplace");
+    fs::create_dir_all(&root).unwrap();
+    let (_, version) = bundle().unwrap();
+    let cloud = Transports::advertised(&instance("cloud", None));
+    for (tool, server) in [(Tool::Codex, "orka"), (Tool::Claude, "plugin:orka:orka")] {
+        let directory = temp.path().join(format!("{tool:?}"));
+        let assistant = cli(&directory, &root, tool, true, &version);
+        fs::write(assistant.transport_record(&root), cloud.of(tool).key()).unwrap();
+        assert_eq!(assistant.sign_out_of_orka(&root), SignOut::Done);
+        assert_eq!(sign_outs(&directory), [format!("mcp logout {server}")]);
+
+        // The assistant refuses, so the person signs it out.
+        fs::write(directory.join("fail-sign-out"), "").unwrap();
+        assert_eq!(assistant.sign_out_of_orka(&root), SignOut::Left);
+    }
+}
+
+#[test]
+fn only_a_plugin_turned_on_with_hosted_mcp_is_signed_out() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("marketplace");
+    fs::create_dir_all(&root).unwrap();
+    let (_, version) = bundle().unwrap();
+    let cloud = Transports::advertised(&instance("cloud", None));
+    for tool in [Tool::Codex, Tool::Claude] {
+        let directory = temp.path().join(format!("{tool:?}"));
+        let assistant = cli(&directory, &root, tool, true, &version);
+        let record = assistant.transport_record(&root);
+
+        // The local connector, from before Orka recorded one or recorded,
+        // holds no sign-in, so the CLI doesn't even run.
+        assert_eq!(assistant.sign_out_of_orka(&root), SignOut::Nothing);
+        fs::write(&record, Transport::Local.key()).unwrap();
+        assert_eq!(assistant.sign_out_of_orka(&root), SignOut::Nothing);
+        assert!(!directory.join("runs").exists());
+
+        // Hosted MCP, but the plugin is turned off, or isn't there.
+        fs::write(&record, cloud.of(tool).key()).unwrap();
+        let off = cli(&directory, &root, tool, false, &version);
+        assert_eq!(off.sign_out_of_orka(&root), SignOut::Nothing);
+        let none = match tool {
+            Tool::Codex => json!({"installed": []}),
+            _ => json!([]),
+        };
+        put(&directory.join("installed"), none);
+        assert_eq!(assistant.sign_out_of_orka(&root), SignOut::Nothing);
+        // Nor without its CLI.
+        let missing = Assistant { tool, binary: None };
+        assert_eq!(missing.sign_out_of_orka(&root), SignOut::Nothing);
+        assert!(sign_outs(&directory).is_empty());
+
+        // A move that didn't finish may have left Hosted MCP in place.
+        let on = cli(&directory, &root, tool, true, &version);
+        fs::write(&record, "pending").unwrap();
+        assert_eq!(on.sign_out_of_orka(&root), SignOut::Done);
+        assert_eq!(sign_outs(&directory).len(), 1);
+
+        // A list that doesn't say whether the plugin is on leaves it to the
+        // sign-out.
+        let installed = directory.join("installed");
+        let mut list: Value = serde_json::from_slice(&fs::read(&installed).unwrap()).unwrap();
+        let entries = match tool {
+            Tool::Codex => &mut list["installed"],
+            _ => &mut list,
+        };
+        entries[0].as_object_mut().unwrap().remove("enabled");
+        put(&installed, list);
+        assert_eq!(on.sign_out_of_orka(&root), SignOut::Done);
+        assert_eq!(sign_outs(&directory).len(), 2);
+    }
+}
+
+#[test]
+fn a_list_that_fails_leaves_it_to_the_sign_out_itself() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("marketplace");
+    fs::create_dir_all(&root).unwrap();
+    let (_, version) = bundle().unwrap();
+    let claude = temp.path().join("claude");
+    let assistant = cli(&claude, &root, Tool::Claude, true, &version);
+    let cloud = Transports::advertised(&instance("cloud", None));
+    fs::write(assistant.transport_record(&root), cloud.claude.key()).unwrap();
+    fs::write(claude.join("fail-unfiltered"), "").unwrap();
+    assert_eq!(assistant.sign_out_of_orka(&root), SignOut::Done);
+    fs::write(claude.join("fail-sign-out"), "").unwrap();
+    assert_eq!(assistant.sign_out_of_orka(&root), SignOut::Left);
+}
+
+#[test]
+fn an_assistant_whose_setup_orka_cant_read_is_left_to_the_person() {
+    fn unreadable(_: Transport) -> Result<pi::Pi> {
+        Err("Thencee couldn’t find its own app. Reopen Thencee and try again.".into())
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().to_path_buf();
+    let sidecar = folder.join(<pi::Pi as global::Assistant>::SIDECAR);
+    let mut set_up =
+        json!({"command": "/Applications/Thencee.app", "profile": "default", "version": "0.3.3"});
+    // Not set up, or set up with the local connector, it holds no sign-in.
+    assert_eq!(
+        sign_out_global(Ok(folder.clone()), unreadable),
+        SignOut::Nothing
+    );
+    put(&sidecar, set_up.clone());
+    assert_eq!(
+        sign_out_global(Ok(folder.clone()), unreadable),
+        SignOut::Nothing
+    );
+    // Set up with Hosted MCP, it may still be signed in.
+    set_up["url"] = json!(HOSTED);
+    put(&sidecar, set_up);
+    assert_eq!(sign_out_global(Ok(folder), unreadable), SignOut::Left);
+}
+
+/// Puts an executable where Orka looks for the assistant's CLI before
+/// anywhere else, so that no test reaches a real assistant.
+fn found_first(name: &str, script: &str) {
+    let bin = db::home().unwrap().join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join(name), script).unwrap();
+    fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// Codex, Claude Code, Pi and Antigravity in the test home, each with Orka's
+/// Hosted MCP server at `url`, and fake CLIs that record their calls.
+/// OpenCode isn't installed.
+fn hosted_everywhere(url: &str) -> PathBuf {
+    let home = db::home().unwrap();
+    let root = marketplace_root().unwrap();
+    let (_, version) = bundle().unwrap();
+    let transports = Transports {
+        codex: hosted(url),
+        claude: hosted(url),
+        opencode: Transport::Local,
+        pi: hosted(url),
+        antigravity: hosted(url),
+    };
+    for (tool, name, plugins, marketplaces) in [
+        (
+            Tool::Codex,
+            "codex",
+            json!({"installed": []}),
+            json!({"marketplaces": []}),
+        ),
+        (Tool::Claude, "claude", json!([]), json!([])),
+    ] {
+        let directory = home.join(name);
+        let assistant = cli(&directory, &root, tool, true, &version);
+        // Orka installs its plugin, as Install in Settings does.
+        put(&directory.join("installed"), plugins);
+        put(&directory.join("marketplace"), marketplaces);
+        let installed = install_plugin(&root, &assistant, None, &transports).unwrap();
+        assert_eq!(installed.status, Status::Installed);
+        let fake = assistant.binary.unwrap();
+        found_first(
+            name,
+            &format!("#!/bin/sh\nexec '{}' \"$@\"\n", fake.display()),
+        );
+    }
+    // Pi 1.10, whose `mcp` commands change its `mcp.json` as Pi's do.
+    found_first(
+        "pi",
+        &format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys
+arguments = sys.argv[1:]
+with open({calls:?}, "a") as calls:
+    calls.write(" ".join(arguments) + "\n")
+if arguments == ["--version"]:
+    sys.exit(print("1.10.0"))
+if arguments == ["mcp", "logout", "orka"]:
+    failures = os.path.join(os.path.dirname({calls:?}), "pi-sign-out-failures")
+    left = int(open(failures).read()) if os.path.exists(failures) else 0
+    if left:
+        open(failures, "w").write(str(left - 1))
+    sys.exit(1 if left else 0)
+folder = os.environ["PI_CODING_AGENT_DIR"]
+path = os.path.join(folder, "mcp.json")
+config = json.load(open(path)) if os.path.exists(path) else {{}}
+servers = config.setdefault("mcpServers", {{}})
+if arguments[:6] == ["mcp", "add", "orka", "--exposure", "direct", "--url"]:
+    servers["orka"] = {{"url": arguments[6], "exposure": "direct"}}
+elif arguments[:6] == ["mcp", "add", "orka", "--exposure", "direct", "--"]:
+    servers["orka"] = {{"command": arguments[6], "args": arguments[7:], "exposure": "direct"}}
+elif arguments == ["mcp", "remove", "orka"] and "orka" in servers:
+    del servers["orka"]
+else:
+    sys.exit(2)
+os.makedirs(folder, exist_ok=True)
+json.dump(config, open(path, "w"))
+"#,
+            calls = home.join("pi-calls").display().to_string()
+        ),
+    );
+    found_first(
+        "agy",
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 2\n",
+            home.join("agy-calls").display()
+        ),
+    );
+    let pi = pi::Pi::current(hosted(url)).unwrap().install(None);
+    assert_eq!(pi.status, Status::Installed, "{:?}", pi.message);
+    let antigravity = antigravity::Antigravity::current(hosted(url))
+        .unwrap()
+        .install(None);
+    assert_eq!(antigravity.status, Status::Installed);
+    home
+}
+
+/// Each call `hosted_everywhere`'s fake Codex or Claude Code CLI ran.
+fn runs(home: &Path, name: &str) -> Vec<String> {
+    fs::read_to_string(home.join(name).join("runs"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Each sign-out the assistants' CLIs ran, as `<CLI>: <arguments>`.
+fn signed_out(home: &Path) -> Vec<String> {
+    let mut runs = Vec::new();
+    for (name, calls) in [
+        ("codex", "codex/sign-outs"),
+        ("claude", "claude/sign-outs"),
+        ("pi", "pi-calls"),
+    ] {
+        for call in fs::read_to_string(home.join(calls))
+            .unwrap_or_default()
+            .lines()
+        {
+            if call.starts_with("mcp logout") {
+                runs.push(format!("{name}: {call}"));
+            }
+        }
+    }
+    runs
+}
+
+fn signed_in_as(account: &str, origin: &str) {
+    let db = db::open().unwrap();
+    db::set(
+        &db,
+        "config",
+        &json!({"apiUrl": origin, "mode": "self-hosted", "syncMinutes": 15}),
+    )
+    .unwrap();
+    crate::auth::test_session(&json!({
+        "user": {"id": account},
+        "access_token": "fixture-access",
+        "refresh_token": "fixture-refresh",
+    }))
+    .unwrap();
+}
+
+/// A self-hosted service that offers password sign-in, and Hosted MCP at
+/// `hosted` to the `local_assistants` it names. Each password sign-in signs
+/// in as the next of `accounts`.
+async fn fixture_service(
+    listener: tokio::net::TcpListener,
+    hosted: String,
+    local_assistants: Value,
+    accounts: Vec<String>,
+) {
+    let mut accounts = accounts.into_iter();
+    loop {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = tokio::io::BufReader::new(socket);
+        let (route, _) = crate::test_http::read_request(&mut socket).await;
+        let response = match route.as_str() {
+            "GET /v2/instance" => json!({
+                "version": 1, "mode": "self-hosted",
+                "auth": {"password": true, "github": false, "emailCode": false},
+                "hostedMcp": 1,
+                "hostedMcpServer": {"url": hosted, "localAssistants": local_assistants},
+            }),
+            "POST /auth/token?grant_type=password" => json!({
+                "user": {"id": accounts.next().unwrap()},
+                "access_token": "fixture-access",
+                "refresh_token": "fixture-refresh",
+            }),
+            _ => {
+                crate::test_http::respond(socket, 404, &json!({})).await;
+                continue;
+            }
+        };
+        crate::test_http::respond(socket, 200, &response).await;
+    }
+}
+
+const SERVICE: &str = "https://orka.example.test";
+
+fn new_account() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+#[tokio::test]
+async fn signing_out_of_orka_signs_each_assistant_out() {
+    let _fixture = crate::tests::Fixture::new();
+    crate::test_support::install_memory_keychain();
+    let home = hosted_everywhere(HOSTED);
+    signed_in_as(&new_account(), SERVICE);
+    crate::commands::sign_out(None).await.unwrap();
+    let all = [
+        "codex: mcp logout orka",
+        "claude: mcp logout plugin:orka:orka",
+        "pi: mcp logout orka",
+    ];
+    assert_eq!(signed_out(&home), all);
+    // Antigravity signs out of a server only in its own /mcp panel, so
+    // Settings asks the person to.
+    assert!(!home.join("agy-calls").exists());
+    assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
+    let status = serde_json::to_value(plugin_updates(false, None).unwrap()).unwrap();
+    assert_eq!(status["signOuts"], json!(["antigravity"]));
+
+    // Signed out already, signing out again signs nothing out.
+    crate::commands::sign_out(None).await.unwrap();
+    assert_eq!(signed_out(&home), all);
+    assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
+
+    dismiss_assistant_sign_out(Tool::Antigravity).await.unwrap();
+    assert!(pending_sign_outs().is_empty());
+    assert!(!sign_outs_path().unwrap().exists());
+    let status = serde_json::to_value(plugin_updates(false, None).unwrap()).unwrap();
+    assert!(status.get("signOuts").is_none());
+}
+
+#[tokio::test]
+async fn an_assistant_without_orkas_hosted_mcp_server_has_nothing_to_sign_out() {
+    let _fixture = crate::tests::Fixture::new();
+    crate::test_support::install_memory_keychain();
+    let home = hosted_everywhere(HOSTED);
+    // Codex and Claude Code with the local connector, Pi's and Antigravity's
+    // setups removed. OpenCode was never set up.
+    let root = marketplace_root().unwrap();
+    for record in [".codex-transport", ".claude-transport"] {
+        fs::write(root.join(record), Transport::Local.key()).unwrap();
+    }
+    pi::Pi::current(Transport::Local).unwrap().remove().unwrap();
+    antigravity::Antigravity::current(Transport::Local)
+        .unwrap()
+        .remove()
+        .unwrap();
+    let before = [runs(&home, "codex"), runs(&home, "claude")];
+    signed_in_as(&new_account(), SERVICE);
+    crate::commands::sign_out(None).await.unwrap();
+    assert!(signed_out(&home).is_empty());
+    assert_eq!([runs(&home, "codex"), runs(&home, "claude")], before);
+    assert!(pending_sign_outs().is_empty());
+    assert!(!sign_outs_path().unwrap().exists());
+}
+
+#[tokio::test]
+async fn signing_in_as_another_account_signs_each_assistant_out() {
+    let _fixture = crate::tests::Fixture::new();
+    crate::test_support::install_memory_keychain();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let (maya, sam) = (new_account(), new_account());
+    let service = tokio::spawn(fixture_service(
+        listener,
+        format!("{origin}/mcp/hosted"),
+        json!(["codex", "claude_code", "pi", "antigravity"]),
+        vec![maya.clone(), sam.clone(), maya.clone()],
+    ));
+    let home = hosted_everywhere(HOSTED);
+    // Maya signed in before Orka remembered whom the assistants act for.
+    signed_in_as(&maya, &origin);
+    let sign_in = |email: &str| crate::commands::sign_in(email.into(), "fixture-password".into());
+    // Sign in in the sync panel, after the service ended the session.
+    let sign_in_again = || crate::commands::sign_out(Some(true));
+
+    // Maya's session lapsed, and she signs in again.
+    sign_in_again().await.unwrap();
+    assert_eq!(db::CacheScope::current().unwrap().account(), None);
+    assert_eq!(
+        sign_in("maya@example.test").await.unwrap()["signedIn"],
+        true
+    );
+    assert!(signed_out(&home).is_empty());
+    assert!(pending_sign_outs().is_empty());
+
+    // It lapses again, and Sam signs in on the same Mac.
+    sign_in_again().await.unwrap();
+    assert!(signed_out(&home).is_empty());
+    assert_eq!(sign_in("sam@example.test").await.unwrap()["signedIn"], true);
+    assert_eq!(
+        db::CacheScope::current().unwrap().account(),
+        Some(sam.as_str())
+    );
+    assert_eq!(signed_out(&home).len(), 3);
+    assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
+
+    // After signing out, which signs them out, the next sign-in doesn't.
+    crate::commands::sign_out(None).await.unwrap();
+    assert_eq!(signed_out(&home).len(), 6);
+    assert_eq!(
+        sign_in("maya@example.test").await.unwrap()["signedIn"],
+        true
+    );
+    assert_eq!(signed_out(&home).len(), 6);
+    service.abort();
+}
+
+#[tokio::test]
+async fn switching_service_signs_each_assistant_out() {
+    let _fixture = crate::tests::Fixture::new();
+    crate::test_support::install_memory_keychain();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let service = tokio::spawn(fixture_service(
+        listener,
+        format!("{origin}/mcp/hosted"),
+        json!(["codex", "claude_code", "pi", "antigravity"]),
+        Vec::new(),
+    ));
+    let home = hosted_everywhere(HOSTED);
+    signed_in_as(&new_account(), SERVICE);
+    crate::commands::switch_service(json!({"apiUrl": origin, "syncMinutes": 15}))
+        .await
+        .unwrap();
+    assert_eq!(db::CacheScope::current().unwrap().origin(), origin);
+    assert_eq!(db::CacheScope::current().unwrap().account(), None);
+    // Codex and Claude Code sign out, move to the new service's Hosted MCP
+    // server and sign out again. Pi's and Antigravity's setups also run this
+    // app, which Orka can't set up from a test build, so they wait for Update
+    // in Settings, and sign out where they are.
+    let root = marketplace_root().unwrap();
+    let moved = hosted(&format!("{origin}/mcp/hosted")).key();
+    for (name, record, add, logout) in [
+        (
+            "codex",
+            ".codex-transport",
+            "plugin add orka@orka-production --json",
+            "mcp logout orka",
+        ),
+        (
+            "claude",
+            ".claude-transport",
+            "plugin update orka@orka-production --scope user --json",
+            "mcp logout plugin:orka:orka",
+        ),
+    ] {
+        assert_eq!(fs::read_to_string(root.join(record)).unwrap(), moved);
+        let runs = runs(&home, name);
+        let added = runs.iter().rposition(|run| run == add).unwrap();
+        assert!(runs[..added].iter().any(|run| run == logout), "{runs:?}");
+        assert_eq!(runs[added + 1..].last().unwrap(), logout, "{runs:?}");
+    }
+    assert_eq!(signed_out(&home).len(), 6);
+    assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
+    service.abort();
+}
+
+#[tokio::test]
+async fn choosing_another_service_while_signed_out_moves_the_assistants() {
+    let _fixture = crate::tests::Fixture::new();
+    crate::test_support::install_memory_keychain();
+    let mut services = Vec::new();
+    let mut origins = Vec::new();
+    for hosted_at in [None, Some("/mcp/hosted")] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let url = hosted_at.map_or(HOSTED.to_owned(), |path| format!("{origin}{path}"));
+        services.push(tokio::spawn(fixture_service(
+            listener,
+            url,
+            json!(["codex", "claude_code", "pi", "antigravity"]),
+            Vec::new(),
+        )));
+        origins.push(origin);
+    }
+    let home = hosted_everywhere(HOSTED);
+    signed_in_as(&new_account(), SERVICE);
+    crate::commands::sign_out(None).await.unwrap();
+    assert_eq!(signed_out(&home).len(), 3);
+    dismiss_assistant_sign_out(Tool::Antigravity).await.unwrap();
+    // Signing out returns to the fixture's own database, which it signed in.
+    db::set(&db::open().unwrap(), "user", &Value::Null).unwrap();
+    let configure =
+        |origin: &str| crate::commands::configure(json!({"apiUrl": origin, "syncMinutes": 15}));
+
+    // A service whose Hosted MCP server the assistants already reach moves
+    // none of them, and with nobody signed in, none signs out.
+    configure(&origins[0]).await.unwrap();
+    assert_eq!(signed_out(&home).len(), 3);
+    assert!(pending_sign_outs().is_empty());
+
+    // Another moves Codex and Claude Code, and each assistant it moves
+    // signs out, before and after the move.
+    configure(&origins[1]).await.unwrap();
+    let moved = hosted(&format!("{}/mcp/hosted", origins[1])).key();
+    let root = marketplace_root().unwrap();
+    for record in [".codex-transport", ".claude-transport"] {
+        assert_eq!(fs::read_to_string(root.join(record)).unwrap(), moved);
+    }
+    assert_eq!(signed_out(&home).len(), 3 + 6);
+    assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
+
+    // Saving the same service again changes nothing.
+    configure(&origins[1]).await.unwrap();
+    assert_eq!(signed_out(&home).len(), 3 + 6);
+    for service in services {
+        service.abort();
+    }
+}
+
+#[test]
+fn a_new_service_moves_only_the_assistants_whose_connector_it_changes() {
+    const OTHER: &str = "https://other.example.test/mcp";
+    let _fixture = crate::tests::Fixture::new();
+    let home = hosted_everywhere(HOSTED);
+    // Pi is on another service's Hosted MCP server.
+    let pi = pi::Pi::current(hosted(OTHER)).unwrap();
+    assert_eq!(pi.check_or_update(true, None).status, Status::Updated);
+    let pi_calls = || fs::read_to_string(home.join("pi-calls")).unwrap();
+    let before = pi_calls();
+    let ran = [runs(&home, "codex"), runs(&home, "claude")];
+
+    // The service keeps Codex and Claude Code where they are, moves Pi to
+    // its Hosted MCP server and Antigravity to the local connector.
+    let next = Transports::advertised(&json!({
+        "mode": "self-hosted", "hostedMcp": 1,
+        "hostedMcpServer": {"url": HOSTED, "localAssistants": ["codex", "claude_code", "pi"]},
+    }));
+    // Pi signs out of the service left, and Orka checks its version first.
+    // That this fails asks nothing of the person: once Pi has moved, `pi mcp
+    // logout orka` reaches only its new connector.
+    let failures = home.join("pi-sign-out-failures");
+    fs::write(&failures, "1").unwrap();
+    let moved = move_each(&next, None);
+    assert_eq!(moved.moving, [Tool::Pi, Tool::Antigravity]);
+    assert_eq!([runs(&home, "codex"), runs(&home, "claude")], ran);
+    assert_eq!(
+        pi_calls()[before.len()..],
+        format!("--version\nmcp logout orka\n--version\nmcp add orka --exposure direct --url {HOSTED}\n")
+    );
+    let antigravity = antigravity::config_dir()
+        .unwrap()
+        .join(<antigravity::Antigravity as global::Assistant>::SIDECAR);
+    assert!(antigravity.is_file());
+    assert_eq!(global::hosted_url(&antigravity), None);
+    // Pi signs out again there. Antigravity's local connector holds no
+    // sign-in.
+    let before = pi_calls();
+    account_changed(moved, false);
+    assert_eq!(&pi_calls()[before.len()..], "--version\nmcp logout orka\n");
+    assert!(pending_sign_outs().is_empty());
+    // A sign-out that fails then is left to the person.
+    fs::write(&failures, "1").unwrap();
+    account_changed(Moved::default(), true);
+    assert_eq!(pending_sign_outs(), [Tool::Pi]);
+
+    // Nothing left to move runs no CLI.
+    let before = pi_calls();
+    assert!(move_each(&next, None).moving.is_empty());
+    assert_eq!(pi_calls(), before);
+    assert!(!home.join("agy-calls").exists());
 }

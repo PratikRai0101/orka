@@ -1,4 +1,4 @@
-use super::super::Status;
+use super::super::{SignOut, Status};
 use super::*;
 use std::{fs, os::unix::fs::symlink};
 
@@ -1440,4 +1440,25 @@ fn a_move_the_person_finishes_by_hand_is_recorded_and_announced() {
     assert_eq!(s.sidecar()["url"], HOSTED);
     assert_eq!(s.calls().len(), 1);
     assert_eq!(hosted.inspect(None).status, Status::UpToDate);
+}
+
+#[test]
+fn the_person_signs_antigravity_out_of_orka() {
+    let s = setup();
+    let local = s.antigravity(ORKA);
+    local.install(None);
+    assert_eq!(local.sign_out_of_orka(), SignOut::Nothing);
+
+    let hosted = s.hosted(HOSTED);
+    assert_eq!(hosted.check_or_update(true, None).status, Status::Updated);
+    // Antigravity signs out of an MCP server only in its /mcp panel.
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Left);
+    assert!(s.calls().is_empty());
+
+    // The plugin's server turned off holds no sign-in.
+    let path = s.plugin("mcp_config.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["mcpServers"]["orka"]["disabled"] = json!(true);
+    fs::write(&path, config.to_string()).unwrap();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Nothing);
 }

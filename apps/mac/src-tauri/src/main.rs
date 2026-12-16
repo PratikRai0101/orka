@@ -378,10 +378,10 @@ fn desktop(mut args: Vec<String>) {
         let input: Value = serde_json::from_str(&raw).expect("Test JSON");
         let result:db::Result<Value>=match input["action"].as_str().unwrap_or("") {
             "rpc"=>native::Rpc::connect().and_then(|mut rpc|rpc.call(input["method"].as_str().unwrap_or(""),input["params"].clone())),
-            "configure"=>commands::configure(input["config"].clone()).map(|_|json!({"ok":true})),
+            "configure"=>tokio::runtime::Runtime::new().expect("Test runtime").block_on(commands::configure(input["config"].clone())).map(|_|json!({"ok":true})),
             "record-desktop-usage"=>desktop_usage::test_record(input),
             "test-session"=>auth::test_session(&input["session"]).map(|_|json!({"ok":true})),
-            "switch-service"=>commands::switch_service(input["config"].clone()).map(|_|json!({"ok":true})),
+            "switch-service"=>tokio::runtime::Runtime::new().expect("Test runtime").block_on(commands::switch_service(input["config"].clone())).map(|_|json!({"ok":true})),
             "begin-sign-in"=>tokio::runtime::Runtime::new().expect("Test runtime").block_on(commands::begin_sign_in(input["method"].as_str().unwrap_or("").into(),input["email"].as_str().map(str::to_string))),
             "complete-sign-in"=>tokio::runtime::Runtime::new().expect("Test runtime").block_on(commands::complete_sign_in(input["callback"].as_str().map(str::to_string),input["code"].as_str().map(str::to_string))),
             "sign-in"=>tokio::runtime::Runtime::new().expect("Test runtime").block_on(commands::sign_in(input["email"].as_str().unwrap_or("").into(),input["password"].as_str().unwrap_or("").into())),
@@ -556,6 +556,7 @@ fn desktop(mut args: Vec<String>) {
                 plugin_update::update_orka_plugins,
                 plugin_update::install_orka_plugin,
                 plugin_update::remove_orka_plugin,
+                plugin_update::dismiss_assistant_sign_out,
                 commands::snapshot,
                 commands::remember_project,
                 inbox::inbox_command,

@@ -1,4 +1,4 @@
-use super::super::{global::shown, HostStatus, Status};
+use super::super::{global::shown, HostStatus, SignOut, Status};
 use super::*;
 use serde_json::{json, Value};
 use std::{
@@ -28,7 +28,9 @@ struct Setup {
 /// call and, like OpenCode's `mcp add --global`, sets `mcp.servers.orka` in
 /// the first configuration file in `OPENCODE_CONFIG_DIR`, or else
 /// `$XDG_CONFIG_HOME/opencode`: a local server with `-- <command>`, or a
-/// remote one with `--url <url>`.
+/// remote one with `--url <url>`. Its background service is stopped until a
+/// `service` file next to `calls` gives the URL it runs at, as `service
+/// status` prints.
 fn setup() -> Setup {
     let home = tempfile::tempdir().unwrap();
     let base = home.path().canonicalize().unwrap();
@@ -44,6 +46,18 @@ import json, os, sys
 arguments = sys.argv[1:]
 with open({calls:?}, "a") as calls:
     calls.write("|".join([os.environ.get("XDG_CONFIG_HOME", ""), os.environ.get("OPENCODE_CONFIG_DIR", ""), " ".join(arguments)]) + "\n")
+if arguments == ["mcp", "logout", "orka"]:
+    failures = os.path.join(os.path.dirname({calls:?}), "sign-out-failures")
+    left = int(open(failures).read()) if os.path.exists(failures) else 0
+    if left:
+        open(failures, "w").write(str(left - 1))
+        sys.exit("MCP server not found: orka")
+    sys.exit(0)
+service = os.path.join(os.path.dirname({calls:?}), "service")
+if arguments == ["service", "status"]:
+    sys.exit(print(open(service).read() if os.path.exists(service) else "stopped"))
+if arguments == ["service", "stop"]:
+    sys.exit(0)
 if arguments[:5] == ["mcp", "add", "--global", "orka", "--"]:
     entry = {{"type": "local", "command": arguments[5:]}}
 elif arguments[:5] == ["mcp", "add", "--global", "orka", "--url"] and len(arguments) == 6:
@@ -1516,4 +1530,82 @@ fn jsonc_reads_comments_and_trailing_commas_outside_strings() {
         json!({"a": "x // y /* z */", "b": [1, 2], "c": "q\"//"})
     );
     assert!(jsonc("{ \"a\": ").is_none());
+}
+
+#[test]
+fn a_change_of_account_signs_opencode_out_with_the_folders_orka_reads() {
+    let s = setup();
+    let hosted = s.hosted(HOSTED);
+    assert_eq!(hosted.install(None).status, Status::Installed);
+    let folders = format!("{}|", s.config.parent().unwrap().display());
+    let before = s.calls().len();
+    // The sign-out starts OpenCode's service, which Orka then stops again.
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Done);
+    assert_eq!(
+        s.calls()[before..],
+        [
+            format!("{folders}|service status"),
+            format!("{folders}|mcp logout orka"),
+            format!("{folders}|service stop"),
+        ]
+    );
+    // A service that runs stays.
+    fs::write(s.calls.with_file_name("service"), "http://127.0.0.1:4096").unwrap();
+    let before = s.calls().len();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Done);
+    assert_eq!(
+        s.calls()[before..],
+        [
+            format!("{folders}|service status"),
+            format!("{folders}|mcp logout orka"),
+        ]
+    );
+}
+
+#[test]
+fn opencode_is_asked_again_while_its_service_starts() {
+    let s = setup();
+    let hosted = s.hosted(HOSTED);
+    hosted.install(None);
+    let failures = s.calls.with_file_name("sign-out-failures");
+    let sign_outs = || {
+        s.calls()
+            .iter()
+            .filter(|call| call.ends_with("mcp logout orka"))
+            .count()
+    };
+    // OpenCode's service doesn't know its servers on its first request.
+    fs::write(&failures, "1").unwrap();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Done);
+    assert_eq!(sign_outs(), 2);
+    // It never does, so the person signs OpenCode out.
+    fs::write(&failures, "3").unwrap();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Left);
+    assert_eq!(sign_outs(), 5);
+    assert!(s.calls().last().unwrap().ends_with("service stop"));
+}
+
+#[test]
+fn only_orkas_hosted_mcp_server_turned_on_holds_a_sign_in_of_orkas() {
+    let s = setup();
+    let local = s.opencode(ORKA);
+    local.install(None);
+    assert_eq!(local.sign_out_of_orka(), SignOut::Nothing);
+
+    let hosted = s.hosted(HOSTED);
+    assert_eq!(hosted.check_or_update(true, None).status, Status::Updated);
+    let path = s.config.join("opencode.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["mcp"]["servers"]["orka"]["enabled"] = json!(false);
+    fs::write(&path, config.to_string()).unwrap();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Nothing);
+    // The person's own remote server.
+    config["mcp"]["servers"]["orka"] =
+        json!({"type": "remote", "url": "https://elsewhere.example.test/mcp"});
+    fs::write(&path, config.to_string()).unwrap();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Nothing);
+    assert!(!s
+        .calls()
+        .iter()
+        .any(|call| call.ends_with("mcp logout orka")));
 }

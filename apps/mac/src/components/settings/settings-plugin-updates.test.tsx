@@ -388,6 +388,133 @@ test("each direction of a switch has its own next step", async () => {
   ).toBe("Hosted MCP · Sign in with pi mcp login orka");
 });
 
+test("an assistant Orka couldn't sign out asks the person to, until they're done", async () => {
+  const check = {
+    ...report(
+      "0.4.7",
+      { host: "codex", status: "up_to_date", transport: "hosted" },
+      { host: "claude", status: "up_to_date", transport: "hosted" },
+      { host: "opencode", status: "up_to_date", transport: "hosted" },
+      { host: "pi", status: "up_to_date", transport: "hosted" },
+      { host: "antigravity", status: "up_to_date", transport: "hosted" },
+    ),
+    signOuts: ["claude", "opencode", "pi", "antigravity"],
+  } satisfies PluginUpdateStatus;
+  await mount(check);
+  const notices = screen
+    .getAllByRole("status")
+    .map((notice) => notice.textContent);
+  expect(notices).toEqual([
+    "Couldn’t sign Claude Code out of Thencee. Sign out with claude mcp logout plugin:orka:orka.",
+    "Couldn’t sign OpenCode out of Thencee. Sign out with opencode mcp logout orka.",
+    "Couldn’t sign Pi out of Thencee. Sign out with pi mcp logout orka.",
+    // Antigravity has no command that signs it out.
+    "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.",
+  ]);
+  // They stay until the person is done, so opening the card doesn't
+  // interrupt with them again.
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("claude mcp logout plugin:orka:orka").tagName).toBe(
+    "CODE",
+  );
+
+  native.invoke.mockImplementation(async (command: string, args) => {
+    if (command === "dismiss_assistant_sign_out") return null;
+    throw new Error(`Unexpected command ${command} ${JSON.stringify(args)}`);
+  });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Done signing Antigravity out of Thencee",
+    }),
+  );
+  await act(async () => {});
+  expect(native.invoke).toHaveBeenLastCalledWith("dismiss_assistant_sign_out", {
+    host: "antigravity",
+  });
+  expect(screen.queryByText(/in Antigravity from MCP Servers/)).toBeNull();
+  expect(screen.getAllByRole("status")).toHaveLength(3);
+});
+
+test("a notice whose Done fails stays, and says so under it", async () => {
+  await mount({
+    ...report(
+      "0.4.8",
+      { host: "codex", status: "up_to_date" },
+      { host: "pi", status: "up_to_date" },
+    ),
+    signOuts: ["codex", "pi"],
+  });
+  const done = screen.getByRole("button", {
+    name: "Done signing Codex out of Thencee",
+  });
+  native.invoke.mockRejectedValueOnce("Couldn’t save that. Try again.");
+  fireEvent.click(done);
+  await act(async () => {});
+  const [codex, pi] = screen
+    .getAllByRole("status")
+    .map((notice) => notice.closest(".connector-card-section"));
+  expect(codex?.textContent).toContain("Couldn’t sign Codex out of Thencee.");
+  const failed = codex?.nextElementSibling;
+  expect(failed?.querySelector("[role=alert]")?.textContent).toBe(
+    "Couldn’t save that Codex is signed out. Try again.",
+  );
+  expect(failed?.nextElementSibling).toBe(pi);
+
+  native.invoke.mockResolvedValueOnce(null);
+  fireEvent.click(done);
+  await act(async () => {});
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(
+    screen.getAllByRole("status").map((notice) => notice.textContent),
+  ).toEqual([
+    "Couldn’t sign Pi out of Thencee. Sign out with pi mcp logout orka.",
+  ]);
+});
+
+test("a notice dismissed while an install runs stays dismissed", async () => {
+  await mount({
+    ...report(
+      "0.4.10",
+      { host: "codex", status: "up_to_date" },
+      { host: "opencode", status: "not_installed", installedVersion: null },
+    ),
+    signOuts: ["antigravity"],
+  });
+  const installed = Promise.withResolvers<Host>();
+  native.invoke.mockImplementation(async (command: string) => {
+    if (command === "install_orka_plugin") return installed.promise;
+    if (command === "dismiss_assistant_sign_out") return null;
+    throw new Error(`Unexpected command ${command}`);
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Install Thencee plugin for OpenCode" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Done signing Antigravity out of Thencee",
+    }),
+  );
+  await act(async () => {});
+  expect(screen.queryByText(/in Antigravity from MCP Servers/)).toBeNull();
+  await act(async () =>
+    installed.resolve({
+      host: "opencode",
+      status: "installed",
+      installedVersion: "0.4.10",
+    }),
+  );
+  expect(
+    await screen.findByText("Reopen OpenCode to use the plugin."),
+  ).toBeTruthy();
+  expect(screen.queryByText(/in Antigravity from MCP Servers/)).toBeNull();
+});
+
+test("without assistants to sign out, the card shows no sign-out notice", async () => {
+  await mount(report("0.4.9", { host: "codex", status: "up_to_date" }));
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Done/ })).toBeNull();
+});
+
 // Usage events run on fake timers, so they keep their own setup.
 describe("usage events", () => {
   const alice = {

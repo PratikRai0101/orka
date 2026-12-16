@@ -21,6 +21,7 @@ export type NativeCommand =
   | "update_orka_plugins"
   | "install_orka_plugin"
   | "remove_orka_plugin"
+  | "dismiss_assistant_sign_out"
   | "snapshot"
   | "remember_project"
   | "inbox_command"

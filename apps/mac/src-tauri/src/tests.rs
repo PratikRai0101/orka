@@ -3540,8 +3540,9 @@ fn configuration_saves_use_the_workspace_lock_even_for_the_current_service() {
     db::set(&f.db, "config", &config).unwrap();
     let _lock = crate::projects::lock().unwrap();
 
-    let result =
-        crate::commands::configure(json!({"apiUrl":"https://service.example","syncMinutes":10}));
+    let result = tauri::async_runtime::block_on(crate::commands::configure(
+        json!({"apiUrl":"https://service.example","syncMinutes":10}),
+    ));
 
     assert!(result.unwrap_err().contains("operation is in progress"));
     assert_eq!(db::get(&f.db, "config").unwrap(), config);
@@ -3552,7 +3553,7 @@ fn an_interval_picked_in_settings_stays_picked_until_it_changes() {
     let f = Fixture::new();
     db::set(&f.db, "user", &Value::Null).unwrap();
     let configure = |config: Value| {
-        crate::commands::configure(config).unwrap();
+        tauri::async_runtime::block_on(crate::commands::configure(config)).unwrap();
         db::get(&f.db, "config").unwrap()
     };
     let service = "https://service.example";
@@ -3603,7 +3604,7 @@ fn a_profile_on_the_former_default_interval_moves_to_five_minutes_once() {
     // It moves once, so 15 saved again in Settings stays.
     db::set(&f.db, "config", &fifteen).unwrap();
     crate::prepare_profile(&f.db);
-    crate::commands::configure(fifteen).unwrap();
+    tauri::async_runtime::block_on(crate::commands::configure(fifteen)).unwrap();
     crate::prepare_profile(&f.db);
     let config = db::get(&f.db, "config").unwrap();
     assert_eq!(

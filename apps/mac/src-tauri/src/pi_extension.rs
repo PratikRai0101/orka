@@ -179,6 +179,15 @@ impl Assistant for Pi {
         run(&mut process, Problem::Register)
     }
 
+    /// `pi mcp logout orka`, which also succeeds while Pi holds no sign-in.
+    fn sign_out(&self, cli: &Path) -> bool {
+        session_launcher::output(
+            pi(cli, &self.setup.folder).args(["mcp", "logout", SERVER]),
+            Duration::from_secs(12),
+        )
+        .is_ok_and(|output| output.status.success())
+    }
+
     /// Removes Orka's connector entry, turned on or off: one that runs an Orka
     /// app for this profile, or the remote server Orka registered. Then
     /// Orka's files. The result lists what is left under Orka's names, and

@@ -1,4 +1,4 @@
-use super::super::{global::shown, Status};
+use super::super::{global::shown, SignOut, Status};
 use super::*;
 use crate::db;
 use serde_json::json;
@@ -50,6 +50,8 @@ arguments = sys.argv[1:]
 folder = os.environ["PI_CODING_AGENT_DIR"]
 with open({calls:?}, "a") as calls:
     calls.write(folder + "|" + " ".join(arguments) + "\n")
+if arguments == ["mcp", "logout", "orka"]:
+    sys.exit(1 if os.path.exists(os.path.join(os.path.dirname({calls:?}), "fail-sign-out")) else 0)
 path = os.path.join(folder, "mcp.json")
 config = json.loads(open(path, encoding="utf-8-sig").read()) if os.path.exists(path) else {{}}
 servers = config.setdefault("mcpServers", {{}})
@@ -1619,4 +1621,44 @@ fn orka_records_its_hosted_mcp_server_when_it_finds_one_in_place() {
         Status::Updated
     );
     assert!(s.calls()[1].ends_with(&format!("|mcp add orka --exposure direct --url {moved}")));
+}
+
+#[test]
+fn a_change_of_account_signs_pi_out_of_orkas_hosted_mcp_server() {
+    let s = setup();
+    let local = s.pi(ORKA);
+    local.install(None);
+    assert_eq!(local.sign_out_of_orka(), SignOut::Nothing);
+
+    let hosted = s.hosted(HOSTED);
+    assert_eq!(hosted.check_or_update(true, None).status, Status::Updated);
+    let before = s.calls().len();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Done);
+    assert_eq!(
+        s.calls()[before..],
+        [format!("{}|mcp logout orka", s.agent.display())]
+    );
+    // Pi refuses, so the person signs it out.
+    fs::write(s.calls.with_file_name("fail-sign-out"), "").unwrap();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Left);
+    // Without its CLI, Pi can't call Orka.
+    assert_eq!(s.without_cli().sign_out_of_orka(), SignOut::Nothing);
+}
+
+#[test]
+fn a_hosted_mcp_server_turned_off_or_the_persons_own_holds_no_sign_in_of_orkas() {
+    let s = setup();
+    let hosted = s.hosted(HOSTED);
+    hosted.install(None);
+    let mut servers = s.servers();
+    servers["orka"]["enabled"] = json!(false);
+    fs::write(s.mcp(), json!({ "mcpServers": servers }).to_string()).unwrap();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Nothing);
+    let own = json!({"mcpServers": {"orka": {"url": "https://elsewhere.example.test/mcp"}}});
+    fs::write(s.mcp(), own.to_string()).unwrap();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Nothing);
+    assert!(!s
+        .calls()
+        .iter()
+        .any(|call| call.ends_with("mcp logout orka")));
 }

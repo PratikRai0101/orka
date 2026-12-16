@@ -1378,7 +1378,7 @@ export const SettingsModal = forwardRef<
                   ? "Clear the saved Git repository on all Macs? Disconnect any unwanted checkouts first. The next validated folder that syncs or connects can set the repository again. Local files and GitHub links are kept."
                   : confirmation.action === "merge-source"
                     ? `History from ${project?.sources?.find((source) => source.id === confirmation.sourceId)?.name ?? "the original source"} will appear under ${project?.sources?.find((source) => source.id === confirmation.targetSourceId)?.name ?? "the destination source"}. Existing access stays the same. New work uses the destination source.`
-                    : "Projects and queued changes are kept. Sign in to this account again to resume sync."}
+                    : "Projects and queued changes are kept. Sign in to this account again to resume sync. Assistants that connect through Hosted MCP are signed out too, so restart any that are open. Settings → Connections lists any you need to sign out yourself."}
           </p>
           {confirmation.action !== "signout"
             ? folderError && <p role="alert">{folderError}</p>

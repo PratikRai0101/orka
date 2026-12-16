@@ -2687,3 +2687,141 @@ test.describe("Hosted MCP", () => {
     await capture(page, "transport-switched");
   });
 });
+
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 900, height: 640 },
+]) {
+  test(`asks the person to sign out each assistant Orka couldn’t, until they’re done, at ${viewport.width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    const panel = await openConnections(page, {
+      pluginUpdates: {
+        status: {
+          ...pluginReport(
+            {
+              host: "codex",
+              status: "up_to_date",
+              installedVersion: "0.3.3",
+              transport: "hosted",
+            },
+            {
+              host: "claude",
+              status: "up_to_date",
+              installedVersion: "0.3.3",
+              transport: "hosted",
+            },
+            {
+              host: "antigravity",
+              status: "up_to_date",
+              installedVersion: "0.3.3",
+              transport: "hosted",
+            },
+          ),
+          signOuts: ["claude", "antigravity"],
+        },
+      },
+    });
+    const plugins = panel.getByRole("region", {
+      name: "Thencee plugin",
+      exact: true,
+    });
+    const claude = plugins.locator(".connector-plugin-sign-out", {
+      hasText: "Claude Code",
+    });
+    const antigravity = plugins.locator(".connector-plugin-sign-out", {
+      hasText: "Antigravity",
+    });
+    await expect(claude.getByRole("status")).toHaveText(
+      "Couldn’t sign Claude Code out of Thencee. Sign out with claude mcp logout plugin:orka:orka.",
+    );
+    await expect(
+      claude.locator("code", { hasText: "claude mcp logout plugin:orka:orka" }),
+    ).toHaveCSS("font-family", /IBM Plex Mono/);
+    await expect(antigravity).toHaveText(
+      "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.Done",
+    );
+    await expect(antigravity.getByRole("status")).toHaveText(
+      "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.",
+    );
+    // The notices stay until the person is done, so they don't interrupt.
+    await expect(plugins.getByRole("alert")).toHaveCount(0);
+    // Each notice keeps its text and its Done button on one row, inside the card.
+    for (const notice of [claude, antigravity]) {
+      const text = await notice.locator("p").boundingBox();
+      const done = await notice.getByRole("button").boundingBox();
+      const card = await plugins.boundingBox();
+      expect(done!.x).toBeGreaterThan(text!.x + text!.width);
+      expect(done!.x + done!.width).toBeLessThanOrEqual(card!.x + card!.width);
+    }
+    await capture(page, `assistant-sign-outs-${viewport.width}`);
+    expect(
+      (
+        await new AxeBuilder({ page })
+          .include('.settings-panel[data-section="connections"]')
+          .analyze()
+      ).violations,
+    ).toEqual([]);
+
+    await antigravity
+      .getByRole("button", { name: "Done signing Antigravity out of Thencee" })
+      .focus();
+    await page.keyboard.press("Enter");
+    await expect(antigravity).toHaveCount(0);
+    await expect(claude).toBeVisible();
+    expect(
+      (await settingsCalls(page)).filter(
+        ({ command }) => command === "dismiss_assistant_sign_out",
+      ),
+    ).toEqual([
+      {
+        command: "dismiss_assistant_sign_out",
+        args: { host: "antigravity" },
+      },
+    ]);
+
+    // A Done that can't be saved keeps the notice, and says so.
+    await page.evaluate(() => {
+      (window as any).settingsControls.pluginDismissError = true;
+    });
+    await claude
+      .getByRole("button", { name: "Done signing Claude Code out of Thencee" })
+      .click();
+    // Under the notice it is about.
+    const unsaved = plugins.locator(
+      ".connector-plugin-sign-out + .connector-card-section",
+      { has: page.getByRole("alert") },
+    );
+    await expect(unsaved).toHaveText(
+      "Couldn’t save that Claude Code is signed out. Try again.",
+    );
+    await expect(claude).toBeVisible();
+    const notice = await claude.boundingBox();
+    expect((await unsaved.boundingBox())!.y).toBeGreaterThanOrEqual(
+      notice!.y + notice!.height,
+    );
+    await capture(page, `assistant-sign-out-unsaved-${viewport.width}`);
+    expect(
+      (
+        await new AxeBuilder({ page })
+          .include('.settings-panel[data-section="connections"]')
+          .analyze()
+      ).violations,
+    ).toEqual([]);
+
+    // Done stays done when Connections opens again.
+    await page.getByRole("button", { name: "Profile", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Connections", exact: true })
+      .click();
+    await expect(
+      panel.getByRole("region", { name: "Thencee plugin", exact: true }),
+    ).toContainText("Couldn’t sign Claude Code out of Thencee.");
+    await expect(panel.locator(".connector-plugin-sign-out")).toHaveCount(1);
+    await expect(
+      panel.getByText("Couldn’t save that Claude Code is signed out."),
+    ).toHaveCount(0);
+  });
+}

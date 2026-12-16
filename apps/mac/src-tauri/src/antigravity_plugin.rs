@@ -62,7 +62,7 @@ const HOOK_TIMEOUT: u64 = 5;
 
 /// Antigravity's configuration folder, which every Antigravity creates when
 /// it first runs.
-fn config_dir() -> Result<PathBuf> {
+pub(super) fn config_dir() -> Result<PathBuf> {
     Ok(db::home()?.join(".gemini/config"))
 }
 

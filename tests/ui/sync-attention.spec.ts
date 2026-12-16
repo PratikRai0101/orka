@@ -515,12 +515,10 @@ test("signing in preserves a Settings draft until the user chooses Save", async 
   await expect(chip(page)).toBeFocused();
   await signIn();
   await guard.getByRole("button", { name: "Save", exact: true }).press("Enter");
-  await expect
-    .poll(writes)
-    .toMatchObject([
-      { name: "configure", args: { config: { syncMinutes: 5 } } },
-      { name: "sign_out" },
-    ]);
+  await expect.poll(writes).toMatchObject([
+    { name: "configure", args: { config: { syncMinutes: 5 } } },
+    { name: "sign_out", args: { signInAgain: true } },
+  ]);
   await expect(settings).toHaveCount(0);
 });
 

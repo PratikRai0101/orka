@@ -12,7 +12,7 @@
 //! assistant, or else this app as its local connector. The sidecar records
 //! the Hosted MCP URL Orka registered, so that only Orka's own `orka` entry
 //! changes with the service.
-use super::{parse_version, HostStatus, Status, Transport};
+use super::{parse_version, HostStatus, SignOut, Status, Transport};
 use crate::{
     db::{self, Result},
     native, packages,
@@ -333,6 +333,34 @@ pub(super) trait Assistant {
     /// configuration is only read.
     fn remote_servers(&self) -> Vec<(String, String)> {
         Vec::new()
+    }
+
+    /// Signs the assistant out of its `orka` server with its own CLI, so that
+    /// its next call asks for sign-in. False where the person has to: the
+    /// command failed, or the assistant has none.
+    fn sign_out(&self, _cli: &Path) -> bool {
+        false
+    }
+
+    /// After the person changes account or service, signs the assistant out
+    /// of the Hosted MCP server Orka registered as its `orka` entry, while
+    /// that entry is in place and turned on. Any other entry holds no sign-in
+    /// of Orka's.
+    fn sign_out_of_orka(&self) -> SignOut {
+        let Some(cli) = &self.setup().cli else {
+            return SignOut::Nothing;
+        };
+        let recorded = self.recorded();
+        match self.registered().flatten() {
+            Some(entry) if entry.hosted() && self.orkas(&entry, recorded.sidecar()) => {
+                if self.sign_out(cli) {
+                    SignOut::Done
+                } else {
+                    SignOut::Left
+                }
+            }
+            _ => SignOut::Nothing,
+        }
     }
 
     /// What the plugin folder under `base` holds while Orka has recorded no

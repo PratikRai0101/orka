@@ -1015,7 +1015,7 @@ function WorkspaceApp({
         return leaveSettings(() => {
           void act(
             async () => {
-              await invoke("sign_out");
+              await invoke("sign_out", { signInAgain: true });
               setResource("");
               setTab("home");
             },
