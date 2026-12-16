@@ -502,7 +502,18 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
             path
         };
-        let failure = |path| check_companion(path).err().unwrap().message;
+        let start = |path: &Path| {
+            for _ in 0..20 {
+                match check_companion(path.to_path_buf()) {
+                    Err(error) if error.message.contains("Text file busy") => {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    result => return result,
+                }
+            }
+            check_companion(path.to_path_buf())
+        };
+        let failure = |path: std::path::PathBuf| start(&path).err().unwrap().message;
         let loader = "thencee-engine: error while loading shared libraries: libgdk-3.so.0: cannot open shared object file: No such file or directory";
         assert_eq!(
             failure(engine(
@@ -529,6 +540,6 @@ mod tests {
             "current",
             r#"echo '{"standaloneSync":1,"checkoutLease":1,"promptContext":1}'"#,
         );
-        assert!(check_companion(current).unwrap().prompt_context);
+        assert!(start(&current).unwrap().prompt_context);
     }
 }
