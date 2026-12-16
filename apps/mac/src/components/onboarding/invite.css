@@ -172,6 +172,8 @@
   font-size: var(--onboarding-small-font-size);
   line-height: 1.2;
   letter-spacing: 0;
+}
+button.ob-invite__project {
   cursor: pointer;
 }
 .ob-invite__project > span {

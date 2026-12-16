@@ -68,6 +68,7 @@ test("a hosted agent opens the browser, waits, and turns green when the connecti
     { url: "https://chatgpt.com/#settings/Connectors" },
   ]);
   expect(await onboardingCopied(page)).toEqual([address]);
+  await expect(page.getByRole("alert")).toContainText("Server address copied.");
   await expect(
     page.getByRole("button", { name: "Connect Claude Code (hosted)" }),
   ).toBeEnabled();
@@ -109,6 +110,7 @@ test("a browser that will not open is a failed connection with Retry", async ({
   await open(page, "agents", { browser: false });
   await page.getByRole("button", { name: "Connect Codex (hosted)" }).click();
   await expect(page.getByText("Couldn’t connect Codex.")).toBeVisible();
+  await expect(page.getByText(/Server address copied/)).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Retry Codex (hosted)" }),
   ).toBeVisible();

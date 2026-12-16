@@ -19,6 +19,7 @@ import {
 import type { OnboardingToastKind } from "../platform/onboarding-vocabulary.js";
 import type { Snapshot } from "../../types.js";
 import {
+  destinationCandidates,
   readableSelection,
   promptActivity,
   promptSet,
@@ -334,17 +335,32 @@ function InviteScreen({
   flow: ReturnType<typeof useOnboarding>;
   onBack: () => void;
 }) {
-  const projects = readableSelection(flow.draft).flatMap((project) =>
-    project.projectId ? [{ id: project.projectId, name: project.name }] : [],
+  const { draft } = flow;
+  const projects = readableSelection(draft).flatMap(
+    ({ projectId, name, path }) =>
+      projectId ? [{ id: projectId, name, path }] : [],
   );
+  const [first] = projects;
+  const only =
+    first && projects.every(({ id }) => id === first.id) ? first : undefined;
+  const match = only && draft.matches?.[only.path];
+  const singleProjectName = only
+    ? (state.projects.find(({ id }) => id === only.id)?.name ??
+      destinationCandidates(draft, only.path).find(({ id }) => id === only.id)
+        ?.name ??
+      (match?.connectedId === only.id ? match.connectedName : undefined) ??
+      only.name)
+    : undefined;
   const invites = useInvites(
     { user: state.user, service: state.config?.apiUrl },
-    projects,
+    only ? [only] : projects,
   );
   return (
     <InviteStep
       projects={projects}
+      singleProjectName={singleProjectName}
       choice={invites.choice}
+      destination={invites.destination}
       all={invites.all}
       emailAvailable={invites.emailAvailable}
       invited={invites.invited}
