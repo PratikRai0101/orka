@@ -128,7 +128,7 @@ test("Settings -> Handoff links shows empty, unsupported, and error-retry states
     .getByRole("button", { name: "Handoff links", exact: true })
     .click();
   await expect(errorSettings.getByRole("alert")).toContainText(
-    "Couldn’t load handoff links: Couldn’t reach your Orka service.",
+    "Couldn’t load handoff links: Couldn’t reach your Thencee service.",
   );
   await errorSettings
     .getByRole("button", { name: "Retry", exact: true })

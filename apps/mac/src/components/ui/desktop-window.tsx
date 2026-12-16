@@ -21,7 +21,7 @@ export function WindowControlsAnchor() {
 }
 
 function reportWindowError(error: unknown) {
-  console.error("Could not update the Orka window", error);
+  console.error("Could not update the Thencee window", error);
 }
 
 export function DesktopWindow({ children }: { children: ReactNode }) {

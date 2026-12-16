@@ -358,7 +358,7 @@ pub(crate) async fn retry(db: &Connection, input: &Value) -> Result<Value> {
         .await?
             == crate::memory_upload_review::MemoryPush::Legacy
         {
-            return Err("Update the Orka service to support owner review, or keep the snapshot as a private draft.".into());
+            return Err("Update the Thencee service to support owner review, or keep the snapshot as a private draft.".into());
         }
         return finish_memory_review(db, input, false);
     }

@@ -195,10 +195,10 @@ final class FileLock {
 
     init(_ path: URL, operation: Int32) throws {
         let fd = open(path.path, O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_RDWR, 0o600)
-        guard fd >= 0 else { throw UpdateError("Couldn’t open the Orka update lock.") }
+        guard fd >= 0 else { throw UpdateError("Couldn’t open the Thencee update lock.") }
         guard flock(fd, operation) == 0 else {
             close(fd)
-            throw UpdateError("Another Orka process is busy. Try again in a moment.")
+            throw UpdateError("Another Thencee process is busy. Try again in a moment.")
         }
         descriptor = fd
     }

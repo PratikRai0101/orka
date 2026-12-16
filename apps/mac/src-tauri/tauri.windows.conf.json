@@ -2,7 +2,7 @@
   "app": {
     "windows": [
       {
-        "title": "Orka",
+        "title": "Thencee",
         "decorations": false,
         "width": 1160,
         "height": 800,
@@ -17,6 +17,7 @@
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
       "nsis": {
+        "template": "windows/installer.nsi",
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico"

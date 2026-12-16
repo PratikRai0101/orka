@@ -41,4 +41,12 @@ export const accountOrServiceChanged = (error: unknown) =>
 export const writeError = (error: string) =>
   /^(?:Error:\s*)?403: knowledge_role_consumer:/.test(error)
     ? consumerNotice
-    : error;
+    : error
+        .replace(
+          "review its source in Orka before retrying",
+          "review its source in the desktop app before retrying",
+        )
+        .replace(
+          "Legacy knowledge requires review in Orka before publication",
+          "Legacy knowledge requires review in the desktop app before publication",
+        );

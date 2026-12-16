@@ -346,7 +346,7 @@ export function ShareDialog({
         if (result.reason === "project_inactive")
           notify({ title: "Queued until project restore", kind: "warning" });
         else if (result.reason === "unsupported")
-          notify({ title: "Waiting for Orka update", kind: "warning" });
+          notify({ title: "Waiting for Thencee update", kind: "warning" });
         else notify(shareNotices[result.status]);
         return;
       }

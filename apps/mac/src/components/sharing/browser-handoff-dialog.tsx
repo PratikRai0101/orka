@@ -284,7 +284,7 @@ function validateReceiptUrl(
   linkOrigin: string | null,
   projectHandoffId: string | null,
 ): string {
-  const invalid = "The Orka service returned an unexpected handoff link.";
+  const invalid = "The Thencee service returned an unexpected handoff link.";
   if (typeof raw !== "string" || !raw || !linkOrigin) throw new Error(invalid);
   let url: URL;
   let expected: URL;
@@ -315,7 +315,7 @@ function validateReceiptUrl(
 }
 
 const DEFAULT_SECRET_MESSAGE =
-  "Orka found a secret it couldn’t remove from this handoff, so nothing was sent.";
+  "Thencee found a secret it couldn’t remove from this handoff, so nothing was sent.";
 
 function parseHandoffFailure(failure: unknown): {
   kind: "secret" | "general";
@@ -364,7 +364,7 @@ function parseHandoffFailure(failure: unknown): {
     raw.includes("doesn’t support browser handoffs") ||
     raw.includes("doesn't support browser handoffs") ||
     raw.includes("Handoff unavailable") ||
-    raw.includes("too large for your Orka service") ||
+    /too large for your (?:Thencee|Orka) service/.test(raw) ||
     raw.includes("too large to send") ||
     raw.includes("exceeds payload size limit") ||
     raw.includes("no longer available") ||
@@ -676,7 +676,7 @@ export function BrowserHandoffDialog({
           message:
             error instanceof Error
               ? error.message
-              : "The Orka service returned an unexpected handoff link.",
+              : "The Thencee service returned an unexpected handoff link.",
           preserveRequestId: true,
         };
       }
@@ -956,7 +956,7 @@ export function BrowserHandoffDialog({
           <p className="browser-handoff-status" role="status">
             {copyStatus ||
               (!receipt.projectName &&
-                "Copy this link before closing. Orka cannot show it again.")}
+                "Copy this link before closing. Thencee cannot show it again.")}
           </p>
         </div>
       ) : showStale ? (

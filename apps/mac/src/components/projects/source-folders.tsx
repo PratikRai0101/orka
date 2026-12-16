@@ -3,6 +3,7 @@ import { useState } from "react";
 import { invoke } from "../platform/product-command.js";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Button } from "../ui/button.js";
+import { folderDisplayName } from "./use-project-discovery.js";
 
 export interface FolderCandidate {
   name: string;
@@ -29,7 +30,7 @@ export function useSourceFolders() {
     merge(
       paths.map((path) => ({
         path,
-        name: path.split("/").filter(Boolean).pop() ?? path,
+        name: folderDisplayName(path),
       })),
     );
     setFolders((previous) => [...new Set([...previous, ...paths])]);
@@ -53,12 +54,46 @@ export function useSourceFolders() {
         ? previous.filter((item) => item !== path)
         : [...previous, path],
     );
+  const addPaths = (paths: string[]) => {
+    if (!paths.length) return;
+    merge(
+      paths.map((path) => ({
+        path,
+        name: folderDisplayName(path),
+      })),
+    );
+    setFolders((previous) => [...new Set([...previous, ...paths])]);
+  };
   const clear = () => {
     setCandidates([]);
     setFolders([]);
     setScanCount(undefined);
   };
-  return { candidates, folders, choose, scan, toggle, clear, scanCount };
+  return {
+    candidates,
+    folders,
+    choose,
+    scan,
+    toggle,
+    addPaths,
+    clear,
+    scanCount,
+  };
+}
+
+export function SourceScanStatus({ count }: { count?: number }) {
+  return (
+    <p
+      className={count === 0 ? "source-scan-message" : "sr-only"}
+      role="status"
+    >
+      {count === 0
+        ? "No repositories found inside this folder."
+        : count === 1
+          ? "1 repository found."
+          : count !== undefined && `${count} repositories found.`}
+    </p>
+  );
 }
 
 export function SourceFolders({
@@ -100,16 +135,7 @@ export function SourceFolders({
           Scan parent folder
         </Button>
       </div>
-      <p
-        className={scanCount === 0 ? "source-scan-message" : "sr-only"}
-        role="status"
-      >
-        {scanCount === 0
-          ? "No repositories found inside this folder."
-          : scanCount === 1
-            ? "1 repository found."
-            : scanCount !== undefined && `${scanCount} repositories found.`}
-      </p>
+      <SourceScanStatus count={scanCount} />
       {selection.candidates.length > 0 && (
         <div className="source-folder-list" role="group" aria-label="Folders">
           {selection.candidates.map((candidate) => {

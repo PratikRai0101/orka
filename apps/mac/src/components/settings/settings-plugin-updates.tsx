@@ -1,4 +1,9 @@
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Skeleton } from "skullet/react";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
@@ -41,6 +46,35 @@ const hostedSignIn: Record<PluginHost, ReactNode> = {
   antigravity: "Sign in from MCP Servers → Authenticate",
 };
 
+const signOutNotices: Record<PluginHost, ReactNode> = {
+  codex: (
+    <>
+      Couldn’t sign Codex out of Thencee. Sign out with{" "}
+      <code>codex mcp logout orka</code>.
+    </>
+  ),
+  claude: (
+    <>
+      Couldn’t sign Claude Code out of Thencee. Sign out with{" "}
+      <code>claude mcp logout plugin:orka:orka</code>.
+    </>
+  ),
+  opencode: (
+    <>
+      Couldn’t sign OpenCode out of Thencee. Sign out with{" "}
+      <code>opencode mcp logout orka</code>.
+    </>
+  ),
+  pi: (
+    <>
+      Couldn’t sign Pi out of Thencee. Sign out with{" "}
+      <code>pi mcp logout orka</code>.
+    </>
+  ),
+  antigravity:
+    "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.",
+};
+
 interface PluginHostUpdate {
   host: PluginHost;
   status:
@@ -74,9 +108,10 @@ interface PluginHostUpdate {
 export interface PluginUpdateStatus {
   bundledVersion: string;
   hosts: PluginHostUpdate[];
+  signOuts?: PluginHost[];
 }
 
-const moveOrka = "Move Orka to Applications and reopen it";
+const moveOrka = "Move Thencee to Applications and reopen it";
 
 const statusLabels: Record<PluginHostUpdate["status"], string> = {
   not_installed: "Not installed",
@@ -90,12 +125,12 @@ const statusLabels: Record<PluginHostUpdate["status"], string> = {
   error: "Couldn’t update",
   installed: "Installed",
   install_error: "Couldn’t install",
-  marketplace_conflict: "The local Orka marketplace name is already in use",
+  marketplace_conflict: "The local Thencee marketplace name is already in use",
   app_location_required: `${moveOrka} to install`,
-  default_profile_required: "Open the default Orka profile to install",
+  default_profile_required: "Open the default Thencee profile to install",
   host_update_required: "Update the command-line tools to install",
   package_update_required: "Update the local plugin package to install",
-  newer_package: "Update Orka to use the newer local plugin package",
+  newer_package: "Update Thencee to use the newer local plugin package",
 };
 
 const currentPluginStatuses = new Set<PluginHostUpdate["status"]>([
@@ -173,6 +208,7 @@ interface PluginState {
   reason: string | null;
   removal: PluginHost | null;
   removed: boolean;
+  signOutUnsaved?: PluginHost;
 }
 
 // Native plugin operations outlive the Settings card that starts them.
@@ -201,7 +237,7 @@ const listFormat = new Intl.ListFormat("en", { type: "conjunction" });
 
 function keptPaths(paths: readonly string[]) {
   const one = paths.length === 1;
-  return `${listFormat.format(paths)}, which ${one ? "differs" : "differ"} from Orka’s ${one ? "copy" : "copies"}`;
+  return `${listFormat.format(paths)}, which ${one ? "differs" : "differ"} from Thencee’s ${one ? "copy" : "copies"}`;
 }
 
 function PathText({ text }: { text: string }) {
@@ -226,9 +262,9 @@ function removedNote({
 }: PluginHostUpdate) {
   const except = kept.length ? `, except ${keptPaths(kept)}` : "";
   if (host === "opencode")
-    return `Removed Orka’s plugin and skills from OpenCode${except}. The orka connector stays in OpenCode’s configuration until you delete it there.`;
+    return `Removed Thencee’s plugin and skills from OpenCode${except}. The orka connector stays in OpenCode’s configuration until you delete it there.`;
   const plugin = host === "pi" ? "extension" : "plugin";
-  return `Removed Orka’s ${connectorRemoved ? `${plugin}, skills and connector` : `${plugin} and skills`} from ${hostNames[host]}${except}.${message ? ` ${message}` : ""}`;
+  return `Removed Thencee’s ${connectorRemoved ? `${plugin}, skills and connector` : `${plugin} and skills`} from ${hostNames[host]}${except}.${message ? ` ${message}` : ""}`;
 }
 
 function switchNotice(hosts: readonly PluginHost[], transport: Transport) {
@@ -236,8 +272,8 @@ function switchNotice(hosts: readonly PluginHost[], transport: Transport) {
   const one = hosts.length === 1;
   const connects = `${names} now ${one ? "connects" : "connect"}`;
   return transport === "hosted"
-    ? `${connects} to Orka directly. Sign in once from ${one ? names : "each"}. Choose the projects ${one ? "it" : "they"} can use. Actions that only work on this Mac stay in the Orka app.`
-    : `${connects} through the Orka app on this Mac. Approve ${one ? "its request" : "each request"} here when ${one ? "it connects" : "they connect"}.`;
+    ? `${connects} to Thencee directly. Sign in once from ${one ? names : "each"}. Choose the projects ${one ? "it" : "they"} can use. Actions that only work on this Mac stay in the Thencee app.`
+    : `${connects} through the Thencee app on this Mac. Approve ${one ? "its request" : "each request"} here when ${one ? "it connects" : "they connect"}.`;
 }
 
 async function run(action: "check" | "update", service?: string) {
@@ -250,7 +286,12 @@ async function run(action: "check" | "update", service?: string) {
         )
       : [];
   let settled: PluginHostUpdate[] = [];
-  setPluginState({ pending: action, failed: null, removed: false });
+  setPluginState({
+    pending: action,
+    failed: null,
+    removed: false,
+    signOutUnsaved: undefined,
+  });
   try {
     const result = await invoke<PluginUpdateStatus>(
       action === "check" ? "plugin_update_status" : "update_orka_plugins",
@@ -267,11 +308,18 @@ async function run(action: "check" | "update", service?: string) {
       const old = previous?.hosts.find((entry) => entry.host === host.host);
       // Keep the reopen guidance while the native check confirms the same version.
       if (
-        (host.status === "up_to_date" &&
-          (old?.status === "updated" || old?.status === "installed") &&
-          old.installedVersion === host.installedVersion) ||
-        (host.status === "not_installed" && old?.status === "install_error")
+        host.status === "up_to_date" &&
+        (old?.status === "updated" || old?.status === "installed") &&
+        old.installedVersion === host.installedVersion
       ) {
+        return {
+          ...old,
+          transport: host.transport,
+          transportChanged:
+            old.transportChanged && old.transport === host.transport,
+        };
+      }
+      if (host.status === "not_installed" && old?.status === "install_error") {
         return old;
       }
       return host;
@@ -311,10 +359,7 @@ async function install(host: PluginHost) {
       ? { ...result, status: "install_error" }
       : result;
   record("plugin_install_finished", host, "install", finished(outcome.status));
-  const hosts = report.hosts.map((entry) =>
-    entry.host === host ? outcome : entry,
-  );
-  setPluginState({ report: { ...report, hosts }, pending: null });
+  setPluginState({ report: withHost(host, outcome), pending: null });
 }
 
 async function remove(host: PluginHost) {
@@ -333,11 +378,8 @@ async function remove(host: PluginHost) {
       host,
     });
     record("plugin_install_finished", host, "remove", "done");
-    const hosts = report.hosts.map((entry) =>
-      entry.host === result.host ? result : entry,
-    );
     setPluginState({
-      report: { ...report, hosts },
+      report: withHost(result.host, result),
       pending: null,
       removed: true,
     });
@@ -346,11 +388,8 @@ async function remove(host: PluginHost) {
     const latest = await invoke<PluginUpdateStatus>("plugin_update_status")
       .then(({ hosts }) => hosts.find((entry) => entry.host === host))
       .catch(() => undefined);
-    const hosts = report.hosts.map((entry) =>
-      latest && entry.host === latest.host ? latest : entry,
-    );
     setPluginState({
-      report: { ...report, hosts },
+      report: withHost(host, latest),
       pending: null,
       failed: "remove",
       reason: typeof error === "string" ? error : null,
@@ -358,9 +397,46 @@ async function remove(host: PluginHost) {
   }
 }
 
+function withHost(host: PluginHost, update: PluginHostUpdate | undefined) {
+  const { report } = pluginState;
+  return (
+    report && {
+      ...report,
+      hosts: report.hosts.map((entry) =>
+        update && entry.host === host ? update : entry,
+      ),
+    }
+  );
+}
+
+async function dismissSignOut(host: PluginHost) {
+  try {
+    await invoke("dismiss_assistant_sign_out", { host });
+  } catch {
+    setPluginState({ signOutUnsaved: host });
+    return;
+  }
+  const { report, signOutUnsaved } = pluginState;
+  setPluginState({
+    report: report && {
+      ...report,
+      signOuts: report.signOuts?.filter((entry) => entry !== host),
+    },
+    signOutUnsaved: signOutUnsaved === host ? undefined : signOutUnsaved,
+  });
+}
+
 export function SettingsPluginUpdates({ service }: { service?: string }) {
-  const { report, reportService, pending, failed, reason, removal, removed } =
-    useSyncExternalStore(subscribe, getPluginState);
+  const {
+    report,
+    reportService,
+    pending,
+    failed,
+    reason,
+    removal,
+    removed,
+    signOutUnsaved,
+  } = useSyncExternalStore(subscribe, getPluginState);
   const modesKnown = reportService === service;
 
   useEffect(() => {
@@ -405,7 +481,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
     ({ message, status }) =>
       message && (status === "install_error" || status === "error"),
   );
-  let buttonText = "Update Orka Plugin";
+  let buttonText = "Update plugin";
   if (pending === "update") buttonText = "Updating…";
   else if (failed === "check") buttonText = "Retry check";
   else if (failed === "update" || hasFailure)
@@ -418,7 +494,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
     >
       <div className="connector-card-section connector-plugin-update-header">
         <div>
-          <h3 id="connector-updates-title">Orka plugin</h3>
+          <h3 id="connector-updates-title">Thencee plugin</h3>
           <p
             role={failed === "check" ? "alert" : undefined}
             aria-live={failed === "check" ? undefined : "polite"}
@@ -426,7 +502,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
             {failed === "check"
               ? "Couldn’t check installed plugins."
               : report
-                ? `Version ${report.bundledVersion} included with Orka`
+                ? `Bundled version ${report.bundledVersion}`
                 : "Checking installed plugins…"}
           </p>
         </div>
@@ -479,7 +555,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
                       switchHeld: entry.switchHeld,
                     })}
                     {status === "not_found" && entry.removable
-                      ? " · Orka plugin files remain"
+                      ? " · Thencee plugin files remain"
                       : ""}
                     {modesKnown &&
                       entry.transport &&
@@ -500,8 +576,8 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
                       disabled={pending !== null || failed === "check"}
                       aria-label={
                         pending === "remove" && removal === host
-                          ? `Removing Orka plugin from ${hostNames[host]}`
-                          : `Remove Orka plugin from ${hostNames[host]}`
+                          ? `Removing Thencee plugin from ${hostNames[host]}`
+                          : `Remove Thencee plugin from ${hostNames[host]}`
                       }
                       onClick={() => void remove(host)}
                     >
@@ -521,10 +597,10 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
                       disabled={pending !== null || failed === "check"}
                       aria-label={
                         pending === host
-                          ? `Installing Orka plugin for ${hostNames[host]}`
+                          ? `Installing Thencee plugin for ${hostNames[host]}`
                           : status === "install_error"
                             ? `Retry install for ${hostNames[host]}`
-                            : `Install Orka plugin for ${hostNames[host]}`
+                            : `Install Thencee plugin for ${hostNames[host]}`
                       }
                       onClick={() => void install(host)}
                     >
@@ -542,6 +618,28 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
           </dl>
         )}
       </Skeleton>
+      {report?.signOuts?.map((host) => (
+        <Fragment key={host}>
+          <div className="connector-card-section connector-plugin-sign-out">
+            <p role="status">{signOutNotices[host]}</p>
+            <Button
+              className="connector-action-button"
+              size="sm"
+              aria-label={`Done signing ${hostNames[host]} out of Thencee`}
+              onClick={() => void dismissSignOut(host)}
+            >
+              Done
+            </Button>
+          </div>
+          {signOutUnsaved === host && (
+            <div className="connector-card-section">
+              <p role="alert">
+                Couldn’t save that {hostNames[host]} is signed out. Try again.
+              </p>
+            </div>
+          )}
+        </Fragment>
+      ))}
       {reopen?.length ? (
         <div className="connector-card-section">
           <p aria-live="polite">
@@ -598,7 +696,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
             <PathText
               text={
                 reason ??
-                `Couldn’t remove the Orka plugin from ${hostNames[removal]}.`
+                `Couldn’t remove the Thencee plugin from ${hostNames[removal]}.`
               }
             />
           </p>
@@ -606,7 +704,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
       )}
       {failed === "update" && (
         <div className="connector-card-section">
-          <p role="alert">Couldn’t finish updating the Orka plugin.</p>
+          <p role="alert">Couldn’t finish updating the Thencee plugin.</p>
         </div>
       )}
     </section>

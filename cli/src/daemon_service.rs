@@ -88,24 +88,31 @@ impl Scheduler {
         Ok(result.status.success())
     }
 
-    /// Whether the job is registered and still on. A job the user removed
-    /// isn't registered; systemd counts a disabled timer as unregistered,
-    /// and launchd and Task Scheduler each note one they turned off.
+    /// Whether the job is set up and still on. launchd loads a job from its
+    /// file at each login, so a job counts while its file is there, loaded
+    /// or not: after a `launchctl bootout`, outside the login session, or
+    /// after a change that failed to load it. Elsewhere a job the user
+    /// removed isn't registered, and systemd counts a disabled timer as
+    /// unregistered. launchd and Task Scheduler each note a job they turned
+    /// off.
     pub fn active(&self) -> Result<bool> {
-        if !self.registered()? {
-            return Ok(false);
-        }
         match self {
-            Self::Launchd { domain, .. } => {
+            Self::Launchd { domain, plist } => {
+                if !managed_file(plist)? {
+                    return Ok(false);
+                }
                 let listing = launchctl(["print-disabled", domain.as_str()])?;
                 Ok(!launch_disabled(&String::from_utf8_lossy(&listing.stdout)))
             }
             Self::Windows => {
+                if !self.registered()? {
+                    return Ok(false);
+                }
                 let task = windows_tool("schtasks", ["/Query", "/TN", TASK, "/XML"])?;
                 Ok(task.status.success()
                     && !task_text(&task.stdout).contains("<Enabled>false</Enabled>"))
             }
-            _ => Ok(true),
+            _ => self.registered(),
         }
     }
 
@@ -120,7 +127,17 @@ impl Scheduler {
                 if let Some(hold) = std::env::var_os("THENCEE_TEST_HOLD_JOB") {
                     let _ = fs::read(hold);
                 }
-                paths::write_private(file, format!("{binary}\n").as_bytes())
+                paths::write_private(file, format!("{binary}\n").as_bytes())?;
+                // With `THENCEE_TEST_JOB_ERROR` set, the job changes and then
+                // the change fails, as launchd's does when it wrote the
+                // agent's file and can't load it.
+                if std::env::var_os("THENCEE_TEST_JOB_ERROR").is_some() {
+                    return Err(Error::failed(format!(
+                        "The {} user service manager didn't accept the operation.",
+                        self.name()
+                    )));
+                }
+                Ok(())
             }
             Self::Launchd { domain, plist } => {
                 if self.registered()? {

@@ -1717,7 +1717,15 @@ async fn a_pi_fork_of_a_shared_session_names_it() {
 fn handoff_continuation(f: &Fixture, parent: &Value) -> String {
     let handoff = f._home.path().join("handoff.md");
     fs::write(&handoff, "Handoff").unwrap();
-    crate::session_forks::handoff(&f.db, parent, "pi", "terminal", &handoff).unwrap();
+    crate::session_forks::handoff(
+        &f.db,
+        parent,
+        "pi",
+        "terminal",
+        &handoff,
+        std::slice::from_ref(&parent["resourceId"]),
+    )
+    .unwrap();
     let continued = uuid::Uuid::new_v4().to_string();
     fs::write(
         pi_path(&continued),
