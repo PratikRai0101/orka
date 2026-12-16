@@ -12,7 +12,7 @@ import {
 
 /**
  * How to put the app in each designed state, keyed by the frame's name in
- * docs/onboarding-2-frames.md, with the sample data the frame shows. Each
+ * tests/pixel/frames.md, with the sample data the frame shows. Each
  * milestone adds its own states; a frame with no entry is reported as not
  * built yet.
  */

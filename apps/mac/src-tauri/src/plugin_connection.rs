@@ -586,6 +586,8 @@ pub fn plugin_connection_attention(
         {
             notice["notified"] = json!(true);
             write_state(&state)?;
+        } else {
+            crate::plugin_update::sign_out_notice_shown(&id)?;
         }
         return Ok(Value::Null);
     }
@@ -593,6 +595,11 @@ pub fn plugin_connection_attention(
         if let Some(request) = first_pending_consent(&state) {
             return Ok(json!({"requestId":request["requestId"]}));
         }
+    }
+    // The assistants a change of account or service left to the person,
+    // named once wherever the app is, signed out or not.
+    if let Some((id, hosts)) = crate::plugin_update::sign_out_notice() {
+        return Ok(json!({"signOuts":{"id":id,"hosts":hosts}}));
     }
     let sessions = state["sessions"].as_object().ok_or(RECONNECT)?;
     let failed = sessions.values().find_map(|session| {

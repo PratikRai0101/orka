@@ -27,10 +27,7 @@ export const slugOf = (name: string) =>
 
 /** Every frame to check, read from the list the designs were approved against. */
 const approved = () =>
-  readFileSync(
-    new URL("../../docs/onboarding-2-frames.md", import.meta.url),
-    "utf8",
-  );
+  readFileSync(new URL("./frames.md", import.meta.url), "utf8");
 
 /** The Figma file the frame list names, so the two cannot disagree. */
 export function figmaFile(document = approved()) {
