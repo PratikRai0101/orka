@@ -37,11 +37,11 @@ type Action = NonNullable<ReturnType<typeof actionFor>>;
 function message(state: TrustState, name: string) {
   switch (state) {
     case "folder-not-trusted":
-      return `Codex isn’t loading Orka in ${name}, so Codex sessions there don’t get shared memory.`;
+      return `Codex isn’t loading Thencee in ${name}, so Codex sessions there don’t get shared memory.`;
     case "hooks-not-approved":
-      return `Codex hasn’t approved all of Orka’s hooks in ${name}. Shared memory may be incomplete there.`;
+      return `Codex hasn’t approved all of Thencee’s hooks in ${name}. Shared memory may be incomplete there.`;
     case "hooks-changed":
-      return `Orka changed since Codex last approved it in ${name}. Shared memory may be incomplete there.`;
+      return `Thencee changed since Codex last approved it in ${name}. Shared memory may be incomplete there.`;
     case "folder-untrusted":
       return `${name} is marked untrusted in Codex. Review trust for this folder or its parent.`;
     case "hooks-disabled":
@@ -146,9 +146,9 @@ export function CodexTrustNotices({
             : "integration_trust_blocked",
         );
         if (result?.state === "trusted")
-          notice(`Codex will load Orka in ${label} from its next session`);
+          notice(`Codex will load Thencee in ${label} from its next session`);
         else if (result?.state !== "folder-not-trusted")
-          setError(`Codex still isn’t loading Orka in ${label}.`);
+          setError(`Codex still isn’t loading Thencee in ${label}.`);
       }
     } catch (failure) {
       setError(String(failure));
@@ -176,7 +176,7 @@ export function CodexTrustNotices({
               <>
                 {opensCodex && (
                   <p className="settings-codex-trust-detail">
-                    Trust this folder in Codex, then return to Orka.
+                    Trust this folder in Codex, then return to Thencee.
                   </p>
                 )}
                 <Button
@@ -187,7 +187,7 @@ export function CodexTrustNotices({
                   aria-label={
                     opensCodex
                       ? `Open in Codex for ${label}`
-                      : `Approve Orka hooks in ${label}`
+                      : `Approve Thencee hooks in ${label}`
                   }
                   onClick={() => void run(action, sourceId, label, folderToken)}
                 >
@@ -197,7 +197,7 @@ export function CodexTrustNotices({
                       : "Open in Codex"
                     : pending === sourceId
                       ? "Approving…"
-                      : "Approve Orka hooks"}
+                      : "Approve Thencee hooks"}
                 </Button>
               </>
             )}

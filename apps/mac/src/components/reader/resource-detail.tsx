@@ -9,6 +9,7 @@ import { displayText } from "../library/resource-presentation.js";
 import { SessionDetail } from "../sessions/session-detail.js";
 import { SkillDetail } from "../skills/skill-detail.js";
 import { MemoryDetail } from "./memory-detail.js";
+import { memoryChangeEvidence } from "./change-evidence.js";
 import { useSkillMetadata } from "../skills/use-skill-summaries.js";
 import {
   useResourceActions,
@@ -113,6 +114,11 @@ export function ResourceDetail(props: ResourceDetailProps) {
       conflicts={props.conflicts}
       view={view}
       actions={actions}
+      changeEvidence={memoryChangeEvidence(
+        resource,
+        state.reviewRequests,
+        props.user,
+      )}
       offline={offline}
       onError={props.onError}
     />

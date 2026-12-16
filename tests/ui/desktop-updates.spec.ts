@@ -53,7 +53,9 @@ test("the expanded sidebar shows the compact update card in Settings and across 
   const review = sidebar.getByRole("region", { name: "Available update" });
   await expect(settings).toBeVisible();
   await expect(review).toBeVisible();
-  await expect(review.getByText("Orka v0.3.1", { exact: true })).toBeVisible();
+  await expect(
+    review.getByText("Thencee v0.3.1", { exact: true }),
+  ).toBeVisible();
   await expect(
     review.getByText("Hurray! An update is available."),
   ).toBeVisible();
@@ -155,7 +157,7 @@ test("an update shows download progress, verification, restart, and a retry afte
     update: available,
     updateInstallDelay: 3000,
     updateInstallError:
-      "Quit Orka and finish any running sync, then try again.",
+      "Quit Thencee and finish any running sync, then try again.",
   });
   const review = page.getByRole("region", { name: "Available update" });
   await review.getByRole("button", { name: "Update and Restart" }).click();
@@ -192,9 +194,9 @@ test("an update shows download progress, verification, restart, and a retry afte
   await expect(popover.getByRole("status")).toHaveText("Verifying update…");
   await expect(popover.getByRole("progressbar")).not.toHaveAttribute("value");
   await sendProgress("restarting");
-  await expect(popover.getByRole("status")).toHaveText("Restarting Orka…");
+  await expect(popover.getByRole("status")).toHaveText("Restarting Thencee…");
   await expect(popover.getByRole("alert")).toHaveText(
-    "Quit Orka and finish any running sync, then try again.",
+    "Quit Thencee and finish any running sync, then try again.",
   );
   await expect(popover.getByRole("progressbar")).toHaveCount(0);
   await popover.getByRole("button", { name: "Update and Restart" }).click();
@@ -209,7 +211,7 @@ test("Updates works without a project and manually checks without restarting", a
   const panel = updatesPanel(page);
   await expect(panel.getByText("Version 0.3.0", { exact: true })).toBeVisible();
   await expect(
-    panel.getByText("Orka is up to date", { exact: true }),
+    panel.getByText("Thencee is up to date", { exact: true }),
   ).toBeVisible();
   await expect(panel.getByText(/^Last checked/)).toBeVisible();
   await expect
@@ -232,7 +234,7 @@ test("Updates works without a project and manually checks without restarting", a
     .poll(() => updateCalls(page).then((calls) => calls.length))
     .toBe(2);
   await expect(
-    panel.getByText("Orka is up to date", { exact: true }),
+    panel.getByText("Thencee is up to date", { exact: true }),
   ).toBeVisible();
   await expect(
     panel.getByRole("button", { name: "Check for Updates", exact: true }),
@@ -259,7 +261,7 @@ test("available release notes are collapsed, keyboard expandable, and link to th
   await settings.getByRole("button", { name: "Updates", exact: true }).click();
   const panel = updatesPanel(page);
   await expect(
-    panel.getByText("Orka 0.3.1 is available", { exact: true }),
+    panel.getByText("Thencee 0.3.1 is available", { exact: true }),
   ).toBeVisible();
   await expect(panel.getByText("Version 0.3.0", { exact: true })).toBeVisible();
   const notes = panel.locator("details");
@@ -328,7 +330,7 @@ test("early access is labeled and cleared when the release is no longer offered"
     .click();
   await expect(review).toHaveCount(0);
   await expect(
-    panel.getByText("Orka is up to date", { exact: true }),
+    panel.getByText("Thencee is up to date", { exact: true }),
   ).toBeVisible();
 });
 
@@ -341,7 +343,7 @@ test("an installed release keeps its verified notes without offering an installa
   await settings.getByRole("button", { name: "Updates", exact: true }).click();
   const panel = updatesPanel(page);
   await expect(
-    panel.getByText("Orka is up to date", { exact: true }),
+    panel.getByText("Thencee is up to date", { exact: true }),
   ).toBeVisible();
   await expect(
     panel.getByRole("button", { name: "Update and Restart", exact: true }),
@@ -373,7 +375,7 @@ for (const failure of ["native status", "bridge rejection"] as const)
     const panel = updatesPanel(page);
     await expect(panel.getByRole("alert")).toContainText(message);
     await expect(
-      panel.getByText("Orka is up to date", { exact: true }),
+      panel.getByText("Thencee is up to date", { exact: true }),
     ).toHaveCount(0);
     await page.evaluate((update) => {
       (window as any).settingsControls.update = update;
@@ -383,7 +385,7 @@ for (const failure of ["native status", "bridge rejection"] as const)
       .getByRole("button", { name: "Check for Updates", exact: true })
       .click();
     await expect(
-      panel.getByText("Orka 0.3.1 is available", { exact: true }),
+      panel.getByText("Thencee 0.3.1 is available", { exact: true }),
     ).toBeVisible();
     await expect(panel.getByRole("alert")).toHaveCount(0);
     await expect(
@@ -405,7 +407,7 @@ test("unsupported builds explain why checking is unavailable", async ({
     panel.getByRole("button", { name: "Check for Updates", exact: true }),
   ).toBeDisabled();
   await expect(
-    panel.getByText("Orka is up to date", { exact: true }),
+    panel.getByText("Thencee is up to date", { exact: true }),
   ).toHaveCount(0);
 });
 
@@ -424,7 +426,7 @@ test("the app-menu action opens Updates and checks immediately from the workspac
   await emitMenuCheck(page);
   await expect(updatesPanel(page)).toBeVisible();
   await expect(
-    updatesPanel(page).getByText("Orka 0.3.1 is available", { exact: true }),
+    updatesPanel(page).getByText("Thencee 0.3.1 is available", { exact: true }),
   ).toBeVisible();
   await expect
     .poll(() =>
@@ -454,7 +456,7 @@ test("the app-menu action can check before signing in", async ({ page }) => {
     updates.getByText("Version 0.3.0", { exact: true }),
   ).toBeVisible();
   await expect(
-    updates.getByText("Orka 0.3.1 is available", { exact: true }),
+    updates.getByText("Thencee 0.3.1 is available", { exact: true }),
   ).toBeVisible();
   await expect
     .poll(() =>

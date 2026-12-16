@@ -9,7 +9,7 @@ The public repository owns its desktop checks and builds. Checks and Security ch
 3. Choose Apple Silicon (`aarch64-apple-darwin`), Intel (`x86_64-apple-darwin`), or universal, then select the signing mode.
 4. Download the artifact from the completed run.
 
-The default development mode needs no Apple credentials. It produces an unsigned DMG containing an ad-hoc signed app. Downloads contain a DMG, `Orka.app.tar.gz` preserving modes and symlinks, `build.json` recording the source and options, and `SHA256SUMS`. Artifacts expire after seven days; no GitHub Release is published automatically.
+The default development mode needs no Apple credentials. It produces an unsigned DMG containing an ad-hoc signed app. Downloads contain a DMG, `Thencee.app.tar.gz` preserving modes and symlinks, `build.json` recording the source and options, and `SHA256SUMS`. Builds of tags before the rename use `Orka.app.tar.gz`. Artifacts expire after seven days; no GitHub Release is published automatically.
 
 ```sh
 gh workflow run release.yml --repo quaylabshq/thencee --ref main \

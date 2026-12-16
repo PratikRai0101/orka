@@ -10,7 +10,7 @@ use std::{fs, time::Duration};
 use uuid::Uuid;
 
 pub const RECONNECT: &str =
-    "Reconnect the Orka connector in your assistant, then approve the new session in Orka.";
+    "Reconnect the Thencee connector in your assistant, then approve the new session in Thencee.";
 const STATE_FILE: &str = "plugin-connection.json";
 /// How long registration and approval wait for a workspace sync, an account
 /// change or another exclusive operation to finish. These hold the lock for
@@ -302,7 +302,7 @@ fn preview(value: &Value) -> Value {
             "orka.manage" => Some("Manage project permissions and review requests."),
             OPEN_SESSION_SCOPE => Some("Open selected sessions in Codex or Claude."),
             INBOX_SCOPE => Some("Read your Only me and team inbox messages. Write access also allows sending and managing messages."),
-            FEEDBACK_SCOPE => Some("Report product issues to Orka administrators when signed in to Orka Cloud."),
+            FEEDBACK_SCOPE => Some("Report product issues to Thencee administrators when signed in to Thencee Cloud."),
             HANDOFF_READ_SCOPE => Some("List browser handoffs you own or can access."),
             HANDOFF_CREATE_SCOPE => Some("Publish a browser handoff, including links anyone can open."),
             _ => None,
@@ -497,9 +497,9 @@ pub(crate) fn authorize(id: &str, secret: &str, scopes: &[&str]) -> Result<Bindi
     };
     if value["state"] != "approved" {
         return Err(match value["state"].as_str() {
-            Some("pending") if expires(&value["expiresAt"]) => "Approve this request in Orka Settings → Connections, then retry the tool.",
-            Some("signed_out") => "Sign in to Orka desktop, then reconnect this connector in your assistant and approve it in Orka.",
-            Some("denied") => "This connector session was denied in Orka. Reconnect in your assistant to request approval again.",
+            Some("pending") if expires(&value["expiresAt"]) => "Approve this request in Thencee Settings → Connections, then retry the tool.",
+            Some("signed_out") => "Sign in to Thencee desktop, then reconnect this connector in your assistant and approve it in Thencee.",
+            Some("denied") => "This connector session was denied in Thencee. Reconnect in your assistant to request approval again.",
             _ => RECONNECT,
         }.into());
     }
@@ -512,7 +512,7 @@ pub(crate) fn authorize(id: &str, secret: &str, scopes: &[&str]) -> Result<Bindi
             .is_some_and(|granted| granted.iter().any(|item| item == scope))
     };
     if let Some(scope) = scopes.iter().find(|scope| !has_scope(scope)) {
-        return Err(format!("This connector session lacks {scope}. In Orka Settings → Connections, revoke its access, then reconnect in your assistant and approve the required access."));
+        return Err(format!("This connector session lacks {scope}. In Thencee Settings → Connections, revoke its access, then reconnect in your assistant and approve the required access."));
     }
     if account(&db::open()?)?["id"] != binding.account_id {
         return Err(RECONNECT.into());
@@ -654,7 +654,7 @@ pub fn plugin_connection_status() -> Result<Value> {
     Ok(
         json!({"state":if actual.is_null(){"signed_out"}else if linked{"linked"}else if pending>0{"pending"}else if connections.iter().all(|v| v["state"] == "idle"){"not_linked"}else{"reconnect_required"},
         "account":actual,"serviceOrigin":service,"connections":connections,"pendingCount":pending,"reconnectRequired":!linked && !only_idle,
-        "reason":if linked{Value::Null}else if actual.is_null(){json!("Sign in to Orka desktop, then reconnect the connector in your assistant.")}else if pending>0{json!("Review the request below to allow access.")}else if only_idle{json!("No active assistant sessions. Saved access resumes when the assistant connects.")}else{json!(RECONNECT)}}),
+        "reason":if linked{Value::Null}else if actual.is_null(){json!("Sign in to Thencee desktop, then reconnect the connector in your assistant.")}else if pending>0{json!("Review the request below to allow access.")}else if only_idle{json!("No active assistant sessions. Saved access resumes when the assistant connects.")}else{json!(RECONNECT)}}),
     )
 }
 pub(crate) fn session_status(id: &str, secret: &str) -> Result<Value> {
@@ -670,7 +670,7 @@ pub(crate) fn session_status(id: &str, secret: &str) -> Result<Value> {
     result["state"] = result["connection"]["state"].clone();
     result["reconnectRequired"] = json!(result["state"] != "approved");
     if result["state"] != "approved" {
-        result["reason"]=json!(match result["state"].as_str(){Some("pending")=>"Approve this request in Orka Settings → Connections, then retry.",Some("denied")=>"This connector session was denied. Reconnect in your assistant to request approval again.",Some("signed_out")=>"Sign in to Orka desktop, then reconnect in your assistant.",_=>RECONNECT});
+        result["reason"]=json!(match result["state"].as_str(){Some("pending")=>"Approve this request in Thencee Settings → Connections, then retry.",Some("denied")=>"This connector session was denied. Reconnect in your assistant to request approval again.",Some("signed_out")=>"Sign in to Thencee desktop, then reconnect in your assistant.",_=>RECONNECT});
     }
     Ok(result)
 }
@@ -711,7 +711,7 @@ pub async fn plugin_authorization(operation: String, input: Value) -> Result<Val
     }
     let request = input["requestId"]
         .as_str()
-        .ok_or("Open the pending connector request in Orka")?;
+        .ok_or("Open the pending connector request in Thencee")?;
     let Some(value) = state["sessions"]
         .as_object_mut()
         .ok_or(RECONNECT)?
@@ -790,5 +790,5 @@ pub async fn plugin_authorization(operation: String, input: Value) -> Result<Val
 }
 
 pub(crate) fn callback(_raw: &str) -> Result<(String, String, String)> {
-    Err("Connect the Orka desktop connector in your assistant. Browser plugin login is no longer supported.".into())
+    Err("Connect the Thencee desktop connector in your assistant. Browser plugin login is no longer supported.".into())
 }

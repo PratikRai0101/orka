@@ -39,6 +39,7 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
+  const readGeneration = useRef(0);
   const [requested, setRequested] = useState(false);
   const requestTime = useRef(0);
   const root = useRef<HTMLElement>(null);
@@ -77,9 +78,11 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
     let stopped = false;
     let timer: number;
     const poll = async () => {
+      const generation = readGeneration.current;
       try {
+        if (locked.current) return;
         const next = await invoke<MenuBarSnapshot>("menu_bar_snapshot");
-        if (stopped) return;
+        if (stopped || generation !== readGeneration.current) return;
         setState(next);
         setReadError("");
         setRequested(
@@ -91,7 +94,8 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
             Date.now() - requestTime.current < 15_000,
         );
       } catch (error) {
-        if (!stopped) setReadError(String(error));
+        if (!stopped && generation === readGeneration.current)
+          setReadError(String(error));
       } finally {
         if (!stopped) timer = window.setTimeout(() => void poll(), 1000);
       }
@@ -110,6 +114,7 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
   async function act(command: NativeCommand, args?: Record<string, unknown>) {
     if (locked.current) return;
     locked.current = true;
+    readGeneration.current += 1;
     setBusy(true);
     setActionError("");
     try {
@@ -121,6 +126,7 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
         setRequested(true);
       }
       setState(await invoke<MenuBarSnapshot>("menu_bar_snapshot"));
+      setReadError("");
     } catch (error) {
       setActionError(String(error));
     } finally {

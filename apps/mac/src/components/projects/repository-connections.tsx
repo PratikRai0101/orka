@@ -324,8 +324,8 @@ export function RepositoryConnections({
           <details className="repository-help">
             <summary>Already have repository access?</summary>
             <p>
-              Orka may need permission to use this repository. Your organization
-              may require approval.
+              Thencee may need permission to use this repository. Your
+              organization may require approval.
             </p>
             <Button
               size="sm"
@@ -561,9 +561,9 @@ export function RepositoryConnections({
                               : "Connected · Git remote mismatch"
                             : connected
                               ? "Connected on this Mac"
-                            : source.folderState === "reconnect"
-                              ? "Folder needs reconnecting"
-                              : "Not connected on this Mac"}
+                              : source.folderState === "reconnect"
+                                ? "Folder needs reconnecting"
+                                : "Not connected on this Mac"}
                     </span>
                   </div>
                   <span

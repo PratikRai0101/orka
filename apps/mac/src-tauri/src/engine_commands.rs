@@ -11,7 +11,7 @@ use crate::{
     handoffs::{self, CreateHandoffError, HandoffSessionSelection},
     host::{Completion, Progress},
     local_resources,
-    onboarding::run_onboarding_command,
+    onboarding::{discovery, run_onboarding_command},
     projects,
     repositories::{run_repository_command, Context},
     resource_commands::run_command,
@@ -184,6 +184,25 @@ pub fn start_source_sync(id: String, source_id: String) -> Result<()> {
 #[tauri::command]
 pub fn scan_project_folders(path: String) -> Result<Vec<Value>> {
     sources::scan_project_folders(path)
+}
+
+#[tauri::command]
+pub async fn discover_projects(
+    force: Option<bool>,
+    path: Option<String>,
+    project_id: Option<String>,
+    source_id: Option<String>,
+) -> Result<Value> {
+    tauri::async_runtime::spawn_blocking(move || {
+        discovery::discover_projects_sync(
+            force.unwrap_or(false),
+            path.as_deref(),
+            project_id.as_deref(),
+            source_id.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

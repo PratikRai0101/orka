@@ -106,14 +106,16 @@
       inset 0 0 0 1px var(--border-default),
       inset 0 0 0 100vmax var(--state-pressed);
   }
-  .connector-plugin-update-header {
+  .connector-plugin-update-header,
+  .connector-plugin-sign-out {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
   }
-  .connector-plugin-update-header > div {
+  .connector-plugin-update-header > div,
+  .connector-plugin-sign-out > p {
     flex: 1 1 0;
     min-width: 0;
   }
@@ -156,7 +158,8 @@
     display: block;
     color: var(--text-tertiary);
   }
-  .connector-plugin-mode code {
+  .connector-plugin-mode code,
+  .connector-plugin-sign-out code {
     font-family: var(--font-mono);
     white-space: nowrap;
   }

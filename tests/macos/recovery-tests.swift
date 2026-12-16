@@ -307,7 +307,7 @@ struct RecoveryTests {
         let message = String(decoding: approvalError.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         unapproved.waitUntilExit()
-        try require(unapproved.terminationStatus == 1 && message == "Approve this update from the Orka sidebar.",
+        try require(unapproved.terminationStatus == 1 && message == "Approve this update from the Thencee sidebar.",
                     "an external native invocation cannot become a trusted updater parent")
         let plugin = Process()
         plugin.executableURL = app.appendingPathComponent("Contents/MacOS/\(launcherName)")

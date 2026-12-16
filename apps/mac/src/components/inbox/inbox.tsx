@@ -612,7 +612,7 @@ export function Inbox({
                 }
                 description={
                   unavailable
-                    ? "Update your Orka service to use Inbox."
+                    ? "Update your Thencee service to use Inbox."
                     : undefined
                 }
                 announce

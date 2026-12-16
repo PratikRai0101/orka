@@ -384,7 +384,7 @@ test("a service failure reads Can’t connect and Retry asks for a sync", async 
       online: false,
       lastSync: "2026-11-13T08:00:00Z",
       error:
-        "Sync authentication: Cannot read Orka's Keychain session: access denied",
+        "Sync authentication: Cannot read Thencee's Keychain session: access denied",
       reason: "service",
     };
     fixture.queue = [
@@ -402,7 +402,7 @@ test("a service failure reads Can’t connect and Retry asks for a sync", async 
   await expect(nowBlock(page)).toContainText("Can’t connect");
   await expect(nowBlock(page)).toContainText("Next try in 1 min");
   const detail = nowBlock(page).getByText(
-    /Cannot read Orka's Keychain session/,
+    /Cannot read Thencee's Keychain session/,
   );
   await expect(detail).toBeInViewport({ ratio: 1 });
   expect(

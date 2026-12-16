@@ -760,7 +760,13 @@ test("a project not on this Mac keeps its rows and explains itself in a pill bes
   await expect(
     panel.getByRole("heading", { name: "Editing access" }),
   ).toHaveCount(0);
-  await panel.getByRole("button", { name: "Connect folder" }).click();
+  const connect = panel.getByRole("button", { name: "Connect folder" });
+  await connect.click();
+  const picker = page.getByRole("dialog", { name: /^Connect folder to / });
+  await expect(
+    picker.getByRole("searchbox", { name: "Search projects" }),
+  ).toBeVisible();
+  await picker.getByRole("button", { name: "Browse folders" }).click();
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -770,6 +776,9 @@ test("a project not on this Mac keeps its rows and explains itself in a pill bes
       ),
     )
     .toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(connect).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
   await expect(pill).toBeFocused();
@@ -984,7 +993,7 @@ test("Could not load gives the cause and one action, Try again", async ({
     state.getByRole("heading", { name: "Couldn’t load memories" }),
   ).toBeVisible();
   await expect(state.locator(".empty-state-description")).toHaveText(
-    "Orka couldn’t check this Mac for memories.",
+    "Thencee couldn’t check this Mac for memories.",
   );
   const cause = state.getByText("Permission denied (os error 13)");
   await expect(cause).toBeHidden();

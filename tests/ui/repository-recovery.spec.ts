@@ -527,7 +527,9 @@ test("a member can connect a folder with a different Git remote with a warning",
   await settings
     .getByRole("button", { name: "Locate Folder for desktop" })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Connect repository folder" });
+  const dialog = page.getByRole("dialog", {
+    name: "Connect repository folder",
+  });
   await dialog.getByRole("button", { name: "Choose folder" }).click();
   await expect(dialog.getByText("member/fork")).toBeVisible();
   await expect(dialog.getByRole("status")).toContainText(

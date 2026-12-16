@@ -64,7 +64,7 @@ pub(crate) fn verify_remote(root: &Path, expected: &str) -> Result<()> {
     if keys.contains(&key) {
         Ok(())
     } else if keys.is_empty() {
-        Err("This folder has no Git remote, so Orka can't confirm it is the linked repository. Choose the checkout cloned from GitHub, or add its remote.".into())
+        Err("This folder has no Git remote, so Thencee can't confirm it is the linked repository. Choose the checkout cloned from GitHub, or add its remote.".into())
     } else {
         Err("This folder's Git remote does not match the linked repository. Choose the correct checkout in Source folders.".into())
     }

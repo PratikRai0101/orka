@@ -2,7 +2,7 @@
 # Finds the installed Orka desktop app and runs its plugin bridge with the
 # given arguments. It checks, in order:
 # ORKA_PLUGIN_BIN, the path the desktop last wrote for this profile,
-# Orka.app in /Applications and ~/Applications, then Spotlight hits inside
+# Thencee.app or Orka.app in /Applications and ~/Applications, then Spotlight hits inside
 # those two folders. Apps found by searching must pass a full code signature
 # check for Orka's Developer ID, which also covers the helper it runs.
 #
@@ -83,7 +83,7 @@ if [ -n "${ORKA_PLUGIN_BIN+set}" ]; then
   if found=$(valid "$ORKA_PLUGIN_BIN"); then
     exec "$found" "$@"
   fi
-  printf 'orka-mcp: ORKA_PLUGIN_BIN must be the absolute path to the Orka app executable\n' >&2
+  printf 'orka-mcp: ORKA_PLUGIN_BIN must be the absolute path to the Thencee app executable\n' >&2
   exit 1
 fi
 
@@ -111,6 +111,8 @@ if [ -n "$record" ] && [ -n "${HOME:-}" ] && [ -f "$record" ] && [ ! -L "$record
 fi
 
 # 3. The usual install locations.
+try_app "$APPLICATIONS/Thencee.app" "$@"
+try_app "$HOME/Applications/Thencee.app" "$@"
 try_app "$APPLICATIONS/Orka.app" "$@"
 try_app "$HOME/Applications/Orka.app" "$@"
 
@@ -130,5 +132,5 @@ if [ -x "$MDFIND" ]; then
   set +f
 fi
 
-printf 'orka-mcp: could not find the Orka app. Install Orka in /Applications or ~/Applications, or set ORKA_PLUGIN_BIN to its executable (for example /Applications/Orka.app/Contents/MacOS/portable-workspace-mac). Recent Orka versions also record their location when opened.\n' >&2
+printf 'orka-mcp: could not find the Thencee app. Install Thencee in /Applications or ~/Applications, or set ORKA_PLUGIN_BIN to its executable (for example /Applications/Thencee.app/Contents/MacOS/portable-workspace-mac). Recent versions also record their location when opened.\n' >&2
 exit 1

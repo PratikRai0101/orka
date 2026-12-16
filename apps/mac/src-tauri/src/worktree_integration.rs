@@ -485,7 +485,7 @@ fn install(
     let (bytes, fingerprint, mode) = match destination.artifact {
         Artifact::Skill(skill) => {
             if replacing && !owned {
-                return Err("Existing skill file is not managed by Orka".into());
+                return Err("Existing skill file is not managed by Thencee".into());
             }
             let fingerprint = format!("{}{}", skill_fingerprint_prefix(skill.mode), skill.hash);
             (skill.bytes.as_slice(), fingerprint, skill.mode)
