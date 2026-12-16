@@ -172,11 +172,24 @@ export function useAgents(scope: Scope) {
       set(row.id, "waiting");
       void navigator.clipboard
         .writeText(url)
-        .catch(() => {})
-        .then(() => invoke("open_web_link", { url: remote.page }))
         .then(
-          () => {
-            if (live.current) watch(row, remote.kind);
+          () => true,
+          () => false,
+        )
+        .then(async (copied) => {
+          await invoke("open_web_link", { url: remote.page });
+          return copied;
+        })
+        .then(
+          (copied) => {
+            if (!live.current) return;
+            watch(row, remote.kind);
+            if (copied)
+              toast.show({
+                kind: "other",
+                tone: "neutral",
+                message: "Server address copied.",
+              });
           },
           () => {
             if (live.current) failed(row);
