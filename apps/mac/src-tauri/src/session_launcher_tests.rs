@@ -2308,6 +2308,77 @@ fn launch_process_output_is_drained_bounded_and_times_out() {
 }
 
 #[test]
+#[cfg(unix)]
+fn claude_desktop_resume_runs_with_terminal_output() {
+    let f = Fixture::new();
+    let binary = f.root.join("fake claude");
+    fs::write(
+        &binary,
+        "#!/bin/sh\nif [ ! -t 0 ] || [ ! -t 1 ] || [ ! -t 2 ]; then\n  printf '%s\\n' '--desktop opens the Claude Desktop app and cannot run non-interactively (redirected output).' >&2\n  exit 1\nfi\n[ \"$#\" = 3 ] && [ \"$1\" = --desktop ] && [ \"$2\" = --resume ] && [ \"$3\" = exact-native-id ] || exit 2\n[ \"$NO_COLOR\" = 1 ] || exit 3\nprintf 'Opening session %s in Claude Desktop\\n' \"$3\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(session_launcher::open_claude_desktop(&binary, "exact-native-id", &f.root).is_ok());
+}
+
+#[test]
+#[cfg(unix)]
+fn claude_desktop_confirmation_ignores_terminal_styling() {
+    let f = Fixture::new();
+    let binary = f.root.join("styled claude");
+    fs::write(
+        &binary,
+        "#!/bin/sh\nprintf '\\033[2K\\033[38;5;12mOpening session \\033[1mexact-native-id\\033[0m in Claude Desktop\\033[0m\\n'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(session_launcher::open_claude_desktop(&binary, "exact-native-id", &f.root).is_ok());
+    assert!(session_launcher::open_claude_desktop(&binary, "other-native-id", &f.root).is_err());
+}
+
+#[test]
+#[cfg(unix)]
+fn claude_desktop_resume_does_not_wait_for_detached_children() {
+    let f = Fixture::new();
+    let binary = f.root.join("fake claude");
+    fs::write(
+        &binary,
+        "#!/bin/sh\n( sleep 5 & )\nprintf 'Opening session %s in Claude Desktop\\n' \"$3\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    let started = std::time::Instant::now();
+    assert!(session_launcher::open_claude_desktop(&binary, "exact-native-id", &f.root).is_ok());
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+#[cfg(unix)]
+fn terminal_output_timeout_stops_a_hanging_child() {
+    let f = Fixture::new();
+    let binary = f.root.join("hanging claude");
+    fs::write(&binary, "#!/bin/sh\necho $$ > child.pid\nexec sleep 5\n").unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut command = Command::new(&binary);
+    command.current_dir(&f.root);
+    let started = std::time::Instant::now();
+    let error =
+        session_launcher::output_in_terminal(&mut command, Duration::from_secs(1)).unwrap_err();
+    assert!(error.contains("did not respond in time"));
+    assert!(started.elapsed() < Duration::from_secs(3));
+    let pid: libc::pid_t = fs::read_to_string(f.root.join("child.pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::ESRCH)
+    );
+}
+
+#[test]
 fn manual_fallback_does_not_claim_a_session_opened_or_replace_its_binding() {
     let f = Fixture::new();
     let resource = session(&f, "codex", false);
@@ -2699,51 +2770,6 @@ fn claude_desktop_requires_confirmation_of_the_exact_session_even_on_zero_exit()
             success
         );
     }
-}
-
-#[test]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn claude_desktop_resume_runs_with_terminal_output() {
-    let f = Fixture::new();
-    let binary = f.root.join("fake claude");
-    fs::write(
-        &binary,
-        "#!/bin/sh\nif [ ! -t 0 ] || [ ! -t 1 ] || [ ! -t 2 ]; then\n  printf '%s\\n' '--desktop opens the Claude Desktop app and cannot run non-interactively (redirected output).' >&2\n  exit 1\nfi\n[ \"$#\" = 3 ] && [ \"$1\" = --desktop ] && [ \"$2\" = --resume ] && [ \"$3\" = exact-native-id ] || exit 2\nprintf 'Opening session %s in Claude Desktop\\n' \"$3\"\n",
-    )
-    .unwrap();
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(session_launcher::open_claude_desktop(&binary, "exact-native-id", &f.root).is_ok());
-}
-
-#[test]
-#[cfg(unix)]
-fn claude_desktop_resume_does_not_wait_for_detached_children() {
-    let f = Fixture::new();
-    let binary = f.root.join("fake claude");
-    fs::write(
-        &binary,
-        "#!/bin/sh\n( sleep 5 & )\nprintf 'Opening session %s in Claude Desktop\\n' \"$3\"\n",
-    )
-    .unwrap();
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
-    let started = std::time::Instant::now();
-    assert!(session_launcher::open_claude_desktop(&binary, "exact-native-id", &f.root).is_ok());
-    assert!(started.elapsed() < Duration::from_secs(3));
-}
-
-#[test]
-#[cfg(unix)]
-fn terminal_output_timeout_stops_a_hanging_child() {
-    let f = Fixture::new();
-    let binary = f.root.join("hanging claude");
-    fs::write(&binary, "#!/bin/sh\nsleep 5\n").unwrap();
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
-    let mut command = Command::new(&binary);
-    let started = std::time::Instant::now();
-    let error =
-        session_launcher::output_in_terminal(&mut command, Duration::from_millis(200)).unwrap_err();
-    assert!(error.contains("did not respond in time"));
-    assert!(started.elapsed() < Duration::from_secs(2));
 }
 
 #[test]

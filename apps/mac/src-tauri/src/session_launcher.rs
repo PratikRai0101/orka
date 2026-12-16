@@ -875,7 +875,8 @@ fn claude_desktop_output(binary: &Path, id: &str, root: &Path) -> Result<Output>
     command.args(["--desktop", "--resume", id]);
     native_home(&mut command, Tool::Claude)?
         .current_dir(root)
-        .env("PATH", native::cli_path(binary));
+        .env("PATH", native::cli_path(binary))
+        .env("NO_COLOR", "1");
     #[cfg(unix)]
     {
         output_in_terminal(&mut command, Duration::from_secs(15))
@@ -886,11 +887,25 @@ fn claude_desktop_output(binary: &Path, id: &str, root: &Path) -> Result<Output>
     }
 }
 
+/// Remove ANSI CSI sequences (`ESC [ parameters final-byte`), such as colors.
+fn strip_ansi_csi(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, sequence)) = rest.split_once("\x1b[") {
+        plain.push_str(before);
+        let end = sequence.trim_start_matches(|c| matches!(c, ' '..='?'));
+        rest = end.strip_prefix(|c| matches!(c, '@'..='~')).unwrap_or(end);
+    }
+    plain.push_str(rest);
+    plain
+}
+
 pub(crate) fn open_claude_desktop(binary: &Path, id: &str, root: &Path) -> Result<()> {
     let result = claude_desktop_output(binary, id, root)?;
     let confirmation = format!("Opening session {id} in Claude Desktop");
-    if !result.status.success() || !String::from_utf8_lossy(&result.stdout).contains(&confirmation)
-    {
+    // Terminal output can be styled even with NO_COLOR set.
+    let stdout = strip_ansi_csi(&String::from_utf8_lossy(&result.stdout));
+    if !result.status.success() || !stdout.contains(&confirmation) {
         return Err("Claude Desktop did not confirm the requested session. Close any running CLI session and check Desktop sign-in and resume support before trying again.".into());
     }
     Ok(())
