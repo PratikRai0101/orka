@@ -372,6 +372,14 @@ pub(crate) enum Outcome {
     Review,
 }
 
+fn held_evidence(has_candidate: bool) -> Value {
+    if has_candidate {
+        json!({"score":1,"reason":"unverified_combination"})
+    } else {
+        json!({"score":0,"reason":"conflicting_versions"})
+    }
+}
+
 /// Reconciliation preserves active files until an accepted version contains every local edit.
 pub(crate) fn reconcile(
     db: &Connection,
@@ -405,10 +413,29 @@ pub(crate) fn reconcile(
         && shared["deleted"] != true
         && base.is_some()
         && binding["keptLocalSkill"].is_null();
+    let retained_draft_id = || {
+        let key = json!(["retained_skill", project_id, id, fingerprint]).to_string();
+        uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, key.as_bytes()).to_string()
+    };
     if binding["skillReviewFingerprint"] == fingerprint {
         if binding["skillDecisionVersion"] == SKILL_DECISION_VERSION {
             if binding["installationState"] == "retained" && can_retain {
                 archive_retained_captures(db, project_id, id, copies)?;
+                if binding["heldSkillEvidence"].is_null() {
+                    if let Some(record) = db::rows(
+                        db,
+                        "SELECT value FROM drafts WHERE id=? AND project=?
+                           AND json_extract(value,'$.status')='retained'
+                           AND json_type(value,'$.sharedFiles')='array'",
+                        &[&retained_draft_id(), &project_id],
+                    )?
+                    .first()
+                    {
+                        binding["heldSkillEvidence"] =
+                            held_evidence(record["candidateFiles"].is_array());
+                        db::upsert(db, "bindings", id, project_id, binding)?;
+                    }
+                }
                 return Ok(Outcome::Retained);
             }
             if binding["installationState"] != "retained"
@@ -478,8 +505,7 @@ pub(crate) fn reconcile(
         // Reuse the local draft store for an immutable record of the exact
         // inputs (and any clean text candidate). The private record is never
         // eligible for sync or installation.
-        let key = json!(["retained_skill", project_id, id, fingerprint]).to_string();
-        let draft_id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, key.as_bytes()).to_string();
+        let draft_id = retained_draft_id();
         let mut resource = shared.clone();
         if let Some(files) = &candidate {
             resource["files"] = files.clone();
@@ -499,6 +525,7 @@ pub(crate) fn reconcile(
         archive_retained_captures(&tx, project_id, id, copies)?;
         binding["installationState"] = json!("retained");
         binding["availableRevision"] = shared["revision"].clone();
+        binding["heldSkillEvidence"] = held_evidence(candidate.is_some());
         binding["skillReviewFingerprint"] = json!(fingerprint);
         binding["skillDecisionVersion"] = json!(SKILL_DECISION_VERSION);
         clear_review_errors(&tx, project, shared)?;

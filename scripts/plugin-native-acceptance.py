@@ -1,4 +1,4 @@
-import argparse, base64, hashlib, http.server, json, os, pathlib, queue, sqlite3, subprocess, tempfile, threading, uuid, socket, struct, time, sys, signal, fcntl
+import argparse, base64, hashlib, http.server, json, os, pathlib, queue, shlex, sqlite3, subprocess, tempfile, threading, uuid, socket, struct, time, sys, signal, fcntl
 from urllib.parse import parse_qs
 
 parser = argparse.ArgumentParser(
@@ -21,11 +21,13 @@ parser.add_argument(
 )
 parser.add_argument(
     "--agy", type=pathlib.Path,
-    help="Also check that an installed Antigravity CLI registers the bridge in an isolated home.",
+    help="Also check an installed Antigravity CLI against the synthetic service.",
 )
 options = parser.parse_args()
 if options.pi and options.service_fixture:
     parser.error("--pi requires the synthetic service; omit --service-fixture.")
+if options.agy and options.service_fixture:
+    parser.error("--agy requires the synthetic service; omit --service-fixture.")
 BINARY = pathlib.Path(
     os.environ.get("ORKA_CONNECTOR_NATIVE_BINARY", options.binary)
 ).resolve()
@@ -676,6 +678,13 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             (pathlib.Path(location) / "broker.sock").stat().st_mode & 0o777
         ) == 0o600
 
+        config = home / ".config"
+        cli_env = dict(
+            HOME=str(home), PATH=os.defpath, XDG_CONFIG_HOME=str(config),
+            XDG_DATA_HOME=str(home / ".local/share"),
+            XDG_STATE_HOME=str(home / ".local/state"),
+            XDG_CACHE_HOME=str(home / ".cache"),
+        )
         if options.pi:
             pi_env = dict(
                 env, HOME=str(home), PI_CODING_AGENT_DIR=str(home / ".pi" / "agent"),
@@ -724,16 +733,86 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             assert "list_projects" in compact(servers), servers
             print("Pi installed the Orka package and discovered the native bridge tools")
 
+            # Orka's own install, update and removal, as Settings runs them,
+            # with this CLI, which Orka finds first in the test home.
+            launcher = home / ".local/bin/pi"
+            launcher.parent.mkdir(parents=True, exist_ok=True)
+            launcher.write_text(f"#!/bin/sh\nexec {shlex.quote(str(options.pi.absolute()))} \"$@\"\n")
+            launcher.chmod(0o755)
+
+            def pi_setup(operation):
+                # The outer PATH, so that a Pi installed with npm finds `node`.
+                result = subprocess.run(
+                    [str(BINARY), "--orka-test"],
+                    input=compact({"action": "pi-extension", "operation": operation}),
+                    text=True, capture_output=True, timeout=120,
+                    env={**env, **cli_env, "PATH": env.get("PATH", os.defpath)},
+                )
+                assert result.returncode == 0, (operation, result.stdout, result.stderr)
+                return json.loads(result.stdout)
+
+            def pi_servers():
+                return json.loads((home / ".pi/agent/mcp.json").read_text())["mcpServers"]
+
+            entry = pi_servers()["orka"]
+            hosted = origin + "/mcp/hosted"
+            sidecar = home / ".pi/agent/extensions/orka/orka-hook.json"
+            remote = {"url": hosted, "exposure": "direct"}
+            # The service offers Hosted MCP for Pi: Install moves the local
+            # bridge above, which runs this Orka, to the remote server.
+            hosted_assistants = ["pi"]
+            status = pi_setup("install")
+            assert (status["status"], status.get("transport")) == ("installed", "hosted"), status
+            assert pi_servers()["orka"] == remote, pi_servers()
+            assert json.loads(sidecar.read_text())["url"] == hosted
+            assert pi_setup("status")["status"] == "up_to_date"
+            # Settings says how Pi connects only while its `orka` server is
+            # Orka's, so not once the person deletes it.
+            pi_json = home / ".pi/agent/mcp.json"
+            kept = pi_json.read_text()
+            pi_json.write_text(json.dumps({**json.loads(kept), "mcpServers": {}}))
+            status = pi_setup("status")
+            assert status["status"] == "up_to_date" and "transport" not in status, status
+            pi_json.write_text(kept)
+            assert pi_setup("status").get("transport") == "hosted"
+            # Another server at the same URL, then the service stops offering it.
+            pi("mcp", "add", "thencee", "--url", hosted)
+            thencee = pi_servers()["thencee"]
+            hosted_assistants = ["codex"]
+            status = pi_setup("update")
+            moved = (status["status"], status.get("transport"), status.get("transportChanged"))
+            assert moved == ("updated", "local", True), status
+            assert pi_servers() == {"orka": entry, "thencee": thencee}, pi_servers()
+            assert "url" not in json.loads(sidecar.read_text())
+            # It offers it again, but `thencee` already reaches it.
+            hosted_assistants = ["pi"]
+            status = pi_setup("update")
+            assert status["status"] == "error" and "“thencee”" in status["message"], status
+            assert pi_servers() == {"orka": entry, "thencee": thencee}, pi_servers()
+            # Without `thencee`, Orka moves Pi, and Remove takes away only its
+            # own remote server.
+            pi("mcp", "remove", "thencee")
+            status = pi_setup("update")
+            moved = (status["status"], status.get("transport"), status.get("transportChanged"))
+            assert moved == ("updated", "hosted", True), status
+            assert pi_servers() == {"orka": remote}, pi_servers()
+            status = pi_setup("remove")
+            assert status["status"] == "not_installed" and status["connectorRemoved"], status
+            assert pi_servers() == {}, pi_servers()
+            # With no record of its setup, Install stops at a remote `orka`
+            # server other than the service's and changes nothing.
+            pi("mcp", "add", "orka", "--exposure", "direct", "--url", origin + "/mcp/other")
+            left = (home / ".pi/agent/mcp.json").read_text()
+            status = pi_setup("install")
+            assert status["status"] == "install_error" and "“orka”" in status["message"], status
+            assert (home / ".pi/agent/mcp.json").read_text() == left
+            assert not sidecar.exists()
+            hosted_assistants = None
+            print("Orka moved Pi between Hosted MCP and the native bridge with its CLI")
+
         # OpenCode and Antigravity list servers without starting them, so check the
         # exact registered command. The bridge itself is exercised below.
         bridge = [str(BINARY), "--orka-plugin"]
-        config = home / ".config"
-        cli_env = dict(
-            HOME=str(home), PATH=os.defpath, XDG_CONFIG_HOME=str(config),
-            XDG_DATA_HOME=str(home / ".local/share"),
-            XDG_STATE_HOME=str(home / ".local/state"),
-            XDG_CACHE_HOME=str(home / ".cache"),
-        )
         if options.opencode:
             result = subprocess.run(
                 [str(options.opencode.absolute()), "mcp", "add", "--global", "orka", "--", *bridge],
@@ -812,16 +891,76 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             hosted_assistants = None
             print("Orka moved OpenCode between Hosted MCP and the native bridge with its CLI")
         if options.agy:
-            result = subprocess.run(
-                [str(options.agy.absolute()), "mcp", "add", "orka", *bridge],
-                cwd=project, text=True, capture_output=True, timeout=60,
-                env=cli_env,
-            )
-            assert result.returncode == 0, (result.stdout, result.stderr)
-            registered = json.loads((home / ".gemini/config/mcp_config.json").read_text())
+            def agy(*args):
+                result = subprocess.run(
+                    [str(options.agy.absolute()), *args],
+                    cwd=project, text=True, capture_output=True, timeout=60, env=cli_env,
+                )
+                assert result.returncode == 0, (args, result.stdout, result.stderr)
+                return result.stdout
+
+            agy("mcp", "add", "orka", *bridge)
+            global_config = home / ".gemini/config/mcp_config.json"
+            registered = json.loads(global_config.read_text())
             entry = registered["mcpServers"]["orka"]
             assert [entry["command"], *entry["args"]] == bridge, registered
             print("Antigravity registered the native bridge")
+
+            # Orka's own install, update and removal, as Settings runs them,
+            # with this CLI, which Orka finds first in the test home.
+            launcher = home / ".local/bin/agy"
+            launcher.parent.mkdir(parents=True, exist_ok=True)
+            launcher.write_text(f"#!/bin/sh\nexec {shlex.quote(str(options.agy.absolute()))} \"$@\"\n")
+            launcher.chmod(0o755)
+
+            def antigravity_setup(operation):
+                return native({"action": "antigravity-plugin", "operation": operation})["value"]
+
+            def plugin_servers():
+                return json.loads((plugin / "mcp_config.json").read_text())["mcpServers"]
+
+            plugin = home / ".gemini/config/plugins/orka"
+            sidecar = plugin / "orka-hook.json"
+            hosted = origin + "/mcp/hosted"
+            # The service offers Hosted MCP for Antigravity: Install gives the
+            # plugin the remote server, and `agy mcp remove` takes away the
+            # global bridge above, which runs this Orka.
+            hosted_assistants = ["antigravity"]
+            status = antigravity_setup("install")
+            assert (status["status"], status.get("transport")) == ("installed", "hosted"), status
+            assert plugin_servers() == {"orka": {"serverUrl": hosted}}, plugin_servers()
+            assert json.loads(global_config.read_text())["mcpServers"] == {}
+            assert json.loads(sidecar.read_text())["url"] == hosted
+            assert antigravity_setup("status")["status"] == "up_to_date"
+            # So Antigravity loads one Orka server, the plugin's.
+            [listed] = json.loads(agy("plugin", "list", "--json"))
+            assert (listed["name"], listed["enabled"], listed["mcpServers"]) == ("orka", True, ["orka"]), listed
+            # Another server at the same URL, then the service stops offering
+            # it: the plugin runs this Orka again.
+            agy("mcp", "add", "thencee", hosted)
+            hosted_assistants = ["codex"]
+            status = antigravity_setup("update")
+            moved = (status["status"], status.get("transport"), status.get("transportChanged"))
+            assert moved == ("updated", "local", True), status
+            local = plugin_servers()["orka"]
+            assert [local["command"], *local["args"]] == bridge, local
+            assert "url" not in json.loads(sidecar.read_text())
+            # It offers it again, but `thencee` already reaches it.
+            hosted_assistants = ["antigravity"]
+            status = antigravity_setup("update")
+            assert status["status"] == "error" and "“thencee”" in status["message"], status
+            assert plugin_servers() == {"orka": local}, plugin_servers()
+            # Without `thencee`, Orka moves it, and Remove takes the plugin away.
+            agy("mcp", "remove", "thencee")
+            status = antigravity_setup("update")
+            moved = (status["status"], status.get("transport"), status.get("transportChanged"))
+            assert moved == ("updated", "hosted", True), status
+            assert plugin_servers() == {"orka": {"serverUrl": hosted}}, plugin_servers()
+            status = antigravity_setup("remove")
+            assert status["status"] == "not_installed" and status["connectorRemoved"], status
+            assert not plugin.exists()
+            hosted_assistants = None
+            print("Orka moved Antigravity between Hosted MCP and the native bridge with its CLI")
 
         def ipc(value=None, raw=None):
             with socket.socket(socket.AF_UNIX) as channel:

@@ -69,7 +69,7 @@ impl Connector {
         }
     }
 
-    fn hosted(&self) -> bool {
+    pub(super) fn hosted(&self) -> bool {
         matches!(self, Connector::Hosted(_))
     }
 }
@@ -98,8 +98,9 @@ pub(super) struct Sidecar {
     /// later, the person deleted it, so Orka leaves it deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     connected: bool,
-    /// The URL of the remote `orka` server Orka registered. A remote `orka`
-    /// server at any other URL is the person's.
+    /// The URL of the remote `orka` server Orka registered, or found in place
+    /// as exactly the connector it registers. A remote `orka` server at any
+    /// other URL is the person's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     url: Option<String>,
     /// An update began moving the `orka` entry between Hosted MCP and the
@@ -107,6 +108,14 @@ pub(super) struct Sidecar {
     /// says that it moved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     switching: bool,
+}
+
+impl Sidecar {
+    /// Whether Orka's connector was Hosted MCP when Orka last recorded it,
+    /// or none before an `orka` entry was in place.
+    pub(super) fn hosted(&self) -> Option<bool> {
+        self.connected.then_some(self.url.is_some())
+    }
 }
 
 /// What an install or update writes.
@@ -128,7 +137,7 @@ pub(super) enum Recorded {
 }
 
 impl Recorded {
-    fn sidecar(&self) -> Option<&Sidecar> {
+    pub(super) fn sidecar(&self) -> Option<&Sidecar> {
         match self {
             Recorded::Found(sidecar) => Some(sidecar),
             _ => None,
@@ -174,6 +183,9 @@ pub(super) enum Problem {
     OtherServer,
     /// The assistant's CLI failed to remove the connector.
     Unregister,
+    /// The configuration file still has an `orka` server that runs Orka's
+    /// local connector, which Hosted MCP replaces.
+    LocalConnector(PathBuf),
     Unsupported,
     Package,
     Other(String),
@@ -268,6 +280,10 @@ impl Problem {
             Self::Unregister => format!(
                 "{name} couldn’t remove Thencee’s connector. Check that {name} opens, then try again."
             ),
+            Self::LocalConnector(file) => format!(
+                "{name} still has an “orka” server that runs Thencee’s local connector. Remove “orka” from {}, then try again.",
+                shown(file)
+            ),
             Self::Unsupported => format!("{minimum} or later isn’t installed."),
             Self::Package => {
                 "The Thencee plugin package is unavailable. Reinstall Thencee and try again.".into()
@@ -295,6 +311,22 @@ pub(super) trait Assistant {
 
     /// Adds the `orka` connector, or replaces it.
     fn register(&self, cli: &Path, connector: &Connector) -> std::result::Result<(), Problem>;
+
+    /// Why `register` can't succeed, found before an install or update
+    /// writes anything, for an assistant that can tell.
+    fn can_register(
+        &self,
+        _cli: &Path,
+        _connector: &Connector,
+    ) -> std::result::Result<(), Problem> {
+        Ok(())
+    }
+
+    /// Whether an update that failed had begun the move: `entry`, the
+    /// `orka` entry after it, is already the kind the update moves to.
+    fn arrived(&self, entry: Option<&Connector>) -> bool {
+        entry.is_some_and(|entry| entry.hosted() == self.connector().hosted())
+    }
 
     /// Every other server in the assistant's configuration that it reaches at
     /// a URL, by name, for an assistant Orka can connect to Hosted MCP. The
@@ -555,17 +587,7 @@ pub(super) trait Assistant {
     /// already this Orka's connector. A new Hosted MCP address isn't a move:
     /// people sign in the same way.
     fn switches(&self) -> bool {
-        let recorded = self.recorded();
-        let sidecar = recorded.sidecar();
-        let switching = sidecar.is_some_and(|sidecar| sidecar.switching);
-        let connector = self.connector();
-        self.registered().flatten().is_some_and(|entry| {
-            if entry == connector {
-                switching
-            } else {
-                self.orkas(&entry, sidecar) && (entry.hosted() != connector.hosted() || switching)
-            }
-        })
+        moves_orkas_entry(self)
     }
 
     /// How Settings says Orka connects the assistant: the setup's transport
@@ -574,12 +596,7 @@ pub(super) trait Assistant {
     /// unreadable or deleted, or a newer Orka's that this one leaves as it
     /// is, so that Settings never claims a connection Orka didn't make.
     fn reported_transport(&self) -> Option<Transport> {
-        let recorded = self.recorded();
-        let sidecar = recorded.sidecar();
-        let entry = self.registered().flatten()?;
-        let replaced =
-            !sidecar.is_some_and(|sidecar| self.newer(sidecar)) && self.orkas(&entry, sidecar);
-        (entry == self.connector() || replaced).then(|| self.setup().transport.clone())
+        orkas_transport(self)
     }
 
     /// Another server in the assistant's configuration, under any name, that
@@ -720,6 +737,9 @@ pub(super) trait Assistant {
         // Decided before anything is written, so that a server in the way
         // stops the install with nothing changed.
         let registration = self.registration(recorded.as_ref())?;
+        if let Some(connector) = &registration {
+            self.can_register(cli, connector)?;
+        }
         let switching = self.switches();
         // A move is recorded before the CLI runs, so that it still counts as
         // one if Orka quits while the CLI writes it.
@@ -757,10 +777,7 @@ pub(super) trait Assistant {
         let outcome = self.write(cli, &plan, &obsolete, registration.as_ref(), &mut sidecar);
         let entry = self.registered();
         sidecar.connected = connected || entry.is_some();
-        let arrived = matches!(
-            &entry,
-            Some(Some(entry)) if entry.hosted() == self.connector().hosted()
-        );
+        let arrived = self.arrived(entry.as_ref().and_then(Option::as_ref));
         // An entry that is this Orka's connector is Orka's, as a command that
         // runs this app is: the one just registered, even if the CLI failed
         // after writing it, or one already in place, such as the one Remove
@@ -980,9 +997,36 @@ fn in_kept(kept: &BTreeSet<String>, path: &str) -> bool {
     skill_folder(path).is_some_and(|folder| kept.contains(folder))
 }
 
+/// The transport Settings reports for `assistant` through Orka's own `orka`
+/// entry, as `Assistant::reported_transport` describes it.
+pub(super) fn orkas_transport<A: Assistant + ?Sized>(assistant: &A) -> Option<Transport> {
+    let recorded = assistant.recorded();
+    let sidecar = recorded.sidecar();
+    let entry = assistant.registered().flatten()?;
+    let replaced = !sidecar.is_some_and(|sidecar| assistant.newer(sidecar))
+        && assistant.orkas(&entry, sidecar);
+    (entry == assistant.connector() || replaced).then(|| assistant.setup().transport.clone())
+}
+
+/// Whether an update moves `assistant`'s own `orka` entry between Hosted MCP
+/// and the local connector, as `Assistant::switches` describes it.
+pub(super) fn moves_orkas_entry<A: Assistant + ?Sized>(assistant: &A) -> bool {
+    let recorded = assistant.recorded();
+    let sidecar = recorded.sidecar();
+    let switching = sidecar.is_some_and(|sidecar| sidecar.switching);
+    let connector = assistant.connector();
+    assistant.registered().flatten().is_some_and(|entry| {
+        if entry == connector {
+            switching
+        } else {
+            assistant.orkas(&entry, sidecar) && (entry.hosted() != connector.hosted() || switching)
+        }
+    })
+}
+
 /// Whether `other` names the endpoint at `url`. The case of the scheme and
 /// host, a default port and a trailing slash don't matter.
-fn same_endpoint(other: &str, url: &reqwest::Url) -> bool {
+pub(super) fn same_endpoint(other: &str, url: &reqwest::Url) -> bool {
     reqwest::Url::parse(other).is_ok_and(|other| {
         other.scheme() == url.scheme()
             && other.host() == url.host()

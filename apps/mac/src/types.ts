@@ -104,6 +104,7 @@ export interface Binding {
   installationState?: string;
   availableRevision?: number;
   skillReviewFingerprint?: string | null;
+  heldSkillEvidence?: { score: 0 | 1; reason: string };
 }
 export type ServiceMode = "cloud" | "self-hosted";
 export interface SyncProgress {
@@ -147,7 +148,10 @@ export interface Snapshot {
   privateItems?: string[];
   onlyMeHeld?: HeldOnlyMeSkill[];
   drafts?: LocalDraft[];
-  reviewRequests?: ReviewRequest[];
+  reviewRequests?: (ReviewRequest & {
+    evidenceScore?: 0 | 1 | 2;
+    evidenceReason?: string;
+  })[];
   governance?: {
     projectId: string;
     catalog: {

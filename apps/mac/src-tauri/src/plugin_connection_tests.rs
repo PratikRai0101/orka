@@ -788,7 +788,8 @@ async fn feedback_uses_the_approved_assistant_and_signed_in_account() {
 }
 
 /// Orka refuses the local connector only to an assistant it sets up with the
-/// service's Hosted MCP.
+/// service's Hosted MCP, and never to one it can't verify, such as Pi, even
+/// once Orka has moved Pi to that Hosted MCP.
 #[tokio::test]
 async fn the_local_connector_serves_assistants_that_cant_use_hosted_mcp() {
     let f = Fixture::new();
@@ -817,14 +818,15 @@ async fn the_local_connector_serves_assistants_that_cant_use_hosted_mcp() {
     let secret = "f".repeat(64);
     let mut sessions = Vec::new();
     for app in [
-        AssistantApp::Codex,
-        AssistantApp::ClaudeCode,
-        AssistantApp::OpenCode,
+        Some(AssistantApp::Codex),
+        Some(AssistantApp::ClaudeCode),
+        Some(AssistantApp::OpenCode),
+        // An assistant without a signature to verify, such as Pi.
+        None,
     ] {
         let id = Uuid::new_v4().to_string();
         let request =
-            plugin_connection::initialize_session(&id, &secret, "Fixture", &peer, Some(app))
-                .unwrap();
+            plugin_connection::initialize_session(&id, &secret, "Fixture", &peer, app).unwrap();
         let approval = json!({"requestId":request["requestId"],"scopes":["orka.read"]});
         assert_eq!(
             plugin_connection::plugin_authorization("approve".into(), approval).await,
@@ -832,21 +834,40 @@ async fn the_local_connector_serves_assistants_that_cant_use_hosted_mcp() {
         );
         sessions.push(id);
     }
+    // Orka moved Pi to the service's Hosted MCP.
+    let sidecar = db::home()
+        .unwrap()
+        .join(".pi/agent/extensions/orka/orka-hook.json");
+    fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+    fs::write(
+        &sidecar,
+        json!({"command":"/Applications/Orka.app/Contents/MacOS/portable-workspace-mac","profile":"default","version":"0.3.40","url":"https://orka.example.test/mcp/hosted"}).to_string(),
+    )
+    .unwrap();
     let refused = Err(crate::plugin_update::USE_HOSTED.to_owned());
     for (mode, listed, expected) in [
         // A self-hosted service's redirect allowlist refuses the loopback
         // callbacks that Codex and Claude Code sign in to Hosted MCP with.
-        ("self-hosted", None, [Ok(()), Ok(()), Ok(())]),
-        ("cloud", None, [refused.clone(), refused.clone(), Ok(())]),
+        ("self-hosted", None, [Ok(()), Ok(()), Ok(()), Ok(())]),
+        (
+            "cloud",
+            None,
+            [refused.clone(), refused.clone(), Ok(()), Ok(())],
+        ),
         (
             "self-hosted",
             Some(json!(["claude_code"])),
-            [Ok(()), refused.clone(), Ok(())],
+            [Ok(()), refused.clone(), Ok(()), Ok(())],
         ),
         (
             "cloud",
             Some(json!(["codex"])),
-            [refused.clone(), Ok(()), Ok(())],
+            [refused.clone(), Ok(()), Ok(()), Ok(())],
+        ),
+        (
+            "self-hosted",
+            Some(json!(["pi"])),
+            [Ok(()), Ok(()), Ok(()), Ok(())],
         ),
     ] {
         let mut instance = json!({
@@ -924,7 +945,14 @@ async fn opencode_keeps_the_local_connector_until_orka_moves_it_to_hosted_mcp() 
         // Orka moved it to another service's Hosted MCP.
         (json!(["opencode"]), Some(other), remote(other), Ok(())),
         (json!(["opencode"]), Some(hosted), remote(hosted), refused),
-        // The person then replaced that server with a command of their own.
+        // The person then turned that server off, which makes it theirs.
+        (
+            json!(["opencode"]),
+            Some(hosted),
+            json!({"type":"remote","url":hosted,"enabled":false}),
+            Ok(()),
+        ),
+        // Or replaced it with a command of their own.
         (json!(["opencode"]), Some(hosted), local, Ok(())),
         // The service no longer accepts OpenCode, so Orka moves it back.
         (json!(["codex"]), Some(hosted), remote(hosted), Ok(())),
@@ -941,6 +969,104 @@ async fn opencode_keeps_the_local_connector_until_orka_moves_it_to_hosted_mcp() 
         .unwrap();
         *advertised.lock().unwrap() = json!({
             "version":1,"auth":{},"desktopConnector":1,"mode":"cloud","hostedMcp":1,
+            "hostedMcpServer":{"url":hosted,"localAssistants":listed}
+        });
+        let binding = plugin_connection::authorize(&id, &secret, &["orka.read"]).unwrap();
+        assert_eq!(
+            crate::plugin_update::require_legacy_connector(&binding).await,
+            expected,
+            "{record}"
+        );
+    }
+    service.abort();
+}
+
+/// Antigravity keeps the local connector on a service whose Hosted MCP
+/// accepts it, until Orka has moved the plugin's connector to that Hosted MCP.
+#[tokio::test]
+async fn antigravity_keeps_the_local_connector_until_orka_moves_it_to_hosted_mcp() {
+    let f = Fixture::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    crate::test_support::install_memory_keychain();
+    db::set(&f.db, "config", &json!({"apiUrl":url})).unwrap();
+    sign_in_connector_fixture(&f);
+    let advertised = std::sync::Arc::new(std::sync::Mutex::new(Value::Null));
+    let instance = advertised.clone();
+    let service = tokio::spawn(async move {
+        loop {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = tokio::io::BufReader::new(socket);
+            let (route, _) = crate::test_http::read_request(&mut socket).await;
+            assert_eq!(route, "GET /v2/instance");
+            let body = instance.lock().unwrap().clone();
+            crate::test_http::respond(socket, 200, &body).await;
+        }
+    });
+    let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
+    let peer = Peer {
+        helper: identity.clone(),
+        assistant: identity,
+    };
+    let (id, secret) = (Uuid::new_v4().to_string(), "f".repeat(64));
+    let request = plugin_connection::initialize_session(
+        &id,
+        &secret,
+        "Fixture",
+        &peer,
+        Some(AssistantApp::Antigravity),
+    )
+    .unwrap();
+    let approval = json!({"requestId":request["requestId"],"scopes":["orka.read"]});
+    assert_eq!(
+        plugin_connection::plugin_authorization("approve".into(), approval).await,
+        Ok(json!({"approved":true}))
+    );
+    let hosted = "https://orka.example.test/mcp/hosted";
+    let other = "https://other.example.test/mcp/hosted";
+    let plugin = db::home().unwrap().join(".gemini/config/plugins/orka");
+    fs::create_dir_all(&plugin).unwrap();
+    let refused = Err(crate::plugin_update::ANTIGRAVITY_USE_HOSTED.to_owned());
+    let remote = |url: &str| json!({"serverUrl":url});
+    let local = json!({"command":"/Applications/Orka.app/Contents/MacOS/portable-workspace-mac","args":["--orka-plugin"]});
+    for (listed, recorded, orka, expected) in [
+        // Orka hasn't moved Antigravity yet.
+        (json!(["antigravity"]), None, local.clone(), Ok(())),
+        // The plugin's server is the service's, but Orka hasn't recorded the
+        // move, as after `agy` failed to take away a global one.
+        (json!(["antigravity"]), None, remote(hosted), Ok(())),
+        // Orka moved it to another service's Hosted MCP.
+        (json!(["antigravity"]), Some(other), remote(other), Ok(())),
+        (
+            json!(["antigravity"]),
+            Some(hosted),
+            remote(hosted),
+            refused,
+        ),
+        // The plugin's server is turned off.
+        (
+            json!(["antigravity"]),
+            Some(hosted),
+            json!({"serverUrl":hosted,"disabled":true}),
+            Ok(()),
+        ),
+        // The plugin's server runs Orka again, whatever the record says.
+        (json!(["antigravity"]), Some(hosted), local.clone(), Ok(())),
+        // The service no longer accepts Antigravity, so Orka moves it back.
+        (json!(["codex"]), Some(hosted), remote(hosted), Ok(())),
+    ] {
+        let mut record = json!({"command":"/Applications/Orka.app/Contents/MacOS/portable-workspace-mac","profile":"default","version":"0.3.40"});
+        if let Some(recorded) = recorded {
+            record["url"] = json!(recorded);
+        }
+        fs::write(plugin.join("orka-hook.json"), record.to_string()).unwrap();
+        fs::write(
+            plugin.join("mcp_config.json"),
+            json!({"mcpServers":{"orka":orka}}).to_string(),
+        )
+        .unwrap();
+        *advertised.lock().unwrap() = json!({
+            "version":1,"auth":{},"desktopConnector":1,"mode":"self-hosted","hostedMcp":1,
             "hostedMcpServer":{"url":hosted,"localAssistants":listed}
         });
         let binding = plugin_connection::authorize(&id, &secret, &["orka.read"]).unwrap();

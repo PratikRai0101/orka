@@ -1311,6 +1311,37 @@ fn a_remote_server_the_cli_wrote_before_failing_is_still_orkas() {
 }
 
 #[test]
+fn an_orka_server_the_person_turned_off_stays_off() {
+    // `mcp add` would replace the entry whole and turn it back on, as
+    // OpenCode 2.5.1 does, so a move leaves it as it is.
+    let hosted = || Transport::Hosted(reqwest::Url::parse(HOSTED).unwrap());
+    for (before, after) in [(Transport::Local, hosted()), (hosted(), Transport::Local)] {
+        let s = setup();
+        s.connecting(ORKA, before).install(None);
+        let path = s.config.join("opencode.json");
+        let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        config["mcp"]["servers"]["orka"]["enabled"] = json!(false);
+        fs::write(&path, config.to_string()).unwrap();
+        let off = fs::read(&path).unwrap();
+        let opencode = s.connecting(ORKA, after);
+        assert_eq!(opencode.inspect(None).status, Status::UpToDate);
+        assert_eq!(
+            opencode.check_or_update(true, None).status,
+            Status::UpToDate
+        );
+        assert_eq!(s.calls().len(), 1);
+        assert_eq!(fs::read(&path).unwrap(), off);
+
+        // Turned back on, it is Orka's again, and Update moves it.
+        config["mcp"]["servers"]["orka"]["enabled"] = json!(true);
+        fs::write(&path, config.to_string()).unwrap();
+        assert_eq!(opencode.inspect(None).status, Status::UpdateAvailable);
+        assert_eq!(opencode.check_or_update(true, None).status, Status::Updated);
+        assert_eq!(s.calls().len(), 2);
+    }
+}
+
+#[test]
 fn a_move_that_stopped_partway_is_announced_by_the_update_that_finishes_it() {
     let s = setup();
     s.opencode(ORKA).install(None);
