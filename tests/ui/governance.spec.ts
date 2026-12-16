@@ -578,7 +578,7 @@ test("a suggestion refused because the role changed says why", async ({
     (window as any).consumerRefusal = true;
   });
   await dialog
-    .getByRole("button", { name: "Send for approval", exact: true })
+    .getByRole("button", { name: "Request review", exact: true })
     .click();
   await expect(dialog.getByRole("alert")).toHaveText(
     "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
@@ -848,21 +848,26 @@ for (const publisher of [true, false]) {
     await expect(
       dialog.getByRole("heading", { name: "content.md", exact: true }),
     ).toBeVisible();
-    await expect(
-      dialog.getByRole("button", {
-        name: publisher ? "Publish update" : "Send for approval",
-        exact: true,
-      }),
-    ).toHaveClass(/ui-button--primary/);
+    const action = dialog.getByRole("button", {
+      name: publisher ? "Publish update" : "Request review",
+      exact: true,
+    });
+    const reviewNote =
+      "A publisher must approve this update before it’s shared.";
+    await expect(action).toHaveClass(/ui-button--primary/);
+    if (publisher) {
+      await expect(dialog.getByText(reviewNote, { exact: true })).toHaveCount(
+        0,
+      );
+    } else {
+      await expect(action).toHaveAccessibleDescription(reviewNote);
+      await expect(dialog.getByText(reviewNote, { exact: true })).toBeVisible();
+    }
     await expect(
       dialog.getByRole("button", { name: "Cancel", exact: true }),
     ).toHaveClass(/ui-button--tertiary/);
-    await dialog
-      .getByRole("button", {
-        name: publisher ? "Publish update" : "Send for approval",
-        exact: true,
-      })
-      .click();
+    await action.click();
+    await expect(dialog).toHaveCount(0);
     expect(await calls(page, "submit-draft")).toEqual([
       {
         projectId: "project",
