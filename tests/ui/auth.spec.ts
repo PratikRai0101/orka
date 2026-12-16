@@ -208,6 +208,33 @@ test("sign-in options load before GitHub can be used", async ({ page }) => {
   await expect(emailButton(page)).toBeEnabled();
 });
 
+test("when Thencee Cloud cannot be reached, signing in says so and retries from the toast", async ({
+  page,
+}) => {
+  await open(page, { begin: "unreachable" });
+  await email(page).fill("maya@acme.dev");
+  await emailButton(page).click();
+  await expect(toast(page)).toContainText("Couldn’t reach Thencee Cloud.");
+  await expect(toast(page)).not.toContainText("save your connection");
+  await expect(email(page)).toHaveValue("maya@acme.dev");
+  await setOnboarding(page, { begin: "" });
+  await toast(page).getByRole("button", { name: "Try again" }).click();
+  await expect(heading(page, "Check your inbox")).toBeVisible();
+});
+
+test("when Thencee Cloud cannot be reached, a code is not called wrong or expired", async ({
+  page,
+}) => {
+  await open(page);
+  await email(page).fill("maya@acme.dev");
+  await emailButton(page).click();
+  await expect(heading(page, "Check your inbox")).toBeVisible();
+  await setOnboarding(page, { complete: "unreachable" });
+  await page.keyboard.type("123456");
+  await expect(toast(page)).toContainText("Couldn’t reach Thencee Cloud.");
+  await expect(toast(page)).not.toContainText("wrong or expired");
+});
+
 test("a failed connection save keeps the email and retries from the toast", async ({
   page,
 }) => {
