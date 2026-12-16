@@ -54,6 +54,15 @@ pub(crate) fn move_assistants(_next: &Transports) -> Moved {
 
 pub(crate) fn account_changed(_moved: Moved, _account_left: bool) {}
 
+/// No change of account or service leaves an assistant to the person here.
+pub(crate) fn sign_out_notice() -> Option<(String, Vec<Tool>)> {
+    None
+}
+
+pub(crate) fn sign_out_notice_shown(_id: &str) -> Result<()> {
+    Ok(())
+}
+
 pub(crate) fn assistants_set_up() -> bool {
     false
 }
