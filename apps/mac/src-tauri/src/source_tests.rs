@@ -1211,10 +1211,17 @@ fn connecting_a_folder_with_a_different_git_remote_warns_instead_of_blocking() {
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let connected = runtime
-        .block_on(sources::connect_project_sources(
+        .block_on(sources::connect_sources_with_options(
             project_id.clone(),
             vec![fork.to_string_lossy().into()],
             None,
+            None,
+            None,
+            sources::FirstSync::AfterDelay,
+            sources::FolderOptions {
+                allow_remote_mismatch: true,
+                ..Default::default()
+            },
         ))
         .expect("mismatched remote should connect with a warning");
     assert!(connected);

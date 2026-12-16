@@ -415,7 +415,7 @@ fn acknowledged_remote_mismatch(source: &Value, remotes: &Result<Vec<String>>) -
     };
     match ack.get("remoteKey").and_then(Value::as_str) {
         Some(key) => keys.iter().any(|remote| remote == key),
-        None => keys.is_empty(),
+        None => false,
     }
 }
 
@@ -1031,19 +1031,7 @@ pub async fn connect_project_sources(
     paths: Vec<String>,
     source_id: Option<String>,
 ) -> Result<bool> {
-    let result = connect_sources_with_options(
-        id,
-        paths,
-        source_id,
-        None,
-        None,
-        FirstSync::AfterDelay,
-        FolderOptions {
-            allow_remote_mismatch: true,
-            ..FolderOptions::default()
-        },
-    )
-    .await;
+    let result = connect_sources(id, paths, source_id, None, None, FirstSync::AfterDelay).await;
     if result.is_ok() {
         crate::onboarding::discovery::invalidate_cache();
     }
@@ -1333,12 +1321,14 @@ pub(crate) async fn connect_sources_locked(
                             }
                             Some("different") if options.allow_remote_mismatch => {
                                 if let Ok(keys) = remote.as_ref() {
-                                    record_remote_mismatch(
-                                        source,
-                                        &root,
-                                        keys,
-                                        verified["checkoutRemote"].as_str(),
-                                    );
+                                    if !keys.is_empty() {
+                                        record_remote_mismatch(
+                                            source,
+                                            &root,
+                                            keys,
+                                            verified["checkoutRemote"].as_str(),
+                                        );
+                                    }
                                 }
                             }
                             Some("different") => return Err(PIN_MISMATCH.into()),
@@ -1361,18 +1351,20 @@ pub(crate) async fn connect_sources_locked(
             let pin_ok = check_pin(source, &remote);
             let link_ok = check_link(&source["repository"], &remote);
             if pin_ok.is_err() || link_ok.is_err() {
-                if options.allow_remote_mismatch && has_remote_binding {
-                    if let Ok(keys) = remote.as_ref() {
+                match remote.as_ref() {
+                    Ok(keys)
+                        if options.allow_remote_mismatch
+                            && has_remote_binding
+                            && !keys.is_empty() =>
+                    {
                         if !acknowledged_remote_mismatch(source, &remote) {
                             record_remote_mismatch(source, &root, keys, None);
                         }
-                    } else {
+                    }
+                    _ => {
                         pin_ok?;
                         link_ok?;
                     }
-                } else {
-                    pin_ok?;
-                    link_ok?;
                 }
             }
             if moved && !current_repository_remote(source, &remote) {

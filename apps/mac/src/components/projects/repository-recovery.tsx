@@ -159,6 +159,7 @@ export function RepositoryRecovery({
     state === "different" &&
     !matching &&
     !verification?.message &&
+    Boolean(verification?.checkoutRemote) &&
     (!source.path || path === source.path);
   const canConnect =
     state === "verified" || repairable || Boolean(matching) || remoteMismatch;
