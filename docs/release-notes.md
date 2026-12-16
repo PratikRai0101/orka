@@ -1,5 +1,26 @@
 # Release notes
 
+## 0.3.40
+
+### Desktop and connections
+
+- The Mac app is now named Thencee. The updater replaces the existing app in place.
+- **Settings → Connections** shows how each assistant connects. More assistants
+  can sign in through Hosted MCP when the service supports them. In the default
+  profile, signing out or changing accounts or services also signs out supported
+  assistants. A one-time notice gives you steps for any sign-out you need to finish.
+- The same project picker is available during onboarding and when connecting a
+  folder. Workspace refreshes are faster.
+
+### Sessions, sync and privacy
+
+- Share handoff links from larger local sessions and carry relevant context when
+  opening a session in another assistant.
+- Edits to project memory can queue for sync after an earlier upload settles.
+  Disconnecting a folder removes the hooks the app installed for it.
+- You can turn off desktop usage analytics in **Settings → Profile** on
+  services that support it.
+
 ## 0.3.39
 
 New Thencee Cloud connections use `api.thencee.com`. Installed profiles keep
