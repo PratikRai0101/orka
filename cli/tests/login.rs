@@ -259,10 +259,14 @@ fn another_account_needs_replace() {
     assert_eq!(run.code, 1);
     assert!(run.stderr.contains(ACCOUNT) && run.stderr.contains(other));
     // The exchange spent the ticket, so the same one can't be used with --replace.
+    // The command names the server, so the next ticket can't go to another.
     assert!(
         run.stderr.contains("the ticket is used up")
             && run.stderr.contains("ask your assistant for a new ticket")
-            && run.stderr.contains("--replace"),
+            && run.stderr.contains(&format!(
+                "`thencee login --ticket <ticket> --server {} --replace`",
+                switched.origin
+            )),
         "{}",
         run.stderr
     );
@@ -1189,4 +1193,32 @@ fn a_token_without_its_server_says_it_goes_to_orka_cloud() {
     let found = run(&[token]);
     assert!(!found.stderr.contains(note), "{}", found.stderr);
     assert_eq!(found.json()["server"], "https://api.tryorka.ai");
+}
+
+/// Orka Cloud's former address is still Orka Cloud: signing in again keeps
+/// the address the sign-in uses, also when the command names the current
+/// one, as the assistant's does. Only `--replace` with `--server` or
+/// `THENCEE_SERVER` moves it.
+#[test]
+fn signing_in_again_keeps_the_orka_cloud_address() {
+    let (former, current) = ("https://api.tryorka.ai", "https://api.thencee.com");
+    let home = Home::new();
+    home.sign_in(former, grant());
+    let named = [("THENCEE_SERVER", current)];
+    for (options, variables, reached) in [
+        (&[][..], &[][..], former),
+        (&["--server", current][..], &[][..], former),
+        (&[][..], &named[..], former),
+        (&["--replace"][..], &[][..], former),
+        (&["--server", current, "--replace"][..], &[][..], current),
+        (&["--replace"][..], &named[..], current),
+    ] {
+        let mut args = vec!["login", "--ticket", TICKET, "--json"];
+        args.extend_from_slice(options);
+        // The error names the address the ticket went to.
+        let mut all = CLOSED_PROXY.to_vec();
+        all.extend_from_slice(variables);
+        let run = home.run_with(&home.path, &args, &all);
+        run.fails_with("failed", &format!("Can't reach {reached}."));
+    }
 }

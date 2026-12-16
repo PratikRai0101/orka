@@ -281,7 +281,7 @@ test("an older service hides Revoke and asks for an update", async ({
     .getByRole("button", { name: "Revoke invite" })
     .click();
   await expect(settings.getByRole("alert")).toContainText(
-    "Revoking invites needs an updated Orka service.",
+    "Revoking invites needs an updated Thencee service.",
   );
   await expect(pendingRow(settings)).toBeVisible();
   expect(await inviteActions(page)).toEqual(["Resend"]);

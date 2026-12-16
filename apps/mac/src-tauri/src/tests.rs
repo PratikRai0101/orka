@@ -23,9 +23,15 @@ mod codex_trust_live_tests;
 mod connection_revert_tests;
 #[path = "context_sharing_tests.rs"]
 mod context_sharing_tests;
+#[path = "hosted_connections_tests.rs"]
+mod hosted_connections_tests;
+#[path = "session_fork_tests.rs"]
+mod session_fork_tests;
 #[cfg(target_os = "macos")]
 #[path = "session_storage_bench.rs"]
 mod session_storage_bench;
+#[path = "snapshot_bench.rs"]
+mod snapshot_bench;
 #[path = "sync_request_tests.rs"]
 mod sync_request_tests;
 #[path = "transcript_tests.rs"]
@@ -291,11 +297,11 @@ mod doctor_tests {
             (Trust::FolderUntrusted, "it's marked untrusted in Codex"),
             (
                 Trust::HooksNotApproved,
-                "Orka's hooks haven't been approved",
+                "Thencee's hooks haven't been approved",
             ),
             (
                 Trust::HooksChanged,
-                "Orka's hooks changed since they were approved",
+                "Thencee's hooks changed since they were approved",
             ),
             (Trust::HooksDisabled, "Codex hooks are turned off"),
         ] {
@@ -3534,8 +3540,9 @@ fn configuration_saves_use_the_workspace_lock_even_for_the_current_service() {
     db::set(&f.db, "config", &config).unwrap();
     let _lock = crate::projects::lock().unwrap();
 
-    let result =
-        crate::commands::configure(json!({"apiUrl":"https://service.example","syncMinutes":10}));
+    let result = tauri::async_runtime::block_on(crate::commands::configure(
+        json!({"apiUrl":"https://service.example","syncMinutes":10}),
+    ));
 
     assert!(result.unwrap_err().contains("operation is in progress"));
     assert_eq!(db::get(&f.db, "config").unwrap(), config);
@@ -3546,7 +3553,7 @@ fn an_interval_picked_in_settings_stays_picked_until_it_changes() {
     let f = Fixture::new();
     db::set(&f.db, "user", &Value::Null).unwrap();
     let configure = |config: Value| {
-        crate::commands::configure(config).unwrap();
+        tauri::async_runtime::block_on(crate::commands::configure(config)).unwrap();
         db::get(&f.db, "config").unwrap()
     };
     let service = "https://service.example";
@@ -3597,7 +3604,7 @@ fn a_profile_on_the_former_default_interval_moves_to_five_minutes_once() {
     // It moves once, so 15 saved again in Settings stays.
     db::set(&f.db, "config", &fifteen).unwrap();
     crate::prepare_profile(&f.db);
-    crate::commands::configure(fifteen).unwrap();
+    tauri::async_runtime::block_on(crate::commands::configure(fifteen)).unwrap();
     crate::prepare_profile(&f.db);
     let config = db::get(&f.db, "config").unwrap();
     assert_eq!(

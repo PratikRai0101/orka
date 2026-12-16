@@ -54,6 +54,40 @@ const projectPicker = (page: Page) =>
 const projectOption = (page: Page, name: string) =>
   page.getByRole("option", { name, exact: true });
 
+test("the sidebar project picker truncates long names without clipping its icon or chevron", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await settingsFixture(page, { openSettings: false, long: true });
+  const trigger = projectPicker(page);
+  const name = "Orka project with a long readable name";
+  const label = trigger.getByText(name, { exact: true });
+
+  await expect(trigger).toHaveAttribute("title", name);
+  await expect(trigger).toHaveAccessibleDescription(`${name} owner`, {
+    ignoreCase: true,
+  });
+  await expect(trigger.getByText("owner", { exact: true })).toBeVisible();
+  await expect(label).toHaveCSS("text-overflow", "ellipsis");
+  expect(
+    await label.evaluate(
+      (element) => element.scrollWidth > element.clientWidth,
+    ),
+  ).toBe(true);
+
+  const button = (await trigger.boundingBox())!;
+  for (const selector of [
+    ".project-selector-symbol",
+    ".project-selector-chevron",
+  ]) {
+    const bounds = (await trigger.locator(selector).boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(button.x);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(
+      button.x + button.width,
+    );
+  }
+});
+
 test("the project switcher focuses the chosen project on open and returns focus after a pointer choice", async ({
   page,
 }) => {

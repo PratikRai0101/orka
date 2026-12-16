@@ -1060,12 +1060,15 @@
     @apply border-t-0;
   }
   .connection-changes-region,
-  .connection-changes-region ~ .connector-card-section {
+  .connection-changes-region ~ .connector-card-section,
+  .hosted-connections-region,
+  .hosted-connections-region ~ .connector-card-section {
     @apply border-t border-line;
   }
   .connection-changes-rows,
   .connection-changes-list,
-  .connection-changes-effects {
+  .connection-changes-effects,
+  .hosted-connections-list {
     @apply m-0 list-none p-0;
   }
   .connection-changes-identity {

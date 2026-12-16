@@ -15,6 +15,7 @@ import {
 } from "./fixtures/metadata-loading.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
+import { open as reviewsScene } from "./fixtures/reviews-scene.js";
 import {
   coveringSource,
   duplicateSourceRows,
@@ -79,6 +80,14 @@ const consumerNotice =
 
 const reviewLocalEdits = (page: Page) =>
   page.getByRole("button", { name: "Review local edits", exact: true });
+const instructionUpdate = (page: Page) =>
+  page.getByRole("button", { name: "AGENTS.md", exact: true });
+async function openInstructionUpdate(page: Page, state: "pending" | "failed") {
+  await reviewsScene(page, { instructionUpdate: state });
+  await page.getByRole("button", { name: "Reviews", exact: true }).click();
+  await instructionUpdate(page).click();
+  return page.getByRole("dialog", { name: "Review local update" });
+}
 const skillReview = async (page: Page, options: SkillFixtureOptions) => {
   await skillFixture(page, {
     role: "member",
@@ -239,7 +248,7 @@ const connectorConsent = async (page: Page) => {
     pluginRequestId: "fixture-request",
     pluginFirstConnection: true,
   });
-  const dialog = page.getByRole("dialog", { name: "Connect to Orka" });
+  const dialog = page.getByRole("dialog", { name: "Connect to Thencee" });
   await expect(
     dialog.getByRole("button", { name: "Advanced permissions" }),
   ).toBeVisible();
@@ -345,7 +354,7 @@ const states: Record<string, State> = {
             throw {
               kind: "general",
               message:
-                "This Orka service doesn’t support browser handoffs from Antigravity sessions yet. Update the service and try again.",
+                "This Thencee service doesn’t support browser handoffs from Antigravity sessions yet. Update the service and try again.",
               preserveRequestId: false,
             };
           return original(command, args);
@@ -901,11 +910,11 @@ const states: Record<string, State> = {
         .getByRole("button", { name: "Connections", exact: true })
         .click();
       const surface = page.getByRole("region", {
-        name: "Orka plugin",
+        name: "Thencee plugin",
         exact: true,
       });
       await surface
-        .getByRole("button", { name: /^Install Orka plugin for/ })
+        .getByRole("button", { name: /^Install Thencee plugin for/ })
         .click();
       await expect(surface.getByRole("alert")).toHaveText("Couldn’t install");
       await surface
@@ -938,12 +947,12 @@ const states: Record<string, State> = {
         .getByRole("button", { name: "Connections", exact: true })
         .click();
       const surface = page.getByRole("region", {
-        name: "Orka plugin",
+        name: "Thencee plugin",
         exact: true,
       });
       await surface
         .getByRole("button", {
-          name: "Install Orka plugin for OpenCode",
+          name: "Install Thencee plugin for OpenCode",
           exact: true,
         })
         .click();
@@ -980,18 +989,100 @@ const states: Record<string, State> = {
         .getByRole("button", { name: "Connections", exact: true })
         .click();
       const surface = page.getByRole("region", {
-        name: "Orka plugin",
+        name: "Thencee plugin",
         exact: true,
       });
       const remove = surface.getByRole("button", {
-        name: "Remove Orka plugin from OpenCode",
+        name: "Remove Thencee plugin from OpenCode",
         exact: true,
       });
       await remove.click();
       await expect(surface.getByRole("alert")).toHaveText(
-        "Couldn’t remove the Orka plugin from OpenCode.",
+        "Couldn’t remove the Thencee plugin from OpenCode.",
       );
       await remove.click({ trial: true });
+      return surface;
+    },
+  },
+  "settings: assistant sign-out failed": {
+    kind: "error",
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        pluginUpdates: {
+          status: {
+            bundledVersion: "0.3.3",
+            hosts: [
+              {
+                host: "codex",
+                status: "up_to_date",
+                installedVersion: "0.3.3",
+                transport: "hosted",
+              },
+              {
+                host: "antigravity",
+                status: "up_to_date",
+                installedVersion: "0.3.3",
+                transport: "hosted",
+              },
+            ],
+            signOuts: ["codex", "antigravity"],
+          },
+        },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Thencee plugin",
+        exact: true,
+      });
+      await expect(surface.getByRole("status")).toHaveText([
+        "Couldn’t sign Codex out of Thencee. Sign out with codex mcp logout orka.",
+        "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.",
+      ]);
+      await surface
+        .getByRole("button", {
+          name: "Done signing Codex out of Thencee",
+          exact: true,
+        })
+        .click({ trial: true });
+      return surface;
+    },
+  },
+  "settings: no hosted connections": {
+    kind: "empty",
+    open: async (page) => {
+      const settings = await settingsFixture(page, { hostedConnections: {} });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Hosted connections for morgan@example.com",
+        exact: true,
+      });
+      await expect(surface).toContainText("No assistants have signed in yet.");
+      return surface;
+    },
+  },
+  "settings: hosted connections check failed": {
+    kind: "error",
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        hostedConnections: { error: "Service unavailable. Try again." },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Hosted connections for morgan@example.com",
+        exact: true,
+      });
+      await expect(surface.getByRole("alert")).toHaveText(
+        "Couldn’t check hosted connections: Service unavailable. Try again. Retry",
+      );
+      await surface
+        .getByRole("button", { name: "Retry", exact: true })
+        .click({ trial: true });
       return surface;
     },
   },
@@ -999,7 +1090,7 @@ const states: Record<string, State> = {
     kind: "error",
     open: async (page) => {
       const message =
-        "Antigravity already has a plugin at ~/.gemini/config/plugins/orka that Orka didn’t install. Move it away, then try again.";
+        "Antigravity already has a plugin at ~/.gemini/config/plugins/orka that Thencee didn’t install. Move it away, then try again.";
       const settings = await settingsFixture(page, {
         pluginUpdates: {
           status: {
@@ -1019,12 +1110,12 @@ const states: Record<string, State> = {
         .getByRole("button", { name: "Connections", exact: true })
         .click();
       const surface = page.getByRole("region", {
-        name: "Orka plugin",
+        name: "Thencee plugin",
         exact: true,
       });
       await surface
         .getByRole("button", {
-          name: "Install Orka plugin for Antigravity",
+          name: "Install Thencee plugin for Antigravity",
           exact: true,
         })
         .click();
@@ -1042,7 +1133,7 @@ const states: Record<string, State> = {
     kind: "error",
     open: async (page) => {
       const reason =
-        "Orka won’t delete files in ~/.gemini/config/plugins/orka/skills, because it’s a link or a file, not a folder. Move it away, then try again.";
+        "Thencee won’t delete files in ~/.gemini/config/plugins/orka/skills, because it’s a link or a file, not a folder. Move it away, then try again.";
       const settings = await settingsFixture(page, {
         pluginUpdates: {
           status: {
@@ -1063,11 +1154,11 @@ const states: Record<string, State> = {
         .getByRole("button", { name: "Connections", exact: true })
         .click();
       const surface = page.getByRole("region", {
-        name: "Orka plugin",
+        name: "Thencee plugin",
         exact: true,
       });
       const remove = surface.getByRole("button", {
-        name: "Remove Orka plugin from Antigravity",
+        name: "Remove Thencee plugin from Antigravity",
         exact: true,
       });
       await remove.click();
@@ -1299,7 +1390,7 @@ const states: Record<string, State> = {
             {
               source:
                 "one:only-me-skill:6f1c2b9e-8d4a-5e3f-9b7c-2a1d0e4f5c6b:deploy-notarized-release-builds-and-publish-the-changelog",
-              error: "Orka couldn’t install this Only me skill on this Mac.",
+              error: "Thencee couldn’t install this Only me skill on this Mac.",
             },
           ],
           onlyMeHeld: [
@@ -1581,6 +1672,20 @@ const permissionsPage = async (
   return settings;
 };
 
+const reviewSavedLearning = (page: Page) =>
+  page.getByRole("button", { name: "Saved learning", exact: true });
+async function openSavedLearningReview(page: Page, canPublish = false) {
+  const { draft, open } = await import("./fixtures/reviews-scene.js");
+  await open(page, {
+    role: "member",
+    canPublish,
+    drafts: [draft("d1", "Saved learning", "local")],
+  });
+  await page.getByRole("button", { name: "Reviews", exact: true }).click();
+  await reviewSavedLearning(page).click();
+  return page.getByRole("dialog", { name: "Review changes", exact: true });
+}
+
 const recentUploads = async (page: Page, receipts: "recent" | "empty") => {
   await syncAttentionFixture(page, { receipts });
   await page.goto("/");
@@ -1592,7 +1697,94 @@ const recentUploads = async (page: Page, receipts: "recent" | "empty") => {
   return dialog;
 };
 
+const sessionLauncher = (page: Page) =>
+  page.getByRole("button", { name: "Choose how to open session" });
+async function openSessionLauncher(page: Page, failed = false) {
+  await detailGalleryFixture(page, {
+    kind: "session",
+    launch: failed ? "error" : undefined,
+  });
+  await sessionLauncher(page).click();
+  const menu = page.getByRole("menu", { name: "Open session" });
+  await expect(menu.locator(".session-launcher-skeleton")).toHaveCount(0);
+  return menu;
+}
+
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
+  [
+    "instruction update: preparing the review",
+    async (page) => {
+      const dialog = await openInstructionUpdate(page, "failed");
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Could not prepare the comparison",
+      );
+      return dialog;
+    },
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: instructionUpdate,
+      open: async (page) => {
+        const dialog = await openInstructionUpdate(page, "pending");
+        await expect(dialog.getByRole("status")).toHaveText("Loading update…");
+        const loading = dialog.locator(".loading-region");
+        await expect(loading).toHaveAttribute("aria-busy", "true");
+        const bar = loading.locator("[skullet-rect]").first();
+        await expect(bar).toBeVisible();
+        expect(
+          await bar.evaluate((element) => element.getAnimations()),
+        ).toEqual([]);
+        await expect(
+          dialog.getByRole("button", { name: "Cancel" }),
+        ).toBeEnabled();
+        return dialog;
+      },
+    },
+  ],
+  [
+    "session launcher: app discovery failed",
+    (page) => openSessionLauncher(page),
+    {
+      kind: "menu",
+      opener: sessionLauncher,
+      open: async (page) => {
+        const menu = await openSessionLauncher(page, true);
+        await expect(menu.getByRole("alert")).toHaveText(
+          "Couldn’t check compatible apps.",
+        );
+        await page.keyboard.press("Home");
+        await expect(
+          menu.getByRole("menuitem", { name: "Retry checking apps" }),
+        ).toBeFocused();
+        return menu;
+      },
+    },
+  ],
+  [
+    "sessions: partial discovery",
+    async (page) => {
+      await listsIndexFixture(page, { sessions: 3 });
+      await page.getByRole("button", { name: /^Sessions/ }).click();
+      const table = page.getByRole("table");
+      await expect(table).toBeVisible();
+      return table;
+    },
+    {
+      kind: "error",
+      open: async (page) => {
+        await listsIndexFixture(page, { sessions: 3, discovery: "failed" });
+        await page.getByRole("button", { name: /^Sessions/ }).click();
+        const banner = page.locator(".resource-discovery-status");
+        await expect(banner.getByRole("alert")).toHaveText(
+          "Some local sessions couldn’t be read",
+        );
+        const details = banner.getByText("Details", { exact: true });
+        await details.focus();
+        await expect(details).toBeFocused();
+        return banner;
+      },
+    },
+  ],
   [
     "settings: connection changes preview",
     (page) => settingsWithoutReverts(page),
@@ -1885,6 +2077,16 @@ const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
       trapFocus: true,
       opener: reviewLocalEdits,
       open: refusedSkillReview,
+    },
+  ],
+  [
+    "reviews: request review of a local update",
+    (page) => openSavedLearningReview(page, true),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: reviewSavedLearning,
+      open: openSavedLearningReview,
     },
   ],
 ];

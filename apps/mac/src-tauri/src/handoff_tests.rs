@@ -1219,6 +1219,119 @@ async fn oversized_native_session_cannot_update_or_create_a_handoff() {
 }
 
 #[tokio::test]
+async fn oversized_claude_handoff_uses_the_reviewed_current_dialogue() {
+    use std::io::Write;
+
+    let mut f = Fixture::new();
+    let browser = "http://localhost:3000";
+    let link = format!("{browser}/handoff/{}", "a".repeat(64));
+    let service = Service::start(
+        vec![
+            instance(browser),
+            (
+                "POST /v2/handoffs".into(),
+                201,
+                json!({"id":uuid::Uuid::new_v4(),"url":link}),
+            ),
+        ],
+        None,
+    )
+    .await;
+    let mut input = signed_in(&mut f, &service.url);
+    save_project(&mut f, false);
+    let credential = format!("sk-{}", "a".repeat(32));
+    let (native_id, mut records) = claude_records(&[
+        user(json!("Original question")),
+        assistant(
+            json!([{"type":"text","text":format!("Latest answer using {credential}")},
+            {"type":"tool_use","id":"tool-1","name":"Bash","input":{"command":"private-command"}}]),
+        ),
+        user(json!([{"type":"tool_result","tool_use_id":"tool-1","content":"private output"}])),
+    ]);
+    for record in &mut records {
+        record["cwd"] = json!(f.root);
+    }
+    let directory = native::claude_home().unwrap().join("projects/fixture");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(format!("{native_id}.jsonl"));
+    let mut file = fs::File::create(&path).unwrap();
+    file.write_all(&native::encode(&records[..1])).unwrap();
+    let padding = native::encode(&[json!({"type":"progress","detail":"x".repeat(1024 * 1024)})]);
+    for _ in 0..=crate::history::MAX_FILE / padding.len() as u64 {
+        file.write_all(&padding).unwrap();
+    }
+    assert!(file.metadata().unwrap().len() > crate::history::MAX_FILE);
+    file.write_all(&native::encode(&records[1..])).unwrap();
+    drop(file);
+
+    let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    assert_eq!(catalog["errors"], json!([]));
+    let id = catalog["resources"][0]["resourceId"].as_str().unwrap();
+    let review = || async {
+        let opened = serde_json::to_value(
+            crate::transcript::open_transcript(id.into(), None, Some(true))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(opened["sessionSnapshot"], Value::Null);
+        let selection =
+            serde_json::from_value(json!({"localContentRevision":opened["localContentRevision"]}))
+                .unwrap();
+        crate::handoffs::candidates_with(&f.db, id, Some(&selection), false).unwrap()
+    };
+
+    input["sessionId"] = json!(id);
+    input["requestId"] = json!(uuid::Uuid::new_v4());
+    input["includeToolCalls"] = json!(true);
+    let candidates = review().await;
+    assert_eq!(candidates["session"]["messageCount"], 2);
+    assert_eq!(candidates["session"]["toolCallCount"], 0);
+    select_preview(&mut input, &candidates);
+    assert!(service.routes().is_empty(), "review makes no request");
+
+    let more = json!({"type":"user","message":{"role":"user","content":"After the first review"},
+        "sessionId":native_id,"cwd":f.root});
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    file.write_all(&native::encode(&[more])).unwrap();
+    assert_eq!(
+        handoffs::create(input.clone()).await.unwrap_err(),
+        handoffs::REVIEW_CHANGED
+    );
+    assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
+
+    let before = crate::scan_cache::FileStamp::of(&path).unwrap();
+    let current = review().await;
+    // The file stamp and title can still match after a same-size edit on a
+    // filesystem that only exposes modification time. A stale dialogue hash
+    // must never authorize a send even when the revision check succeeds.
+    input["sessionSnapshot"]["localContentRevision"] =
+        current["sessionSnapshot"]["localContentRevision"].clone();
+    assert_eq!(
+        handoffs::create(input.clone()).await.unwrap_err(),
+        handoffs::REVIEW_CHANGED
+    );
+    assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
+    select_preview(&mut input, &current);
+    let receipt = handoffs::create(input).await.unwrap();
+    assert_eq!(receipt["url"], link);
+    assert_eq!(receipt["messageCount"], 3);
+    assert_eq!(receipt["redactionCount"], 1);
+    let upload = service.body("POST /v2/handoffs").unwrap();
+    assert_eq!(upload["includeToolCalls"], false);
+    assert_eq!(
+        upload["turns"],
+        json!([
+            {"role":"user","text":"Original question"},
+            {"role":"assistant","text":"Latest answer using [REDACTED]"},
+            {"role":"user","text":"After the first review"},
+        ])
+    );
+    assert!(f.outbox().is_empty());
+    assert_eq!(crate::scan_cache::FileStamp::of(&path), Some(before));
+}
+
+#[tokio::test]
 async fn create_handoff_posts_the_reviewed_payload_and_validates_the_link() {
     let mut f = Fixture::new();
     let id = uuid::Uuid::new_v4().to_string();
@@ -2672,14 +2785,14 @@ async fn create_handoff_command_reports_explicit_retry_disposition() {
     assert_eq!(
         handoffs::CreateHandoffError::from_raw(
             format!(
-                "{}: Orka found a secret it couldn’t remove from this handoff, so nothing was sent.",
+                "{}: Thencee found a secret it couldn’t remove from this handoff, so nothing was sent.",
                 handoffs::SECRET_CODE
             ),
             true
         ),
         handoffs::CreateHandoffError {
             message:
-                "Orka found a secret it couldn’t remove from this handoff, so nothing was sent."
+                "Thencee found a secret it couldn’t remove from this handoff, so nothing was sent."
                     .to_owned(),
             kind: "secret",
             preserve_request_id: false,
@@ -2728,7 +2841,7 @@ async fn create_handoff_command_reports_explicit_retry_disposition() {
             json!({"error":"Handoff exceeds payload size limit"}),
             "general",
             false,
-            "too large for your Orka service",
+            "too large for your Thencee service",
         ),
         (
             429,
@@ -3323,7 +3436,7 @@ async fn opencode_and_antigravity_handoffs_are_sent_only_to_a_service_that_store
         assert_eq!(
             error.message,
             format!(
-                "This Orka service doesn’t support browser handoffs from {} sessions yet. Update the service and try again.",
+                "This Thencee service doesn’t support browser handoffs from {} sessions yet. Update the service and try again.",
                 crate::agent_sessions::name(source)
             )
         );
@@ -3359,7 +3472,7 @@ async fn opencode_and_antigravity_handoffs_are_sent_only_to_a_service_that_store
             (
                 vec![instance(browser)],
                 format!(
-                    "This Orka service doesn’t support browser handoffs from {} sessions yet. Update the service and try again.",
+                    "This Thencee service doesn’t support browser handoffs from {} sessions yet. Update the service and try again.",
                     crate::agent_sessions::name(source)
                 ),
             ),
@@ -3510,7 +3623,7 @@ async fn only_me_copies_of_opencode_and_antigravity_need_a_service_that_accepts_
         for source in ["opencode", "antigravity"] {
             input["resourceId"] = json!(stored_session(&f, source, &source_records(source)).0);
             let message = format!(
-                "This Orka service doesn’t support Only me copies of {} sessions yet. Update the service and try again.",
+                "This Thencee service doesn’t support Only me copies of {} sessions yet. Update the service and try again.",
                 crate::agent_sessions::name(source)
             );
             for action in ["preview-private-cloud", "save-private-cloud"] {
@@ -3561,7 +3674,7 @@ async fn a_missing_capabilities_endpoint_stops_other_only_me_saves() {
             crate::private_cloud::run("save-private-cloud", &input).await
         };
         let expected = if source == "opencode" {
-            "This Orka service doesn’t support Only me copies of OpenCode sessions yet. Update the service and try again."
+            "This Thencee service doesn’t support Only me copies of OpenCode sessions yet. Update the service and try again."
         } else {
             "404: Not found"
         };
@@ -3691,7 +3804,7 @@ async fn save_all_skips_opencode_and_antigravity_copies_on_an_older_service() {
         } else {
             assert_eq!(
                 result["serviceUpdate"],
-                "This Orka service doesn’t support Only me copies of Antigravity or OpenCode sessions yet. Update the service and try again."
+                "This Thencee service doesn’t support Only me copies of Antigravity or OpenCode sessions yet. Update the service and try again."
             );
         }
         let bodies: Vec<Value> = service

@@ -1087,7 +1087,7 @@ test("first authorization opens repository access and refreshes on return", asyn
     .toBe(1);
   await expect(
     picker(page).getByText(
-      "Choose repository access on GitHub, then return to Orka.",
+      "Choose repository access on GitHub, then return to Thencee.",
     ),
   ).toBeVisible();
   await page.evaluate(() => {
@@ -1096,7 +1096,7 @@ test("first authorization opens repository access and refreshes on return", asyn
   });
   await expect(
     picker(page).getByText(
-      "Choose repository access on GitHub, then return to Orka.",
+      "Choose repository access on GitHub, then return to Thencee.",
     ),
   ).toHaveCount(0);
   expect(

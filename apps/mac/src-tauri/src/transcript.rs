@@ -26,6 +26,24 @@ const MAX_READERS: usize = 4;
 pub(crate) const PREVIEW_TOO_LARGE: &str = "transcript_preview_too_large";
 pub(crate) const SNAPSHOT_INVALIDATED: &str = "transcript_snapshot_invalidated";
 
+fn local_content_revision(resource: &Value, transcript: &OriginalTranscript) -> String {
+    let identity = json!([session_snapshot_hash(resource), transcript.revision()]);
+    db::digest(identity.to_string().as_bytes())
+}
+
+pub(crate) fn original_handoff_turns(
+    db: &rusqlite::Connection,
+    resource: &Value,
+    revision: &str,
+) -> Result<Vec<crate::handoffs::Turn>> {
+    let source = crate::local_resources::open_oversized_transcript(db, resource)?;
+    let transcript = OriginalTranscript::new(source)?;
+    if local_content_revision(resource, &transcript) != revision {
+        return Err(SNAPSHOT_INVALIDATED.into());
+    }
+    transcript.handoff_turns()
+}
+
 struct Reader {
     scope: CacheScope,
     id: String,
@@ -222,7 +240,7 @@ fn open_in_scope(
         .as_ref()
         .ok()
         .and_then(|data| data.original.as_ref())
-        .map(OriginalTranscript::revision);
+        .map(|original| local_content_revision(&resource, original));
     let reader = Arc::new(Reader {
         scope,
         id,
@@ -245,7 +263,7 @@ fn open_in_scope(
     let reader_id = uuid::Uuid::new_v4().to_string();
     let mut readers = registry()?;
     if reader.scope != CacheScope::current()? {
-        return Err("The Orka account or service changed. Reopen the transcript.".into());
+        return Err("The Thencee account or service changed. Reopen the transcript.".into());
     }
     readers.retain(|(_, existing)| {
         if existing.scope == reader.scope {

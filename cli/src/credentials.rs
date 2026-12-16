@@ -429,14 +429,14 @@ pub fn current(
         // for a self-hosted server isn't sent to Orka Cloud when this machine
         // is signed in there or the checkout is linked there, nor one for
         // Orka Cloud to a self-hosted server.
-        let elsewhere = |server: &str| server != config::DEFAULT_SERVER;
+        let elsewhere = |server: &str| !config::is_cloud(server);
+        let session_server = config
+            .session
+            .as_ref()
+            .map(|session| session.server.as_str());
         let server = match server_variable()? {
             Some(server) => server,
-            None if config
-                .session
-                .as_ref()
-                .is_some_and(|session| elsewhere(&session.server)) =>
-            {
+            None if session_server.is_some_and(elsewhere) => {
                 return Err(Error::usage(format!(
                     "{TOKEN_VARIABLE} is set without {SERVER_VARIABLE}, and this machine is signed in to another server. Set {SERVER_VARIABLE} to the server the credential is for."
                 )))
@@ -447,13 +447,16 @@ pub fn current(
                         "{TOKEN_VARIABLE} is set without {SERVER_VARIABLE}, and this checkout is linked on {server}. Set {SERVER_VARIABLE} to the server the credential is for."
                     )))
                 }
-                None => {
+                // Orka Cloud at the address the checkout, or else the
+                // sign-in, uses, so the token matches what was saved there.
+                None => match linked.or(session_server) {
+                    Some(server) => server.to_owned(),
                     // Nothing here names a server, so say where the token goes.
-                    if config.session.is_none() && linked.is_none() {
+                    None => {
                         cloud_note();
+                        config::DEFAULT_SERVER.into()
                     }
-                    config::DEFAULT_SERVER.into()
-                }
+                },
             },
         };
         return Ok(Some(Credential {
@@ -725,6 +728,38 @@ pub mod tests {
                     "THENCEE_TOKEN doesn't hold a thencee credential, which is thencee_cli_ followed by 43 letters, digits, dashes or underscores. Check that the whole credential was copied."
                 );
             }
+        });
+    }
+
+    /// Orka Cloud's former address is still Orka Cloud, so without
+    /// `THENCEE_SERVER` the token goes to the address the checkout, or else
+    /// the sign-in, already uses. A self-hosted sign-in or link still refuses
+    /// it.
+    #[test]
+    fn a_token_goes_to_orka_cloud_at_the_address_used_here() {
+        const FORMER: &str = "https://api.tryorka.ai";
+        with_home(|_| {
+            let keyring = FakeKeyring::working();
+            std::env::set_var(TOKEN_VARIABLE, CREDENTIAL);
+            let server = |config: &Config, linked: Option<&str>| {
+                current(config, &keyring, linked).unwrap().unwrap().server
+            };
+            let mut config = session(Store::Keychain);
+            config.session.as_mut().unwrap().server = FORMER.into();
+            assert_eq!(server(&config, None), FORMER);
+            assert_eq!(server(&Config::default(), Some(FORMER)), FORMER);
+            config.session.as_mut().unwrap().server = config::DEFAULT_SERVER.into();
+            assert_eq!(server(&config, Some(FORMER)), FORMER);
+            assert_eq!(server(&config, None), config::DEFAULT_SERVER);
+
+            let refused = |config: &Config, linked: Option<&str>| {
+                current(config, &keyring, linked).unwrap_err().kind == crate::error::Kind::Usage
+            };
+            let other = "https://self-hosted.example";
+            config.session.as_mut().unwrap().server = FORMER.into();
+            assert!(refused(&config, Some(other)));
+            config.session.as_mut().unwrap().server = other.into();
+            assert!(refused(&config, Some(FORMER)));
         });
     }
 

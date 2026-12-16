@@ -124,12 +124,14 @@ pub fn run() {
                     field(&input, "sourceId")?.into(),
                 )
                 .map(|_| json!({})),
-                "switch-service" => {
-                    crate::commands::switch_service(input["config"].clone()).map(|_| json!({}))
-                }
+                "switch-service" => runtime
+                    .block_on(crate::commands::switch_service(input["config"].clone()))
+                    .map(|_| json!({})),
                 "setup" => {
                     crate::auth::sign_out()?;
-                    crate::commands::configure(json!({"apiUrl":input["url"],"syncMinutes":15}))?;
+                    runtime.block_on(crate::commands::configure(
+                        json!({"apiUrl":input["url"],"syncMinutes":15}),
+                    ))?;
                     let session = if input["session"].is_object() {
                         input["session"].clone()
                     } else {
@@ -193,7 +195,9 @@ pub fn run() {
                     crate::plugin_update::test_antigravity(field(&input, "operation")?)
                 }
                 "plugin-refresh" => crate::auth::test_session(&input["session"]).map(|_| json!({})),
-                "plugin-sign-out" => crate::commands::sign_out().map(|_| json!({})),
+                "plugin-sign-out" => runtime
+                    .block_on(crate::commands::sign_out(None))
+                    .map(|_| json!({})),
                 "governance" => runtime.block_on(crate::governance::governance_command(
                     input["operation"]
                         .as_str()
@@ -203,7 +207,7 @@ pub fn run() {
                 )),
                 "handoff-candidates" => crate::handoffs::candidates_command(
                     field(&input, "sessionId")?,
-                    serde_json::from_value::<Option<crate::transcript::SessionSnapshotSelection>>(
+                    serde_json::from_value::<Option<crate::handoffs::HandoffSessionSelection>>(
                         input["sessionSnapshot"].clone(),
                     )
                     .map_err(|e| e.to_string())?

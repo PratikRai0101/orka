@@ -127,7 +127,7 @@ describe("listStatuses", () => {
     expect(shown("memory")).toEqual(seven);
     expect(shown("session")).toEqual([
       seven[0],
-      ["Over 128 MB", "amber"],
+      ["Local transcript", "neutral"],
       ...seven.slice(1).filter(([label]) => label !== "Needs review"),
     ]);
   });

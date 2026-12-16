@@ -137,7 +137,7 @@ pub fn days_left(expires_at: &str) -> Option<i64> {
 /// Where you sign out a thencee sign-in yourself: the Dashboard for Orka
 /// Cloud, or the server's own page.
 pub fn connections_page(server: &str) -> &'static str {
-    if server == config::DEFAULT_SERVER {
+    if config::is_cloud(server) {
         "Orka Dashboard under Account → Cloud connections"
     } else {
         "your server's connections page"
@@ -351,6 +351,20 @@ pub fn project_summary(project: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orka_cloud_sign_ins_are_signed_out_in_the_dashboard() {
+        for server in [config::DEFAULT_SERVER, "https://api.tryorka.ai"] {
+            assert_eq!(
+                connections_page(server),
+                "Orka Dashboard under Account → Cloud connections"
+            );
+        }
+        assert_eq!(
+            connections_page("https://self-hosted.example"),
+            "your server's connections page"
+        );
+    }
 
     #[test]
     fn grants_are_described() {

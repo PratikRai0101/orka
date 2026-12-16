@@ -17,7 +17,7 @@ use std::path::PathBuf;
 const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MESSAGE_LOCATIONS: usize = 1_000_000;
 const MAX_PI_BRANCH_ID_BYTES: usize = 16 * 1024 * 1024;
-const OMITTED_RECORD: &str = "\n[One native record exceeds Orka’s 16 MB preview limit.]\n\n";
+const OMITTED_RECORD: &str = "\n[One native record exceeds Thencee’s 16 MB preview limit.]\n\n";
 
 #[derive(Clone, Copy)]
 struct Location {
@@ -81,6 +81,48 @@ impl OriginalTranscript {
     pub(super) fn revision(&self) -> String {
         let identity = serde_json::json!([self.native_id, self.stamp]);
         crate::db::digest(identity.to_string().as_bytes())
+    }
+
+    pub(super) fn handoff_turns(mut self) -> Result<Vec<crate::handoffs::Turn>> {
+        use crate::{handoffs, session_presentation};
+
+        self.validate()?;
+        while !self.eof {
+            self.scan(&|| Ok(()))?;
+        }
+        if self
+            .messages
+            .iter()
+            .any(|(_, location)| location.source_length == 0)
+        {
+            return Err("A record is too large to check for conversation text. Open the original session in its assistant.".into());
+        }
+        let mut turns = Vec::new();
+        let mut bytes = 0;
+        for index in 0..self.messages.len() {
+            let (_, location) = self.messages[index];
+            let record = self.read_record_at(location.source_offset, location.source_length)?;
+            let Some((role, text)) = session_translation::message(&record)
+                .and_then(|(message, _)| session_presentation::readable(message))
+            else {
+                continue;
+            };
+            let turn = handoffs::Turn {
+                role,
+                text,
+                tools: Vec::new(),
+            };
+            bytes += serde_json::to_vec(&turn)
+                .map_err(|error| error.to_string())?
+                .len()
+                + 1;
+            if bytes > handoffs::PAYLOAD_LIMIT {
+                return Err("This conversation is too large for a browser handoff.".into());
+            }
+            turns.push(turn);
+        }
+        self.validate()?;
+        Ok(turns)
     }
 
     fn validate(&self) -> Result<()> {
@@ -293,7 +335,7 @@ impl OriginalTranscript {
             let (id, parent) = pi_sessions::branch_entry(&record)?;
             id_bytes += id.len();
             if id_bytes > MAX_PI_BRANCH_ID_BYTES || index.len() >= MAX_MESSAGE_LOCATIONS {
-                return Err("This Pi branch has too many entries to preview in Orka. Open the original session in Pi.".into());
+                return Err("This Pi branch has too many entries to preview in Thencee. Open the original session in Pi.".into());
             }
             let source_length = self.line.len() as u32;
             index.add(
@@ -382,7 +424,7 @@ impl OriginalTranscript {
             }
         } else if !self.saw_header && record["type"] == "session" {
             return Err(
-                "This Claude transcript has a branch format that cannot be previewed in Orka."
+                "This Claude transcript has a branch format that cannot be previewed in Thencee."
                     .into(),
             );
         } else if !record["type"].is_string()
@@ -409,7 +451,7 @@ impl OriginalTranscript {
 
     fn reserve_location(&self) -> Result<()> {
         if self.messages.len() + self.turn.messages.len() >= MAX_MESSAGE_LOCATIONS {
-            return Err("This transcript has too many messages to preview in Orka. Open the original session in its provider.".into());
+            return Err("This transcript has too many messages to preview in Thencee. Open the original session in its provider.".into());
         }
         Ok(())
     }

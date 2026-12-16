@@ -13,6 +13,7 @@ type Options = {
   disconnected?: boolean;
   cliOrigin?: boolean;
   noApps?: boolean;
+  deletedCandidate?: boolean;
   promptError?: boolean;
   savePath?: string | null;
   resumeError?: boolean;
@@ -32,6 +33,7 @@ type Options = {
   memberCatalog?: "cached" | "fetch" | "unavailable";
   slowMemberCatalog?: boolean;
   knowledgeRole?: "consumer";
+  changeEvidence?: boolean;
 };
 
 async function detailFixture(page: Page, options: Options = {}) {
@@ -221,6 +223,33 @@ async function detailFixture(page: Page, options: Options = {}) {
             };
           if (
             name === "handoff_candidates" &&
+            (args?.sessionSnapshot as { localContentRevision?: string })
+              ?.localContentRevision
+          ) {
+            const { localContentRevision } = args!.sessionSnapshot as {
+              localContentRevision: string;
+            };
+            const session = oversizedCatalog.find(
+              (item) => item.resourceId === args?.sessionId,
+            )!;
+            return {
+              session: {
+                id: session.resourceId,
+                title: session.title,
+                source: session.source,
+                messageCount: 2,
+                toolCallCount: 0,
+              },
+              sessionSnapshot: {
+                localContentRevision,
+                conversationHash: `dialogue-${session.resourceId}`,
+                title: session.title,
+              },
+              memories: [],
+            };
+          }
+          if (
+            name === "handoff_candidates" &&
             options.browserHandoffs === "live" &&
             args?.sessionSnapshot
           )
@@ -281,7 +310,44 @@ async function detailFixture(page: Page, options: Options = {}) {
                 },
               ],
               resources: resources.map((resource) => ({ ...resource })),
-              bindings: [],
+              bindings: options.changeEvidence
+                ? [
+                    {
+                      projectId: "one",
+                      resourceId: "skill-e",
+                      installationState: "retained",
+                      availableRevision: 1,
+                      heldSkillEvidence: {
+                        score: 1,
+                        reason: "unverified_combination",
+                      },
+                    },
+                  ]
+                : [],
+              reviewRequests: options.changeEvidence
+                ? [
+                    {
+                      id: "held-memory",
+                      projectId: "one",
+                      resourceId: "memory-a",
+                      author: user,
+                      decisionKind: "memory_conflict",
+                      retained: true,
+                      evidenceScore: 0,
+                      evidenceReason: "no_verified_evidence",
+                    },
+                    {
+                      id: "other-member-hold",
+                      projectId: "one",
+                      resourceId: "memory-a",
+                      author: teammate,
+                      decisionKind: "memory_conflict",
+                      retained: true,
+                      evidenceScore: 1,
+                      evidenceReason: "corroborating_citation",
+                    },
+                  ]
+                : [],
               conflicts:
                 options.browserHandoffs === "live"
                   ? []
@@ -291,9 +357,12 @@ async function detailFixture(page: Page, options: Options = {}) {
                         resourceId: "session-c",
                         author: teammate,
                         deviceId: "other-device",
-                        candidate: resources.find(
-                          (r) => r.resourceId === "session-c",
-                        ),
+                        candidate: {
+                          ...resources.find(
+                            (r) => r.resourceId === "session-c",
+                          ),
+                          deleted: Boolean(options.deletedCandidate),
+                        },
                         revision: 1,
                       },
                     ],
@@ -339,9 +408,15 @@ async function detailFixture(page: Page, options: Options = {}) {
           if (name === "plugin:deep-link|get_current")
             return options.deepLink ? [options.deepLink] : null;
           if (name === "session_launch_options") {
-            if (options.launchOptions === "error")
+            if (
+              options.launchOptions === "error" &&
+              !(window as any).launchRecovered
+            )
               throw new Error("App discovery unavailable");
-            if (options.launchOptions === "slow")
+            if (
+              options.launchOptions === "slow" ||
+              (window as any).deferLaunchRecovery
+            )
               await new Promise<void>((resolve) => {
                 (window as any).finishLaunchOptions = resolve;
               });
@@ -505,6 +580,7 @@ async function detailFixture(page: Page, options: Options = {}) {
             return {
               readerId: `oversized-transcript-${String(args?.id)}`,
               sessionSnapshot: null,
+              localContentRevision: `original-${String(args?.id)}`,
             };
           }
           if (name === "open_transcript")
@@ -1543,6 +1619,41 @@ test("Home recent rows and collection rows open the reading view", async ({
   ).toBeVisible();
 });
 
+test("resource details explain the signed-in user's held changes", async ({
+  page,
+}, info) => {
+  await detailFixture(page, { changeEvidence: true });
+  await page.getByRole("button", { name: /^Memories/ }).click();
+  await page
+    .getByRole("button", { name: "Design decisions", exact: true })
+    .click();
+  await expect(
+    page.getByText("Change evidence 0/2. No source confirms either version."),
+  ).toBeVisible();
+  await expect(
+    page.getByText("A cited memory supports one version."),
+  ).toHaveCount(0);
+  for (const width of [1160, 900]) {
+    await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
+    await page.screenshot({
+      path: info.outputPath(`memory-evidence-${width}.png`),
+    });
+  }
+  await page.getByRole("button", { name: /^Skills/ }).click();
+  await page.getByRole("button", { name: /^Review checklist/ }).click();
+  await expect(
+    page.getByText(
+      "Change evidence 1/2. A combined version still needs verification.",
+    ),
+  ).toBeVisible();
+  for (const width of [900, 1160]) {
+    await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
+    await page.screenshot({
+      path: info.outputPath(`skill-evidence-${width}.png`),
+    });
+  }
+});
+
 test("Back returns focus to the opened row, or to the search field when filtered out", async ({
   page,
 }) => {
@@ -1894,14 +2005,16 @@ for (const [width, height] of [
     await expect(
       page
         .locator(".index-table .index-status-pill")
-        .filter({ hasText: "Over 128 MB" }),
+        .filter({ hasText: "Local transcript" }),
     ).toHaveCount(2);
     for (const { id, title, shared } of cases) {
       const row = page.getByRole("row").filter({
         has: page.getByRole("button", { name: title, exact: true }),
       });
       await expect(row.locator('[aria-label="On this Mac"]')).toBeVisible();
-      await expect(row.getByText("Over 128 MB", { exact: true })).toBeVisible();
+      await expect(
+        row.getByText("Local transcript", { exact: true }),
+      ).toBeVisible();
       await row
         .getByRole("button", { name: `Actions for ${title}`, exact: true })
         .click();
@@ -1923,12 +2036,10 @@ for (const [width, height] of [
         "First turn from the original file on this Mac.",
       );
       await expect(
-        view.getByText("On this Mac · over 128 MB", { exact: true }),
+        view.getByText("Local transcript", { exact: true }),
       ).toBeVisible();
       await expect(
-        view.getByText(
-          "Sync, sharing, and new handoffs are unavailable for this transcript.",
-        ),
+        view.getByText("The original transcript stays on this Mac."),
       ).toBeVisible();
       await expect(
         view.getByText("Teammates can still open the last shared snapshot."),
@@ -1945,7 +2056,7 @@ for (const [width, height] of [
       }
       await expect(
         view.getByRole("button", {
-          name: /Download session|Share handoff link|Choose how to open session|^Conversation$/,
+          name: /Download session|Choose how to open session|^Conversation$/,
         }),
       ).toHaveCount(0);
       await expect(
@@ -1961,7 +2072,38 @@ for (const [width, height] of [
       expect(await calls(page, "session_messages")).not.toContainEqual(
         expect.objectContaining({ id }),
       );
-      expect(await calls(page, "handoff_candidates")).toEqual([]);
+      const handoffLink = view.getByRole("button", {
+        name: "Share handoff link…",
+      });
+      await handoffLink.click();
+      const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+      await expect(
+        dialog.getByText("This handoff includes conversation text only."),
+      ).toBeVisible();
+      await expect(
+        dialog.getByRole("switch", { name: "Include tool calls" }),
+      ).toBeDisabled();
+      await dialog.getByRole("button", { name: "Create handoff link" }).click();
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Test stopped after recording the request.",
+      );
+      expect((await calls(page, "handoff_candidates")).at(-1)).toMatchObject({
+        sessionId: id,
+        sessionSnapshot: { localContentRevision: `original-${id}` },
+      });
+      expect((await calls(page, "create_handoff")).at(-1)).toMatchObject({
+        input: {
+          sessionId: id,
+          sessionSnapshot: {
+            localContentRevision: `original-${id}`,
+            conversationHash: `dialogue-${id}`,
+            title,
+          },
+          includeToolCalls: false,
+        },
+      });
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(handoffLink).toBeFocused();
       await page.getByRole("button", { name: /^Sessions/ }).click();
       await expect(row).toBeVisible();
     }
@@ -2584,6 +2726,43 @@ test("a pending launch disables both controls and prevents repeated activation",
   await expect(page.getByRole("status")).toHaveText("Session opened");
 });
 
+test("cross-provider continuation shows the pending route", async ({
+  page,
+}, info) => {
+  await detailFixture(page);
+  await page.evaluate(() => {
+    const w = window as any;
+    const original = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (name: string, args: unknown) => {
+      const result = await original(name, args);
+      if (name === "resume_session")
+        await new Promise<void>((resolve) => {
+          w.finishResume = resolve;
+        });
+      return result;
+    };
+  });
+  await openSession(page);
+  await page
+    .getByRole("button", { name: "Choose how to open session" })
+    .click();
+  await page
+    .getByRole("menuitem", { name: /^Continue in Claude Desktop/ })
+    .click();
+  const pending = page
+    .getByRole("status")
+    .filter({ hasText: "Context handoff pending" });
+  await expect(pending).toContainText("Codex → Claude");
+  for (const width of [1160, 900]) {
+    await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
+    await page.screenshot({
+      path: info.outputPath(`pending-handoff-${width}.png`),
+    });
+  }
+  await page.evaluate(() => (window as any).finishResume());
+  await expect(pending).toHaveCount(0);
+});
+
 test("download confirms success only after the ZIP write finishes", async ({
   page,
 }) => {
@@ -2747,7 +2926,6 @@ test("failed app discovery keeps download available and rechecks when the menu r
   await expect(
     menu.getByRole("menuitem", { name: "Download session (.zip)…" }),
   ).toBeEnabled();
-  await expect(menu.getByRole("menuitem")).toHaveCount(2);
   const before = (await calls(page, "session_launch_options")).length;
   await page.keyboard.press("Escape");
   await trigger.click();
@@ -2755,6 +2933,80 @@ test("failed app discovery keeps download available and rechecks when the menu r
     .poll(async () => (await calls(page, "session_launch_options")).length)
     .toBeGreaterThan(before);
   await expect(menu).toBeVisible();
+});
+
+test("failed app discovery offers an accessible retry and recovers", async ({
+  page,
+}) => {
+  await detailFixture(page, { launchOptions: "error" });
+  await openSession(page);
+  const trigger = page.getByRole("button", {
+    name: "Choose how to open session",
+  });
+  await trigger.click();
+  const menu = page.getByRole("menu", { name: "Open session" });
+  await expect(
+    menu.getByRole("menuitem", { name: "Download session (.zip)…" }),
+  ).toBeEnabled();
+  await expect(menu.getByRole("alert")).toContainText(
+    "Couldn’t check compatible apps",
+  );
+  const retry = menu.getByRole("menuitem", { name: "Retry checking apps" });
+  await expect(retry).toBeVisible();
+  const before = (await calls(page, "session_launch_options")).length;
+  await page.evaluate(() => {
+    (window as any).launchRecovered = true;
+    (window as any).deferLaunchRecovery = true;
+  });
+  await page.keyboard.press("Home");
+  await expect(retry).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(async () => (await calls(page, "session_launch_options")).length)
+    .toBe(before + 1);
+  await expect(menu.getByRole("status")).toHaveText(
+    "Checking compatible apps…",
+  );
+  await expect(retry).toBeFocused();
+  await expect(retry).toBeDisabled();
+  await page.keyboard.press("Enter");
+  expect((await calls(page, "session_launch_options")).length).toBe(before + 1);
+  await page.evaluate(() => (window as any).finishLaunchOptions());
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("alert")).toHaveCount(0);
+  const recovered = menu.getByRole("menuitem", {
+    name: "Fork in Codex Default",
+  });
+  await expect(recovered).toBeEnabled();
+  await expect(recovered).toBeFocused();
+});
+
+test("failed app discovery returns focus to the trigger when recovery has no actions", async ({
+  page,
+}) => {
+  await detailFixture(page, {
+    launchOptions: "error",
+    noApps: true,
+    deletedCandidate: true,
+  });
+  await openSession(page);
+  await page.getByRole("button", { name: "View incoming version" }).click();
+  const trigger = page.getByRole("button", {
+    name: "Choose how to open session",
+  });
+  await trigger.click();
+  const menu = page.getByRole("menu", { name: "Open session" });
+  await expect(menu.getByRole("alert")).toContainText(
+    "Couldn’t check compatible apps",
+  );
+  const retry = menu.getByRole("menuitem", { name: "Retry checking apps" });
+  await page.evaluate(() => ((window as any).launchRecovered = true));
+  await page.keyboard.press("Home");
+  await expect(retry).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(menu.getByText("No compatible app available.")).toBeVisible();
+  await expect(menu.getByRole("menuitem")).toHaveCount(0);
+  await expect(trigger).toBeFocused();
 });
 
 test("late launch options cannot enable a different session", async ({

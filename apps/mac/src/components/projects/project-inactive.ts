@@ -39,7 +39,7 @@ export function inactiveMessage(project: Project): string {
         held > 0
           ? `${held} ${held === 1 ? "change is" : "changes are"} queued to sync if restored by ${deadline}.`
           : `Sync can resume if the project is restored by ${deadline}.`;
-      return `${reason} Orka keeps capturing your changes on this Mac. ${waiting} Captured edits become local drafts if the project is purged.`;
+      return `${reason} Thencee keeps capturing your changes on this Mac. ${waiting} Captured edits become local drafts if the project is purged.`;
     }
     case "purged":
       return "This project was permanently deleted. Its shared content is no longer available.";

@@ -64,6 +64,13 @@ pub fn info(db: &Connection, id: &str) -> Result<Value> {
 
 pub fn annotate(db: &Connection, resources: &mut [Value]) -> Result<()> {
     recover_legacy(db, resources)?;
+    let projects: std::collections::BTreeSet<_> = resources
+        .iter()
+        .filter(|resource| resource["kind"] == "session")
+        .filter_map(|resource| resource["projectId"].as_str())
+        .collect();
+    let projects = json!(projects).to_string();
+    let mut children = None;
     for resource in resources.iter_mut().filter(|r| r["kind"] == "session") {
         let fork = info(
             db,
@@ -71,11 +78,171 @@ pub fn annotate(db: &Connection, resources: &mut [Value]) -> Result<()> {
         )?;
         if !fork.is_null() {
             resource["fork"] = fork;
-        } else if let Some(child) = resumable(db, resource)? {
-            resource["localForkId"] = child["resourceId"].clone();
+            continue;
+        }
+        let child_id = match resumable_itself(db, resource)? {
+            Some(child) => Some(child["resourceId"].clone()),
+            None => {
+                let query = ChildQuery::of(db, resource)?;
+                if query.matches_like_literally() {
+                    if children.is_none() {
+                        children = Some(ForkChildren::load(db, &query.user, &projects)?);
+                    }
+                    children
+                        .as_ref()
+                        .and_then(|all| all.newest(&query))
+                        .cloned()
+                } else {
+                    query.run(db)?.map(|child| child["resourceId"].clone())
+                }
+            }
+        };
+        if let Some(child_id) = child_id {
+            resource["localForkId"] = child_id;
         }
     }
     Ok(())
+}
+
+const CHILD_ORDER: &str = "coalesce(json_extract(meta.value,'$.createdAt'),json_extract(resources.value,'$.updatedAt')) DESC, resources.id DESC";
+const CHILD_FROM: &str = "FROM resources LEFT JOIN meta ON meta.key='sessionFork:'||resources.id LEFT JOIN bindings ON bindings.id=resources.id";
+const CHILD_LOCAL: &str = "(meta.value IS NOT NULL OR json_extract(bindings.value,'$.nativeId') IS NOT NULL) AND json_extract(resources.value,'$.owner')=?1 AND json_extract(resources.value,'$.deleted')=0";
+
+struct ChildQuery<'a> {
+    project: &'a str,
+    id: &'a str,
+    source: &'a str,
+    source_id: &'a str,
+    user: String,
+}
+
+impl<'a> ChildQuery<'a> {
+    fn of(db: &Connection, resource: &'a Value) -> Result<Self> {
+        let id = resource["resourceId"].as_str().ok_or("Missing session")?;
+        let project = resource["projectId"].as_str().ok_or("Missing project")?;
+        let source = resource["source"].as_str().ok_or("Missing tool")?;
+        let user = db::get(db, "user")?
+            .as_str()
+            .ok_or("Sign in first")?
+            .to_owned();
+        let source_id = resource["sourceId"].as_str().unwrap_or("");
+        Ok(Self {
+            project,
+            id,
+            source,
+            source_id,
+            user,
+        })
+    }
+
+    // LIKE folds ASCII case and treats `%` and `_` as wildcards; the batch only copies the case folding.
+    fn matches_like_literally(&self) -> bool {
+        ![self.id, self.source]
+            .iter()
+            .any(|part| part.contains(['%', '_', '/']))
+    }
+
+    fn run(&self, db: &Connection) -> Result<Option<Value>> {
+        let pattern = format!("{}/forks/{}/%", self.source, self.id);
+        let children = db::rows(
+            db,
+            &format!("SELECT resources.value {CHILD_FROM} WHERE resources.project=?2 AND (json_extract(meta.value,'$.parentId')=?3 OR json_extract(resources.value,'$.logicalPath') LIKE ?4) AND {CHILD_LOCAL} AND json_extract(resources.value,'$.source')=?5 AND coalesce(json_extract(resources.value,'$.sourceId'),'')=?6 ORDER BY {CHILD_ORDER} LIMIT 1"),
+            &[&self.user, &self.project, &self.id, &pattern, &self.source, &self.source_id],
+        )?;
+        Ok(children.into_iter().next())
+    }
+}
+
+type ChildKey = (String, String, String, String);
+
+struct ForkChildren {
+    ids: Vec<Value>,
+    by_record: std::collections::HashMap<ChildKey, usize>,
+    by_path: std::collections::HashMap<ChildKey, usize>,
+}
+
+impl ForkChildren {
+    fn load(db: &Connection, user: &str, projects: &str) -> Result<Self> {
+        let rows = db::rows(
+            db,
+            &format!(
+                "SELECT json_object(
+                'id',json_extract(resources.value,'$.resourceId'),
+                'project',resources.project,
+                'parent',json_extract(meta.value,'$.parentId'),
+                'source',json_extract(resources.value,'$.source'),
+                'sourceId',coalesce(json_extract(resources.value,'$.sourceId'),''),
+                'path',json_extract(resources.value,'$.logicalPath'))
+                {CHILD_FROM} WHERE resources.project IN (SELECT value FROM json_each(?2))
+                AND {CHILD_LOCAL} ORDER BY {CHILD_ORDER}"
+            ),
+            &[&user, &projects],
+        )?;
+        let mut children = Self {
+            ids: Vec::new(),
+            by_record: Default::default(),
+            by_path: Default::default(),
+        };
+        for row in rows {
+            let (Some(project), Some(source), Some(source_id)) = (
+                row["project"].as_str(),
+                row["source"].as_str(),
+                row["sourceId"].as_str(),
+            ) else {
+                continue;
+            };
+            let record = row["parent"].as_str();
+            let path = path_parent(row["path"].as_str(), source);
+            if record.is_none() && path.is_none() {
+                continue;
+            }
+            let index = children.ids.len();
+            let key = |parent: String| {
+                (
+                    project.to_owned(),
+                    source.to_owned(),
+                    source_id.to_owned(),
+                    parent,
+                )
+            };
+            if let Some(parent) = record {
+                children
+                    .by_record
+                    .entry(key(parent.to_owned()))
+                    .or_insert(index);
+            }
+            if let Some(parent) = path {
+                children.by_path.entry(key(parent)).or_insert(index);
+            }
+            children.ids.push(row["id"].clone());
+        }
+        Ok(children)
+    }
+
+    fn newest(&self, query: &ChildQuery) -> Option<&Value> {
+        let key = |parent: String| {
+            (
+                query.project.to_owned(),
+                query.source.to_owned(),
+                query.source_id.to_owned(),
+                parent,
+            )
+        };
+        let record = self.by_record.get(&key(query.id.to_owned()));
+        let path = self.by_path.get(&key(query.id.to_ascii_lowercase()));
+        record
+            .into_iter()
+            .chain(path)
+            .min()
+            .map(|&index| &self.ids[index])
+    }
+}
+
+fn path_parent(path: Option<&str>, source: &str) -> Option<String> {
+    let path = path?.to_ascii_lowercase();
+    let rest = path.strip_prefix(&format!("{}/forks/", source.to_ascii_lowercase()))?;
+    let (parent, _) = rest.split_once('/')?;
+    Some(parent.to_owned())
 }
 
 fn recover_legacy(db: &Connection, resources: &[Value]) -> Result<()> {
@@ -148,11 +315,14 @@ fn recover_legacy(db: &Connection, resources: &[Value]) -> Result<()> {
                 &records,
             )
         });
-        db::set(
-            db,
-            &format!("sessionFork:{id}"),
-            &json!({"parentId":parent["resourceId"],"projectId":parent["projectId"],"nativeId":native_id,"destination":if desktop { "desktop" } else { "terminal" },"createdAt":child["updatedAt"]}),
-        )?;
+        let recovered = json!({"parentId":parent["resourceId"],"projectId":parent["projectId"],"nativeId":native_id,"destination":if desktop { "desktop" } else { "terminal" },"createdAt":child["updatedAt"]});
+        // A concurrent fork can record its metadata after the lookup above.
+        db.execute(
+            "INSERT INTO meta(key,value) VALUES(?1,?2)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE meta.value='null'",
+            [&format!("sessionFork:{id}"), &recovered.to_string()],
+        )
+        .map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -240,6 +410,13 @@ pub fn record(
 }
 
 pub fn resumable(db: &Connection, resource: &Value) -> Result<Option<Value>> {
+    if let Some(itself) = resumable_itself(db, resource)? {
+        return Ok(Some(itself));
+    }
+    ChildQuery::of(db, resource)?.run(db)
+}
+
+fn resumable_itself(db: &Connection, resource: &Value) -> Result<Option<Value>> {
     if resource["nativeId"].is_string() {
         match crate::local_resources::native_binding(db, resource) {
             Ok(Some(_)) => return Ok(Some(resource.clone())),
@@ -256,10 +433,7 @@ pub fn resumable(db: &Connection, resource: &Value) -> Result<Option<Value>> {
     {
         return Ok(Some(resource.clone()));
     }
-    let children = db::rows(db,
-        "SELECT resources.value FROM resources LEFT JOIN meta ON meta.key='sessionFork:'||resources.id LEFT JOIN bindings ON bindings.id=resources.id WHERE resources.project=? AND (json_extract(meta.value,'$.parentId')=? OR json_extract(resources.value,'$.logicalPath') LIKE ?) AND (meta.value IS NOT NULL OR json_extract(bindings.value,'$.nativeId') IS NOT NULL) AND json_extract(resources.value,'$.owner')=? AND json_extract(resources.value,'$.source')=? AND coalesce(json_extract(resources.value,'$.sourceId'),'')=? AND json_extract(resources.value,'$.deleted')=0 ORDER BY coalesce(json_extract(meta.value,'$.createdAt'),json_extract(resources.value,'$.updatedAt')) DESC, resources.id DESC LIMIT 1",
-        &[&resource["projectId"].as_str().ok_or("Missing project")?, &id, &format!("{}/forks/{id}/%", resource["source"].as_str().ok_or("Missing tool")?), &db::get(db,"user")?.as_str().ok_or("Sign in first")?, &resource["source"].as_str().ok_or("Missing tool")?, &resource["sourceId"].as_str().unwrap_or("")])?;
-    Ok(children.into_iter().next())
+    Ok(None)
 }
 
 fn has_native_file(binding: &Value) -> bool {
@@ -458,6 +632,7 @@ pub fn handoff(
     tool: &str,
     destination: &str,
     path: &std::path::Path,
+    context_sources: &[Value],
 ) -> Result<()> {
     db::set(
         db,
@@ -465,22 +640,31 @@ pub fn handoff(
             "sessionForkHandoff:{}",
             db::digest(path.to_string_lossy().as_bytes())
         ),
-        &json!({"projectId":resource["projectId"],"sourceId":resource["sourceId"],"parentId":resource["resourceId"],"tool":tool,"destination":destination,"path":path}),
+        &json!({"projectId":resource["projectId"],"sourceId":resource["sourceId"],"parentId":resource["resourceId"],"tool":tool,"destination":destination,"path":path,"contextSources":context_sources}),
+    )
+}
+
+fn mentions(value: &Value, path: &str) -> bool {
+    match value {
+        Value::String(text) => text.contains(path),
+        Value::Array(values) => values.iter().any(|v| mentions(v, path)),
+        Value::Object(values) => values.values().any(|v| mentions(v, path)),
+        _ => false,
+    }
+}
+
+fn scoped_handoffs(db: &Connection, project: &Value) -> Result<Vec<Value>> {
+    db::rows(
+        db,
+        "SELECT value FROM meta WHERE key LIKE 'sessionForkHandoff:%' AND json_extract(value,'$.projectId')=? AND json_extract(value,'$.sourceId') IS ?",
+        &[&project["id"].as_str(), &project["sourceId"].as_str()],
     )
 }
 
 /// Handoffs in this project that could start a session of `tool`.
 fn handoffs(db: &Connection, project: &Value, tool: &str) -> Result<Vec<Value>> {
-    let mut handoffs = db::rows(
-        db,
-        "SELECT value FROM meta WHERE key LIKE 'sessionForkHandoff:%'",
-        &[],
-    )?;
-    handoffs.retain(|handoff| {
-        handoff["projectId"] == project["id"]
-            && handoff["sourceId"].as_str() == project["sourceId"].as_str()
-            && handoff["tool"] == tool
-    });
+    let mut handoffs = scoped_handoffs(db, project)?;
+    handoffs.retain(|handoff| handoff["tool"] == tool);
     Ok(handoffs)
 }
 
@@ -495,17 +679,65 @@ pub fn handoff_origin(
     tool: &str,
     records: &[Value],
 ) -> Result<Option<Value>> {
-    fn mentions(value: &Value, path: &str) -> bool {
-        match value {
-            Value::String(text) => text.contains(path),
-            Value::Array(values) => values.iter().any(|v| mentions(v, path)),
-            Value::Object(values) => values.values().any(|v| mentions(v, path)),
-            _ => false,
-        }
-    }
     Ok(handoffs(db, project, tool)?.into_iter().find(|handoff| {
         handoff["path"]
             .as_str()
             .is_some_and(|path| records.iter().any(|record| mentions(record, path)))
     }))
+}
+
+/// Recover the original access references from the exact records being
+/// shared. This also covers native tools that Orka only scans for its local
+/// catalog, without relying on a provider's native ID or an automatic sync.
+pub(crate) fn inherit_handoff_sources(
+    db: &Connection,
+    project: &Value,
+    resource: &mut Value,
+    records: &[Value],
+) -> Result<()> {
+    let mut sources = resource["contextSources"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    for handoff in scoped_handoffs(db, project)? {
+        let path = handoff["path"].as_str().ok_or("Invalid handoff path")?;
+        let redacted = crate::session_redaction::SessionRedactor::text(path);
+        if !records.iter().any(|record| {
+            mentions(record, path) || (redacted != path && mentions(record, &redacted))
+        }) {
+            continue;
+        }
+        let inherited = match handoff["contextSources"].as_array() {
+            Some(sources) => sources.clone(),
+            _ => {
+                // Older receipts kept the references in the revocation record.
+                let parent = handoff["parentId"]
+                    .as_str()
+                    .ok_or("Missing handoff source")?;
+                let tracked = db::get(
+                    db,
+                    &format!(
+                        "handoff:{project_id}:{parent}:{}",
+                        db::digest(path.as_bytes())
+                    ),
+                )?;
+                let mut sources = tracked["sources"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_else(|| vec![json!(parent)]);
+                if crate::native::unpublished_native_session(&tracked["resource"]) {
+                    sources.retain(|source| source != parent);
+                }
+                sources
+            }
+        };
+        for source in inherited {
+            if source != resource["resourceId"] && !sources.contains(&source) {
+                sources.push(source);
+            }
+        }
+    }
+    resource["contextSources"] = json!(sources);
+    Ok(())
 }

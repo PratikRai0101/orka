@@ -319,7 +319,7 @@ export function SettingsMembers({
           setRevokeUnsupported(true);
           setRevoking("");
           throw new Error(
-            "Revoking invites needs an updated Orka service. Ask your service admin to update it.",
+            "Revoking invites needs an updated Thencee service. Ask your service admin to update it.",
             { cause: error },
           );
         }

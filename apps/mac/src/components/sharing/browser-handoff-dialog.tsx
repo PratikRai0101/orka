@@ -8,10 +8,11 @@ import {
 } from "lucide-react";
 import React, { useEffect, useId, useRef, useState } from "react";
 import type {
+  HandoffSessionSelection,
+  LocalHandoffSelection,
   Project,
   ProjectResource,
   SessionSnapshotDownload,
-  SessionSnapshotSelection,
 } from "../../types.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
@@ -59,7 +60,9 @@ export interface HandoffCandidateSkill {
 }
 
 export interface HandoffCandidates {
-  sessionSnapshot: SessionSnapshotDownload & { title: string };
+  sessionSnapshot: (SessionSnapshotDownload | LocalHandoffSelection) & {
+    title: string;
+  };
   session: {
     id: string;
     title: string;
@@ -281,7 +284,7 @@ function validateReceiptUrl(
   linkOrigin: string | null,
   projectHandoffId: string | null,
 ): string {
-  const invalid = "The Orka service returned an unexpected handoff link.";
+  const invalid = "The Thencee service returned an unexpected handoff link.";
   if (typeof raw !== "string" || !raw || !linkOrigin) throw new Error(invalid);
   let url: URL;
   let expected: URL;
@@ -312,7 +315,7 @@ function validateReceiptUrl(
 }
 
 const DEFAULT_SECRET_MESSAGE =
-  "Orka found a secret it couldn’t remove from this handoff, so nothing was sent.";
+  "Thencee found a secret it couldn’t remove from this handoff, so nothing was sent.";
 
 function parseHandoffFailure(failure: unknown): {
   kind: "secret" | "general";
@@ -361,7 +364,7 @@ function parseHandoffFailure(failure: unknown): {
     raw.includes("doesn’t support browser handoffs") ||
     raw.includes("doesn't support browser handoffs") ||
     raw.includes("Handoff unavailable") ||
-    raw.includes("too large for your Orka service") ||
+    /too large for your (?:Thencee|Orka) service/.test(raw) ||
     raw.includes("too large to send") ||
     raw.includes("exceeds payload size limit") ||
     raw.includes("no longer available") ||
@@ -395,7 +398,7 @@ export function BrowserHandoffDialog({
   onCloseAutoFocus,
 }: {
   resource: ProjectResource;
-  sessionSelection?: SessionSnapshotSelection;
+  sessionSelection?: HandoffSessionSelection;
   accountId: string | null;
   serviceOrigin?: string;
   linkOrigin: string | null;
@@ -673,7 +676,7 @@ export function BrowserHandoffDialog({
           message:
             error instanceof Error
               ? error.message
-              : "The Orka service returned an unexpected handoff link.",
+              : "The Thencee service returned an unexpected handoff link.",
           preserveRequestId: true,
         };
       }
@@ -737,7 +740,8 @@ export function BrowserHandoffDialog({
   const sessionTitle = candidates?.session.title || resource.title;
   const source = candidates?.session.source ?? resource.source;
   const sessionSource = handoffSourceLabel(source);
-  const toolCallsRead = readsToolCalls(resource.source);
+  const localHandoff = Boolean(sessionSelection?.localContentRevision);
+  const toolCallsRead = !localHandoff && readsToolCalls(resource.source);
   const expiresLabel = formatHandoffDate(receipt?.expiresAt);
 
   const footer = showReceipt ? (
@@ -952,7 +956,7 @@ export function BrowserHandoffDialog({
           <p className="browser-handoff-status" role="status">
             {copyStatus ||
               (!receipt.projectName &&
-                "Copy this link before closing. Orka cannot show it again.")}
+                "Copy this link before closing. Thencee cannot show it again.")}
           </p>
         </div>
       ) : showStale ? (
@@ -1141,9 +1145,11 @@ export function BrowserHandoffDialog({
                 <p id={toolsHintId}>
                   {hasTools
                     ? "Tool inputs and outputs are redacted and size-capped."
-                    : toolCallsRead
-                      ? "This session has no tool calls."
-                      : `Handoffs don’t include tool calls from ${sessionSource} sessions.`}
+                    : localHandoff
+                      ? "This handoff includes conversation text only."
+                      : toolCallsRead
+                        ? "This session has no tool calls."
+                        : `Handoffs don’t include tool calls from ${sessionSource} sessions.`}
                 </p>
               </div>
               <Switch

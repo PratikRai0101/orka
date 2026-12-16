@@ -115,7 +115,7 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 sign-in needed or expired,
 
 pub fn help(command: Option<&str>) -> String {
     let text = match command {
-        Some("login") => "Usage: thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]\n\nSwaps a single-use ticket from your assistant for a 30-day credential and keeps it\nin the system keychain. --server defaults to THENCEE_SERVER or https://api.thencee.com.\n--replace switches to a different account or server.\n",
+        Some("login") => "Usage: thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]\n\nSwaps a single-use ticket from your assistant for a 30-day credential and keeps it\nin the system keychain. --server defaults to THENCEE_SERVER or https://api.thencee.com.\nA sign-in to Orka Cloud keeps its address, https://api.tryorka.ai included,\nunless --replace comes with --server or THENCEE_SERVER.\n--replace switches to a different account or server.\n",
         Some("logout") => "Usage: thencee logout\n\nRevokes the stored credential on the server and removes it from this machine.\nLinked checkouts are kept.\n",
         Some("status") => "Usage: thencee status\n\nShows the server, account, access, expiry and linked checkouts. Works offline\nwith the last known state. Also shows the pinned copy in ~/.thencee/bin.\n",
         Some("install") => "Usage: thencee install [--force]\n\nCopies this thencee, with its engine if it has one, to ~/.thencee/bin. Prompt\nhooks and background sync run that copy, so they start without the network.\nA newer thencee that npm starts replaces it; an older one leaves it, unless\nyou use --force. Moves hooks and background sync that an earlier thencee set\nup to the copy.\n",

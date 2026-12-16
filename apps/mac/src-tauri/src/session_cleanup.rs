@@ -42,7 +42,7 @@ const VALUE_TABLES: &[&str] = &[
 
 /// The error of a launch while session storage maintenance holds its lock.
 pub(crate) const MAINTENANCE_RUNNING: &str =
-    "Orka session storage maintenance is running. Try again shortly.";
+    "Thencee session storage maintenance is running. Try again shortly.";
 
 pub(crate) fn lock_runtime() -> db::Result<File> {
     let root = db::root()?;
@@ -57,7 +57,7 @@ pub(crate) fn run(arguments: &[String]) -> i32 {
         [] => false,
         [flag] if flag == "--apply" => true,
         _ => {
-            eprintln!("Usage: Orka --orka-clean-session-blobs [--profile NAME] [--apply]");
+            eprintln!("Usage: Thencee --orka-clean-session-blobs [--profile NAME] [--apply]");
             return 2;
         }
     };

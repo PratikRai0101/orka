@@ -95,7 +95,7 @@ for (const viewport of [
   }) => {
     await page.setViewportSize(viewport);
     const reason =
-      "This Orka service doesn’t support Only me copies of Antigravity or OpenCode sessions yet. Update the service and try again.";
+      "This Thencee service doesn’t support Only me copies of Antigravity or OpenCode sessions yet. Update the service and try again.";
     const settings = await settingsFixture(page, {
       privateCloudBulk: true,
       privateCloudServiceUpdate: reason,

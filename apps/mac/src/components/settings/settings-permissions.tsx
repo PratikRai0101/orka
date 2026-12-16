@@ -336,7 +336,7 @@ export const SettingsPermissions = forwardRef<
   const convertedButRolesUnloaded =
     Boolean(notice) && !converted && Boolean(query.error);
   const pageNotice = convertedButRolesUnloaded
-    ? "This project now uses knowledge roles, but Orka couldn’t load the roles. Retry, then check each person’s role."
+    ? "This project now uses knowledge roles, but Thencee couldn’t load the roles. Retry, then check each person’s role."
     : notice;
   const owner =
     project.role === "owner" && Boolean(query.data?.catalog.owner) && !lost;

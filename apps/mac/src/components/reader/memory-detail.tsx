@@ -34,6 +34,7 @@ export interface MemoryDetailProps {
   deviceId: string;
   busy: boolean;
   accessRequest?: React.ReactNode;
+  changeEvidence?: React.ReactNode;
   conflicts: SessionConflict[];
   view: ResourceView;
   actions: ResourceActionHandlers;
@@ -49,6 +50,7 @@ export function MemoryDetail({
   deviceId,
   busy,
   accessRequest,
+  changeEvidence,
   conflicts,
   view,
   actions,
@@ -83,7 +85,14 @@ export function MemoryDetail({
       meta={detailMeta(resource, author)}
       facts={detailFacts(resource, author)}
       accessRequest={accessRequest}
-      note={note && <p className="detail-info-note">{note}</p>}
+      note={
+        (note || changeEvidence) && (
+          <>
+            {note && <p className="detail-info-note">{note}</p>}
+            {changeEvidence}
+          </>
+        )
+      }
       infoActions={
         <div className="detail-info-actions">
           <ResourceMenuButton

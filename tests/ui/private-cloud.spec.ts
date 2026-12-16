@@ -177,7 +177,7 @@ for (const viewport of [
     const dialog = page.getByRole("dialog", { name: "Save as Only me" });
     const alert = dialog.getByRole("alert");
     await expect(alert).toHaveText(
-      "This Orka service doesn’t support Only me copies of OpenCode sessions yet. Update the service and try again.",
+      "This Thencee service doesn’t support Only me copies of OpenCode sessions yet. Update the service and try again.",
     );
     await expectReadable(alert);
     await expect(
