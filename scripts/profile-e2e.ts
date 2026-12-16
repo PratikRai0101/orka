@@ -9,7 +9,7 @@ import type { Snapshot } from "../apps/mac/src/types.js";
 
 const home = await mkdtemp(join(tmpdir(), "orka-profiles-"));
 const executable = resolve(
-  "apps/mac/src-tauri/target/debug/portable-workspace-mac",
+  process.argv[2] ?? "apps/mac/src-tauri/target/debug/portable-workspace-mac",
 );
 const names = ["alice", "bob", "default"];
 const env = (name: string) => ({

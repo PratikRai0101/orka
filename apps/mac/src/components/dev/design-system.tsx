@@ -93,7 +93,7 @@ export default function DesignSystem({ onClose }: { onClose: () => void }) {
             <p className="ds-type-tertiary">Tertiary text</p>
             <h2>Inter Variable</h2>
             <p className="ds-font-example">Create space for your next idea.</p>
-            <p>Local font assets and the same typography tokens as Orka.</p>
+            <p>Local font assets and the same typography tokens as Thencee.</p>
           </section>
         )}
         {section === "Modals" && (

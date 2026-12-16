@@ -418,16 +418,39 @@ pub(crate) async fn read_preview_blob<T>(
     fetched_blob(request, hash, size, consume).await
 }
 pub fn apply_event(db: &rusqlite::Connection, event: &Value) -> Result<()> {
+    apply_resource_event(db, event, false)
+}
+
+pub(crate) fn apply_receipt_event(db: &rusqlite::Connection, event: &Value) -> Result<()> {
+    apply_resource_event(db, event, true)
+}
+
+fn apply_resource_event(db: &rusqlite::Connection, event: &Value, receipt: bool) -> Result<()> {
     let r = &event["resource"];
     let project = r["projectId"].as_str().ok_or("Missing project")?;
     let id = r["resourceId"].as_str().ok_or("Missing resource")?;
-    let current = db::rows(db, "SELECT value FROM resources WHERE id=?", &[&id])?
-        .into_iter()
-        .next();
+    let current = db::rows(
+        db,
+        "SELECT value FROM resources WHERE id=? AND project=?",
+        &[&id, &project],
+    )?
+    .into_iter()
+    .next();
     if current
+        .as_ref()
         .is_none_or(|c| c["revision"].as_u64().unwrap_or(0) <= r["revision"].as_u64().unwrap_or(0))
     {
-        db::upsert(db, "resources", id, project, r)?;
+        let mut next = r.clone();
+        // A write receipt omits the viewer's access. A pull carries the
+        // authoritative view, including any change in effective permission.
+        if let Some(access) = current
+            .as_ref()
+            .and_then(|current| current.get("access"))
+            .filter(|access| receipt && next["access"].is_null() && access.is_object())
+        {
+            next["access"] = access.clone();
+        }
+        db::upsert(db, "resources", id, project, &next)?;
         if r["source"] == "pi" && r["deleted"] == true {
             crate::pi_sessions::detach_copies(db, project, id)?;
         }
@@ -452,7 +475,7 @@ pub fn apply_event(db: &rusqlite::Connection, event: &Value) -> Result<()> {
     if let Some(related) = event["related"].as_array() {
         for e in related {
             let e = json!({"resource":e["resource"],"conflicts":e["conflicts"]});
-            apply_event(db, &e)?;
+            apply_resource_event(db, &e, receipt)?;
         }
     }
     if !event["activity"].is_null() {
@@ -1500,7 +1523,7 @@ fn guard_unbound_destinations(
         .iter()
         .any(|hash| hash != &empty && hash != &incoming)
     {
-        return Err("Unindexed local files preserved; incoming version staged. Review or index the local files in Orka before applying this update.".into());
+        return Err("Unindexed local files preserved; incoming version staged. Review or index the local files in Thencee before applying this update.".into());
     }
     Ok(())
 }
@@ -2229,11 +2252,11 @@ pub(crate) struct Moved {
 /// The error of a headless pass that other syncs or project operations kept
 /// waiting longer than it may wait.
 pub(crate) const SYNC_BUSY: &str =
-    "Orka is still busy with another sync or project operation. Try again after it finishes.";
+    "Thencee is still busy with another sync or project operation. Try again after it finishes.";
 
 /// The error of a headless pass that stopped waiting because an app update
 /// started to install. The installer waits for this process to exit.
-pub(crate) const UPDATE_PENDING: &str = "Orka is installing an update. Try again in a minute.";
+pub(crate) const UPDATE_PENDING: &str = "Thencee is installing an update. Try again in a minute.";
 
 /// Waits a moment for another sync or project operation, out of the time
 /// `left` that a headless pass may still wait: not while an app update
@@ -4643,7 +4666,9 @@ fn defer_upload(queued: &Value, error: &str) -> bool {
             && queued["value"]["resource"]["source"]
                 .as_str()
                 .and_then(crate::agent_sessions::service_upgrade)
-                .is_some_and(|upgrade| error == upgrade))
+                .is_some_and(|upgrade| {
+                    crate::agent_sessions::current_service_upgrade_message(error) == upgrade
+                }))
 }
 
 const CONSOLIDATION_PENDING: &str = "503: Memory consolidation pending: ";
@@ -5942,9 +5967,12 @@ mod queue_tests {
         pi["value"]["resource"]["source"] = json!("pi");
         let upgrade = crate::agent_sessions::service_upgrade("pi").unwrap();
         let upgrade = upgrade.as_str();
+        let legacy_upgrade = upgrade.replacen("Thencee", "Orka", 1);
         assert!(defer_upload(&pi, upgrade));
+        assert!(defer_upload(&pi, &legacy_upgrade));
         pi["value"]["resource"]["source"] = json!("opencode");
         assert!(!defer_upload(&pi, upgrade));
+        assert!(!defer_upload(&pi, &legacy_upgrade));
         let opencode = crate::agent_sessions::service_upgrade("opencode").unwrap();
         assert!(defer_upload(&pi, &opencode));
         // A compact snapshot waits on the same message.

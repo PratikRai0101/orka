@@ -599,7 +599,7 @@ fn unusable_invites_open_nothing() {
             &[browser.variable()],
         );
         assert_eq!(run.code, 2, "{input}: {}", run.stdout);
-        run.fails_with("usage", "Pass a valid Orka invite link or token.");
+        run.fails_with("usage", "Pass a valid Thencee invite link or token.");
     }
     assert_eq!(browser.opened(), None);
     assert!(home

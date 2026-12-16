@@ -145,7 +145,7 @@ impl ProjectLifecycle for Connection {
         )
         .map_err(|e| e.to_string())?;
         if retained {
-            return Err("To preserve encrypted publications from an older version, Orka has blocked this action. The encrypted data remains on this device.".into());
+            return Err("To preserve encrypted publications from an older version, Thencee has blocked this action. The encrypted data remains on this device.".into());
         }
         if queued {
             return Err(format!("Sync queued changes before {action}."));
@@ -664,7 +664,7 @@ pub(crate) async fn refuse_consumer(db: &Connection, owner: &str, project: Value
         } else if sync::signed_out(&error) {
             format!("{refusal} If your role just changed, sign in again, then try again.")
         } else {
-            format!("{refusal} Orka couldn’t check for a role change: {error}")
+            format!("{refusal} Thencee couldn’t check for a role change: {error}")
         }
     })?;
     // The service's answer decides; sync saves the rest of the list later.

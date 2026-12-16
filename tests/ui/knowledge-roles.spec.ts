@@ -461,7 +461,7 @@ test("a conversion whose earlier confirmation can’t be checked asks the Owner 
   await expect(dialog).toHaveCount(0);
   await expect(
     settings.getByText(
-      "This project now uses knowledge roles, but Orka couldn’t confirm which of your choices were applied. Check each person’s role.",
+      "This project now uses knowledge roles, but Thencee couldn’t confirm which of your choices were applied. Check each person’s role.",
       { exact: true },
     ),
   ).toBeVisible();
@@ -492,7 +492,7 @@ test("a save refused because another Mac converted the project shows the roles",
   await button(settings, "Save changes").click();
   await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
   await expect(button(settings, "Save changes")).toHaveCount(0);
-  await expect(settings.getByText(/Update Orka/)).toHaveCount(0);
+  await expect(settings.getByText(/Update Thencee/)).toHaveCount(0);
 });
 
 test("reviewing access changes after another Mac converted the project shows the roles", async ({
@@ -505,7 +505,7 @@ test("reviewing access changes after another Mac converted the project shows the
   await button(settings, "Review access changes").click();
   await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
   await expect(button(settings, "Review access changes")).toHaveCount(0);
-  await expect(settings.getByText(/Update Orka/)).toHaveCount(0);
+  await expect(settings.getByText(/Update Thencee/)).toHaveCount(0);
 });
 
 test("a review refused because another Mac converted the project says so", async ({
@@ -620,7 +620,7 @@ test("a conversion whose roles can’t load says so instead of pointing at them"
   await expect(dialog).toHaveCount(0);
   const status = settings.locator(".settings-page-status");
   await expect(status).toHaveText(
-    "This project now uses knowledge roles, but Orka couldn’t load the roles. Retry, then check each person’s role.",
+    "This project now uses knowledge roles, but Thencee couldn’t load the roles. Retry, then check each person’s role.",
   );
   // The roles review it already did isn't offered again.
   await expect(button(settings, "Review roles")).toHaveCount(0);
@@ -630,7 +630,7 @@ test("a conversion whose roles can’t load says so instead of pointing at them"
   await button(settings, "Retry").click();
   await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
   await expect(status).toHaveText(
-    "This project now uses knowledge roles, but Orka couldn’t confirm which of your choices were applied. Check each person’s role.",
+    "This project now uses knowledge roles, but Thencee couldn’t confirm which of your choices were applied. Check each person’s role.",
   );
 });
 

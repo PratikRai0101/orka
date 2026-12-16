@@ -342,6 +342,8 @@ impl Home {
             .env_remove("THENCEE_TEST_STOP")
             .env_remove("THENCEE_TEST_MOVE")
             .env_remove("THENCEE_TEST_VERSION")
+            .env_remove("THENCEE_TEST_HOLD_JOB")
+            .env_remove("THENCEE_TEST_JOB_ERROR")
             .env_remove("THENCEE_LAUNCHER")
             .env_remove("CODEX_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")

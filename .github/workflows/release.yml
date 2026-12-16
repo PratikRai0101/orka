@@ -149,6 +149,11 @@ jobs:
             bun test --isolate=modules
           fi
           "$DESKTOP_PACKAGE_MANAGER" run licenses:check
+      - name: Resolve the selected source's app bundle name
+        run: |
+          product=$(jq -er .productName apps/mac/src-tauri/tauri.conf.json)
+          echo "APP_PRODUCT=$product" >> "$GITHUB_ENV"
+          echo "APP_BUNDLE=$BUNDLE_DIR/macos/$product.app" >> "$GITHUB_ENV"
       - name: Build development app and DMG
         if: inputs.signing == 'development'
         env:
@@ -159,12 +164,12 @@ jobs:
             exec "$DESKTOP_PACKAGE_MANAGER" run mac -- --ci --target "$BUILD_TARGET"
           fi
           "$DESKTOP_PACKAGE_MANAGER" run mac -- --ci --target "$BUILD_TARGET" --bundles app
-          app="$BUNDLE_DIR/macos/Orka.app"
+          app="$APP_BUNDLE"
           version=$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")
           arch=${BUILD_TARGET%%-*}
           if [[ "$arch" == x86_64 ]]; then arch=x64; fi
           mkdir -p "$BUNDLE_DIR/dmg"
-          scripts/make-installer.sh "$app" "$BUNDLE_DIR/dmg/Orka_${version}_${arch}.dmg"
+          scripts/make-installer.sh "$app" "$BUNDLE_DIR/dmg/${APP_PRODUCT}_${version}_${arch}.dmg"
       - name: Build app for recovery packaging
         id: recovery_app
         if: inputs.signing == 'notarized'
@@ -172,7 +177,7 @@ jobs:
           APPLE_SIGNING_IDENTITY: "-"
         run: |
           "$DESKTOP_PACKAGE_MANAGER" run mac -- --ci --target "$BUILD_TARGET" --bundles app
-      - name: Package and sign Orka with the background updater
+      - name: Package and sign the app with the background updater
         if: inputs.signing == 'notarized'
         env:
           DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
@@ -204,9 +209,9 @@ jobs:
           security import "$work/signing.p12" -k "$ORKA_SIGNING_KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$ORKA_SIGNING_KEYCHAIN" >/dev/null
           security find-identity -v -p codesigning "$ORKA_SIGNING_KEYCHAIN"
-          scripts/package-recovery.sh "$BUNDLE_DIR/macos/Orka.app" "$BUNDLE_DIR/dmg"
+          scripts/package-recovery.sh "$APP_BUNDLE" "$BUNDLE_DIR/dmg"
       - name: Verify app signature
-        run: codesign --verify --deep --strict "$BUNDLE_DIR/macos/Orka.app"
+        run: codesign --verify --deep --strict "$APP_BUNDLE"
       - name: Notarize and verify installer
         if: inputs.signing == 'notarized'
         env:
@@ -241,17 +246,21 @@ jobs:
             codesign --verify --strict "$dmg"
             spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
           done
-          retry_ticket_request xcrun stapler staple "$BUNDLE_DIR/macos/Orka.app"
-          retry_ticket_request xcrun stapler validate "$BUNDLE_DIR/macos/Orka.app"
-          codesign --verify --deep --strict "$BUNDLE_DIR/macos/Orka.app"
-          spctl --assess --type execute --verbose=2 "$BUNDLE_DIR/macos/Orka.app"
+          retry_ticket_request xcrun stapler staple "$APP_BUNDLE"
+          retry_ticket_request xcrun stapler validate "$APP_BUNDLE"
+          codesign --verify --deep --strict "$APP_BUNDLE"
+          spctl --assess --type execute --verbose=2 "$APP_BUNDLE"
       - name: Package downloads and record checksums
         run: |
           mkdir -p artifacts/manual-build
           cp "$BUNDLE_DIR"/dmg/*.dmg artifacts/manual-build/
-          tar -czf artifacts/manual-build/Orka.app.tar.gz -C "$BUNDLE_DIR/macos" Orka.app
+          tar -czf artifacts/manual-build/"$APP_PRODUCT.app.tar.gz" -C "$BUNDLE_DIR/macos" "$APP_PRODUCT.app"
           if [[ "$SIGNING_MODE" == notarized ]]; then
-            ditto -c -k --sequesterRsrc --keepParent "$BUNDLE_DIR/macos/Orka.app" artifacts/manual-build/Orka-update.zip
+            if [[ -x scripts/archive-desktop-update.sh ]]; then
+              scripts/archive-desktop-update.sh "$APP_BUNDLE" artifacts/manual-build/Orka-update.zip
+            else
+              ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" artifacts/manual-build/Orka-update.zip
+            fi
           fi
           node <<'NODE'
           const fs = require('fs');
@@ -266,7 +275,7 @@ jobs:
           NODE
           (cd artifacts/manual-build && shasum -a 256 -- ./* > ../SHA256SUMS && mv ../SHA256SUMS .)
           {
-            echo '## Orka build ready'
+            echo "## $APP_PRODUCT build ready"
             echo "- Source: $BUILD_COMMIT"
             echo "- Target: $BUILD_TARGET"
             echo "- Signing: $SIGNING_MODE"
@@ -302,9 +311,9 @@ jobs:
       - name: Preserve app for signing recovery
         if: failure() && inputs.signing == 'notarized' && steps.recovery_app.outcome == 'success'
         run: |
-          if [[ -d "$BUNDLE_DIR/macos/Orka.app" ]]; then
+          if [[ -d "$APP_BUNDLE" ]]; then
             mkdir -p "$RUNNER_TEMP/signing-recovery"
-            tar -czf "$RUNNER_TEMP/signing-recovery/Orka.app.tar.gz" -C "$BUNDLE_DIR/macos" Orka.app
+            tar -czf "$RUNNER_TEMP/signing-recovery/$APP_PRODUCT.app.tar.gz" -C "$BUNDLE_DIR/macos" "$APP_PRODUCT.app"
             node <<'NODE'
           const fs = require('fs');
           fs.writeFileSync(process.env.RUNNER_TEMP + '/signing-recovery/build-input.json', JSON.stringify({

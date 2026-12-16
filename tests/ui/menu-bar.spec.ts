@@ -8,6 +8,8 @@ declare global {
       state: MenuBarSnapshot;
       calls: { name: string; args?: Record<string, unknown> }[];
       failure: string;
+      holdSnapshot: boolean;
+      releaseSnapshot?: () => void;
     };
   }
 }
@@ -28,6 +30,7 @@ test.beforeEach(async ({ page }) => {
       },
       calls: [],
       failure: "",
+      holdSnapshot: false,
     };
     Object.assign(window, {
       menuBarFixture: fixture,
@@ -36,8 +39,17 @@ test.beforeEach(async ({ page }) => {
         unregisterCallback: () => {},
         invoke: async (name: string, args?: Record<string, unknown>) => {
           fixture.calls.push({ name, args });
-          if (name === "menu_bar_snapshot")
-            return structuredClone(fixture.state);
+          if (name === "menu_bar_snapshot") {
+            const snapshot = structuredClone(fixture.state);
+            if (fixture.holdSnapshot) {
+              fixture.holdSnapshot = false;
+              snapshot.progress = { label: "Stale poll result" };
+              await new Promise<void>((resolve) => {
+                fixture.releaseSnapshot = resolve;
+              });
+            }
+            return snapshot;
+          }
           if (
             name === "menu_bar_action" &&
             args?.action === "sync" &&
@@ -98,8 +110,8 @@ test("sync button owns the only moving icon and shows live phase counts below", 
 test("opening, quitting and Escape use native lifecycle actions", async ({
   page,
 }) => {
-  await page.getByRole("button", { name: "Open Orka", exact: true }).click();
-  await page.getByRole("button", { name: "Quit Orka", exact: true }).click();
+  await page.getByRole("button", { name: "Open Thencee", exact: true }).click();
+  await page.getByRole("button", { name: "Quit Thencee", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect
     .poll(() =>
@@ -119,9 +131,50 @@ test("opening, quitting and Escape use native lifecycle actions", async ({
   ).toBe(false);
 });
 
+test("a late poll keeps the newer sync status", async ({ page }) => {
+  await page.evaluate(() => {
+    window.menuBarFixture.holdSnapshot = true;
+  });
+  await page.waitForFunction(() => !!window.menuBarFixture.releaseSnapshot);
+  await page.getByRole("button", { name: "Sync now", exact: true }).click();
+  const status = page.getByRole("status");
+  await expect(status).toHaveText("Checking local files");
+  const pollCount = await status.evaluate((element) => {
+    const observer = new MutationObserver(() => {
+      if (element.textContent === "Stale poll result") {
+        element.setAttribute("data-stale-poll", "");
+        observer.disconnect();
+      }
+    });
+    observer.observe(element, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    const count = window.menuBarFixture.calls.filter(
+      ({ name }) => name === "menu_bar_snapshot",
+    ).length;
+    window.menuBarFixture.releaseSnapshot?.();
+    return count;
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          window.menuBarFixture.calls.filter(
+            ({ name }) => name === "menu_bar_snapshot",
+          ).length,
+      ),
+    )
+    .toBeGreaterThan(pollCount);
+  await expect(status).not.toHaveAttribute("data-stale-poll");
+  await expect(status).toHaveText("Checking local files");
+});
+
 test("the system tray uses an opaque sync overview and the shared actions", async ({
   page,
 }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/?menu-bar=1&system-tray=windows");
   await page.evaluate(() => {
     const { state } = window.menuBarFixture;
@@ -130,7 +183,7 @@ test("the system tray uses an opaque sync overview and the shared actions", asyn
     state.issues = 3;
   });
 
-  const panel = page.getByRole("main", { name: "Orka system tray" });
+  const panel = page.getByRole("main", { name: "Thencee system tray" });
   await expect(panel).toHaveCSS("background-color", "rgb(18, 18, 18)");
   await expect(panel).toHaveCSS("border-left-width", "0px");
   await expect(panel).toHaveCSS("border-bottom-left-radius", "0px");
@@ -141,8 +194,8 @@ test("the system tray uses an opaque sync overview and the shared actions", asyn
 
   await panel.getByRole("button", { name: "Sync now" }).click();
   await expect(panel.getByRole("status")).toHaveText("Checking local files");
-  await panel.getByRole("button", { name: "Open Orka" }).click();
-  await panel.getByRole("button", { name: "Quit Orka" }).click();
+  await panel.getByRole("button", { name: "Open Thencee" }).click();
+  await panel.getByRole("button", { name: "Quit Thencee" }).click();
   await page.keyboard.press("Escape");
   await expect
     .poll(() =>
@@ -153,6 +206,26 @@ test("the system tray uses an opaque sync overview and the shared actions", asyn
       ),
     )
     .toEqual(["sync", "open", "quit", "close"]);
+});
+
+test("the sync panel selects the Thencee lockup for the current appearance", async ({
+  page,
+}) => {
+  const logo = page.getByRole("img", { name: "Thencee" });
+  for (const [colorScheme, variant] of [
+    ["light", "ink"],
+    ["dark", "cream"],
+  ] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(logo).toBeVisible();
+    await expect
+      .poll(() =>
+        logo.evaluate((image: HTMLImageElement) =>
+          image.complete && image.naturalWidth > 0 ? image.currentSrc : "",
+        ),
+      )
+      .toMatch(`/brand/thencee-lockup-${variant}@2x.png`);
+  }
 });
 
 test("failed sync requests show an error and allow retry", async ({ page }) => {
@@ -198,8 +271,8 @@ test("offline, stopped, signed out and setup states report actual availability",
     page.getByRole("button", { name: "Sync now", exact: true }),
   ).toHaveCount(0);
   await expect(page.locator(".menu-bar-counts")).toHaveCount(0);
-  const open = page.getByRole("button", { name: "Open Orka", exact: true });
-  const quit = page.getByRole("button", { name: "Quit Orka", exact: true });
+  const open = page.getByRole("button", { name: "Open Thencee", exact: true });
+  const quit = page.getByRole("button", { name: "Quit Thencee", exact: true });
   await expect(open).toHaveCount(1);
   await expect(open).toBeEnabled();
   await expect(quit).toBeEnabled();

@@ -223,7 +223,7 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-reader-heading {
-  @apply grid gap-1 pb-3 pt-2;
+  @apply grid max-w-none grid-cols-1 gap-1 pb-3 pt-2;
 }
 
 .inbox-reader-topline {

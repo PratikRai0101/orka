@@ -263,7 +263,7 @@ fn open_in_scope(
     let reader_id = uuid::Uuid::new_v4().to_string();
     let mut readers = registry()?;
     if reader.scope != CacheScope::current()? {
-        return Err("The Orka account or service changed. Reopen the transcript.".into());
+        return Err("The Thencee account or service changed. Reopen the transcript.".into());
     }
     readers.retain(|(_, existing)| {
         if existing.scope == reader.scope {

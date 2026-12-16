@@ -121,7 +121,7 @@ export function ArtifactLinkDialog({
           url.search ||
           url.hash
         )
-          throw new Error("Orka returned an invalid public link.");
+          throw new Error("Thencee returned an invalid public link.");
         setLink({ ...result, url: url.href });
       } else {
         setLink(result);

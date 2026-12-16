@@ -743,7 +743,7 @@ test("empty discovery failures explain the error and offer a retry", async ({
     plans.getByRole("heading", { name: "Couldn’t load plans" }),
   ).toBeVisible();
   await expect(plans.getByRole("status")).toContainText(
-    "Orka couldn’t check this Mac for plans.",
+    "Thencee couldn’t check this Mac for plans.",
   );
   await plans.getByText("Details", { exact: true }).click();
   await expect(

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Orka",
+  "productName": "Thencee",
   "version": "0.3.39",
   "identifier": "com.relay.portable-workspace",
   "build": {
@@ -13,7 +13,7 @@
     "macOSPrivateApi": true,
     "windows": [
       {
-        "title": "Orka",
+        "title": "Thencee",
         "titleBarStyle": "Overlay",
         "trafficLightPosition": { "x": 14, "y": 36 },
         "hiddenTitle": true,
@@ -34,6 +34,9 @@
     "shortDescription": "Project memories, skills, sessions, and plans in sync",
     "macOS": {
       "minimumSystemVersion": "12.0",
+      "files": {
+        "Resources/en.lproj/InfoPlist.strings": "macos/en.lproj/InfoPlist.strings"
+      },
       "dmg": {
         "background": "../installer/background@2x.png",
         "windowSize": { "width": 640, "height": 432 },

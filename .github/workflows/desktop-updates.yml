@@ -4,7 +4,7 @@ on:
   release:
     types: [published]
   schedule:
-    - cron: "23 4 * * *"
+    - cron: "23 */6 * * *"
   workflow_dispatch:
     inputs:
       operation:
@@ -130,6 +130,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ORKA_OPERATION: ${{ inputs.operation || 'renew' }}
+          ORKA_RENEW_WHEN_DUE: ${{ github.event_name == 'schedule' }}
           ORKA_WITHDRAW_VERSION: ${{ inputs.version }}
           ORKA_MINIMUM_VERSION: ${{ inputs.minimum_version }}
           ORKA_UPDATE_PUBLIC_KEY: ${{ vars.ORKA_UPDATE_PUBLIC_KEY }}
@@ -172,7 +173,7 @@ jobs:
           node scripts/desktop-update-policy.mjs "$ORKA_OPERATION" "$work/policy.json" "$work/next.json" \
             "$RUNNER_TEMP/desktop-release/release.json" "$work/approval.json"
           if cmp -s "$work/policy.json" "$work/next.json"; then
-            echo 'The approved release is already in the signed feed.'
+            echo 'The signed feed is already current.'
             exit 0
           fi
           if [[ "$branch_exists" == false ]]; then

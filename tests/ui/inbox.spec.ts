@@ -493,6 +493,36 @@ test("keeps the Inbox list usable alongside the reading pane", async ({
   await expect(second).toBeFocused();
 });
 
+test("uses the full reader width for the Inbox message header", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2048, height: 850 });
+  await inboxFixture(page);
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Review the onboarding copy/ })
+    .click();
+
+  const reader = page.getByRole("region", { name: "Reading pane" });
+  await expect(
+    reader.getByRole("heading", { name: "Review the onboarding copy" }),
+  ).toBeVisible();
+  const layout = await reader
+    .getByRole("button", { name: "Back to Inbox" })
+    .evaluate((button) => {
+      const header = button.closest("header")!;
+      const bounds = header.getBoundingClientRect();
+      return {
+        availableWidth: header.parentElement!.clientWidth,
+        headerWidth: bounds.width,
+        closeInset: bounds.right - button.getBoundingClientRect().right,
+        paddingRight: parseFloat(getComputedStyle(header).paddingRight),
+      };
+    });
+  expect(layout.headerWidth).toBeCloseTo(layout.availableWidth, 0);
+  expect(layout.closeInset).toBeCloseTo(layout.paddingRight, 0);
+});
+
 test("focuses the thread at compact widths and keeps the subject pinned while scrolling", async ({
   page,
 }) => {
@@ -1472,7 +1502,7 @@ test("sends an author and JSON metadata while keeping the signed-in sender visib
   await send.click();
   await expect(
     dialog.getByText(
-      "Orka fills in the project ID and name for team messages.",
+      "Thencee fills in the project ID and name for team messages.",
     ),
   ).toBeVisible();
 

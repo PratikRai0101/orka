@@ -17,7 +17,7 @@ use std::path::PathBuf;
 const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MESSAGE_LOCATIONS: usize = 1_000_000;
 const MAX_PI_BRANCH_ID_BYTES: usize = 16 * 1024 * 1024;
-const OMITTED_RECORD: &str = "\n[One native record exceeds Orka’s 16 MB preview limit.]\n\n";
+const OMITTED_RECORD: &str = "\n[One native record exceeds Thencee’s 16 MB preview limit.]\n\n";
 
 #[derive(Clone, Copy)]
 struct Location {
@@ -335,7 +335,7 @@ impl OriginalTranscript {
             let (id, parent) = pi_sessions::branch_entry(&record)?;
             id_bytes += id.len();
             if id_bytes > MAX_PI_BRANCH_ID_BYTES || index.len() >= MAX_MESSAGE_LOCATIONS {
-                return Err("This Pi branch has too many entries to preview in Orka. Open the original session in Pi.".into());
+                return Err("This Pi branch has too many entries to preview in Thencee. Open the original session in Pi.".into());
             }
             let source_length = self.line.len() as u32;
             index.add(
@@ -424,7 +424,7 @@ impl OriginalTranscript {
             }
         } else if !self.saw_header && record["type"] == "session" {
             return Err(
-                "This Claude transcript has a branch format that cannot be previewed in Orka."
+                "This Claude transcript has a branch format that cannot be previewed in Thencee."
                     .into(),
             );
         } else if !record["type"].is_string()
@@ -451,7 +451,7 @@ impl OriginalTranscript {
 
     fn reserve_location(&self) -> Result<()> {
         if self.messages.len() + self.turn.messages.len() >= MAX_MESSAGE_LOCATIONS {
-            return Err("This transcript has too many messages to preview in Orka. Open the original session in its provider.".into());
+            return Err("This transcript has too many messages to preview in Thencee. Open the original session in its provider.".into());
         }
         Ok(())
     }
