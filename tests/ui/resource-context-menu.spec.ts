@@ -2087,6 +2087,44 @@ test("a compact Pi fallback names the tool it will continue in", async ({
   ).toHaveCount(0);
 });
 
+for (const [state, title] of [
+  ["loading", "Checking apps…"],
+  ["empty", "No compatible app available"],
+  ["failed", "Open the menu to retry checking apps"],
+] as const) {
+  test(`a Pi session still names Pi when its launch options are ${state}`, async ({
+    page,
+  }) => {
+    await menuFixture(page, { piSession: true });
+    await page.evaluate((state) => {
+      const host = window as unknown as MenuWindow;
+      const original = host.__TAURI_INTERNALS__.invoke;
+      host.__TAURI_INTERNALS__.invoke = (command, args) => {
+        if (command !== "session_launch_options")
+          return original(command, args);
+        if (state === "loading") return new Promise(() => {});
+        return state === "empty"
+          ? Promise.resolve([])
+          : Promise.reject(new Error("Launch options unavailable"));
+      };
+    }, state);
+    await collection(page, "Sessions");
+    await resourceMenu(page, "Private Pi session", "Continue or fork in…");
+    const launcher = page.getByRole("dialog", {
+      name: "Continue or fork session",
+    });
+    const primary = launcher.getByRole("button", {
+      name: "Open in Pi",
+      exact: true,
+    });
+    await expect(primary).toHaveAttribute("title", title);
+    await expect(primary).toBeDisabled();
+    await expect(
+      launcher.getByRole("button", { name: /source app/ }),
+    ).toHaveCount(0);
+  });
+}
+
 test("Antigravity is the primary action for a session when it is the only option", async ({
   page,
 }) => {
@@ -2190,6 +2228,18 @@ test("Antigravity manual launch is a new conversation", async ({ page }) => {
   await collection(page, "Sessions");
   await resourceMenu(page, "Fixture conversation", "Start in Antigravity…");
   const launcher = page.getByRole("dialog", { name: "Start in Antigravity" });
+  await launcher
+    .getByRole("button", { name: "Choose how to open session", exact: true })
+    .click();
+  const menu = page.getByRole("menu", { name: "Open session", exact: true });
+  await expect(
+    menu.getByRole("menuitem", {
+      name: "Start in Antigravity Default",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
   await launcher
     .getByRole("button", { name: "Start in Antigravity", exact: true })
     .click();

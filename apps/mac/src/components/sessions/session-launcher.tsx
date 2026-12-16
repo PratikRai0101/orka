@@ -176,9 +176,7 @@ export function SessionLauncher({
   const actionLabel =
     tool === "antigravity"
       ? "Start in Antigravity"
-      : resource.source === "pi" &&
-          primary?.tool === "pi" &&
-          primary?.mode !== "handoff"
+      : resource.source === "pi" && primary?.mode !== "handoff"
         ? "Open in Pi"
         : primary?.mode === "handoff"
           ? primary.destination === "desktop"

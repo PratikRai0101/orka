@@ -853,7 +853,8 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
         if existing.is_some() {
             providers.insert(0, session.tool);
         } else if session.tool == Tool::OpenCode {
-            providers.push(Tool::OpenCode);
+            // The OpenCode row is disabled here, so it stays below the options that work.
+            providers.extend([Tool::Antigravity, Tool::OpenCode]);
         }
         providers
     } else {
@@ -1586,23 +1587,17 @@ fn launch_checked(
     if (tool.terminal_only() && destination == Destination::Desktop)
         || (session.tool != tool && (source_only || target_only))
     {
-        if !compact && session.tool.terminal_only() {
-            return Err(format!(
-                "{} sessions can only be opened in {} in a terminal.",
-                session.tool.label(),
-                session.tool.label()
-            ));
-        }
-        if destination == Destination::Desktop {
+        if tool.terminal_only() && destination == Destination::Desktop {
             return Err(format!(
                 "{} can only be opened in a terminal.",
                 tool.label()
             ));
         }
+        let only = if source_only { session.tool } else { tool };
         return Err(format!(
             "{} sessions can only be opened in {} in a terminal.",
-            tool.label(),
-            tool.label()
+            only.label(),
+            only.label()
         ));
     }
     let _lock = projects::launch_lock()?;

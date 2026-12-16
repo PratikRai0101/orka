@@ -192,8 +192,9 @@ for CLI startup or errors. Orka finds `agy` in `~/.local/bin`, the usual install
 folders and `PATH`, and requires a version whose help lists
 `--prompt-interactive`. The
 Antigravity app has no documented way to start a conversation with a prompt, so
-the app isn't offered. Antigravity conversations continue only in Antigravity,
-and Codex or Claude sessions don't continue in Antigravity.
+the app isn't offered. Antigravity conversations continue only in Antigravity.
+Codex and Claude sessions, and compact Pi and OpenCode snapshots, can also
+continue in Antigravity through the same terminal Markdown handoff.
 
 ## Updating a shared Pi, OpenCode or Antigravity session
 

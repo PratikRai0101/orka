@@ -261,6 +261,13 @@ fn compact_opencode_snapshot_can_continue_in_codex_claude_and_antigravity() {
     assert!(options
         .iter()
         .any(|option| option["tool"] == "opencode" && option["available"] == false));
+    let first_unavailable = options
+        .iter()
+        .position(|option| option["available"] == false)
+        .unwrap();
+    assert!(options[first_unavailable..]
+        .iter()
+        .all(|option| option["tool"] == "opencode" && option["available"] == false));
     assert!(options.iter().any(|option| {
         option["tool"] == "antigravity"
             && option["destination"] == "terminal"
@@ -473,6 +480,10 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
     let options = json!(session_launcher::options_with(id, &host).unwrap());
     assert_eq!(options[0]["mode"], "resume");
     assert_eq!(options[0]["available"], true);
+    assert_eq!(
+        session_launcher::resume_with(id, Tool::Pi, Destination::Desktop, &host).unwrap_err(),
+        "Pi can only be opened in a terminal."
+    );
 
     let opened = session_launcher::resume_with(id, Tool::Pi, Destination::Terminal, &host).unwrap();
     assert_eq!(opened["forked"], false);
@@ -3714,7 +3725,17 @@ fn compact_pi_snapshot_can_continue_in_antigravity() {
 #[test]
 fn antigravity_stays_hidden_for_non_compact_terminal_only_sessions() {
     let f = Fixture::new();
-    for source in ["pi", "opencode"] {
+    for (source, expected) in [
+        // Pi sessions also open in Codex and Claude, so only the target is limited.
+        (
+            "pi",
+            "Antigravity sessions can only be opened in Antigravity in a terminal.",
+        ),
+        (
+            "opencode",
+            "OpenCode sessions can only be opened in OpenCode in a terminal.",
+        ),
+    ] {
         let resource = session(&f, source, false);
         let id = resource["resourceId"].as_str().unwrap();
         let host = FakeHost::default();
@@ -3727,11 +3748,7 @@ fn antigravity_stays_hidden_for_non_compact_terminal_only_sessions() {
         let error =
             session_launcher::resume_with(id, Tool::Antigravity, Destination::Terminal, &host)
                 .unwrap_err();
-        assert!(error.contains(&format!(
-            "{} sessions can only be opened in {} in a terminal.",
-            if source == "pi" { "Pi" } else { "OpenCode" },
-            if source == "pi" { "Pi" } else { "OpenCode" }
-        )));
+        assert_eq!(error, expected);
         assert!(host.calls.borrow().is_empty());
     }
 }
@@ -3844,14 +3861,21 @@ fn antigravity_conversations_continue_in_a_new_cli_conversation_from_a_markdown_
         && option["mode"] == "handoff"
         && option["forkAvailable"] == false));
     assert_eq!(options[0]["available"], true);
-    for (tool, destination) in [
-        (Tool::Codex, Destination::Terminal),
-        (Tool::Antigravity, Destination::Desktop),
+    for (tool, destination, expected) in [
+        (
+            Tool::Codex,
+            Destination::Terminal,
+            "Antigravity sessions can only be opened in Antigravity in a terminal.",
+        ),
+        (
+            Tool::Antigravity,
+            Destination::Desktop,
+            "Antigravity can only be opened in a terminal.",
+        ),
     ] {
-        assert!(
-            session_launcher::resume_with(resource_id, tool, destination, &host)
-                .unwrap_err()
-                .contains("Antigravity sessions can only be opened in Antigravity")
+        assert_eq!(
+            session_launcher::resume_with(resource_id, tool, destination, &host).unwrap_err(),
+            expected
         );
     }
     // Without the Antigravity CLI there is nothing to continue in.
