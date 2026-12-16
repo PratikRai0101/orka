@@ -154,7 +154,7 @@ pub(crate) fn check_upload_eligibility(db: &Connection, queued: &Value) -> Resul
     let root = Path::new(source["path"].as_str().ok_or("Missing source folder")?);
     let instructions = indexer::instruction_files(root)?;
     if !indexer::instruction_allowed(root, Path::new(relative), &instructions)? {
-        return Err("409: Queued instruction is now ignored or excluded; review its source in Orka before retrying. Original queued bytes and request ID preserved".into());
+        return Err("409: Queued instruction is now ignored or excluded; review its source in the desktop app before retrying. Original queued bytes and request ID preserved".into());
     }
     Ok(())
 }

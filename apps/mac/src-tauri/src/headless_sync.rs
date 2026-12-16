@@ -135,16 +135,16 @@ impl Failure {
             Self::Failed(message) => message.clone(),
             Self::Usage(problem) => format!("{problem} {USAGE}"),
             Self::NotSignedIn => {
-                "Orka isn't signed in on this computer. Open Orka and sign in.".into()
+                "Thencee isn't signed in on this computer. Open Thencee and sign in.".into()
             }
             Self::AccountMismatch { app, expected } => {
-                format!("Orka is signed in to account {app}, not {expected}.")
+                format!("Thencee is signed in to account {app}, not {expected}.")
             }
             Self::ServiceMismatch { app, expected } => {
-                format!("Orka is connected to {app}, not {expected}.")
+                format!("Thencee is connected to {app}, not {expected}.")
             }
             Self::UpdateInProgress => sync::UPDATE_PENDING.into(),
-            Self::LaunchRefused => "Open Orka to update or recover it.".into(),
+            Self::LaunchRefused => "Open Thencee to update or recover it.".into(),
             Self::Busy(message) => (*message).into(),
         }
     }
@@ -537,9 +537,9 @@ fn output(
 ) -> i32 {
     let _ = match result {
         Ok(synced) if json => writeln!(out, "{synced}"),
-        Ok(_) => writeln!(out, "Orka sync completed"),
+        Ok(_) => writeln!(out, "Thencee sync completed"),
         Err(failure) if json => writeln!(out, "{}", failure.json()),
-        Err(failure) => writeln!(err, "Orka sync: {}", failure.message()),
+        Err(failure) => writeln!(err, "Thencee sync: {}", failure.message()),
     };
     result.as_ref().map_or_else(Failure::exit_code, |_| 0)
 }

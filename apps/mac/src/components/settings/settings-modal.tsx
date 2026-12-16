@@ -1036,7 +1036,7 @@ export const SettingsModal = forwardRef<
                       <div className="settings-row">
                         <div>
                           <h3>Sync interval</h3>
-                          <p>How often Orka checks for project updates.</p>
+                          <p>How often Thencee checks for project updates.</p>
                           {sync.minutes &&
                             !["1", "5", "15"].includes(sync.minutes) && (
                               <p>
@@ -1083,7 +1083,8 @@ export const SettingsModal = forwardRef<
                         <div>
                           <h3>Background sync</h3>
                           <p>
-                            Start at login and keep syncing when Orka is closed.
+                            Start at login and keep syncing when Thencee is
+                            closed.
                           </p>
                         </div>
                         <LoadingRegion
@@ -1113,8 +1114,8 @@ export const SettingsModal = forwardRef<
                         <div>
                           <h3>Prefer newer memory edits</h3>
                           <p id="settings-memory-newest-edit-wins-hint">
-                            When this Mac uploads a memory edit that Orka would
-                            otherwise hold, prefer the edit made later.
+                            When this Mac uploads a memory edit that Thencee
+                            would otherwise hold, prefer the edit made later.
                           </p>
                         </div>
                         <Switch
@@ -1377,7 +1378,7 @@ export const SettingsModal = forwardRef<
                   ? "Clear the saved Git repository on all Macs? Disconnect any unwanted checkouts first. The next validated folder that syncs or connects can set the repository again. Local files and GitHub links are kept."
                   : confirmation.action === "merge-source"
                     ? `History from ${project?.sources?.find((source) => source.id === confirmation.sourceId)?.name ?? "the original source"} will appear under ${project?.sources?.find((source) => source.id === confirmation.targetSourceId)?.name ?? "the destination source"}. Existing access stays the same. New work uses the destination source.`
-                    : "Projects and queued changes are kept. Sign in to this account again to resume sync."}
+                    : "Projects and queued changes are kept. Sign in to this account again to resume sync. Assistants that connect through Hosted MCP are signed out too, so restart any that are open. Settings → Connections lists any you need to sign out yourself."}
           </p>
           {confirmation.action !== "signout"
             ? folderError && <p role="alert">{folderError}</p>

@@ -206,5 +206,14 @@
   "save as Only me: save failed @ regular": [
     "radius: 11px",
     "shadow: rgba(255, 255, 255, 0.1) 0px 0px 0px 1160px inset"
+  ],
+  "settings: no hosted connections @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: hosted connections check failed @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: assistant sign-out failed @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
   ]
 }

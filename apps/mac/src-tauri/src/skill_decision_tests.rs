@@ -907,6 +907,21 @@ fn skill_decision_retains_competing_versions_and_reconsiders_a_new_revision() {
         b"Delete notes."
     );
     assert!(archived["candidateFiles"].is_null());
+    let evidence = json!({"score":0,"reason":"conflicting_versions"});
+    assert_eq!(
+        indexer::binding(&f.db, &id).unwrap()["heldSkillEvidence"],
+        evidence
+    );
+    f.db.execute(
+        "UPDATE bindings SET value=json_remove(value, '$.heldSkillEvidence') WHERE id=?",
+        [&id],
+    )
+    .unwrap();
+    sync::materialize(&f.db, &f.project, &shared).unwrap();
+    assert_eq!(
+        indexer::binding(&f.db, &id).unwrap()["heldSkillEvidence"],
+        evidence
+    );
     assert_eq!(fs::read(&a).unwrap(), b"Read notes.");
     assert_eq!(fs::read(&b).unwrap(), b"Delete notes.");
     assert_eq!(

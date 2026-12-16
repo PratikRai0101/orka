@@ -1,5 +1,6 @@
 import { expect, type Page } from "../support/test.js";
 import type { PluginAccount } from "../../../apps/mac/src/components/connectors/plugin-authorization.js";
+import type { HostedConnection } from "../../../apps/mac/src/components/settings/settings-hosted-connections.js";
 import type { PluginUpdateStatus } from "../../../apps/mac/src/components/settings/settings-plugin-updates.js";
 import type { Project, ProjectSharing } from "../../../apps/mac/src/types.js";
 
@@ -117,6 +118,16 @@ export async function settingsFixture(
       removeMessage?: string;
       removeConnector?: boolean;
       afterRemoveError?: PluginUpdateStatus["hosts"][number];
+    };
+    /** The service offers Hosted MCP and lists the account's connections. */
+    hostedConnections?: {
+      connections?: HostedConnection[];
+      projectsWithHostedMcpOff?: string[];
+      manageUrl?: string | null;
+      /** The first read fails with this error. */
+      error?: string;
+      /** Reads wait for `settingsControls.finishHostedConnections()`. */
+      defer?: boolean;
     };
     role?: "owner" | "admin" | "member";
     queued?: boolean;
@@ -502,6 +513,12 @@ export async function settingsFixture(
           finishPluginInstall = resolve;
         })
       : undefined;
+    let finishHostedConnections = () => {};
+    const pendingHostedConnections = options.hostedConnections?.defer
+      ? new Promise<void>((resolve) => {
+          finishHostedConnections = resolve;
+        })
+      : undefined;
     type PluginCheck = "connection" | "plugins";
     const pluginChecks = new Map<PluginCheck, Promise<void>>();
     const finishPluginChecks = new Map<PluginCheck, () => void>();
@@ -563,6 +580,9 @@ export async function settingsFixture(
       pluginUpdateResults: options.pluginUpdates?.results ?? [],
       pluginInstallError: options.pluginUpdates?.installError ?? false,
       pluginRemoveError: options.pluginUpdates?.removeError ?? false,
+      pluginDismissError: false,
+      hostedConnectionsError: options.hostedConnections?.error ?? "",
+      finishHostedConnections: () => finishHostedConnections(),
       finishPluginInstall,
       deferPluginCheck,
       finishPluginCheck: (check: PluginCheck) => {
@@ -726,7 +746,7 @@ export async function settingsFixture(
                   "Manage project permissions and review requests.",
                   "Open selected sessions in Codex or Claude.",
                   "Read your Only me and team inbox messages. Write access also allows sending and managing messages.",
-                  "Report product issues to Orka administrators when signed in to Orka Cloud.",
+                  "Report product issues to Thencee administrators when signed in to Thencee Cloud.",
                   "List browser handoffs you own or can access.",
                   "Publish a browser handoff, including links anyone can open.",
                 ],
@@ -808,14 +828,14 @@ export async function settingsFixture(
               pendingCount: controls.pluginRequestId ? 1 : 0,
               reason:
                 options.pluginAccount === null
-                  ? "Sign in to Orka desktop, then reconnect the connector in your assistant."
+                  ? "Sign in to Thencee desktop, then reconnect the connector in your assistant."
                   : controls.pluginRequestId
                     ? "Review the request below to allow access."
                     : controls.pluginState === "linked"
                       ? null
                       : controls.pluginState === "idle"
                         ? "No active assistant sessions. Saved access resumes when the assistant connects."
-                        : "Reconnect the Orka connector in your assistant, then approve the new session in Orka.",
+                        : "Reconnect the Thencee connector in your assistant, then approve the new session in Thencee.",
               reconnectRequired: controls.pluginState === "reconnect_required",
             };
             await pluginChecks.get("connection");
@@ -877,6 +897,17 @@ export async function settingsFixture(
                 : entry,
             );
             return clone(installed);
+          }
+          if (command === "dismiss_assistant_sign_out") {
+            if (controls.pluginDismissError) {
+              controls.pluginDismissError = false;
+              throw "Couldn’t save that. Try again.";
+            }
+            const report = controls.pluginUpdateStatus;
+            report.signOuts = report.signOuts?.filter(
+              (host) => host !== args.host,
+            );
+            return null;
           }
           if (command === "remove_orka_plugin") {
             await wait(options.pluginUpdates?.removeDelay ?? 0);
@@ -1036,7 +1067,7 @@ export async function settingsFixture(
             await wait(controls.handoffsDelay);
             if (controls.handoffsError) {
               controls.handoffsError = false;
-              throw new Error("Couldn’t reach your Orka service.");
+              throw new Error("Couldn’t reach your Thencee service.");
             }
             if (!controls.handoffsSupported)
               return { supported: false, handoffs: [] };
@@ -1063,6 +1094,10 @@ export async function settingsFixture(
               throw new Error("This service is unavailable. Try again.");
             return {
               auth: { password: true, github: true, magicLink: true },
+              ...(options.hostedConnections && {
+                hostedMcp: 1,
+                hostedMcpServer: { url: "https://mcp.test.orka/mcp" },
+              }),
               ...(options.privateCloudBulk && { privateCloudBulk: 1 }),
               ...((window as any).connectionReverts && {
                 connectionReverts: 1,
@@ -1071,6 +1106,31 @@ export async function settingsFixture(
             };
           }
           if (command === "settings_command") {
+            if (args.action === "hosted-connections") {
+              if (
+                args.context?.user !== state.user ||
+                args.context?.service !== state.config.apiUrl
+              )
+                throw "Account or service changed. Reopen Settings.";
+              await pendingHostedConnections;
+              if (controls.hostedConnectionsError) {
+                const error = controls.hostedConnectionsError;
+                controls.hostedConnectionsError = "";
+                throw error;
+              }
+              const hosted = options.hostedConnections!;
+              return {
+                hostedMcp: true,
+                manageUrl:
+                  hosted.manageUrl === undefined
+                    ? "https://dashboard.test.orka/connections"
+                    : hosted.manageUrl,
+                connections: clone(hosted.connections ?? []),
+                projectsWithHostedMcpOff: clone(
+                  hosted.projectsWithHostedMcpOff ?? [],
+                ),
+              };
+            }
             if (args.action === "connection-revert") {
               if (
                 args.context?.user !== state.user ||

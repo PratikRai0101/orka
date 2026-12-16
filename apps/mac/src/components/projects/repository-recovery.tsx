@@ -141,9 +141,9 @@ export function RepositoryRecovery({
 
   async function copyOwnerRequest() {
     const request = [
-      `Could you verify the GitHub repository for the “${source.name}” source in the “${projectName}” Orka project?`,
+      `Could you verify the GitHub repository for the “${source.name}” source in the “${projectName}” Thencee project?`,
       ...(found ? [`My checkout points to ${found}.`] : []),
-      "In Orka, select the project and open Settings → General. Under Source folders, open this source’s options and choose Repair connection (or Locate Folder or Reconnect folder, if shown). Select a checkout. If the repository moved, enter its original GitHub repository to verify the move.",
+      "In Thencee, select the project and open Settings → General. Under Source folders, open this source’s options and choose Repair connection (or Locate Folder or Reconnect folder, if shown). Select a checkout. If the repository moved, enter its original GitHub repository to verify the move.",
       "Please let me know when I can check my folder again.",
     ].join("\n\n");
     try {

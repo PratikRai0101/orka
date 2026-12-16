@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import { useToastNotice } from "../ui/toasts.js";
 import type { Project, Snapshot } from "../../types.js";
+import { LoadingRegion } from "../ui/loading-region.js";
 import { Modal } from "../ui/modal.js";
 import { handleReviewTab } from "../sharing/review-focus.js";
 import { Button } from "../ui/button.js";
@@ -223,7 +224,17 @@ export function GovernanceDialog({
         <h3>{displayText(selected?.title ?? "Shared item")}</h3>
         {error && <p role="alert">{error}</p>}
         {loading ? (
-          <p role="status">Loading update…</p>
+          <LoadingRegion
+            id={`install-review:${selectedResource}`}
+            label="Loading update…"
+            loading
+          >
+            <div className="review-skeleton">
+              {[62, 84, 48, 76].map((width) => (
+                <span key={width} style={{ width: `${width}%` }} />
+              ))}
+            </div>
+          </LoadingRegion>
         ) : !catalog ? (
           <Button size="sm" onClick={() => void load()}>
             Try again

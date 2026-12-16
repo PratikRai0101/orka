@@ -2876,7 +2876,7 @@ fn a_record_of_delivered_copies_that_cannot_be_read_holds_back_the_skills_it_cov
     assert_eq!(
         rows[0]["error"],
         format!(
-            "Orka can’t read its record of the Only me skills in this folder, so it holds back the skills there. The record is in {}.",
+            "Thencee can’t read its record of the Only me skills in this folder, so it holds back the skills there. The record is in {}.",
             f.root.join(".orka/only-me/copies.json").display()
         )
     );
@@ -2924,7 +2924,7 @@ async fn delivery_never_rewrites_a_record_it_cannot_read() {
     assert_eq!(
         issues,
         json!([{"item":"tips","error":format!(
-            "Orka can’t read its record of the Only me skills in this folder, so it doesn’t install this one. The record is in {}.",
+            "Thencee can’t read its record of the Only me skills in this folder, so it doesn’t install this one. The record is in {}.",
             record.display()
         )}])
     );
@@ -3099,7 +3099,7 @@ async fn a_checkout_that_cant_keep_its_record_stops_delivery_there_only() {
     assert_eq!(issues(&f.project), json!([]));
     assert_eq!(
         issues(&second),
-        json!([{"item":"deploy","error":"Orka couldn’t install this Only me skill on this Mac."}])
+        json!([{"item":"deploy","error":"Thencee couldn’t install this Only me skill on this Mac."}])
     );
 }
 
@@ -3619,7 +3619,7 @@ async fn a_checkout_whose_git_folder_is_gone_holds_back_its_skills_where_copies_
     assert_eq!(
         errors[0]["error"],
         format!(
-            "Orka can’t read its record of the Only me skills in this folder, so it holds back the skills there. The record is in {}.",
+            "Thencee can’t read its record of the Only me skills in this folder, so it holds back the skills there. The record is in {}.",
             f.root.join(".git").display()
         )
     );
@@ -3979,9 +3979,9 @@ async fn a_skill_that_cannot_arrive_says_why_under_its_name() {
     assert_eq!(
         issues,
         [
-            json!({"item":"broken","error":"This Only me skill has no SKILL.md, so Orka can’t install it."}),
-            json!({"item":"garbled","error":"Orka couldn’t install this Only me skill on this Mac."}),
-            json!({"item":"secrets","error":"This Only me skill holds a secrets file, which Orka doesn’t install."}),
+            json!({"item":"broken","error":"This Only me skill has no SKILL.md, so Thencee can’t install it."}),
+            json!({"item":"garbled","error":"Thencee couldn’t install this Only me skill on this Mac."}),
+            json!({"item":"secrets","error":"This Only me skill holds a secrets file, which Thencee doesn’t install."}),
         ]
     );
 }

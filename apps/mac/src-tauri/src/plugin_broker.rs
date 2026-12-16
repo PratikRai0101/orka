@@ -24,10 +24,10 @@ use std::{
 };
 
 const RESPONSE_LIMIT: usize = 16_000_000;
-pub(crate) const UNAVAILABLE: &str = "Orka desktop is unavailable. Open Orka and try again.";
+pub(crate) const UNAVAILABLE: &str = "Thencee desktop is unavailable. Open Thencee and try again.";
 /// The broker's answer when it already serves as many requests as it takes at
 /// once. The helper tries again later.
-pub(crate) const FULL: &str = "Orka is busy with other assistant requests. Try again shortly.";
+pub(crate) const FULL: &str = "Thencee is busy with other assistant requests. Try again shortly.";
 /// A connection that ended without an answer.
 const CLOSED: &str = "Connector transport closed";
 
@@ -54,7 +54,7 @@ fn secure_directory(create: bool) -> Result<PathBuf> {
         || meta.uid() != unsafe { libc::geteuid() }
         || meta.mode() & 0o777 != 0o700
     {
-        return Err("Unsafe Orka connector directory".into());
+        return Err("Unsafe Thencee connector directory".into());
     }
     Ok(path)
 }
@@ -196,7 +196,7 @@ pub(crate) fn start() -> Result<Broker> {
         .open(dir.join("owner.lock"))
         .map_err(|e| e.to_string())?;
     lock.try_lock_exclusive()
-        .map_err(|_| "The Orka desktop connector is already running")?;
+        .map_err(|_| "The Thencee desktop connector is already running")?;
     let path = dir.join("broker.sock");
     if path.exists() {
         fs::remove_file(&path).map_err(|e| e.to_string())?;
@@ -321,7 +321,7 @@ pub(crate) fn exchange(request: &Value) -> Result<Value> {
         || meta.uid() != unsafe { libc::geteuid() }
         || meta.mode() & 0o777 != 0o600
     {
-        return Err("Unsafe Orka connector socket".into());
+        return Err("Unsafe Thencee connector socket".into());
     }
     let stream = UnixStream::connect(path).map_err(|_| UNAVAILABLE)?;
     verify_peer(&stream)?;

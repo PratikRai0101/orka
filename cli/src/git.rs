@@ -258,6 +258,8 @@ pub fn not_ignored(root: &Path, relative: &str) -> Result<bool> {
         Some(0) => {
             let text = String::from_utf8_lossy(&output.stdout);
             match text.split('\0').collect::<Vec<_>>()[..] {
+                // A `!` rule took the file back: Git won't ignore it.
+                [_, _, pattern, ..] if pattern.starts_with('!') => Ok(true),
                 [source, number, pattern, ..] => {
                     crate::exclude::managed(root, source, number, pattern)
                 }
@@ -613,5 +615,18 @@ mod tests {
             git(root, &["config", "core.sharedRepository", value]).unwrap();
             assert_eq!(shared_with_group(root), shared, "{value}");
         }
+    }
+
+    /// A file that `.gitignore` takes back with `!` can be committed.
+    #[test]
+    fn negated_ignore_rules_leave_a_file_shareable() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        git(root, &["init", "--quiet"]).unwrap();
+        fs::write(root.join(".gitignore"), "*.md\n!CLAUDE.md\n").unwrap();
+        fs::write(root.join("CLAUDE.md"), "rules").unwrap();
+        fs::write(root.join("notes.md"), "notes").unwrap();
+        assert!(not_ignored(root, "CLAUDE.md").unwrap());
+        assert!(!not_ignored(root, "notes.md").unwrap());
     }
 }

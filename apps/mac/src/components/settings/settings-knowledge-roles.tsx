@@ -120,7 +120,7 @@ export function ReviewRoles({
     onConverted(
       undefined,
       unchecked
-        ? "This project now uses knowledge roles, but Orka couldn’t confirm which of your choices were applied. Check each person’s role."
+        ? "This project now uses knowledge roles, but Thencee couldn’t confirm which of your choices were applied. Check each person’s role."
         : undefined,
     );
   }

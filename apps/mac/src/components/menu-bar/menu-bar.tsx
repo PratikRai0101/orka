@@ -39,6 +39,7 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
+  const readGeneration = useRef(0);
   const [requested, setRequested] = useState(false);
   const requestTime = useRef(0);
   const root = useRef<HTMLElement>(null);
@@ -77,9 +78,11 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
     let stopped = false;
     let timer: number;
     const poll = async () => {
+      const generation = readGeneration.current;
       try {
+        if (locked.current) return;
         const next = await invoke<MenuBarSnapshot>("menu_bar_snapshot");
-        if (stopped) return;
+        if (stopped || generation !== readGeneration.current) return;
         setState(next);
         setReadError("");
         setRequested(
@@ -91,7 +94,8 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
             Date.now() - requestTime.current < 15_000,
         );
       } catch (error) {
-        if (!stopped) setReadError(String(error));
+        if (!stopped && generation === readGeneration.current)
+          setReadError(String(error));
       } finally {
         if (!stopped) timer = window.setTimeout(() => void poll(), 1000);
       }
@@ -110,6 +114,7 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
   async function act(command: NativeCommand, args?: Record<string, unknown>) {
     if (locked.current) return;
     locked.current = true;
+    readGeneration.current += 1;
     setBusy(true);
     setActionError("");
     try {
@@ -121,6 +126,7 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
         setRequested(true);
       }
       setState(await invoke<MenuBarSnapshot>("menu_bar_snapshot"));
+      setReadError("");
     } catch (error) {
       setActionError(String(error));
     } finally {
@@ -141,17 +147,17 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
     ? "Checking sync status…"
     : !signedIn
       ? state.onboarding
-        ? "Open Orka to finish setup."
-        : "Open Orka to sign in."
+        ? "Open Thencee to finish setup."
+        : "Open Thencee to sign in."
       : (progress?.label ??
         (requested
           ? "Waiting for sync to start…"
           : !state.running
-            ? "Sync stopped. Open Orka to check."
+            ? "Sync stopped. Open Thencee to check."
             : state.sync?.online === false
               ? offlineMessage
               : state.issues || state.sync?.error
-                ? "Open Orka to review sync issues."
+                ? "Open Thencee to review sync issues."
                 : lastSynced(state.sync?.lastSync)));
   const total = progress?.total;
   const completed =
@@ -164,7 +170,7 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
       ref={root}
       tabIndex={-1}
       className="menu-bar-panel"
-      aria-label={systemTray ? "Orka system tray" : "Orka menu bar"}
+      aria-label={systemTray ? "Thencee system tray" : "Thencee menu bar"}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -174,12 +180,18 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
     >
       <header className="menu-bar-heading">
         <h1>
-          <img
-            src="/onboarding/orka-lockup.svg"
-            width={72}
-            height={17}
-            alt="Orka"
-          />
+          <picture>
+            <source
+              media="(prefers-color-scheme: light)"
+              srcSet="/brand/thencee-lockup-ink@2x.png"
+            />
+            <img
+              src="/brand/thencee-lockup-cream@2x.png"
+              width={85}
+              height={18}
+              alt="Thencee"
+            />
+          </picture>
         </h1>
       </header>
       <section className="menu-bar-status" aria-label="Sync overview">
@@ -197,7 +209,7 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
             icon={openInStatus ? ArrowUpRightIcon : RefreshCwIcon}
             className={syncing ? "menu-bar-spinning" : ""}
           />
-          {openInStatus ? "Open Orka" : syncing ? "Syncing…" : "Sync now"}
+          {openInStatus ? "Open Thencee" : syncing ? "Syncing…" : "Sync now"}
         </Button>
         <div className="menu-bar-progress">
           <div className="menu-bar-progress-label">
@@ -254,7 +266,7 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
       <footer className="menu-bar-footer">
         {!openInStatus && (
           <Button variant="tertiary" size="sm" onClick={open} disabled={busy}>
-            Open Orka <Icon icon={ArrowUpRightIcon} size="sm" />
+            Open Thencee <Icon icon={ArrowUpRightIcon} size="sm" />
           </Button>
         )}
         <Button
@@ -263,7 +275,7 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
           onClick={() => void act("menu_bar_action", { action: "quit" })}
           disabled={busy}
         >
-          Quit Orka
+          Quit Thencee
         </Button>
       </footer>
     </main>

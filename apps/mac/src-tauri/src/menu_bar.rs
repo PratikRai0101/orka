@@ -85,7 +85,7 @@ pub fn menu_bar_resize(window: tauri::WebviewWindow, height: f64) -> db::Result<
         .map_err(|error| error.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn menu_bar_snapshot() -> db::Result<Value> {
     let db = db::open()?;
     let running = db::daemon_running()?;
@@ -196,15 +196,12 @@ fn hide_on_blur(
 
 #[cfg(target_os = "macos")]
 pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
-    use objc2_app_kit::{
-        NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSWindow,
-    };
     use tauri::{
         tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
         window::{Effect, EffectState, EffectsBuilder},
     };
 
-    let panel = panel_builder(app, "Orka menu bar", "index.html?menu-bar=1")
+    let panel = panel_builder(app, "Thencee menu bar", "index.html?menu-bar=1")
         .visible_on_all_workspaces(true)
         .transparent(true)
         .effects(
@@ -215,15 +212,11 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
                 .build(),
         )
         .build()?;
-    let appearance = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua });
-    let pointer = panel.ns_window()?;
-    let native = unsafe { &*(pointer as *const NSWindow) };
-    native.setAppearance(appearance.as_deref());
     let dismissed = hide_on_blur(&panel);
     TrayIconBuilder::with_id("orka-menu-bar")
         .icon(tauri::include_image!("icons/menu-bar.png"))
         .icon_as_template(true)
-        .tooltip("Orka · Sync and activity")
+        .tooltip("Thencee · Sync and activity")
         .show_menu_on_left_click(false)
         .on_tray_icon_event(move |tray, event| {
             if let TrayIconEvent::Click {

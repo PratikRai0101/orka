@@ -66,7 +66,7 @@ extension Installation {
     }
 
     func verifyDesktopCaller(_ pid: pid_t) throws {
-        let invalid = UpdateError("Approve this update from the Orka sidebar.")
+        let invalid = UpdateError("Approve this update from the Thencee sidebar.")
         var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         guard pid > 1, proc_pidpath(pid, &path, UInt32(path.count)) > 0,
               canonicalPath(URL(fileURLWithPath: String(cString: path))) == desktopExecutable.path,
@@ -113,9 +113,9 @@ func installApprovedUpdate(_ installation: Installation, version: String, sha256
                 application.setActivationPolicy(.accessory)
                 application.activate(ignoringOtherApps: true)
                 let alert = NSAlert()
-                alert.messageText = "Couldn’t finish updating Orka"
+                alert.messageText = "Couldn’t finish updating Thencee"
                 alert.informativeText = error.localizedDescription
-                alert.addButton(withTitle: "Open Orka")
+                alert.addButton(withTitle: "Open Thencee")
                 alert.addButton(withTitle: "Later")
                 if alert.runModal() == .alertFirstButtonReturn {
                     try? installation.openDesktop(arguments: ["--profile", profile])
@@ -134,5 +134,5 @@ func replaceProcess(with executable: URL, arguments: [String]) throws -> Never {
     argv.append(nil)
     execv(path, &argv)
     for value in argv { free(value) }
-    throw UpdateError("Couldn’t start Orka.")
+    throw UpdateError("Couldn’t start Thencee.")
 }

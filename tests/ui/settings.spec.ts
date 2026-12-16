@@ -347,6 +347,10 @@ test("source picker cancellation and disconnect confirmation preserve unrelated 
   });
   await name.fill("Draft name");
   await button(settings, "Reconnect orka folder").click();
+  const relink = page.getByRole("dialog", { name: "Relink orka" });
+  await button(relink, "Browse folders").click();
+  await expect(button(relink, "Relink folder")).toBeDisabled();
+  await button(relink, "Cancel").click();
   await expect(name).toHaveValue("Draft name");
   const picker = (await settingsCalls(page)).find(
     (call) => call.command === "plugin:dialog|open",
@@ -375,7 +379,7 @@ test("source picker cancellation and disconnect confirmation preserve unrelated 
   await expect(button(settings, "Save changes")).toBeEnabled();
 });
 
-test("Codex folder trust and Orka hook approval are separate actions", async ({
+test("Codex folder trust and Thencee hook approval are separate actions", async ({
   page,
 }, info) => {
   const settings = await settingsFixture(page, {
@@ -410,17 +414,17 @@ test("Codex folder trust and Orka hook approval are separate actions", async ({
     },
   });
   await expect(
-    settings.getByText(/Codex isn’t loading Orka in app/),
+    settings.getByText(/Codex isn’t loading Thencee in app/),
   ).toBeVisible();
   await expect(
-    settings.getByText(/Orka changed since Codex last approved it in api/),
+    settings.getByText(/Thencee changed since Codex last approved it in api/),
   ).toBeVisible();
   await expect(
     settings.getByText(/docs is marked untrusted in Codex/),
   ).toBeVisible();
   await expect(settings.getByText(/in ok/)).toHaveCount(0);
   await expect(button(settings, "Open in Codex for docs")).toHaveCount(0);
-  await expect(button(settings, "Approve Orka hooks in app")).toHaveCount(0);
+  await expect(button(settings, "Approve Thencee hooks in app")).toHaveCount(0);
   expect(
     (await settingsCalls(page)).some(
       (call) => call.args?.action === "approve-codex-hooks",
@@ -429,7 +433,7 @@ test("Codex folder trust and Orka hook approval are separate actions", async ({
   for (const width of [1160, 900]) {
     await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
     await settings
-      .getByText(/Codex isn’t loading Orka in app/)
+      .getByText(/Codex isn’t loading Thencee in app/)
       .scrollIntoViewIfNeeded();
     await page
       .locator(".settings-codex-trust")
@@ -452,21 +456,21 @@ test("Codex folder trust and Orka hook approval are separate actions", async ({
       { projectId: "one", sourceId: "app", folderToken: "snapshot:app" },
     ]);
   await expect(button(settings, "Open in Codex for app")).toBeEnabled();
-  await expect(button(settings, "Approve Orka hooks in app")).toHaveCount(0);
+  await expect(button(settings, "Approve Thencee hooks in app")).toHaveCount(0);
   await page.evaluate(() => {
     (window as any).settingsControls.codexTrust.folders[0].state =
       "hooks-not-approved";
     window.dispatchEvent(new Event("focus"));
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await button(settings, "Approve Orka hooks in app").click();
+  await button(settings, "Approve Thencee hooks in app").click();
   await expect(
-    page.getByText("Codex will load Orka in app from its next session"),
+    page.getByText("Codex will load Thencee in app from its next session"),
   ).toBeVisible();
   await expect(
-    settings.getByText(/Codex isn’t loading Orka in app/),
+    settings.getByText(/Codex isn’t loading Thencee in app/),
   ).toHaveCount(0);
-  await expect(button(settings, "Approve Orka hooks in api")).toBeEnabled();
+  await expect(button(settings, "Approve Thencee hooks in api")).toBeEnabled();
   const approvals = (await settingsCalls(page)).filter(
     (call) => call.args?.action === "approve-codex-hooks",
   );
@@ -480,7 +484,7 @@ test("Codex folder trust and Orka hook approval are separate actions", async ({
   ).toHaveLength(3);
 });
 
-test("a stale Orka hook approval returns to the Codex folder trust step", async ({
+test("a stale Thencee hook approval returns to the Codex folder trust step", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, {
@@ -499,10 +503,10 @@ test("a stale Orka hook approval returns to the Codex folder trust step", async 
       approvalResult: "folder-not-trusted",
     },
   });
-  await button(settings, "Approve Orka hooks in app").click();
+  await button(settings, "Approve Thencee hooks in app").click();
   await expect(button(settings, "Open in Codex for app")).toBeEnabled();
   await expect(settings.getByRole("alert")).toHaveCount(0);
-  await expect(page.getByText(/Codex will load Orka/)).toHaveCount(0);
+  await expect(page.getByText(/Codex will load Thencee/)).toHaveCount(0);
 });
 
 test("a failed hook approval keeps the notice and shows the reason", async ({
@@ -521,14 +525,15 @@ test("a failed hook approval keeps the notice and shows the reason", async ({
       folders: [
         { sourceId: "app", path: "/Projects/app", state: "hooks-not-approved" },
       ],
-      approvalError: "Codex settings changed while Orka was saving. Try again.",
+      approvalError:
+        "Codex settings changed while Thencee was saving. Try again.",
     },
   });
-  await button(settings, "Approve Orka hooks in app").click();
+  await button(settings, "Approve Thencee hooks in app").click();
   await expect(settings.getByRole("alert")).toContainText(
-    "Codex settings changed while Orka was saving",
+    "Codex settings changed while Thencee was saving",
   );
-  await expect(button(settings, "Approve Orka hooks in app")).toBeEnabled();
+  await expect(button(settings, "Approve Thencee hooks in app")).toBeEnabled();
 });
 
 test("a Codex-wide hooks setting is explained once with no trust button", async ({
@@ -561,7 +566,7 @@ test("a Codex-wide hooks setting is explained once with no trust button", async 
   );
   await expect(
     settings.getByRole("button", {
-      name: /^(Open in Codex|Approve Orka hooks)/,
+      name: /^(Open in Codex|Approve Thencee hooks)/,
     }),
   ).toHaveCount(0);
 });
@@ -752,8 +757,14 @@ test("folder recovery states expose paths in name tooltips and reconnect the sel
     });
   }
   await button(folders, "Reconnect orka-website folder").click();
+  const reconnect = page.getByRole("dialog", { name: "Relink orka-website" });
+  await button(reconnect, "Browse folders").click();
+  await button(reconnect, "Relink folder").click();
   await expect(button(folders, "Reconnect orka-website folder")).toHaveCount(0);
   await button(folders, "Locate Folder for documentation").click();
+  const locate = page.getByRole("dialog", { name: "Relink documentation" });
+  await button(locate, "Browse folders").click();
+  await button(locate, "Relink folder").click();
   await button(folders, "Options for documentation").click();
   await expect(
     page.getByRole("menuitem", {
@@ -1553,6 +1564,11 @@ test("service validation, cancellation, and failed switching keep the current ac
       exact: false,
     }),
   ).toBeVisible();
+  await expect(
+    settings.getByText(
+      "Thencee updates your assistants for this service and signs out the ones that connect through Hosted MCP. Restart any that are open. Settings → Connections lists any you need to sign out yourself.",
+    ),
+  ).toBeVisible();
   await button(settings, "Cancel").click();
   expect(
     (await settingsCalls(page)).filter(
@@ -1598,10 +1614,17 @@ test("profile drafts guard service setup and confirmed sign-out clears the Setti
   await button(settings, "Sign out").click();
   await guard.getByRole("button", { name: "Discard", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: "Sign out?", exact: true });
+  await expect(confirm).toContainText(
+    "Assistants that connect through Hosted MCP are signed out too, so restart any that are open. Settings → Connections lists any you need to sign out yourself.",
+  );
   await confirm.getByRole("button", { name: "Stay", exact: true }).click();
   await button(settings, "Sign out").click();
   await confirm.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(settings).toHaveCount(0);
+  // Signing out here signs the assistants out too.
+  expect(
+    (await settingsCalls(page)).filter((call) => call.command === "sign_out"),
+  ).toEqual([{ command: "sign_out", args: {} }]);
   await expect(
     page.getByRole("heading", {
       name: "Sign in to Thencee",

@@ -108,7 +108,7 @@ export function useDesktopUpdates(scope: string, owner: string | null) {
         status: {
           installedVersion: "",
           supported: false,
-          message: "Install the Orka desktop app to check for updates.",
+          message: "Install the Thencee desktop app to check for updates.",
         },
       });
       return;

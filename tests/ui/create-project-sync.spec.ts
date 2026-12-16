@@ -133,7 +133,7 @@ async function fixture(
       .fill(invite);
   } else {
     await dialog.getByRole("textbox", { name: "Project name" }).fill("Atlas");
-    await dialog.getByRole("button", { name: "Add folders" }).click();
+    await dialog.getByRole("button", { name: "Browse folders" }).click();
   }
   const footer = dialog.locator(".ui-modal-footer");
   const restingFooter = await footer.boundingBox();

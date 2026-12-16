@@ -1,7 +1,7 @@
 import { productAction } from "../platform/desktop-usage.js";
 import {
   CheckIcon,
-  ChevronUpIcon,
+  ChevronsUpDownIcon,
   FileIcon,
   FolderIcon,
   HouseIcon,
@@ -120,8 +120,6 @@ export function ProjectPicker({
   const hasProjects = projects.length > 0;
   const open = requestedOpen && hasProjects;
   const hadProjects = React.useRef(hasProjects);
-  const [keyboard, setKeyboard] = React.useState(false);
-  const reduced = useReducedMotion();
   const listRef = React.useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
     const becameEmpty = hadProjects.current && !hasProjects;
@@ -139,6 +137,7 @@ export function ProjectPicker({
   const actionAfterClose = React.useRef<(() => void) | null>(null);
   const typeahead = React.useRef({ text: "", time: 0 });
   const listId = React.useId();
+  const summaryId = React.useId();
   const hover = useFluidHover(listRef, {
     axis: "y",
     isItemDisabled: (el) => el.matches(":disabled"),
@@ -215,15 +214,13 @@ export function ProjectPicker({
             aria-haspopup="listbox"
             aria-expanded={open}
             className="project-selector"
-            data-selected={Boolean(selected)}
             disabled={!hasProjects}
             aria-label={
               collapsed ? "Select project: " + label : "Select project"
             }
+            aria-describedby={selected && !collapsed ? summaryId : undefined}
             title={label}
-            onPointerDown={() => setKeyboard(false)}
             onKeyDown={(event) => {
-              setKeyboard(true);
               if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
                 event.preventDefault();
                 focusEdge.current =
@@ -236,20 +233,22 @@ export function ProjectPicker({
               }
             }}
           >
-            <FolderIcon
-              className="project-selector-symbol"
+            <span className="project-selector-symbol" aria-hidden="true">
+              <FolderIcon size={16} />
+            </span>
+            <span id={summaryId} className="project-selector-copy">
+              <span className="project-selector-label">{label}</span>
+              {selected && (
+                <span className="project-selector-subtitle">
+                  {selected.role}
+                </span>
+              )}
+            </span>
+            <ChevronsUpDownIcon
+              className="project-selector-chevron"
               size={16}
               aria-hidden="true"
             />
-            <span className="project-selector-label">{label}</span>
-            <motion.span
-              className="project-selector-chevron"
-              initial={false}
-              animate={{ rotate: open ? 180 : 0 }}
-              transition={reduced || keyboard ? { duration: 0 } : spring.fast}
-            >
-              <ChevronUpIcon size={16} aria-hidden="true" />
-            </motion.span>
           </button>
         </Popover.Trigger>
       </ItemContextMenu>
@@ -261,8 +260,6 @@ export function ProjectPicker({
           sideOffset={6}
           collisionPadding={12}
           aria-label="Project menu"
-          onKeyDownCapture={() => setKeyboard(true)}
-          onPointerDownCapture={() => setKeyboard(false)}
           onCloseAutoFocus={(event) => {
             const action = actionAfterClose.current;
             if (action) {

@@ -5,9 +5,10 @@
 //! - `plugin.json`, the manifest, and `assets/icon.png`, its icon;
 //! - `hooks.json`, which runs Orka's hooks on SessionStart, PreInvocation and
 //!   Stop;
-//! - `mcp_config.json`, Orka's connector, unless the global `mcp_config.json`
-//!   has an `orka` server that runs this Orka for this profile, which Orka
-//!   leaves to the person;
+//! - `mcp_config.json`, Orka's connector: the service's Hosted MCP URL as
+//!   `serverUrl` where the service accepts Antigravity, or else this app as a
+//!   local server. Unless the global `mcp_config.json` has an `orka` server
+//!   that is that connector, which Orka leaves to the person;
 //! - the plugin package's workflow skills as `skills/<name>/`;
 //! - the `orka-hook.json` sidecar, which records every file Orka wrote with
 //!   its digest.
@@ -19,22 +20,27 @@
 //! as `orka`, such as Orka's package for Claude Code, stops the install, while
 //! what an earlier Remove left there doesn't. Orka
 //! reads the global `mcp_config.json` but never edits it, nor `config.json`,
-//! where Antigravity keeps whether a plugin is turned on. Update and Remove act
-//! only on files the sidecar records, with the rules in `global_setup.rs`.
+//! where Antigravity keeps whether a plugin is turned on. Once the plugin's
+//! connector moves to Hosted MCP, `agy mcp remove` takes away a global `orka`
+//! server that runs Orka, so that Antigravity doesn't list both. Update and
+//! Remove act only on files the sidecar records, with the rules in
+//! `global_setup.rs`.
 use super::{
-    global::{self, bundled_files, jsonc, Assistant, PluginFolder, Problem, Words},
-    HostStatus,
+    global::{self, bundled_files, jsonc, Assistant, Connector, PluginFolder, Problem, Words},
+    HostStatus, Transport,
 };
 use crate::{
     db::{self, Result},
     native, profiles,
-    session_launcher::{shell_quote, Tool},
+    session_launcher::{self, shell_quote, Tool},
 };
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     io::Read,
     path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
 };
 
 const PLUGIN: &str = "plugins/orka";
@@ -56,7 +62,7 @@ const HOOK_TIMEOUT: u64 = 5;
 
 /// Antigravity's configuration folder, which every Antigravity creates when
 /// it first runs.
-fn config_dir() -> Result<PathBuf> {
+pub(super) fn config_dir() -> Result<PathBuf> {
     Ok(db::home()?.join(".gemini/config"))
 }
 
@@ -84,27 +90,45 @@ fn found(cli: Option<PathBuf>, signs: Vec<PathBuf>) -> Option<PathBuf> {
     cli.or_else(|| signs.into_iter().find(|sign| sign.is_dir()))
 }
 
+/// The Hosted MCP URL Orka registered as Antigravity's connector, once Orka
+/// has moved Antigravity to Hosted MCP, while the plugin's `orka` server is
+/// still that remote server, turned on.
+pub(super) fn hosted_url() -> Option<reqwest::Url> {
+    let folder = config_dir().ok()?;
+    let url = global::hosted_url(&folder.join(SIDECAR))?;
+    (connector(&folder.join(CONNECTOR)) == Some(Some(Connector::Hosted(url.clone()))))
+        .then_some(url)
+}
+
 pub(super) struct Antigravity {
-    /// The folder is Antigravity's configuration folder.
+    /// The folder is Antigravity's configuration folder. The CLI is `agy`
+    /// when Antigravity was found by it.
     setup: global::Setup,
-    /// The global `mcp_config.json` has an enabled `orka` server that runs
-    /// this Orka app with this profile's arguments.
+    /// The global `mcp_config.json` has a turned-on `orka` server that is
+    /// this Orka's connector.
     shared_connector: bool,
 }
 
 impl Antigravity {
-    pub(super) fn current() -> Result<Self> {
+    /// Antigravity's setup with the connector `transport` asks for.
+    pub(super) fn current(transport: Transport) -> Result<Self> {
         let executable = crate::updates::executable()
-            .map_err(|_| "Orka couldn’t find its own app. Reopen Orka and try again.")?;
+            .map_err(|_| "Thencee couldn’t find its own app. Reopen Thencee and try again.")?;
         let command = executable.to_str().ok_or(
-            "Antigravity can’t run Orka from its current folder. Move Orka to Applications and reopen it.",
+            "Antigravity can’t run Thencee from its current folder. Move Thencee to Applications and reopen it.",
         )?;
         let config = config_dir()?;
         let found = found(native::binary("antigravity").ok(), signs()?);
-        Self::new(found, config, command, profiles::current())
+        Self::new(found, config, command, profiles::current(), transport)
     }
 
-    fn new(found: Option<PathBuf>, config: PathBuf, command: &str, profile: &str) -> Result<Self> {
+    fn new(
+        found: Option<PathBuf>,
+        config: PathBuf,
+        command: &str,
+        profile: &str,
+        transport: Transport,
+    ) -> Result<Self> {
         let (mut archive, version) = super::bundle()?;
         let explain = |problem: Problem| problem.explain(&Self::WORDS, false);
         let mut files: BTreeMap<_, _> = bundled_files(&mut archive, BUNDLED_LOGO, LOGO)
@@ -162,20 +186,43 @@ impl Antigravity {
                 profile: profile.to_owned(),
                 version,
                 files,
+                transport,
             },
             shared_connector: false,
         };
-        let command = antigravity.connector_command();
-        antigravity.shared_connector = connector(&global) == Some(Some(command.clone()));
+        let ours = antigravity.connector();
+        antigravity.shared_connector = match (connector(&global), &ours) {
+            // At the service's endpoint, compared as the duplicate check
+            // compares other servers.
+            (Some(Some(Connector::Hosted(theirs))), Connector::Hosted(url)) => {
+                global::same_endpoint(theirs.as_str(), url)
+            }
+            (theirs, ours) => theirs == Some(Some(ours.clone())),
+        };
         if !antigravity.shared_connector {
-            let server =
-                json!({"mcpServers": {SERVER: {"command": command[0], "args": command[1..]}}});
-            antigravity
-                .setup
-                .files
-                .insert(CONNECTOR.into(), pretty(&server)?);
+            let server = match &ours {
+                Connector::Local(command) => json!({"command": command[0], "args": command[1..]}),
+                Connector::Hosted(url) => json!({"serverUrl": url.as_str()}),
+            };
+            antigravity.setup.files.insert(
+                CONNECTOR.into(),
+                pretty(&json!({"mcpServers": {SERVER: server}}))?,
+            );
         }
         Ok(antigravity)
+    }
+
+    /// A turned-on `orka` server in the global `mcp_config.json` that runs an
+    /// Orka app with this profile's arguments, while the plugin's connector
+    /// is Hosted MCP, which replaces it.
+    fn global_orka(&self) -> Option<Vec<String>> {
+        if self.setup.transport == Transport::Local {
+            return None;
+        }
+        match connector(&self.setup.folder.join(MCP)) {
+            Some(Some(Connector::Local(command))) if self.runs_orka(&command) => Some(command),
+            _ => None,
+        }
     }
 }
 
@@ -196,18 +243,120 @@ impl Assistant for Antigravity {
     }
 
     /// The `orka` server Antigravity loads: the person's own in the global
-    /// configuration, which Orka never changes, or the plugin's.
-    fn registered(&self) -> Option<Option<Vec<String>>> {
+    /// configuration while it is exactly Orka's connector, which Orka never
+    /// changes, a global one that runs Orka, which the plugin's Hosted MCP
+    /// connector replaces, or the plugin's. A plugin connector without Orka's
+    /// record of it is one an install replaces, whatever it connects to.
+    fn registered(&self) -> Option<Option<Connector>> {
         if self.shared_connector {
-            return Some(None);
+            return Some(Some(self.connector()));
         }
-        connector(&self.setup.folder.join(CONNECTOR))
+        if let Some(command) = self.global_orka() {
+            return Some(Some(Connector::Local(command)));
+        }
+        let plugin = connector(&self.setup.folder.join(CONNECTOR));
+        let unrecorded = !matches!(self.recorded(), global::Recorded::Found(_));
+        if unrecorded && plugin != Some(Some(self.connector())) {
+            return None;
+        }
+        plugin
     }
 
-    /// The plugin's `mcp_config.json` is one of the files an install writes,
-    /// so there is nothing to register.
-    fn register(&self, _: &Path, _: &[String]) -> std::result::Result<(), Problem> {
-        Ok(())
+    /// `agy mcp remove` needs the CLI and refuses a file with comments, so
+    /// either stops the move before the plugin's connector changes, while
+    /// Antigravity still has the global server.
+    fn can_register(&self, cli: &Path, _: &Connector) -> std::result::Result<(), Problem> {
+        if self.global_orka().is_none() {
+            return Ok(());
+        }
+        let global = self.setup.folder.join(MCP);
+        let strict = std::fs::read_to_string(&global)
+            .is_ok_and(|text| serde_json::from_str::<Value>(&text).is_ok());
+        if cli.is_file() && strict {
+            Ok(())
+        } else {
+            Err(Problem::LocalConnector(global))
+        }
+    }
+
+    /// As for the other assistants, but never while the person's own global
+    /// server is the connector. Also when no turned-on `orka` server is left
+    /// and the update gives the plugin the other kind of connector than the
+    /// one Orka last recorded: once the person deleted or turned off the
+    /// plugin's, or removed a global one, such as a server that runs Orka
+    /// that Orka couldn't take away.
+    fn switches(&self) -> bool {
+        if self.shared_connector {
+            return false;
+        }
+        let gone = self.registered().flatten().is_none()
+            && self
+                .recorded()
+                .sidecar()
+                .and_then(global::Sidecar::hosted)
+                .is_some_and(|hosted| hosted != self.connector().hosted());
+        gone || global::moves_orkas_entry(self)
+    }
+
+    /// The plugin's connector moves before `agy` takes away a global server
+    /// that runs Orka, so a move has begun once the plugin's connector is the
+    /// new kind, even while that server stays.
+    fn arrived(&self, entry: Option<&Connector>) -> bool {
+        let hosted = self.connector().hosted();
+        let plugin = connector(&self.setup.folder.join(CONNECTOR)).flatten();
+        entry.is_some_and(|entry| entry.hosted() == hosted)
+            || plugin.is_some_and(|plugin| plugin.hosted() == hosted)
+    }
+
+    /// The plugin's `mcp_config.json` is one of the files an install writes.
+    /// Once it moves to Hosted MCP, `agy mcp remove` takes away a global
+    /// `orka` server that runs Orka, which the person may have added by hand
+    /// as Orka's earlier instructions said, so that Antigravity doesn't list
+    /// both.
+    fn register(&self, cli: &Path, _: &Connector) -> std::result::Result<(), Problem> {
+        if self.global_orka().is_none() {
+            return Ok(());
+        }
+        let global = self.setup.folder.join(MCP);
+        let left = || Problem::LocalConnector(global.clone());
+        // Antigravity's own folder, `~/.gemini/config`, is two levels below
+        // the home folder `agy` reads it from.
+        let Some(home) = self.setup.folder.parent().and_then(Path::parent) else {
+            return Err(left());
+        };
+        let mut process = Command::new(cli);
+        process
+            .args(["mcp", "remove", SERVER])
+            .env("HOME", home)
+            .env("PATH", native::cli_path(cli))
+            .current_dir("/");
+        let removed = session_launcher::output(&mut process, Duration::from_secs(12))
+            .is_ok_and(|output| output.status.success());
+        if removed && self.global_orka().is_none() {
+            Ok(())
+        } else {
+            Err(left())
+        }
+    }
+
+    /// Every other turned-on server in the global `mcp_config.json` that
+    /// Antigravity reaches at a URL.
+    fn remote_servers(&self) -> Vec<(String, String)> {
+        let config = std::fs::read_to_string(self.setup.folder.join(MCP))
+            .ok()
+            .and_then(|text| jsonc(&text));
+        config.as_ref().map_or_else(Vec::new, |config| {
+            config["mcpServers"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(name, entry)| name.as_str() != SERVER && entry["disabled"] != true)
+                .filter_map(|(name, entry)| {
+                    let url = entry["serverUrl"].as_str().or(entry["url"].as_str())?;
+                    Some((name.clone(), url.to_owned()))
+                })
+                .collect()
+        })
     }
 
     /// Antigravity names a plugin after its folder, so `plugins/orka` holds
@@ -269,16 +418,21 @@ impl Assistant for Antigravity {
     }
 }
 
-/// The `orka` server in an `mcp_config.json`, if any, as its command and
-/// arguments, or none for a remote or turned-off server. Antigravity's agent
-/// loads the file with comments, although `agy mcp` refuses to read it then.
-fn connector(path: &Path) -> Option<Option<Vec<String>>> {
+/// The `orka` server in an `mcp_config.json`, if there is one: a remote
+/// server's URL, as `serverUrl` or `url`, a local server's command and
+/// arguments, or none for a server that is turned off or that Orka can't
+/// read. Antigravity's agent loads the file with comments, although `agy mcp`
+/// refuses to read it then.
+fn connector(path: &Path) -> Option<Option<Connector>> {
     let config = jsonc(&std::fs::read_to_string(path).ok()?)?;
     let entry = config["mcpServers"]
         .get(SERVER)
         .filter(|entry| entry.is_object())?;
     if entry["disabled"] == true {
         return Some(None);
+    }
+    if let Some(url) = entry["serverUrl"].as_str().or(entry["url"].as_str()) {
+        return Some(reqwest::Url::parse(url).ok().map(Connector::Hosted));
     }
     let args = match &entry["args"] {
         Value::Null => Some(Vec::new()),
@@ -292,7 +446,7 @@ fn connector(path: &Path) -> Option<Option<Vec<String>>> {
         entry["command"]
             .as_str()
             .zip(args)
-            .map(|(command, args)| [vec![command.to_owned()], args].concat()),
+            .map(|(command, args)| Connector::Local([vec![command.to_owned()], args].concat())),
     )
 }
 
