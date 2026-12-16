@@ -17,6 +17,21 @@ fn assert_user(job: &Value, project: &str, reason: &str) {
 }
 
 #[test]
+fn daemon_status_distinguishes_another_probe_from_the_worker() {
+    let _fixture = Fixture::new();
+    let other_probe = db::daemon_lock().unwrap();
+    fs2::FileExt::lock_shared(&other_probe).unwrap();
+    assert!(!db::daemon_running().unwrap());
+    drop(other_probe);
+
+    let worker = db::daemon_lock().unwrap();
+    fs2::FileExt::lock_exclusive(&worker).unwrap();
+    assert!(db::daemon_running().unwrap());
+    drop(worker);
+    assert!(!db::daemon_running().unwrap());
+}
+
+#[test]
 fn sync_now_queues_the_workspace_and_every_project_at_user_priority() {
     let f = Fixture::new();
     crate::commands::sync_now().unwrap();
@@ -56,7 +71,7 @@ fn a_stopped_registered_worker_leaves_one_scoped_retry_and_tells_the_user_how_to
     assert!(!db::daemon_running().unwrap());
     let error = crate::commands::rescan_project(project.into()).unwrap_err();
     let recovery_hint = if cfg!(target_os = "macos") {
-        "Allow Orka in macOS Login Items"
+        "Allow Thencee in macOS Login Items"
     } else {
         "Turn off background sync in Settings"
     };
@@ -81,8 +96,10 @@ fn a_stopped_registered_worker_leaves_one_scoped_retry_and_tells_the_user_how_to
 fn a_service_change_queues_only_the_workspace_at_user_priority() {
     let f = Fixture::new();
     db::set(&f.db, "user", &Value::Null).unwrap();
-    crate::commands::configure(json!({"apiUrl":"https://service.example","syncMinutes":15}))
-        .unwrap();
+    tauri::async_runtime::block_on(crate::commands::configure(
+        json!({"apiUrl":"https://service.example","syncMinutes":15}),
+    ))
+    .unwrap();
     let jobs = queue(&f);
     assert_eq!(jobs.len(), 1, "{jobs:?}");
     assert_user(&jobs[0], WORKSPACE, "service");

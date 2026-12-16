@@ -31,3 +31,29 @@ pub async fn install_orka_plugin(_host: Tool) -> Result<Value> {
 pub async fn remove_orka_plugin(_host: Tool) -> Result<Value> {
     Err(UNAVAILABLE.into())
 }
+
+#[tauri::command]
+pub async fn dismiss_assistant_sign_out(_host: Tool) -> Result<()> {
+    Err(UNAVAILABLE.into())
+}
+
+/// Orka sets up no assistant here, so a change of account or service has
+/// nothing to move or sign out, and no service's connectors are ever read.
+pub(crate) enum Transports {}
+
+pub(crate) async fn advertised_by(_origin: &str) -> Option<Transports> {
+    None
+}
+
+#[derive(Default)]
+pub(crate) struct Moved;
+
+pub(crate) fn move_assistants(_next: &Transports) -> Moved {
+    Moved
+}
+
+pub(crate) fn account_changed(_moved: Moved, _account_left: bool) {}
+
+pub(crate) fn assistants_set_up() -> bool {
+    false
+}

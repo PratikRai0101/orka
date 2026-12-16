@@ -179,7 +179,7 @@ pub(crate) fn check_delete_capability(
     capabilities: &Value,
 ) -> Result<()> {
     if requires_delete_capability(project, resource) && capabilities["resourceDeletion"] != 1 {
-        return Err("Update your Orka service before deleting this shared item. This service cannot safely check the reviewed version yet.".into());
+        return Err("Update your Thencee service before deleting this shared item. This service cannot safely check the reviewed version yet.".into());
     }
     Ok(())
 }
@@ -199,7 +199,7 @@ async fn require_delete_service(db: &Connection, project: &Value, input: &Value)
         .await
         .map_err(|error| {
             if error == "Cloud unavailable; local work stays queued" {
-                "Connect to your Orka service to review this deletion. Nothing has been queued."
+                "Connect to your Thencee service to review this deletion. Nothing has been queued."
                     .into()
             } else {
                 error
@@ -438,7 +438,7 @@ pub(crate) fn complete_delete(
     }
     let result = json!({"status":if receipt["conflict"] == true {"conflict"} else {"deleted"},"resourceId":resource["resourceId"],"revision":resource["revision"],"requestId":preview["request"]["id"],"localRemoval":"sync_or_review","automaticSharingChanged":false});
     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
-    sync::apply_event(&tx, &receipt["event"])?;
+    sync::apply_receipt_event(&tx, &receipt["event"])?;
     let mut saved = preview.clone();
     saved["result"] = result.clone();
     db::set(

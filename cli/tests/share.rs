@@ -782,6 +782,26 @@ fn only_known_kinds_of_files_are_shared() {
 }
 
 #[test]
+fn files_git_takes_back_with_a_negated_rule_are_shared() {
+    let service = Service::start(false, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    checkout.write(".gitignore", "*.md\n!CLAUDE.md\n");
+    checkout.write("CLAUDE.md", "Run the tests first.\n");
+    let run = home.run(&checkout.root, &["share", "CLAUDE.md"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(service.server.find("POST", "/v2/sharing/selected").len(), 1);
+
+    checkout.write("AGENTS.md", "Ignored\n");
+    let run = home.run(&checkout.root, &["share", "AGENTS.md"]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.contains("Git ignores AGENTS.md"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
 fn paths_and_projects_that_may_hold_secrets_arent_repeated() {
     let service = Service::start(false, "member", Answer::Publish);
     let (home, checkout) = setup(&service, true);

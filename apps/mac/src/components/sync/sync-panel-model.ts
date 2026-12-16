@@ -217,7 +217,7 @@ const nowViews: {
   connecting: () => ({
     icon: "clock",
     heading: "Connecting…",
-    detail: "Sync starts once Orka reaches your account",
+    detail: "Sync starts once Thencee reaches your account",
     action: null,
   }),
   neverSynced: () => ({
@@ -695,7 +695,7 @@ function resolveNow(
   if (sync?.online === false && sync.reason !== "offline")
     return {
       kind: "accountError",
-      error: sync.error || "Orka couldn’t reach your account",
+      error: sync.error || "Thencee couldn’t reach your account",
       nextTry: Number.isFinite(nextRetry) && nextRetry > now ? nextRetry : null,
     };
   if (sync?.online === false) return { kind: "offline" };
@@ -1079,8 +1079,8 @@ export function resolveSyncPanel(
             pill: skill.installed ? "Earlier version" : "Not installed",
             tone: "neutral" as const,
             note: skill.installed
-              ? "The new version of this Only me skill has scripts, so Orka keeps the earlier version on this Mac."
-              : "This Only me skill has scripts, so Orka doesn’t install it on this Mac.",
+              ? "The new version of this Only me skill has scripts, so Thencee keeps the earlier version on this Mac."
+              : "This Only me skill has scripts, so Thencee doesn’t install it on this Mac.",
           },
         ]
       : [];

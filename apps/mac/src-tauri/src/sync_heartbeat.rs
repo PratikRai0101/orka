@@ -61,7 +61,7 @@ const LIFETIME: i64 = 60 * 60 * 1000;
 /// The protocol's limit on an outcome's error, in UTF-16 code units.
 const ERROR_LIMIT: usize = 500;
 const STOPPED: &str = "Sync was stopped on this Mac.";
-const FULL: &str = "The Orka app syncs what its settings choose; it doesn't run full syncs.";
+const FULL: &str = "The Thencee app syncs what its settings choose; it doesn't run full syncs.";
 
 /// The heartbeats of one background worker, on a thread of their own, so a
 /// long sync, or another profile holding the sync slot, doesn't hold them
@@ -215,8 +215,8 @@ impl Heartbeat {
         }
         self.failing = failing;
         Some(match &self.failing {
-            Some(how) => format!("Orka sync heartbeat failed: {how}"),
-            None => "Orka sync heartbeat: sent again".to_owned(),
+            Some(how) => format!("Thencee sync heartbeat failed: {how}"),
+            None => "Thencee sync heartbeat: sent again".to_owned(),
         })
     }
 

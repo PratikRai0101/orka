@@ -983,7 +983,9 @@ async fn batch_sync(
             .as_str()
             .is_some_and(|choice| !choice.is_empty())
         {
-            return Err("Choose which existing Orka project this folder should connect to".into());
+            return Err(
+                "Choose which existing Thencee project this folder should connect to".into(),
+            );
         }
     }
     if !db::daemon_running()? {
@@ -1479,11 +1481,12 @@ pub(crate) async fn run_onboarding_command(
                 ))
             }
             "folder-access" => {
-                let path =
-                    fs::canonicalize(input["path"].as_str().ok_or("Choose the project folder")?)
-                        .map_err(|_| {
-                            "Orka couldn’t read this folder. Choose it again to give Orka access."
-                        })?;
+                let path = fs::canonicalize(
+                    input["path"].as_str().ok_or("Choose the project folder")?,
+                )
+                .map_err(|_| {
+                    "Thencee couldn’t read this folder. Choose it again to give Thencee access."
+                })?;
                 let expected = fs::canonicalize(
                     input["expectedPath"]
                         .as_str()
@@ -1494,7 +1497,7 @@ pub(crate) async fn run_onboarding_command(
                     return Err("Choose the folder shown for this project".into());
                 }
                 fs::read_dir(path).map_err(|_| {
-                    "Orka couldn’t read this folder. Check Files & Folders in System Settings."
+                    "Thencee couldn’t read this folder. Check Files & Folders in System Settings."
                 })?;
                 Ok(json!({"ok":true}))
             }

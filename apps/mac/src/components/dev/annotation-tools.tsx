@@ -28,7 +28,7 @@ export default function AnnotationTools() {
   const portalContainer = useSyncExternalStore(observeOverlays, activeOverlay);
   return (
     <Agentation
-      appName="Orka"
+      appName="Thencee"
       enableKeyboardShortcuts={false}
       portalContainer={portalContainer}
     />

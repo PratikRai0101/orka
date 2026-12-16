@@ -198,7 +198,7 @@ pub fn export_project(cache: &db::CacheScope, project: &str, path: &Path) -> Res
     staged.as_file().sync_all().map_err(|e| e.to_string())?;
     if db::CacheScope::current()? != *cache {
         return Err(
-            "The Orka account or service changed during export. Export again from the project."
+            "The Thencee account or service changed during export. Export again from the project."
                 .into(),
         );
     }
@@ -231,7 +231,7 @@ fn exportable_project(db: &rusqlite::Connection, project: &str) -> Result<Value>
         .ok_or("Project not found")?;
     if (saved["revoked"] == true || saved["purged"] == true) && !saved["detachedAt"].is_string() {
         return Err(
-            "Orka is still updating access to this project. Try exporting again shortly.".into(),
+            "Thencee is still updating access to this project. Try exporting again shortly.".into(),
         );
     }
     Ok(saved)

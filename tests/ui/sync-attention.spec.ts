@@ -169,7 +169,7 @@ test("a held Only me skill says why in its Up next row", async ({ page }) => {
   const held = dialog.locator(".sync-next-row").filter({ hasText: "deploy" });
   await expect(
     held.getByText(
-      "This Only me skill has scripts, so Orka doesn’t install it on this Mac.",
+      "This Only me skill has scripts, so Thencee doesn’t install it on this Mac.",
     ),
   ).toBeVisible();
   await expect(held.locator(".sync-pill")).toHaveText("Not installed");
@@ -515,12 +515,10 @@ test("signing in preserves a Settings draft until the user chooses Save", async 
   await expect(chip(page)).toBeFocused();
   await signIn();
   await guard.getByRole("button", { name: "Save", exact: true }).press("Enter");
-  await expect
-    .poll(writes)
-    .toMatchObject([
-      { name: "configure", args: { config: { syncMinutes: 5 } } },
-      { name: "sign_out" },
-    ]);
+  await expect.poll(writes).toMatchObject([
+    { name: "configure", args: { config: { syncMinutes: 5 } } },
+    { name: "sign_out", args: { signInAgain: true } },
+  ]);
   await expect(settings).toHaveCount(0);
 });
 

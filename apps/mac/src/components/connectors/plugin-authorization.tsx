@@ -67,7 +67,7 @@ function describeAccess(scopes: string[]) {
     scopes.includes("orka.open_session") && "open sessions",
     write && inbox && "send Inbox messages",
     scopes.includes("orka.feedback") &&
-      "send product feedback to Orka administrators when using Orka Cloud",
+      "send product feedback to Thencee administrators when using Thencee Cloud",
     scopes.includes("orka.handoffs.create") && "publish browser handoff links",
   ].filter((action): action is string => Boolean(action));
   const summary = `Read ${accessList.format(readable)}.`;
@@ -311,13 +311,13 @@ export function PluginAuthorization({
           </Button>
         }
       >
-        <p role="status">Return to your assistant to use Orka.</p>
+        <p role="status">Return to your assistant to use Thencee.</p>
       </Modal>
     );
 
   return (
     <Modal
-      title="Connect to Orka"
+      title="Connect to Thencee"
       onClose={() => void close()}
       className="plugin-authorization plugin-authorization--consent"
       closeLabel="Close connection"
@@ -404,7 +404,7 @@ export function PluginAuthorization({
               )}
               <p className="connector-consent-note">
                 {preview.verified
-                  ? "Orka verified this app and remembers your access on this Mac. Changing accounts or services requires approval again."
+                  ? "Thencee verified this app and remembers your access on this Mac. Changing accounts or services requires approval again."
                   : "This app provided its name. Access ends when it quits."}
               </p>
             </div>

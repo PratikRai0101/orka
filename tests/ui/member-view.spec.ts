@@ -294,7 +294,7 @@ test("an archived project keeps its own banner and warning", async ({
   await expect(banner).toContainText(
     "This project is archived by its owner. Sync will resume when it’s restored.",
   );
-  await expect(banner).not.toContainText("Orka keeps capturing");
+  await expect(banner).not.toContainText("Thencee keeps capturing");
   await banner
     .getByRole("button", { name: "Remove from this Mac", exact: true })
     .click();

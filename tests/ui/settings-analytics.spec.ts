@@ -47,7 +47,7 @@ test("the analytics toggle saves the account choice and opting out sends no even
   await expect(toggle).toBeChecked();
   await expect(
     settings.getByText(
-      "Sends events about which Orka features you use, linked to your account. Operational counts stay in Orka’s own database either way.",
+      "Sends events about which Thencee features you use, linked to your account. Operational counts stay in Thencee’s own database either way.",
     ),
   ).toBeVisible();
   await expect
