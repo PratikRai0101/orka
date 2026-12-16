@@ -554,6 +554,8 @@
     @apply min-w-0 flex-1;
   }
   .app > main {
+    --index-top-inset: 20px;
+    --index-inline-inset: 1.75rem;
     @apply flex min-h-0 flex-col overflow-hidden bg-panel;
     margin: var(--workspace-inset);
     border-radius: var(--radius-surface);
@@ -736,9 +738,9 @@
     @apply relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden;
   }
   .resource-index-body {
-    --index-top-inset: 20px;
-    @apply min-h-0 flex-1 overflow-y-auto px-7 pb-7;
+    @apply min-h-0 flex-1 overflow-y-auto pb-7;
     padding-top: var(--index-top-inset);
+    padding-inline: var(--index-inline-inset);
   }
   .resource-index-body--sticky-toolbar::before {
     content: "";
@@ -1323,8 +1325,10 @@
   .sidebar {
     @apply w-48;
   }
+  .app > main {
+    --index-inline-inset: 1.25rem;
+  }
   .resource-detail,
-  .resource-index-body,
   .session-preview-status {
     @apply px-5;
   }

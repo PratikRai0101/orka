@@ -8,6 +8,7 @@ import {
   type InboxFixture,
 } from "./fixtures/inbox.js";
 import { settled } from "./fixtures/preview-card.js";
+import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 
 const sampleImageUpload = {
   name: inboxChart.name,
@@ -423,6 +424,65 @@ test("opens a chronological conversation and loads older replies", async ({
       .evaluate((canvas) => canvas.scrollWidth <= canvas.clientWidth),
   ).toBe(true);
 });
+
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 1056, height: 800 },
+  { width: 900, height: 640 },
+]) {
+  test(`matches the Memories workspace surface and toolbar insets at ${viewport.width}px`, async ({
+    context,
+    page,
+  }) => {
+    const memories = await context.newPage();
+    await memories.setViewportSize(viewport);
+    await resourceLibraryFixture(memories);
+    await memories.getByRole("button", { name: /^Memories/ }).click();
+    const memoryToolbar = memories.getByRole("group", {
+      name: "memories tools",
+    });
+    await expect(memoryToolbar).toBeVisible();
+
+    await page.setViewportSize(viewport);
+    await inboxFixture(page);
+    await page.getByRole("button", { name: "Inbox", exact: true }).click();
+    const status = page.getByRole("group", { name: "Message status" });
+    await expect(status).toBeVisible();
+
+    function insets(control: Element) {
+      const header = control
+        .closest("main")!
+        .querySelector(".workspace-header")!
+        .getBoundingClientRect();
+      const box = control.getBoundingClientRect();
+      return { left: box.left - header.left, top: box.top - header.bottom };
+    }
+
+    const panelColor = await memories
+      .locator("main")
+      .evaluate((main) => getComputedStyle(main).backgroundColor);
+    const listColor = await page
+      .locator(".inbox-list-pane")
+      .evaluate((pane) => {
+        const color = getComputedStyle(pane).backgroundColor;
+        return color === "rgba(0, 0, 0, 0)"
+          ? getComputedStyle(pane.closest("main")!).backgroundColor
+          : color;
+      });
+    expect({
+      background: listColor,
+      toolbar: await status.evaluate(insets),
+    }).toEqual({
+      background: panelColor,
+      toolbar: await memoryToolbar.evaluate(insets),
+    });
+    expect(
+      await page
+        .locator(".inbox-toolbar")
+        .evaluate((toolbar) => toolbar.scrollWidth <= toolbar.clientWidth),
+    ).toBe(true);
+  });
+}
 
 test("keeps the Inbox list usable alongside the reading pane", async ({
   page,
