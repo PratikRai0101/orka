@@ -16,12 +16,12 @@ struct UnsavedSession {
 }
 static UNSAVED: LazyLock<Mutex<Option<UnsavedSession>>> = LazyLock::new(|| Mutex::new(None));
 const KEYCHAIN_UNAVAILABLE: &str = "Keychain unavailable:";
-const KEYCHAIN_UNREADABLE: &str = "Cannot read Orka's Keychain session:";
+const KEYCHAIN_UNREADABLE: &str = "Cannot read Thencee's Keychain session:";
 const SERVICE_UNREACHABLE: &str = "Cannot reach this service. Check the URL and connection.";
 const SIGN_IN_UNREACHABLE: &str = "Cannot reach the sign-in service";
 const SERVICE_UNAVAILABLE: &str = "Service is unavailable";
 const SERVICE_INVALID: &str = "Invalid service response";
-const SERVICE_FOREIGN: &str = "This URL is not an Orka service";
+const SERVICE_FOREIGN: &str = "This URL is not a Thencee service";
 const EMAIL_INVALID: &str = "Enter a valid email address";
 fn keychain_error(error: keyring::Error) -> String {
     format!("{KEYCHAIN_UNAVAILABLE} {error}")

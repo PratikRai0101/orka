@@ -327,15 +327,19 @@ pub(crate) fn handoff_session_memories(
     Ok(memories)
 }
 
+pub(crate) fn unpublished_native_session(resource: &Value) -> bool {
+    resource["nativeSession"] == true && resource["revision"].as_u64().unwrap_or(0) == 0
+}
+
 pub fn record_handoff(
     db: &rusqlite::Connection,
     project: &Value,
     resource: &Value,
     path: &Path,
     decision_sources: &[Value],
-) -> Result<()> {
+) -> Result<Vec<Value>> {
     if project["governed"] != true {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let id = resource["resourceId"].as_str().ok_or("Missing source")?;
@@ -343,12 +347,9 @@ pub fn record_handoff(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    // A private Antigravity original has no server resource for a recipient to
-    // access. Its inherited and decision sources still constrain the handoff.
-    let private_antigravity = resource["source"] == "antigravity"
-        && resource["nativeSession"] == true
-        && resource["revision"].as_u64().unwrap_or(0) == 0;
-    let parent = (!private_antigravity).then_some(&resource["resourceId"]);
+    // An unpublished original has a local identity. Its inherited and
+    // decision sources still constrain any continuation shared with the team.
+    let parent = (!unpublished_native_session(resource)).then_some(&resource["resourceId"]);
     for source in parent.into_iter().chain(decision_sources) {
         if !sources.contains(source) {
             sources.push(source.clone());
@@ -366,16 +367,17 @@ pub fn record_handoff(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    for id in sources {
-        if !pending.contains(&id) {
-            pending.push(id);
+    for id in &sources {
+        if !pending.contains(id) {
+            pending.push(id.clone());
         }
     }
     db::set(
         db,
         &format!("pendingHandoffSources:{project_id}"),
         &json!(pending),
-    )
+    )?;
+    Ok(sources)
 }
 pub fn bind_handoff(
     db: &rusqlite::Connection,
@@ -1043,6 +1045,13 @@ impl Hooks {
         }
     }
     fn strip_orka(cfg: &mut Value, tool: &str) -> Result<bool> {
+        Self::strip_hooks(cfg, |hook| Self::parts(hook, tool).is_some(), false)
+    }
+    fn strip_hooks(
+        cfg: &mut Value,
+        should_remove: impl Fn(&Value) -> bool,
+        keep_group_metadata: bool,
+    ) -> Result<bool> {
         if !cfg.is_object() || (!cfg["hooks"].is_null() && !cfg["hooks"].is_object()) {
             return Err("Hook config must be an object".into());
         }
@@ -1061,9 +1070,14 @@ impl Hooks {
                     return true;
                 };
                 let before = hooks.len();
-                hooks.retain(|hook| Self::parts(hook, tool).is_none());
-                stripped |= hooks.len() != before;
-                hooks.len() == before || !hooks.is_empty()
+                hooks.retain(|hook| !should_remove(hook));
+                let removed = hooks.len() != before;
+                let empty = hooks.is_empty();
+                stripped |= removed;
+                !removed
+                    || !empty
+                    || (keep_group_metadata
+                        && group.as_object().is_some_and(|fields| fields.len() > 1))
             });
             if stripped && groups.is_empty() {
                 events.remove(event);
@@ -1109,15 +1123,10 @@ impl Hooks {
         Self::install(root)
     }
 
-    pub fn install(root: &Path) -> Result<()> {
-        let base = root.canonicalize().map_err(|e| e.to_string())?;
-        let executable = crate::host::get().executable().map_err(|e| e.to_string())?;
-        use crate::{
-            git_artifacts::{self, Excludes, ProtectionError},
-            onboarding::discovery,
-        };
+    fn lock_checkout(root: &Path) -> Result<Option<(PathBuf, crate::git_artifacts::Excludes)>> {
+        use crate::{git_artifacts::Excludes, onboarding::discovery};
         let home = crate::worktrees::home()?;
-        let mut git = discovery::enclosing_checkout(&base, &home)
+        discovery::enclosing_checkout(root, &home)
             .map(|checkout| {
                 let common = discovery::registered_worktree(&checkout)
                     .map(|(_, common)| common)
@@ -1125,7 +1134,14 @@ impl Hooks {
                     .ok_or("Cannot validate hook destination's Git checkout")?;
                 Ok::<_, String>((checkout, Excludes::open(&common)?))
             })
-            .transpose()?;
+            .transpose()
+    }
+
+    pub fn install(root: &Path) -> Result<()> {
+        use crate::git_artifacts::{self, ProtectionError};
+        let base = root.canonicalize().map_err(|e| e.to_string())?;
+        let executable = crate::host::get().executable().map_err(|e| e.to_string())?;
+        let mut git = Self::lock_checkout(&base)?;
         let mut failures = Vec::new();
         for (tool, relative) in Self::FILES {
             let path = base.join(relative);
@@ -1223,6 +1239,55 @@ impl Hooks {
         } else {
             Err(failures.join("; "))
         }
+    }
+    // Best effort: a file that can't be edited safely must not block a disconnect.
+    pub(crate) fn uninstall(root: &Path) -> Result<()> {
+        let executable = crate::host::get().executable().map_err(|e| e.to_string())?;
+        let git = Self::lock_checkout(root)?;
+        let checkout = git.as_ref().map(|(checkout, _)| checkout.as_path());
+        for (tool, relative) in Self::FILES {
+            let command = Self::command(&executable, tool);
+            if let Err(error) = Self::uninstall_file(root, relative, &command, checkout) {
+                let path = root.join(relative);
+                eprintln!("Kept {tool} hooks at {}: {error}", path.display());
+            }
+        }
+        Ok(())
+    }
+    fn uninstall_file(
+        root: &Path,
+        relative: &str,
+        command: &str,
+        checkout: Option<&Path>,
+    ) -> Result<()> {
+        let path = root.join(relative);
+        match path.canonicalize() {
+            // A symlink on the way points at configuration this folder doesn't own.
+            Ok(real) if real != path || !real.is_file() => {
+                return Err("Hook destination is not a regular file".into())
+            }
+            Ok(_) => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.to_string()),
+        }
+        if let Some(checkout) = checkout {
+            let relative = path.strip_prefix(checkout).map_err(|e| e.to_string())?;
+            crate::git_artifacts::untracked(checkout, relative)?;
+        }
+        let before = fs::read(&path).map_err(|e| e.to_string())?;
+        let mut cfg: Value = serde_json::from_slice(&before).map_err(|e| e.to_string())?;
+        if !Self::strip_hooks(
+            &mut cfg,
+            |hook| hook["type"] == "command" && hook["command"] == command,
+            true,
+        )? {
+            return Ok(());
+        }
+        let bytes = serde_json::to_vec_pretty(&cfg).map_err(|e| e.to_string())?;
+        if fs::read(&path).map_err(|e| e.to_string())? != before {
+            return Err("Hook file changed while preparing cleanup".into());
+        }
+        db::atomic(&path, &bytes)
     }
     pub fn inspect(root: &Path) -> Result<HookStatus> {
         let executable = crate::host::get().executable().map_err(|e| e.to_string())?;

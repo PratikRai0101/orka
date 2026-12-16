@@ -195,7 +195,7 @@ pub(crate) fn apply_memory_event(
     outcome: Option<&str>,
 ) -> db::Result<()> {
     let event = &receipt["event"];
-    sync::apply_event(db, event)?;
+    sync::apply_receipt_event(db, event)?;
     if outcome == Some("held") && receipt["memoryDecision"]["withholdContext"] == true {
         let resource = &event["resource"];
         let project = resource["projectId"].as_str().ok_or("Missing project")?;
@@ -435,7 +435,7 @@ pub(crate) async fn replay(
         return selective_sharing::replay_owner_decision(db, owner, queued, mode).await;
     }
     if mode == MemoryPush::Legacy {
-        return Err("Update the Orka service to recover the original owner decision.".into());
+        return Err("Update the Thencee service to recover the original owner decision.".into());
     }
     let change = context_sharing::wire_change(queued)?;
     push(db, owner, origin, &change, mode).await

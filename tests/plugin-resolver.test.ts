@@ -138,12 +138,12 @@ await test("the desktop path file is used per profile and skipped when invalid",
       `${join(f.root, "recorded", "not-orka")}\n`,
     ]) {
       await writeFile(path, contents);
-      await assert.rejects(f.resolve(), /could not find the Orka app/);
+      await assert.rejects(f.resolve(), /could not find the Thencee app/);
     }
     await rm(path);
     const target = await f.record(`${recorded}\n`, "elsewhere");
     await symlink(target, path);
-    await assert.rejects(f.resolve(), /could not find the Orka app/);
+    await assert.rejects(f.resolve(), /could not find the Thencee app/);
   } finally {
     await rm(f.root, { recursive: true, force: true });
   }
@@ -179,7 +179,7 @@ await test(
         `printf '%s\\n' '${wrong}' '${tools}' '${user}' '${system}'`,
       );
       await writeFile(join(f.root, "fail"), "");
-      await assert.rejects(f.resolve(), /could not find the Orka app/);
+      await assert.rejects(f.resolve(), /could not find the Thencee app/);
       const calls = await readFile(join(f.root, "verify-calls"), "utf8");
       assert.match(
         calls,
@@ -197,7 +197,7 @@ await test(
       );
       await rm(user, { recursive: true });
       // Outside the Applications folders, even an Orka-signed hit is ignored.
-      await assert.rejects(f.resolve(), /could not find the Orka app/);
+      await assert.rejects(f.resolve(), /could not find the Thencee app/);
       await assert.rejects(stat(join(f.root, "osascript-ran")));
       await assert.rejects(stat(join(f.root, "path-codesign-ran")));
     } finally {
@@ -248,13 +248,13 @@ await test(
         ),
       );
       await f.record(`${leftover}\n`);
-      await assert.rejects(f.resolve(), /could not find the Orka app/);
+      await assert.rejects(f.resolve(), /could not find the Thencee app/);
       const wrong = join(f.root, "Wrong.app");
       await f.app(wrong, "com.example.other");
       await f.record(
         `${join(wrong, "Contents/MacOS/portable-workspace-mac")}\n`,
       );
-      await assert.rejects(f.resolve(), /could not find the Orka app/);
+      await assert.rejects(f.resolve(), /could not find the Thencee app/);
     } finally {
       await rm(f.root, { recursive: true, force: true });
     }
@@ -273,7 +273,7 @@ await test(
           assert.equal(error.code, 1);
           assert.match(
             error.stderr,
-            /could not find the Orka app.*ORKA_PLUGIN_BIN/,
+            /could not find the Thencee app.*ORKA_PLUGIN_BIN/,
           );
           return true;
         },
@@ -282,6 +282,11 @@ await test(
       assert.equal((await f.resolve()).stdout, `ran ${user} --orka-plugin\n`);
       const system = await f.app(join(f.root, "Applications", "Orka.app"));
       assert.equal((await f.resolve()).stdout, `ran ${system} --orka-plugin\n`);
+      const renamed = await f.app(join(f.root, "Applications", "Thencee.app"));
+      assert.equal(
+        (await f.resolve()).stdout,
+        `ran ${renamed} --orka-plugin\n`,
+      );
     } finally {
       await rm(f.root, { recursive: true, force: true });
     }

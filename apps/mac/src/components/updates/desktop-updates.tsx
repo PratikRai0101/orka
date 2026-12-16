@@ -26,7 +26,7 @@ export function UpdateInstallation({ updates }: { updates: DesktopUpdates }) {
       : progress?.phase === "verifying"
         ? "Verifying update…"
         : progress?.phase === "restarting"
-          ? "Restarting Orka…"
+          ? "Restarting Thencee…"
           : "Preparing update…";
   return (
     <>
@@ -114,7 +114,7 @@ export function SidebarUpdate({
   const card = (
     <>
       <div className="sidebar-update-header">
-        <strong>Orka v{update.version}</strong>
+        <strong>Thencee v{update.version}</strong>
         {collapsed ? <Popover.Close asChild>{close}</Popover.Close> : close}
       </div>
       <p>

@@ -78,8 +78,7 @@ pub(crate) trait Host: Sync {
     /// The profile this process runs. Hook and agent commands pass it back
     /// with `--profile`, and device IDs and service names include it.
     fn profile(&self) -> &str;
-    /// The program that hooks and agents run to call back into the app, or
-    /// for the thencee engine into thencee.
+    /// The program that hooks and agents run to call back into the app.
     fn executable(&self) -> std::io::Result<PathBuf>;
     /// What the service at `origin` supports, as its `/v2/instance` reports.
     /// A service that answers 401 or 404 there predates that route, and gets

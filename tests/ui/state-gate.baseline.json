@@ -212,5 +212,8 @@
   ],
   "settings: hosted connections check failed @ regular": [
     "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: assistant sign-out failed @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
   ]
 }

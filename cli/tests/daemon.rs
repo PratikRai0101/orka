@@ -220,7 +220,7 @@ case "$1" in
 --thencee-engine)
   cat >/dev/null
   echo '{"thencee":{"version":"9.0.0","sha256":"","size":0}}' >"$THENCEE_TEST_HOME/.thencee/bin/version.json"
-  echo '{"ok":false,"error":"Orka is installing an update. Try again in a minute."}'
+  echo '{"ok":false,"error":"thencee was updated while this sync waited for another one. Run it again."}'
   ;;
 esac
 "#,

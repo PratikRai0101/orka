@@ -56,7 +56,7 @@ pub fn set_root(path: PathBuf) {
 pub fn root() -> Result<PathBuf> {
     debug_assert!(
         crate::host::registered(),
-        "Register the host before reading Orka data"
+        "Register the host before reading Thencee data"
     );
     if let Some(root) = ROOT.get() {
         return Ok(root.clone());
@@ -67,7 +67,7 @@ pub fn root() -> Result<PathBuf> {
         return base_root();
     }
     Err(if BASE_ROOT.get().is_some() {
-        "Set the profile's data folder before reading Orka data".into()
+        "Set the profile's data folder before reading Thencee data".into()
     } else {
         "Application data unavailable".into()
     })
@@ -96,7 +96,8 @@ pub fn daemon_lock() -> Result<fs::File> {
 pub fn daemon_running() -> Result<bool> {
     use fs2::FileExt;
     let lock = daemon_lock()?;
-    match lock.try_lock_exclusive() {
+    // Polling commands can probe together. Only the worker holds an exclusive lock.
+    match FileExt::try_lock_shared(&lock) {
         Ok(()) => {
             FileExt::unlock(&lock).map_err(|e| e.to_string())?;
             Ok(false)
@@ -113,12 +114,12 @@ pub fn profile(id: &str) -> Result<()> {
     if fs::read_to_string(&account).ok().as_deref() == Some(id) {
         return atomic(&account, id.as_bytes());
     }
-    crate::host::get().account_changing("The Orka account changed. Reconnect the plugin.")?;
+    crate::host::get().account_changing("The Thencee account changed. Reconnect the plugin.")?;
     change_account(|| atomic(&account, id.as_bytes()))
 }
 pub fn guest() -> Result<()> {
     crate::host::get()
-        .account_changing("You signed out of Orka. Sign in and reconnect the plugin.")?;
+        .account_changing("You signed out of Thencee. Sign in and reconnect the plugin.")?;
     let account = root()?.join("account");
     change_account(|| {
         if account.exists() {
@@ -139,9 +140,10 @@ fn change_account(change: impl FnOnce() -> Result<()>) -> Result<()> {
         .map_err(String::clone)
         .and_then(crate::private_cloud::delivery::withdraw_everything);
     if let Err(error) = withdrawn {
-        eprintln!("Orka Only me delivery: {error}");
+        eprintln!("Thencee Only me delivery: {error}");
     }
     change()?;
+    crate::onboarding::discovery::invalidate_cache();
     drop(delivery);
     crate::host::get().account_changed();
     Ok(())
@@ -287,6 +289,61 @@ pub fn profile_path(id: &str, origin: &str) -> Result<PathBuf> {
         .join(digest(origin.as_bytes()))
         .join(id))
 }
+/// Hook commands name the profile but do not identify its account or service.
+pub(crate) fn has_other_connected_cache(db: &Connection) -> Result<bool> {
+    let root = root()?.canonicalize().map_err(|error| error.to_string())?;
+    let current = fs::canonicalize(db.path().ok_or("Missing active cache path")?)
+        .map_err(|error| error.to_string())?;
+    let services = root.join("services");
+    let account_dir = |name: &str| name == "guest" || Uuid::parse_str(name).is_ok();
+    let entries = walkdir::WalkDir::new(&root)
+        .max_depth(4)
+        .into_iter()
+        .filter_entry(|entry| {
+            let name = entry.file_name().to_str().unwrap_or_default();
+            match entry.depth() {
+                0 => true,
+                1 => name == "services" || account_dir(name),
+                2 if entry.path().parent() == Some(services.as_path()) => {
+                    name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+                }
+                3 if entry.path().starts_with(&services) => account_dir(name),
+                2 | 4 => name == "sync.sqlite",
+                _ => false,
+            }
+        });
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if entry.path_is_symlink() {
+            return Ok(true);
+        }
+        if entry.file_name() != "sync.sqlite" || entry.path() == current {
+            continue;
+        }
+        let other =
+            Connection::open_with_flags(entry.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|error| error.to_string())?;
+        // A connection in another cache makes ownership uncertain. Disconnected
+        // projects and the empty guest cache created before sign-in have no hooks to keep.
+        let has_connections = other
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM projects
+                    WHERE json_type(value, '$.path') = 'text'
+                       OR EXISTS(SELECT 1 FROM json_each(projects.value, '$.sources') AS source
+                                 WHERE json_type(source.value, '$.path') = 'text')
+                )",
+                [],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if has_connections {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn open_at(root: &Path) -> Result<Connection> {
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     crate::compat::set_permissions_owner_rwx(root)?;
@@ -489,10 +546,11 @@ pub fn set(db: &Connection, key: &str, value: &Value) -> Result<()> {
         let service_changed = key == "config" && global_setting(key)?["apiUrl"] != value["apiUrl"];
         if service_changed {
             crate::host::get()
-                .account_changing("The Orka service changed. Reconnect the plugin.")?;
+                .account_changing("The Thencee service changed. Reconnect the plugin.")?;
         }
         atomic(&r.join(format!("{key}.json")), value.to_string().as_bytes())?;
         if service_changed {
+            crate::onboarding::discovery::invalidate_cache();
             crate::host::get().account_changed();
         }
         return Ok(());

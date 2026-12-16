@@ -198,11 +198,11 @@ async function handoffFixture(
           controls.createAttempts += 1;
           if (controls.createBehavior === "unconfirmed") {
             controls.createBehavior = "ok";
-            throw "Your Orka service didn’t confirm this handoff. Try again to get its link.";
+            throw "Your Thencee service didn’t confirm this handoff. Try again to get its link.";
           }
           if (controls.createBehavior === "unexpected-link") {
             controls.createBehavior = "ok";
-            throw "The Orka service returned an unexpected handoff link. Nothing was opened.";
+            throw "The Thencee service returned an unexpected handoff link. Nothing was opened.";
           }
           if (controls.createBehavior === "rate-limit") {
             controls.createBehavior = "ok";
@@ -225,7 +225,7 @@ async function handoffFixture(
             throw {
               kind: "general",
               message:
-                "This Orka service doesn’t support browser handoffs from Antigravity sessions yet. Update the service and try again.",
+                "This Thencee service doesn’t support browser handoffs from Antigravity sessions yet. Update the service and try again.",
               preserveRequestId: false,
             };
           }
@@ -241,7 +241,7 @@ async function handoffFixture(
           }
           if (controls.createBehavior === "secret") {
             controls.createBehavior = "ok";
-            throw "HANDOFF_SECRET: Orka found a secret it couldn’t remove from this handoff, so nothing was sent.";
+            throw "HANDOFF_SECRET: Thencee found a secret it couldn’t remove from this handoff, so nothing was sent.";
           }
           const memoryIds = (input.memoryIds as string[]) ?? [];
           return {
@@ -652,7 +652,7 @@ test("creates and copies a handoff link from Sessions menu and SessionDetail lau
   );
   expect(created.skillVersions).toEqual({ "skill-0": "skill-version-0" });
   await expect(readyDialog.getByRole("status")).toHaveText(
-    "Copy this link before closing. Orka cannot show it again.",
+    "Copy this link before closing. Thencee cannot show it again.",
   );
 
   await expect(
@@ -1048,7 +1048,7 @@ for (const viewport of [
     await dialog.getByRole("button", { name: "Create handoff link" }).click();
     const alert = dialog.locator(".ui-modal-error[role='alert']");
     await expect(alert).toHaveText(
-      "This Orka service doesn’t support browser handoffs from Antigravity sessions yet. Update the service and try again.",
+      "This Thencee service doesn’t support browser handoffs from Antigravity sessions yet. Update the service and try again.",
     );
     await expect(alert).toBeInViewport();
     await dialog.getByRole("button", { name: "Try again" }).click();

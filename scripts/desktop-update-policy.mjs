@@ -148,6 +148,14 @@ if (operation === "stage" || operation === "promote") {
   if (policy.release?.version === withdrawn) policy.release = null;
 } else {
   assert.equal(operation, "renew");
+  if (
+    process.env.ORKA_RENEW_WHEN_DUE === "true" &&
+    policy.minimumVersion === prior.minimumVersion &&
+    prior.expires > now + 30 * 3600
+  ) {
+    writeFileSync(outputFile, input);
+    process.exit(0);
+  }
 }
 if (
   policy.release &&

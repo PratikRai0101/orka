@@ -16,7 +16,7 @@ struct InstalledBuild: Equatable {
         guard let metadata = NSDictionary(contentsOf: plist), metadata["CFBundleIdentifier"] as? String == desktopID,
               let version = metadata["CFBundleShortVersionString"] as? String, versionParts(version) != nil,
               let epoch = metadata["OrkaUpdateDataEpoch"] as? Int, epoch > 0 else {
-            throw UpdateError("Couldn’t read the installed Orka version.")
+            throw UpdateError("Couldn’t read the installed Thencee version.")
         }
         self.version = version
         dataEpoch = epoch
@@ -62,7 +62,7 @@ struct Installation {
         let rule = "anchor apple generic and identifier \"\(id)\" and certificate leaf[subject.OU] = \"\(team)\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
         var requirement: SecRequirement?
         guard !team.isEmpty, SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess,
-              let requirement else { throw UpdateError("This build does not have an Orka release signing identity.") }
+              let requirement else { throw UpdateError("This build does not have a Thencee release signing identity.") }
         return requirement
     }
 
@@ -71,7 +71,7 @@ struct Installation {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
               SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode), requirement) == errSecSuccess else {
-            throw UpdateError("The app does not have a valid Orka Developer ID signature.")
+            throw UpdateError("The app does not have a valid Thencee Developer ID signature.")
         }
     }
 
@@ -201,7 +201,7 @@ struct Installation {
             locked = try? FileLock(runningLock, operation: LOCK_EX | LOCK_NB)
             if locked == nil { try await Task.sleep(nanoseconds: 200_000_000) }
         } while locked == nil && DispatchTime.now() < deadline
-        guard let locked else { throw UpdateError("Quit Orka and finish any running sync, then try again.") }
+        guard let locked else { throw UpdateError("Quit Thencee and finish any running sync, then try again.") }
         defer { withExtendedLifetime(locked) {} }
         guard try InstalledBuild(at: app) == current,
               try app.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
@@ -219,7 +219,7 @@ struct Installation {
         try withExtendedLifetime(policyLock) {
             try validateCached()
             guard renamex_np(next.path, app.path, UInt32(RENAME_SWAP)) == 0 else {
-                throw UpdateError("macOS couldn’t replace Orka. Check that you can write to its Applications folder.")
+                throw UpdateError("macOS couldn’t replace Thencee. Check that you can write to its Applications folder.")
             }
             if let backup, feed?.cached()?.allows(current.version) == true {
                 try? publishPrevious(backup)
@@ -238,7 +238,7 @@ struct Installation {
         }
         let dir = parent.appendingPathComponent("\(prefix)\(UUID().uuidString)")
         do { try files.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]) }
-        catch { throw UpdateError("Orka needs write access to its Applications folder to install updates.") }
+        catch { throw UpdateError("Thencee needs write access to its Applications folder to install updates.") }
         return dir
     }
 
@@ -260,7 +260,7 @@ struct Installation {
         let old = previous.deletingLastPathComponent()
         if files.fileExists(atPath: old.path) {
             guard renamex_np(fresh.path, old.path, UInt32(RENAME_SWAP)) == 0 else {
-                throw UpdateError("Orka couldn’t save a copy of the previous version.")
+                throw UpdateError("Thencee couldn’t save a copy of the previous version.")
             }
         } else {
             try files.moveItem(at: fresh, to: old)
@@ -283,7 +283,7 @@ func run(_ executable: String, _ arguments: [String]) throws {
     child.standardError = FileHandle.nullDevice
     try child.run()
     child.waitUntilExit()
-    guard child.terminationStatus == 0 else { throw UpdateError("macOS couldn’t prepare the Orka update.") }
+    guard child.terminationStatus == 0 else { throw UpdateError("macOS couldn’t prepare the Thencee update.") }
 }
 
 func canonicalPath(_ url: URL) -> String {

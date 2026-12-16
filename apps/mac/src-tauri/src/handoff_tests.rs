@@ -2785,14 +2785,14 @@ async fn create_handoff_command_reports_explicit_retry_disposition() {
     assert_eq!(
         handoffs::CreateHandoffError::from_raw(
             format!(
-                "{}: Orka found a secret it couldn’t remove from this handoff, so nothing was sent.",
+                "{}: Thencee found a secret it couldn’t remove from this handoff, so nothing was sent.",
                 handoffs::SECRET_CODE
             ),
             true
         ),
         handoffs::CreateHandoffError {
             message:
-                "Orka found a secret it couldn’t remove from this handoff, so nothing was sent."
+                "Thencee found a secret it couldn’t remove from this handoff, so nothing was sent."
                     .to_owned(),
             kind: "secret",
             preserve_request_id: false,
@@ -2841,7 +2841,7 @@ async fn create_handoff_command_reports_explicit_retry_disposition() {
             json!({"error":"Handoff exceeds payload size limit"}),
             "general",
             false,
-            "too large for your Orka service",
+            "too large for your Thencee service",
         ),
         (
             429,
@@ -3436,7 +3436,7 @@ async fn opencode_and_antigravity_handoffs_are_sent_only_to_a_service_that_store
         assert_eq!(
             error.message,
             format!(
-                "This Orka service doesn’t support browser handoffs from {} sessions yet. Update the service and try again.",
+                "This Thencee service doesn’t support browser handoffs from {} sessions yet. Update the service and try again.",
                 crate::agent_sessions::name(source)
             )
         );
@@ -3472,7 +3472,7 @@ async fn opencode_and_antigravity_handoffs_are_sent_only_to_a_service_that_store
             (
                 vec![instance(browser)],
                 format!(
-                    "This Orka service doesn’t support browser handoffs from {} sessions yet. Update the service and try again.",
+                    "This Thencee service doesn’t support browser handoffs from {} sessions yet. Update the service and try again.",
                     crate::agent_sessions::name(source)
                 ),
             ),
@@ -3623,7 +3623,7 @@ async fn only_me_copies_of_opencode_and_antigravity_need_a_service_that_accepts_
         for source in ["opencode", "antigravity"] {
             input["resourceId"] = json!(stored_session(&f, source, &source_records(source)).0);
             let message = format!(
-                "This Orka service doesn’t support Only me copies of {} sessions yet. Update the service and try again.",
+                "This Thencee service doesn’t support Only me copies of {} sessions yet. Update the service and try again.",
                 crate::agent_sessions::name(source)
             );
             for action in ["preview-private-cloud", "save-private-cloud"] {
@@ -3674,7 +3674,7 @@ async fn a_missing_capabilities_endpoint_stops_other_only_me_saves() {
             crate::private_cloud::run("save-private-cloud", &input).await
         };
         let expected = if source == "opencode" {
-            "This Orka service doesn’t support Only me copies of OpenCode sessions yet. Update the service and try again."
+            "This Thencee service doesn’t support Only me copies of OpenCode sessions yet. Update the service and try again."
         } else {
             "404: Not found"
         };
@@ -3804,7 +3804,7 @@ async fn save_all_skips_opencode_and_antigravity_copies_on_an_older_service() {
         } else {
             assert_eq!(
                 result["serviceUpdate"],
-                "This Orka service doesn’t support Only me copies of Antigravity or OpenCode sessions yet. Update the service and try again."
+                "This Thencee service doesn’t support Only me copies of Antigravity or OpenCode sessions yet. Update the service and try again."
             );
         }
         let bodies: Vec<Value> = service

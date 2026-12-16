@@ -484,14 +484,14 @@ async fn selected_tools_check_local_account_before_discovering_private_items() {
     assert!(selective_sharing::command("list_local_resources", &request)
         .await
         .unwrap_err()
-        .contains("same Orka account"));
+        .contains("same Thencee account"));
     request = input(&f);
     request["kind"] = json!("session");
     request["serviceOrigin"] = json!("https://another.example");
     assert!(selective_sharing::command("list_local_resources", &request)
         .await
         .unwrap_err()
-        .contains("same Orka service"));
+        .contains("same Thencee service"));
     assert!(db::rows(&f.db, "SELECT value FROM local_resources", &[])
         .unwrap()
         .is_empty());
@@ -799,7 +799,7 @@ async fn a_consumer_is_told_what_stopped_the_role_check() {
     ));
     for hint in [
         "If your role just changed, sign in again, then try again.",
-        "Orka couldn’t check for a role change: 403: Project access denied",
+        "Thencee couldn’t check for a role change: 403: Project access denied",
         "If your role just changed, sync and try again.",
     ] {
         assert_eq!(
@@ -2293,7 +2293,7 @@ fn antigravity_snapshot_preview_keeps_governed_handoff_sources() {
         });
         let handoff = f.root.join(format!("{conversation}-handoff.md"));
         fs::write(&handoff, "Project decision").unwrap();
-        native::record_handoff(
+        let context_sources = native::record_handoff(
             &f.db,
             &f.project,
             &parent,
@@ -2301,7 +2301,15 @@ fn antigravity_snapshot_preview_keeps_governed_handoff_sources() {
             std::slice::from_ref(&decision),
         )
         .unwrap();
-        crate::session_forks::handoff(&f.db, &parent, "antigravity", "terminal", &handoff).unwrap();
+        crate::session_forks::handoff(
+            &f.db,
+            &parent,
+            "antigravity",
+            "terminal",
+            &handoff,
+            &context_sources,
+        )
+        .unwrap();
         antigravity_steps(
             home,
             "antigravity-cli",

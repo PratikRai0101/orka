@@ -107,6 +107,49 @@ void test("desktop publisher promotes, renews and permanently withdraws signed r
     writeFileSync(approval, JSON.stringify(changedApproval));
     assert.notEqual(execute("promote").status, 0);
     writeFileSync(approval, publicApproval);
+    const freshEnvelope = readFileSync(previous, "utf8");
+    const scheduled = spawnSync(
+      process.execPath,
+      ["scripts/desktop-update-policy.mjs", "renew", previous, output],
+      { env: { ...env, ORKA_RENEW_WHEN_DUE: "true" }, encoding: "utf8" },
+    );
+    assert.equal(scheduled.status, 0, scheduled.stderr);
+    assert.equal(
+      readFileSync(output, "utf8"),
+      freshEnvelope,
+      "a scheduled renewal leaves a fresh policy alone",
+    );
+    const fresh = JSON.parse(
+      Buffer.from(JSON.parse(freshEnvelope).payload, "base64").toString(),
+    );
+    const dueBytes = Buffer.from(
+      JSON.stringify({
+        ...fresh,
+        expires: Math.floor(Date.now() / 1000) + 3600,
+      }),
+    );
+    writeFileSync(
+      previous,
+      JSON.stringify({
+        payload: dueBytes.toString("base64"),
+        signature: sign(null, dueBytes, privateKey).toString("base64"),
+      }),
+    );
+    const due = spawnSync(
+      process.execPath,
+      ["scripts/desktop-update-policy.mjs", "renew", previous, output],
+      { env: { ...env, ORKA_RENEW_WHEN_DUE: "true" }, encoding: "utf8" },
+    );
+    assert.equal(due.status, 0, due.stderr);
+    const renewedDue = JSON.parse(
+      Buffer.from(
+        JSON.parse(readFileSync(output, "utf8")).payload,
+        "base64",
+      ).toString(),
+    );
+    assert.equal(renewedDue.sequence, 2, "a scheduled renewal signs when due");
+    assert(renewedDue.expires > Math.floor(Date.now() / 1000) + 47 * 3600);
+    writeFileSync(previous, freshEnvelope);
     assert.equal(publish("renew").sequence, 2);
     const withdrawn = publish("withdraw", "0.4.0");
     assert.deepEqual(withdrawn.withdrawn, ["0.4.0"]);

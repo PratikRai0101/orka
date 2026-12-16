@@ -580,6 +580,7 @@ export async function settingsFixture(
       pluginUpdateResults: options.pluginUpdates?.results ?? [],
       pluginInstallError: options.pluginUpdates?.installError ?? false,
       pluginRemoveError: options.pluginUpdates?.removeError ?? false,
+      pluginDismissError: false,
       hostedConnectionsError: options.hostedConnections?.error ?? "",
       finishHostedConnections: () => finishHostedConnections(),
       finishPluginInstall,
@@ -745,7 +746,7 @@ export async function settingsFixture(
                   "Manage project permissions and review requests.",
                   "Open selected sessions in Codex or Claude.",
                   "Read your Only me and team inbox messages. Write access also allows sending and managing messages.",
-                  "Report product issues to Orka administrators when signed in to Orka Cloud.",
+                  "Report product issues to Thencee administrators when signed in to Thencee Cloud.",
                   "List browser handoffs you own or can access.",
                   "Publish a browser handoff, including links anyone can open.",
                 ],
@@ -827,14 +828,14 @@ export async function settingsFixture(
               pendingCount: controls.pluginRequestId ? 1 : 0,
               reason:
                 options.pluginAccount === null
-                  ? "Sign in to Orka desktop, then reconnect the connector in your assistant."
+                  ? "Sign in to Thencee desktop, then reconnect the connector in your assistant."
                   : controls.pluginRequestId
                     ? "Review the request below to allow access."
                     : controls.pluginState === "linked"
                       ? null
                       : controls.pluginState === "idle"
                         ? "No active assistant sessions. Saved access resumes when the assistant connects."
-                        : "Reconnect the Orka connector in your assistant, then approve the new session in Orka.",
+                        : "Reconnect the Thencee connector in your assistant, then approve the new session in Thencee.",
               reconnectRequired: controls.pluginState === "reconnect_required",
             };
             await pluginChecks.get("connection");
@@ -896,6 +897,17 @@ export async function settingsFixture(
                 : entry,
             );
             return clone(installed);
+          }
+          if (command === "dismiss_assistant_sign_out") {
+            if (controls.pluginDismissError) {
+              controls.pluginDismissError = false;
+              throw "Couldn’t save that. Try again.";
+            }
+            const report = controls.pluginUpdateStatus;
+            report.signOuts = report.signOuts?.filter(
+              (host) => host !== args.host,
+            );
+            return null;
           }
           if (command === "remove_orka_plugin") {
             await wait(options.pluginUpdates?.removeDelay ?? 0);
@@ -1055,7 +1067,7 @@ export async function settingsFixture(
             await wait(controls.handoffsDelay);
             if (controls.handoffsError) {
               controls.handoffsError = false;
-              throw new Error("Couldn’t reach your Orka service.");
+              throw new Error("Couldn’t reach your Thencee service.");
             }
             if (!controls.handoffsSupported)
               return { supported: false, handoffs: [] };

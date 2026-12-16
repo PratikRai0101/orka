@@ -1,5 +1,5 @@
 [Unit]
-Description=Orka background sync (%i)
+Description=Thencee background sync (%i)
 PartOf=graphical-session.target
 After=dbus.socket
 ConditionFileIsExecutable=/usr/bin/orka

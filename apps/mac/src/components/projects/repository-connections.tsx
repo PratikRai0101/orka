@@ -324,8 +324,8 @@ export function RepositoryConnections({
           <details className="repository-help">
             <summary>Already have repository access?</summary>
             <p>
-              Orka may need permission to use this repository. Your organization
-              may require approval.
+              Thencee may need permission to use this repository. Your
+              organization may require approval.
             </p>
             <Button
               size="sm"
