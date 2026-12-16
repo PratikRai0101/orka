@@ -33,6 +33,7 @@ type Options = {
   memberCatalog?: "cached" | "fetch" | "unavailable";
   slowMemberCatalog?: boolean;
   knowledgeRole?: "consumer";
+  changeEvidence?: boolean;
 };
 
 async function detailFixture(page: Page, options: Options = {}) {
@@ -309,7 +310,44 @@ async function detailFixture(page: Page, options: Options = {}) {
                 },
               ],
               resources: resources.map((resource) => ({ ...resource })),
-              bindings: [],
+              bindings: options.changeEvidence
+                ? [
+                    {
+                      projectId: "one",
+                      resourceId: "skill-e",
+                      installationState: "retained",
+                      availableRevision: 1,
+                      heldSkillEvidence: {
+                        score: 1,
+                        reason: "unverified_combination",
+                      },
+                    },
+                  ]
+                : [],
+              reviewRequests: options.changeEvidence
+                ? [
+                    {
+                      id: "held-memory",
+                      projectId: "one",
+                      resourceId: "memory-a",
+                      author: user,
+                      decisionKind: "memory_conflict",
+                      retained: true,
+                      evidenceScore: 0,
+                      evidenceReason: "no_verified_evidence",
+                    },
+                    {
+                      id: "other-member-hold",
+                      projectId: "one",
+                      resourceId: "memory-a",
+                      author: teammate,
+                      decisionKind: "memory_conflict",
+                      retained: true,
+                      evidenceScore: 1,
+                      evidenceReason: "corroborating_citation",
+                    },
+                  ]
+                : [],
               conflicts:
                 options.browserHandoffs === "live"
                   ? []
@@ -1579,6 +1617,41 @@ test("Home recent rows and collection rows open the reading view", async ({
   await expect(
     page.getByRole("button", { name: "Back to Skills", exact: true }),
   ).toBeVisible();
+});
+
+test("resource details explain the signed-in user's held changes", async ({
+  page,
+}, info) => {
+  await detailFixture(page, { changeEvidence: true });
+  await page.getByRole("button", { name: /^Memories/ }).click();
+  await page
+    .getByRole("button", { name: "Design decisions", exact: true })
+    .click();
+  await expect(
+    page.getByText("Change evidence 0/2. No source confirms either version."),
+  ).toBeVisible();
+  await expect(
+    page.getByText("A cited memory supports one version."),
+  ).toHaveCount(0);
+  for (const width of [1160, 900]) {
+    await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
+    await page.screenshot({
+      path: info.outputPath(`memory-evidence-${width}.png`),
+    });
+  }
+  await page.getByRole("button", { name: /^Skills/ }).click();
+  await page.getByRole("button", { name: /^Review checklist/ }).click();
+  await expect(
+    page.getByText(
+      "Change evidence 1/2. A combined version still needs verification.",
+    ),
+  ).toBeVisible();
+  for (const width of [900, 1160]) {
+    await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
+    await page.screenshot({
+      path: info.outputPath(`skill-evidence-${width}.png`),
+    });
+  }
 });
 
 test("Back returns focus to the opened row, or to the search field when filtered out", async ({
