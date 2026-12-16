@@ -2717,6 +2717,27 @@ fn bundled_codex_cli_prefers_the_current_app_layout_and_keeps_the_old_fallback()
     );
 }
 
+/// Restores the variable on drop, so a failing test can't leak it into later ones.
+struct EnvOverride {
+    key: &'static str,
+    saved: Option<std::ffi::OsString>,
+}
+impl EnvOverride {
+    fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+        let saved = std::env::var_os(key);
+        std::env::set_var(key, value);
+        Self { key, saved }
+    }
+}
+impl Drop for EnvOverride {
+    fn drop(&mut self) {
+        match self.saved.take() {
+            Some(value) => std::env::set_var(self.key, value),
+            None => std::env::remove_var(self.key),
+        }
+    }
+}
+
 #[test]
 fn installed_codex_finds_executables_in_both_app_bundles() {
     let _lock = crate::tests::SERIAL
@@ -2749,16 +2770,9 @@ fn installed_codex_finds_executables_in_both_app_bundles() {
     write_cli(&chatgpt_app_legacy, true);
     write_cli(&codex_app_current_nonexec, false);
 
-    let saved = (std::env::var_os("ORKA_TEST_HOME"), std::env::var_os("PATH"));
-    std::env::set_var("ORKA_TEST_HOME", home.path());
-    std::env::set_var("PATH", "/nonexistent");
+    let _home = EnvOverride::set("ORKA_TEST_HOME", home.path());
+    let _path = EnvOverride::set("PATH", "/nonexistent");
     let found = crate::native::installed("codex").unwrap();
-    for (key, value) in [("ORKA_TEST_HOME", saved.0), ("PATH", saved.1)] {
-        match value {
-            Some(value) => std::env::set_var(key, value),
-            None => std::env::remove_var(key),
-        }
-    }
     let found: Vec<_> = found
         .into_iter()
         .filter(|path| path.starts_with(home.path()))
