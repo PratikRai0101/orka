@@ -35,7 +35,7 @@ export type ToastInput = {
   placement?: "bottom-right";
   overPopover?: boolean;
   returnFocusTo?: HTMLElement | null;
-  onDisplay?: () => void;
+  onDismiss?: () => void;
 };
 type Toast = ToastInput & {
   id: number;
@@ -152,6 +152,7 @@ export function ToastProvider({
   const dismiss = useCallback(
     (id: number, restoreFocus = false) => {
       const item = items.find((entry) => entry.id === id);
+      if (closingRef.current !== id) item?.onDismiss?.();
       if (
         (restoreFocus ||
           document.activeElement?.closest("[data-orka-toast]")) &&
@@ -384,9 +385,6 @@ export function ToastViewport({ modal = false }: { modal?: boolean }) {
       ? context.modalHosts[context.modalHosts.length - 1] === id
       : !context.modalHosts.length);
   const active = hostActive ? context?.queue[0] : undefined;
-  useEffect(() => {
-    active?.onDisplay?.();
-  }, [active]);
   if (!context) return null;
   const corner = active?.placement === "bottom-right";
   const overPopover = !modal && active?.overPopover;

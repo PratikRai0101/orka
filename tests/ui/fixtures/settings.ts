@@ -119,6 +119,8 @@ export async function settingsFixture(
       removeConnector?: boolean;
       afterRemoveError?: PluginUpdateStatus["hosts"][number];
     };
+    /** The assistants a sign-out or a service switch leaves to the person. */
+    pluginSignOutsLeft?: PluginUpdateStatus["signOuts"];
     /** The service offers Hosted MCP and lists the account's connections. */
     hostedConnections?: {
       connections?: HostedConnection[];
@@ -557,6 +559,7 @@ export async function settingsFixture(
       pluginRequestId: options.pluginRequestId ?? "",
       pluginFirstConnection: options.pluginFirstConnection ?? false,
       pluginReconnectNotice: "",
+      pluginSignOutNotice: "",
       pluginState: "not_linked",
       pluginError: options.pluginError ?? "",
       pluginStatusDelay: options.pluginStatusDelay ?? 0,
@@ -626,6 +629,14 @@ export async function settingsFixture(
       handoffsDelay: options.handoffsDelay ?? 0,
       revokeHandoffError: options.revokeHandoffError ?? "",
     };
+    let signOutChanges = 0;
+    // A change that leaves assistants to the person lists them and asks for
+    // one notice, as the native side records it.
+    const leaveSignOuts = () => {
+      if (!options.pluginSignOutsLeft) return;
+      controls.pluginUpdateStatus.signOuts = [...options.pluginSignOutsLeft];
+      controls.pluginSignOutNotice = `fixture-sign-outs-${++signOutChanges}`;
+    };
     const wait = (ms: number) =>
       new Promise((resolve) => setTimeout(resolve, ms));
     const callbacks = new Map<number, (event: unknown) => void>();
@@ -691,9 +702,16 @@ export async function settingsFixture(
             )
               return { requestId: controls.pluginRequestId };
             if (args.reportedNotice) {
-              controls.pluginReconnectNotice = "";
+              if (args.reportedNotice === controls.pluginSignOutNotice)
+                controls.pluginSignOutNotice = "";
+              else controls.pluginReconnectNotice = "";
               return null;
             }
+            const signOuts = controls.pluginUpdateStatus.signOuts ?? [];
+            if (controls.pluginSignOutNotice && signOuts.length)
+              return {
+                signOuts: { id: controls.pluginSignOutNotice, hosts: signOuts },
+              };
             if (controls.pluginReconnectNotice) {
               return {
                 reconnect: {
@@ -1894,8 +1912,12 @@ export async function settingsFixture(
               throw new Error("Service changed during validation. Try again.");
             state.config = args.config;
             state.user = "";
+            leaveSignOuts();
           }
-          if (command === "sign_out") state.user = "";
+          if (command === "sign_out") {
+            state.user = "";
+            if (!args?.signInAgain) leaveSignOuts();
+          }
           return {};
         },
       },
