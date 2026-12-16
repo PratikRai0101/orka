@@ -399,3 +399,50 @@ test("every sign-in screen moves focus to its heading", async ({ page }) => {
   await openServer(page);
   await expect(heading(page, "Connect to your server")).toBeFocused();
 });
+
+/** Names the assistants a change left to sign out once, without taking
+ * focus, and opens Connections, which says how to sign each one out. */
+async function signOutsNamed(page: Page, names: string, steps: string[]) {
+  const notice = page.locator("[data-orka-toast]");
+  await expect(notice.getByRole("status")).toHaveText(
+    `Sign ${names} out of Thencee`,
+  );
+  await expect(notice.locator(":focus")).toHaveCount(0);
+  await notice.getByRole("button", { name: "Connections" }).click();
+  const connections = page.getByRole("dialog", {
+    name: "Connections",
+    exact: true,
+  });
+  for (const step of steps)
+    await expect(connections.getByText(step)).toBeInViewport();
+  await connections.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(connections).toHaveCount(0);
+  await page.waitForTimeout(1300);
+  await expect(notice).toHaveCount(0);
+}
+
+const antigravitySignOut =
+  "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.";
+
+test("choosing another server names the assistants it leaves to sign out", async ({
+  page,
+}) => {
+  await open(page, { signOutsLeft: ["antigravity"] });
+  await openServer(page);
+  await address(page).fill("https://thencee.acme.test");
+  await page.getByRole("button", { name: "Connect server" }).click();
+  await expect(heading(page, "Sign in to Thencee")).toBeFocused();
+  await signOutsNamed(page, "Antigravity", [antigravitySignOut]);
+});
+
+test("signing in as another account names the assistants it leaves to sign out during setup", async ({
+  page,
+}) => {
+  await requestCode(page, { signOutsLeft: ["claude", "antigravity"] });
+  await page.keyboard.type("123456");
+  await expect(heading(page, "Who are you?")).toBeVisible();
+  await signOutsNamed(page, "Claude Code and Antigravity", [
+    "Couldn’t sign Claude Code out of Thencee.",
+    antigravitySignOut,
+  ]);
+});
