@@ -19,6 +19,7 @@ use std::{
     process::Command,
     time::Duration,
 };
+use uuid::Uuid;
 use zip::ZipArchive;
 
 #[path = "antigravity_plugin.rs"]
@@ -1677,14 +1678,29 @@ fn sign_outs_path() -> Result<PathBuf> {
     Ok(db::root()?.join("assistant-sign-outs.json"))
 }
 
-/// The assistants the person signs out of Orka in themselves, until they say
-/// they're done.
-fn pending_sign_outs() -> Vec<Tool> {
+/// What Settings keeps of the assistants the person signs out of Orka in.
+#[derive(Default, Serialize, Deserialize)]
+struct SignOuts {
+    /// Each one, until the person says they're done.
+    assistants: Vec<Tool>,
+    /// The change of account or service that last left one to the person,
+    /// until a notice has shown it, so they hear of each change once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
+}
+
+fn sign_outs() -> SignOuts {
     sign_outs_path()
         .ok()
         .and_then(|path| fs::read(path).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
+}
+
+/// The assistants the person signs out of Orka in themselves, until they say
+/// they're done.
+fn pending_sign_outs() -> Vec<Tool> {
+    sign_outs().assistants
 }
 
 /// Settles each assistant a change of account or service `reached` by what
@@ -1696,29 +1712,59 @@ fn record_sign_outs(reached: &[(Tool, SignOut)]) -> Result<()> {
     let _record = SIGN_OUTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut left = pending_sign_outs();
-    left.retain(|tool| !reached.iter().any(|(reached, _)| reached == tool));
-    left.extend(
-        reached
-            .iter()
-            .filter(|(_, signed_out)| *signed_out == SignOut::Left)
-            .map(|(tool, _)| *tool),
-    );
-    left.sort_by_key(|tool| ASSISTANTS.iter().position(|assistant| assistant == tool));
-    left.dedup();
-    save_sign_outs(&left)
+    let mut record = sign_outs();
+    record
+        .assistants
+        .retain(|tool| !reached.iter().any(|(reached, _)| reached == tool));
+    let left: Vec<Tool> = reached
+        .iter()
+        .filter(|(_, signed_out)| *signed_out == SignOut::Left)
+        .map(|(tool, _)| *tool)
+        .collect();
+    if !left.is_empty() {
+        record.notice = Some(Uuid::new_v4().to_string());
+    }
+    record.assistants.extend(left);
+    record
+        .assistants
+        .sort_by_key(|tool| ASSISTANTS.iter().position(|assistant| assistant == tool));
+    record.assistants.dedup();
+    save_sign_outs(&record)
 }
 
-fn save_sign_outs(tools: &[Tool]) -> Result<()> {
+fn save_sign_outs(record: &SignOuts) -> Result<()> {
     let path = sign_outs_path()?;
-    if !tools.is_empty() {
-        let bytes = serde_json::to_vec(tools).map_err(|error| error.to_string())?;
+    if !record.assistants.is_empty() {
+        let bytes = serde_json::to_vec(record).map_err(|error| error.to_string())?;
         return db::atomic(&path, &bytes);
     }
     match fs::remove_file(path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
         _ => Ok(()),
     }
+}
+
+/// The change that last left assistants to the person and each one they
+/// still sign out in, until a notice has shown them.
+pub(crate) fn sign_out_notice() -> Option<(String, Vec<Tool>)> {
+    let SignOuts { assistants, notice } = sign_outs();
+    notice
+        .filter(|_| !assistants.is_empty())
+        .map(|id| (id, assistants))
+}
+
+/// Records that the notice of change `id` showed, so it doesn't show again.
+/// A later change has its own.
+pub(crate) fn sign_out_notice_shown(id: &str) -> Result<()> {
+    let _record = SIGN_OUTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut record = sign_outs();
+    if record.notice.as_deref() != Some(id) {
+        return Ok(());
+    }
+    record.notice = None;
+    save_sign_outs(&record)
 }
 
 #[tauri::command]
@@ -1822,9 +1868,9 @@ pub async fn dismiss_assistant_sign_out(host: Tool) -> Result<()> {
         let _record = SIGN_OUTS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut left = pending_sign_outs();
-        left.retain(|tool| *tool != host);
-        save_sign_outs(&left)
+        let mut record = sign_outs();
+        record.assistants.retain(|tool| *tool != host);
+        save_sign_outs(&record)
     })
     .await
     .map_err(|_| "Couldn’t save that. Try again.")?

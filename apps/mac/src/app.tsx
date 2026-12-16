@@ -46,6 +46,11 @@ import { listen } from "@tauri-apps/api/event";
 import { Modal } from "./components/ui/modal.js";
 import { SettingsUpdates } from "./components/settings/settings-updates.js";
 import { SettingsPluginConnections } from "./components/settings/settings-plugin-connections.js";
+import {
+  revealSignOuts,
+  signOutNotice,
+  type PluginHost,
+} from "./components/settings/settings-plugin-updates.js";
 import type { WorkspaceResource as Resource } from "./types.js";
 import type { ProjectPage, ProjectResource, Snapshot } from "./types.js";
 import {
@@ -455,6 +460,7 @@ function WorkspaceApp({
     else setSettings(section);
   }, []);
   const canApproveConnector = Boolean(state.user);
+  const countedReconnect = useRef<string | null>(null);
   const activeConnectorRequest =
     connectorRequest?.scope === workspaceScope ? connectorRequest : null;
   useEffect(() => {
@@ -462,11 +468,34 @@ function WorkspaceApp({
     let stopped = false;
     let timer: number | undefined;
     const dialogOpen = () => !!document.querySelector('[role="dialog"]');
+    const notifyConnections = (
+      title: string,
+      id: string,
+      reveal?: () => void,
+    ) =>
+      notify({
+        title,
+        placement: "bottom-right",
+        action: {
+          label: settingsSections.connections.label,
+          onClick: () => {
+            reveal?.();
+            openSettings("connections");
+          },
+        },
+        onDismiss: () => {
+          void invoke("plugin_connection_attention", {
+            allowPrompt: false,
+            reportedNotice: id,
+          }).catch(() => {});
+        },
+      });
     const poll = async () => {
       try {
         if (document.hidden || !document.hasFocus() || dialogOpen()) return;
         const attention = await invoke<{
           requestId?: string;
+          signOuts?: { id: string; hosts: PluginHost[] };
           reconnect?: { id: string; name: string };
         } | null>("plugin_connection_attention", {
           allowPrompt: canApproveConnector,
@@ -478,23 +507,16 @@ function WorkspaceApp({
             requestId: attention.requestId,
             scope: workspaceScope,
           });
+        } else if (attention.signOuts && !toastShowing) {
+          const { id, hosts } = attention.signOuts;
+          notifyConnections(signOutNotice(hosts), id, revealSignOuts);
         } else if (attention.reconnect && !toastShowing) {
           const { id, name } = attention.reconnect;
-          productAction()("connector_reconnect_failed");
-          notify({
-            title: `${name} couldn’t reconnect to Thencee`,
-            placement: "bottom-right",
-            action: {
-              label: settingsSections.connections.label,
-              onClick: () => openSettings("connections"),
-            },
-            onDisplay: () => {
-              void invoke("plugin_connection_attention", {
-                allowPrompt: false,
-                reportedNotice: id,
-              }).catch(() => {});
-            },
-          });
+          if (countedReconnect.current !== id) {
+            countedReconnect.current = id;
+            productAction()("connector_reconnect_failed");
+          }
+          notifyConnections(`${name} couldn’t reconnect to Thencee`, id);
         }
       } catch {
         // Connector discovery can continue once the native broker is available.
