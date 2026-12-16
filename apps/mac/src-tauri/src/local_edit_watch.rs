@@ -615,6 +615,9 @@ mod tests {
         let mut watches = Watches::default();
         watches.refresh(targets);
         let pending = watches.pending.clone();
+        // macOS FSEvents may replay the skill folder created before watching.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let _ = pending.take();
 
         // Ignored files (code and non-instruction README.md) should not signal.
         fs::write(dir.path().join("main.rs"), "fn main() {}").unwrap();
