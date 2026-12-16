@@ -123,7 +123,9 @@ export function InviteVisual() {
 
 export function InviteStep({
   projects,
+  singleProjectName,
   choice,
+  destination,
   all,
   emailAvailable,
   invited,
@@ -137,7 +139,9 @@ export function InviteStep({
   onBack,
 }: {
   projects: InviteProject[];
+  singleProjectName?: string;
   choice: string | null;
+  destination: string;
   all: boolean;
   emailAvailable: boolean;
   invited: Invited[];
@@ -157,11 +161,14 @@ export function InviteStep({
   const list = useRef<HTMLUListElement>(null);
   const picker = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const currentDestination = useRef(destination);
   const [chips, setChips] = useState<Chip[]>([]);
   const [typed, setTyped] = useState("");
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedDestination, setCopiedDestination] = useState<string | null>(
+    null,
+  );
   const [more, setMore] = useState(false);
   const step = useOnboardingStep("invite");
   useEffect(() => {
@@ -176,6 +183,12 @@ export function InviteStep({
     const node = area.current;
     if (node) node.scrollTop = node.scrollHeight;
   }, [chips.length]);
+  useLayoutEffect(() => {
+    if (currentDestination.current === destination) return;
+    currentDestination.current = destination;
+    toast.clear("invite_send");
+    toast.clear("invite_copy");
+  }, [destination, toast]);
   useEffect(() => {
     if (!open) return;
     const close = (event: Event) => {
@@ -239,19 +252,22 @@ export function InviteStep({
     setTyped("");
   };
   const ready = chips.length > 0 && chips.every((chip) => !chip.problem);
+  const isCurrentDestination = () => currentDestination.current === destination;
   const send = () => {
-    if (!ready || sending) return;
+    if (!ready || sending || !isCurrentDestination()) return;
     const emails = chips.map((chip) => chip.email);
     onboardingEvents.control("invite", "invite_send");
     onboardingEvents.choice("invite_count", countBucket(emails.length));
     setSending(true);
     toast.clear("invite_send");
-    const failed = () =>
+    const failed = () => {
+      if (!isCurrentDestination()) return;
       toast.show({
         kind: "invite_send",
         message: "Couldn’t send the invites.",
         action: { label: "Try again", onClick: send },
       });
+    };
     void onSend(emails, choice)
       .then(
         (result) => {
@@ -277,27 +293,35 @@ export function InviteStep({
       .finally(() => setSending(false));
   };
   const copy = () => {
+    if (!isCurrentDestination()) return;
     onboardingEvents.control("invite", "invite_copy_link");
     let url = link ?? "";
     void (url ? Promise.resolve(url) : onLink(choice))
       .then((made) => {
+        if (!isCurrentDestination()) return;
         url = made;
         return navigator.clipboard.writeText(made);
       })
       .then(
         () => {
+          if (!isCurrentDestination()) return;
           clearTimeout(timer.current);
-          setCopied(true);
-          timer.current = setTimeout(() => setCopied(false), LINK_COPIED_MS);
+          setCopiedDestination(destination);
+          timer.current = setTimeout(
+            () => setCopiedDestination(null),
+            LINK_COPIED_MS,
+          );
         },
-        () =>
+        () => {
+          if (!isCurrentDestination()) return;
           toast.show({
             kind: "invite_copy",
             message: url
               ? `Couldn’t copy. Select the link: ${url.replace(/^https?:\/\//, "")}`
               : "Couldn’t make the invite link.",
             ...(url ? {} : { action: { label: "Try again", onClick: copy } }),
-          }),
+          });
+        },
       );
   };
   const choose = (id: string | null) => {
@@ -307,6 +331,8 @@ export function InviteStep({
     onChoose(id);
   };
   const chosen = projects.find(({ id }) => id === choice);
+  const single = singleProjectName !== undefined;
+  const copied = copiedDestination === destination;
   const count = chips.filter((chip) => !chip.problem).length;
   return (
     <OnboardingShell
@@ -421,20 +447,27 @@ export function InviteStep({
           )}
           <div className="ob-invite__bar">
             <div className="ob-invite__picker" ref={picker}>
-              <button
-                type="button"
-                className="ob-invite__project"
-                aria-haspopup="menu"
-                aria-expanded={open}
-                aria-label={`Invite to ${chosen?.name ?? "all projects"}`}
-                disabled={sending}
-                onClick={() => setOpen((shown) => !shown)}
-              >
-                <FolderIcon {...icon} />
-                <span>{chosen?.name ?? "All projects"}</span>
-                <ChevronDownIcon {...icon} />
-              </button>
-              {open && (
+              {single ? (
+                <span className="ob-invite__project" title={singleProjectName}>
+                  <FolderIcon {...icon} />
+                  <span>{singleProjectName}</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="ob-invite__project"
+                  aria-haspopup="menu"
+                  aria-expanded={open}
+                  aria-label={`Invite to ${chosen?.name ?? "all projects"}`}
+                  disabled={sending}
+                  onClick={() => setOpen((shown) => !shown)}
+                >
+                  <FolderIcon {...icon} />
+                  <span>{chosen?.name ?? "All projects"}</span>
+                  <ChevronDownIcon {...icon} />
+                </button>
+              )}
+              {!single && open && (
                 <ul className="ob-invite__menu" role="menu">
                   {[...(all ? [null] : []), ...projects].map((project) => (
                     <li key={project?.id ?? ""} role="none">
