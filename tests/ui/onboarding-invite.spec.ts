@@ -436,6 +436,108 @@ test("someone setting up just for themselves finishes from Try a prompt and neve
   expect(await actions(page, "invites")).toEqual([]);
 });
 
+test("with one project the selector is that project’s name, with no menu and no “All projects”", async ({
+  page,
+}) => {
+  const [web] = chosen;
+  await open(page, {
+    catalog: [{ id: web.projectId, name: "Acme Platform", role: "owner" }],
+    draft: { projects: [web], selected: [web.path] },
+  });
+  const label = page.locator(".ob-invite__project");
+  await expect(label).toHaveText("Acme Platform");
+  await expect(label).not.toHaveCSS("cursor", "pointer");
+  await expect(page.getByText("All projects")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Invite to/ })).toHaveCount(0);
+  expect(await violations(page)).toEqual([]);
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByText("Link copied")).toBeVisible();
+  expect(await actions(page, "invite-link")).toEqual([
+    { projectIds: ["acme-web"] },
+  ]);
+  await emails(page).fill("maya@acme.com,");
+  await send(page).click();
+  await expect(invited(page)).toHaveText(["maya@acme.com"]);
+  expect(await actions(page, "invite-send")).toEqual([
+    { emails: ["maya@acme.com"], projectIds: ["acme-web"] },
+  ]);
+});
+
+test("two folders for one project show a single name on a link-only server", async ({
+  page,
+}) => {
+  const [web, design] = chosen;
+  const link = "https://thencee.example/join/one";
+  const name =
+    "Acme Platform — shared documentation and tooling for the engineering team";
+  await page.setViewportSize({ width: 900, height: 640 });
+  await open(page, {
+    team: { email: false, batch: true, link },
+    draft: {
+      catalog: [{ id: web.projectId, name, role: "owner" }],
+      projects: [web, { ...design, projectId: web.projectId }],
+      selected: [web.path, design.path],
+    },
+  });
+  await expect(page.locator(".ob-invite__project")).toHaveText(name);
+  await expect(page.locator(".ob-invite__project")).toHaveAttribute(
+    "title",
+    name,
+  );
+  await expect(page.getByRole("button", { name: /^Invite to/ })).toHaveCount(0);
+  await expect(page.getByText(link)).toBeVisible();
+  expect(await actions(page, "invites")).toEqual([
+    { projectIds: [web.projectId] },
+  ]);
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByText("Link copied")).toBeVisible();
+  expect(await onboardingCopied(page)).toEqual([link]);
+  expect(await actions(page, "invite-link")).toEqual([
+    { projectIds: [web.projectId] },
+  ]);
+});
+
+test("a project removed during retry cannot keep the old invite destination", async ({
+  page,
+}) => {
+  const [web, design] = chosen;
+  const previousLink = "https://thencee.example/join/design";
+  const nextLink = "https://thencee.example/join/web";
+  await page.clock.install();
+  await open(page, {
+    team: { link: previousLink, send: "fail" },
+    draft: { projects: [web, design], selected: [web.path, design.path] },
+  });
+  await selector(page).click();
+  await page.getByRole("menuitemradio", { name: design.name }).click();
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByText("Link copied")).toBeVisible();
+  await emails(page).fill("maya@acme.com,");
+  await send(page).click();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+
+  await setOnboarding(page, {
+    team: { link: nextLink },
+    job: { step: "retrying", projects: [web, { ...design, projectId: null }] },
+  });
+  await page.clock.runFor(2200);
+  await expect(page.locator(".ob-invite__project")).toHaveText(web.name);
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByText("Link copied")).toBeVisible();
+  expect(await onboardingCopied(page)).toEqual([previousLink, nextLink]);
+  expect(await actions(page, "invite-link")).toEqual([
+    { projectIds: [design.projectId] },
+    { projectIds: [web.projectId] },
+  ]);
+  await send(page).click();
+  await expect(invited(page)).toHaveText(["maya@acme.com"]);
+  expect(await actions(page, "invite-send")).toEqual([
+    { emails: ["maya@acme.com"], projectIds: [design.projectId] },
+    { emails: ["maya@acme.com"], projectIds: [web.projectId] },
+  ]);
+});
+
 test("a server that takes one project at a time offers each project and no “All projects”", async ({
   page,
 }) => {
