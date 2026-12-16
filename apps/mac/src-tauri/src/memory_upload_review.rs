@@ -195,7 +195,7 @@ pub(crate) fn apply_memory_event(
     outcome: Option<&str>,
 ) -> db::Result<()> {
     let event = &receipt["event"];
-    sync::apply_event(db, event)?;
+    sync::apply_receipt_event(db, event)?;
     if outcome == Some("held") && receipt["memoryDecision"]["withholdContext"] == true {
         let resource = &event["resource"];
         let project = resource["projectId"].as_str().ok_or("Missing project")?;
