@@ -589,6 +589,7 @@ fn desktop(mut args: Vec<String>) {
                 engine_commands::disconnect_project_source,
                 engine_commands::start_source_sync,
                 engine_commands::scan_project_folders,
+                engine_commands::discover_projects,
                 commands::disconnect_project,
                 commands::inspect_resource,
                 engine_commands::open_transcript,

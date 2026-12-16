@@ -73,6 +73,7 @@ import {
   ProjectEmptyState,
   ProjectSetupDialog,
 } from "./components/projects/project-setup.js";
+import { ConnectFolderDialog } from "./components/projects/connect-folder-dialog.js";
 import { ResourceIndex } from "./components/library/resource-index.js";
 import {
   ReviewsPage,
@@ -334,6 +335,13 @@ function WorkspaceApp({
   const account = useAccount(state.config, !state.user);
   useBackgroundRepositoryAccess(state);
   const [repositorySetup, setRepositorySetup] = useState("");
+  const [connectDialog, setConnectDialog] = useState<{
+    projectId: string;
+    projectName: string;
+    scope: string;
+  } | null>(null);
+  const activeConnectDialog =
+    connectDialog?.scope === workspaceScope ? connectDialog : null;
   const connectProject = useConnectProject();
   const setup = useProjectSetup(
     setProject,
@@ -1106,7 +1114,13 @@ function WorkspaceApp({
     onConnect: () =>
       repositoryProject
         ? openSettings("general")
-        : void act(() => connectProject(project)),
+        : selectedProject
+          ? setConnectDialog({
+              projectId: project,
+              projectName: projectLabel(selectedProject),
+              scope: workspaceScope,
+            })
+          : undefined,
   };
   const accessRequest =
     selectedProject &&
@@ -1765,6 +1779,7 @@ function WorkspaceApp({
         )}
         {setup.dialog && (
           <ProjectSetupDialog
+            key={`project-setup:${workspaceScope}`}
             mode={setup.dialog}
             repositoryEnabled={setup.repositoryEnabled}
             sourceMode={setup.sourceMode}
@@ -1812,6 +1827,22 @@ function WorkspaceApp({
             initialResource={governance.resource}
             onClose={() => setGovernance(null)}
             onRefresh={refresh}
+          />
+        )}
+        {activeConnectDialog && (
+          <ConnectFolderDialog
+            projectId={activeConnectDialog.projectId}
+            projectName={activeConnectDialog.projectName}
+            onClose={() => setConnectDialog(null)}
+            onConnected={refresh}
+            onConnectGitHub={
+              setup.repositoryEnabled
+                ? () => {
+                    setConnectDialog(null);
+                    openSettings("general");
+                  }
+                : undefined
+            }
           />
         )}
         {connectorDialog}

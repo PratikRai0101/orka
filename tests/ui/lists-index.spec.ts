@@ -760,7 +760,13 @@ test("a project not on this Mac keeps its rows and explains itself in a pill bes
   await expect(
     panel.getByRole("heading", { name: "Editing access" }),
   ).toHaveCount(0);
-  await panel.getByRole("button", { name: "Connect folder" }).click();
+  const connect = panel.getByRole("button", { name: "Connect folder" });
+  await connect.click();
+  const picker = page.getByRole("dialog", { name: /^Connect folder to / });
+  await expect(
+    picker.getByRole("searchbox", { name: "Search projects" }),
+  ).toBeVisible();
+  await picker.getByRole("button", { name: "Browse folders" }).click();
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -770,6 +776,9 @@ test("a project not on this Mac keeps its rows and explains itself in a pill bes
       ),
     )
     .toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(connect).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
   await expect(pill).toBeFocused();

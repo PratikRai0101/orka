@@ -275,7 +275,7 @@ for (const size of [
         await expect(folder).toHaveAttribute("aria-pressed", "true");
         await expect(github).toHaveAttribute("aria-pressed", "false");
         await expect(
-          dialog.getByRole("button", { name: "Add folders", exact: true }),
+          dialog.getByRole("button", { name: "Browse folders", exact: true }),
         ).toBeInViewport();
       }
       for (const label of ["Memories", "Sessions", "Plans", "Skills"]) {
@@ -343,7 +343,7 @@ test("connecting a folder keeps the default sharing choices", async ({
     .getByRole("textbox", { name: "Project name" })
     .fill("Private project");
   await dialog
-    .getByRole("button", { name: "Add folders", exact: true })
+    .getByRole("button", { name: "Browse folders", exact: true })
     .click();
   await expect(
     dialog.getByRole("checkbox", { name: /new-project/ }),

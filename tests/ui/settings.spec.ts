@@ -347,6 +347,10 @@ test("source picker cancellation and disconnect confirmation preserve unrelated 
   });
   await name.fill("Draft name");
   await button(settings, "Reconnect orka folder").click();
+  const relink = page.getByRole("dialog", { name: "Relink orka" });
+  await button(relink, "Browse folders").click();
+  await expect(button(relink, "Relink folder")).toBeDisabled();
+  await button(relink, "Cancel").click();
   await expect(name).toHaveValue("Draft name");
   const picker = (await settingsCalls(page)).find(
     (call) => call.command === "plugin:dialog|open",
@@ -753,8 +757,14 @@ test("folder recovery states expose paths in name tooltips and reconnect the sel
     });
   }
   await button(folders, "Reconnect orka-website folder").click();
+  const reconnect = page.getByRole("dialog", { name: "Relink orka-website" });
+  await button(reconnect, "Browse folders").click();
+  await button(reconnect, "Relink folder").click();
   await expect(button(folders, "Reconnect orka-website folder")).toHaveCount(0);
   await button(folders, "Locate Folder for documentation").click();
+  const locate = page.getByRole("dialog", { name: "Relink documentation" });
+  await button(locate, "Browse folders").click();
+  await button(locate, "Relink folder").click();
   await button(folders, "Options for documentation").click();
   await expect(
     page.getByRole("menuitem", {

@@ -143,6 +143,7 @@ fn change_account(change: impl FnOnce() -> Result<()>) -> Result<()> {
         eprintln!("Thencee Only me delivery: {error}");
     }
     change()?;
+    crate::onboarding::discovery::invalidate_cache();
     drop(delivery);
     crate::host::get().account_changed();
     Ok(())
@@ -549,6 +550,7 @@ pub fn set(db: &Connection, key: &str, value: &Value) -> Result<()> {
         }
         atomic(&r.join(format!("{key}.json")), value.to_string().as_bytes())?;
         if service_changed {
+            crate::onboarding::discovery::invalidate_cache();
             crate::host::get().account_changed();
         }
         return Ok(());
