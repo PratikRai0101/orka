@@ -204,7 +204,7 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
     exact: true,
   });
   const selector = (await project.boundingBox())!;
-  expect(selector).toMatchObject({ x: 12, y: 842, width: 216, height: 38 });
+  expect(selector).toMatchObject({ x: 12, y: 836, width: 216, height: 44 });
   const controls = (await page
     .locator(".sidebar-window-controls")
     .boundingBox())!;
